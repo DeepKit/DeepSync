@@ -1,0 +1,252 @@
+unit uFileScanner;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections;
+
+type
+  TFileEnumeratorCallback = reference to procedure(const FilePath: string; var Continue: Boolean);
+  
+  TFileScanner = class
+  private
+    FRootPath: string;
+    FBatchSize: Integer;
+    FIgnorePatterns: TArray<string>;
+    
+    function ShouldIgnore(const FilePath: string): Boolean;
+    procedure EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer);
+  public
+    constructor Create(const ARootPath: string; ABatchSize: Integer = 1000);
+    
+    procedure EnumerateFiles(Callback: TFileEnumeratorCallback);
+    procedure GetFilesBatch(var Files: TArray<string>; var HasMore: Boolean; MaxFiles: Integer = 1000);
+    
+    property RootPath: string read FRootPath write FRootPath;
+    property BatchSize: Integer read FBatchSize write FBatchSize;
+    property IgnorePatterns: TArray<string> read FIgnorePatterns write FIgnorePatterns;
+  end;
+
+  TFileIterator = class
+  private
+    FScanner: TFileScanner;
+    FCurrentBatch: TArray<string>;
+    FCurrentIndex: Integer;
+    FHasMore: Boolean;
+    FBatchSize: Integer;
+    
+    procedure LoadNextBatch;
+  public
+    constructor Create(const ARootPath: string; ABatchSize: Integer = 1000);
+    destructor Destroy; override;
+    
+    function MoveNext: Boolean;
+    function GetCurrent: string;
+    procedure Reset;
+    
+    property Current: string read GetCurrent;
+    property HasMore: Boolean read FHasMore;
+  end;
+
+implementation
+
+uses
+  System.Masks, uLogger;
+
+{ TFileScanner }
+
+constructor TFileScanner.Create(const ARootPath: string; ABatchSize: Integer = 1000);
+begin
+  inherited Create;
+  FRootPath := ARootPath;
+  FBatchSize := ABatchSize;
+  SetLength(FIgnorePatterns, 0);
+end;
+
+function TFileScanner.ShouldIgnore(const FilePath: string): Boolean;
+var
+  Pattern: string;
+  FileName: string;
+begin
+  Result := False;
+  if Length(FIgnorePatterns) = 0 then Exit;
+  
+  FileName := ExtractFileName(FilePath);
+  for Pattern in FIgnorePatterns do
+  begin
+    if MatchesMask(FileName, Pattern) then
+      Exit(True);
+  end;
+end;
+
+procedure TFileScanner.EnumerateDirectoryBatch(const DirPath: string; 
+  Callback: TFileEnumeratorCallback; var TotalProcessed: Integer);
+var
+  SearchRec: TSearchRec;
+  FullPath: string;
+  Continue: Boolean;
+  SubDirs: TList<string>;
+  SubDir: string;
+begin
+  if not TDirectory.Exists(DirPath) then Exit;
+  
+  SubDirs := TList<string>.Create;
+  try
+    Continue := True;
+    
+    // 先处理当前目录的文件
+    if FindFirst(TPath.Combine(DirPath, '*'), faAnyFile, SearchRec) = 0 then
+    begin
+      try
+        repeat
+          if (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
+          begin
+            FullPath := TPath.Combine(DirPath, SearchRec.Name);
+            
+            if (SearchRec.Attr and faDirectory) = 0 then
+            begin
+              // 这是文件
+              if not ShouldIgnore(FullPath) then
+              begin
+                Inc(TotalProcessed);
+                Callback(FullPath, Continue);
+                if not Continue then Exit;
+              end;
+            end
+            else
+            begin
+              // 这是目录，记录下来稍后递归
+              SubDirs.Add(FullPath);
+            end;
+          end;
+        until FindNext(SearchRec) <> 0;
+      finally
+        FindClose(SearchRec);
+      end;
+    end;
+    
+    // 递归处理子目录
+    if Continue then
+    begin
+      for SubDir in SubDirs do
+      begin
+        EnumerateDirectoryBatch(SubDir, Callback, TotalProcessed);
+        if not Continue then Break;
+      end;
+    end;
+  finally
+    SubDirs.Free;
+  end;
+end;
+
+procedure TFileScanner.EnumerateFiles(Callback: TFileEnumeratorCallback);
+var
+  TotalProcessed: Integer;
+begin
+  if not TDirectory.Exists(FRootPath) then
+  begin
+    Logger.LogWarning('FileScanner', 'Root path does not exist: ' + FRootPath);
+    Exit;
+  end;
+  
+  TotalProcessed := 0;
+  Logger.LogInfo('FileScanner', 'Starting file enumeration: ' + FRootPath);
+  
+  try
+    EnumerateDirectoryBatch(FRootPath, Callback, TotalProcessed);
+    Logger.LogInfo('FileScanner', Format('File enumeration completed: %d files processed', [TotalProcessed]));
+  except
+    on E: Exception do
+      Logger.LogError('FileScanner', 'File enumeration failed: ' + E.Message);
+  end;
+end;
+
+procedure TFileScanner.GetFilesBatch(var Files: TArray<string>; var HasMore: Boolean; MaxFiles: Integer = 1000);
+var
+  FileList: TList<string>;
+  Continue: Boolean;
+  TotalProcessed: Integer;
+begin
+  FileList := TList<string>.Create;
+  try
+    Continue := True;
+    TotalProcessed := 0;
+    
+    EnumerateDirectoryBatch(FRootPath,
+      procedure(const FilePath: string; var Cont: Boolean)
+      begin
+        FileList.Add(FilePath);
+        if FileList.Count >= MaxFiles then
+          Cont := False;
+        Continue := Cont;
+      end, TotalProcessed);
+    
+    Files := FileList.ToArray;
+    HasMore := Continue and (FileList.Count >= MaxFiles);
+  finally
+    FileList.Free;
+  end;
+end;
+
+{ TFileIterator }
+
+constructor TFileIterator.Create(const ARootPath: string; ABatchSize: Integer = 1000);
+begin
+  inherited Create;
+  FScanner := TFileScanner.Create(ARootPath, ABatchSize);
+  FBatchSize := ABatchSize;
+  FCurrentIndex := -1;
+  SetLength(FCurrentBatch, 0);
+  FHasMore := True;
+  LoadNextBatch;
+end;
+
+destructor TFileIterator.Destroy;
+begin
+  FScanner.Free;
+  inherited Destroy;
+end;
+
+procedure TFileIterator.LoadNextBatch;
+begin
+  FScanner.GetFilesBatch(FCurrentBatch, FHasMore, FBatchSize);
+  FCurrentIndex := -1;
+  
+  if Length(FCurrentBatch) = 0 then
+    FHasMore := False;
+end;
+
+function TFileIterator.MoveNext: Boolean;
+begin
+  Inc(FCurrentIndex);
+  
+  if FCurrentIndex >= Length(FCurrentBatch) then
+  begin
+    if FHasMore then
+    begin
+      LoadNextBatch;
+      Inc(FCurrentIndex);
+    end;
+  end;
+  
+  Result := (FCurrentIndex >= 0) and (FCurrentIndex < Length(FCurrentBatch));
+end;
+
+function TFileIterator.GetCurrent: string;
+begin
+  if (FCurrentIndex >= 0) and (FCurrentIndex < Length(FCurrentBatch)) then
+    Result := FCurrentBatch[FCurrentIndex]
+  else
+    Result := '';
+end;
+
+procedure TFileIterator.Reset;
+begin
+  FCurrentIndex := -1;
+  SetLength(FCurrentBatch, 0);
+  FHasMore := True;
+  FScanner.RootPath := FScanner.RootPath; // 重置扫描器
+  LoadNextBatch;
+end;
+
+end.

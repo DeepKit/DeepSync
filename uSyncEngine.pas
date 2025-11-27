@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity, uLogger;
+  uDelayedDelete, uPathSecurity, uLogger, uFileScanner;
 
 type
   TSyncProgress = record
@@ -173,64 +173,85 @@ end;
 
 procedure TSyncTask.SyncOneDirection(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string; var Info: TSyncProgress; var FilesProcessed: Integer; TotalFiles: Integer);
 var
-  Files: TArray<string>;
-  I: Integer;
+  Scanner: TFileScanner;
   Src, Dst, Rel: string;
   Dir: string;
   SrcTime, DstTime: TDateTime;
   NeedCopy: Boolean;
+  LocalSuccess: Boolean;
+  LocalErrMsg: string;
+  LocalFilesProcessed: Integer;
+  LocalInfo: TSyncProgress;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
   
-  Files := TDirectory.GetFiles(FromPath, '*', TSearchOption.soAllDirectories);
-  for I := 0 to High(Files) do
-  begin
-    Src := Files[I];
-    if ShouldIgnore(Src) then Continue;
+  LocalSuccess := Success;
+  LocalErrMsg := ErrMsg;
+  LocalFilesProcessed := FilesProcessed;
+  LocalInfo := Info;
+  
+  Scanner := TFileScanner.Create(FromPath, 500);
+  try
+    Scanner.IgnorePatterns := FIgnoreMasks;
     
-    Rel := Src.Substring(Length(FromPath));
-    if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
-      Rel := Rel.Substring(1);
-    Dst := TPath.Combine(ToPath, Rel);
-    Dir := TPath.GetDirectoryName(Dst);
-    if (Dir <> '') and (not TDirectory.Exists(Dir)) then
-      TDirectory.CreateDirectory(Dir);
-
-    // 确定是否需要复制
-    NeedCopy := False;
-    try
-      if not TFile.Exists(Dst) then
-        NeedCopy := True  // 目标不存在，复制
-      else
+    Scanner.EnumerateFiles(
+      procedure(const FilePath: string; var Continue: Boolean)
       begin
-        SrcTime := TFile.GetLastWriteTime(Src);
-        DstTime := TFile.GetLastWriteTime(Dst);
-        // 双向同步时使用时间戳比较；单向同步也使用时间戳
-        if (TFile.GetSize(Src) <> TFile.GetSize(Dst)) then
-          NeedCopy := (SrcTime > DstTime)  // 大小不同，新的覆盖旧的
-        else if (SrcTime > DstTime) then
-          NeedCopy := True;  // 源更新
-      end;
-      
-      if NeedCopy then
-        TFile.Copy(Src, Dst, True);
-    except
-      on E: Exception do
-      begin
-        Success := False;
-        ErrMsg := E.Message;
-      end;
-    end;
+        Src := FilePath;
+        if ShouldIgnore(Src) then Exit;
+    
+        Rel := Src.Substring(Length(FromPath));
+        if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+          Rel := Rel.Substring(1);
+        Dst := TPath.Combine(ToPath, Rel);
+        Dir := TPath.GetDirectoryName(Dst);
+        if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+          TDirectory.CreateDirectory(Dir);
 
-    Inc(FilesProcessed);
-    Info.CurrentFile := Src;
-    Info.FilesProcessed := FilesProcessed;
-    if TotalFiles > 0 then
-      Info.Percent := FilesProcessed * 100.0 / TotalFiles
-    else
-      Info.Percent := 100.0;
-    if Assigned(FOnProgress) then FOnProgress(Info);
+        // 确定是否需要复制
+        NeedCopy := False;
+        try
+          if not TFile.Exists(Dst) then
+            NeedCopy := True  // 目标不存在，复制
+          else
+          begin
+            SrcTime := TFile.GetLastWriteTime(Src);
+            DstTime := TFile.GetLastWriteTime(Dst);
+            // 双向同步时使用时间戳比较；单向同步也使用时间戳
+            if (TFile.GetSize(Src) <> TFile.GetSize(Dst)) then
+              NeedCopy := (SrcTime > DstTime)  // 大小不同，新的覆盖旧的
+            else if (SrcTime > DstTime) then
+              NeedCopy := True;  // 源更新
+          end;
+          
+          if NeedCopy then
+            TFile.Copy(Src, Dst, True);
+        except
+          on E: Exception do
+          begin
+            LocalSuccess := False;
+            LocalErrMsg := E.Message;
+            Continue := False;
+          end;
+        end;
+
+        Inc(LocalFilesProcessed);
+        LocalInfo.CurrentFile := Src;
+        LocalInfo.FilesProcessed := LocalFilesProcessed;
+        if TotalFiles > 0 then
+          LocalInfo.Percent := LocalFilesProcessed * 100.0 / TotalFiles
+        else
+          LocalInfo.Percent := 100.0;
+        if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+      end);
+  finally
+    Scanner.Free;
   end;
+  
+  Success := LocalSuccess;
+  ErrMsg := LocalErrMsg;
+  FilesProcessed := LocalFilesProcessed;
+  Info := LocalInfo;
 end;
 
 procedure TSyncTask.Execute;
@@ -315,18 +336,9 @@ begin
   ParseIgnoreRules;
   FillChar(Info, SizeOf(Info), 0);
   
-  // 计算总文件数（用于进度显示）
+  // 使用迭代式扫描，不预先计算总文件数（节省内存）
   TotalFiles := 0;
-  if TDirectory.Exists(FSourcePath) then
-  begin
-    SourceFiles := TDirectory.GetFiles(FSourcePath, '*', TSearchOption.soAllDirectories);
-    TotalFiles := Length(SourceFiles);
-  end;
-  if (FSyncDirection = uSyncDatabase.sdBidirectional) and TDirectory.Exists(FTargetPath) then
-  begin
-    TargetFiles := TDirectory.GetFiles(FTargetPath, '*', TSearchOption.soAllDirectories);
-    TotalFiles := TotalFiles + Length(TargetFiles);
-  end;
+  Logger.LogInfo('SyncTask', 'Starting sync task: ' + FName);
   
   // 根据同步方向执行同步
   case FSyncDirection of
@@ -369,47 +381,64 @@ end;
 
 procedure TSyncTask.DetectAndPropagateDeletes(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string);
 var
-  ToFiles: TArray<string>;
+  Scanner: TFileScanner;
   F, Rel, FromFile: string;
+  LocalSuccess: Boolean;
+  LocalErrMsg: string;
 begin
   // 检测 ToPath 中存在但 FromPath 中不存在的文件（意味着已从 FromPath 删除）
   if not TDirectory.Exists(ToPath) then Exit;
   if not TDirectory.Exists(FromPath) then Exit;
   
+  LocalSuccess := Success;
+  LocalErrMsg := ErrMsg;
+  
+  Scanner := TFileScanner.Create(ToPath, 500);
   try
-    ToFiles := TDirectory.GetFiles(ToPath, '*', TSearchOption.soAllDirectories);
-    for F in ToFiles do
-    begin
-      // 跳过回收站中的文件
-      if TDelayedDeleteManager.IsInRecycleBin(F) then Continue;
-      if ShouldIgnore(F) then Continue;
-      
-      // 计算相对路径
-      Rel := F.Substring(Length(ToPath));
-      if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
-        Rel := Rel.Substring(1);
-      
-      // 检查对应的源文件是否存在
-      FromFile := TPath.Combine(FromPath, Rel);
-      if not TFile.Exists(FromFile) then
+    Scanner.IgnorePatterns := FIgnoreMasks;
+    
+    Scanner.EnumerateFiles(
+      procedure(const FilePath: string; var Continue: Boolean)
       begin
-        // 源文件不存在，将目标文件移动到回收站
-        // 传递TaskID和数据库连接以记录到数据库
-        if not TDelayedDeleteManager.MoveToRecycle(F, ToPath, FTaskID, 
-          FDatabase.Connection) then
+        F := FilePath;
+        // 跳过回收站中的文件
+        if TDelayedDeleteManager.IsInRecycleBin(F) then Exit;
+        if ShouldIgnore(F) then Exit;
+      
+        // 计算相对路径
+        Rel := F.Substring(Length(ToPath));
+        if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+          Rel := Rel.Substring(1);
+        
+        // 检查对应的源文件是否存在
+        FromFile := TPath.Combine(FromPath, Rel);
+        if not TFile.Exists(FromFile) then
         begin
-          // 移动失败不中断整体同步
-          OutputDebugString(PChar('Failed to move to recycle: ' + F));
+          // 源文件不存在，将目标文件移动到回收站
+          // 传递TaskID和数据库连接以记录到数据库
+          try
+            if not TDelayedDeleteManager.MoveToRecycle(F, ToPath, FTaskID, 
+              FDatabase.Connection) then
+            begin
+              // 移动失败不中断整体同步
+              Logger.LogWarning('SyncTask', 'Failed to move to recycle: ' + F);
+            end;
+          except
+            on E: Exception do
+            begin
+              LocalSuccess := False;
+              LocalErrMsg := 'Delete detection failed: ' + E.Message;
+              Continue := False;
+            end;
+          end;
         end;
-      end;
-    end;
-  except
-    on E: Exception do
-    begin
-      Success := False;
-      ErrMsg := 'Delete detection failed: ' + E.Message;
-    end;
+      end);
+  finally
+    Scanner.Free;
   end;
+  
+  Success := LocalSuccess;
+  ErrMsg := LocalErrMsg;
 end;
 
 procedure TSyncTask.CleanupRecycleBins;
