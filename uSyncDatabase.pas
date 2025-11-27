@@ -9,7 +9,7 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf, FireDAC.VCLUI.Wait, FireDAC.Comp.UI,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity;
+  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger;
 
 type
   // 同步模式枚举
@@ -460,12 +460,12 @@ end;
 
 procedure TSyncDatabase.LogError(const AMessage: string);
 begin
-  // TODO: 实现日志记录
+  Logger.LogError('Database', AMessage);
 end;
 
 procedure TSyncDatabase.LogInfo(const AMessage: string);
 begin
-  // TODO: 实现日志记录
+  Logger.LogInfo('Database', AMessage);
 end;
 
 function TSyncDatabase.CreateSyncTask(const ATask: TSyncTask): Integer;

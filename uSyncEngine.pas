@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity;
+  uDelayedDelete, uPathSecurity, uLogger;
 
 type
   TSyncProgress = record
@@ -1028,7 +1028,7 @@ begin
     on E: Exception do
     begin
       LastError := E.Message;
-      OutputDebugString(PChar('SafeCopyWithRetry: Initial copy failed [' + Src + ']: ' + E.Message));
+      Logger.LogWarning('FileCopy', 'Initial copy failed [' + Src + ']: ' + E.Message);
     end;
   end;
 
@@ -1038,18 +1038,18 @@ begin
     WaitUntilStable(Src, 5000, 60000);
     try
       TFile.Copy(Src, Dst, True);
-      OutputDebugString(PChar('SafeCopyWithRetry: Retry ' + IntToStr(I + 1) + ' succeeded [' + Src + ']'));
+      Logger.LogInfo('FileCopy', 'Retry ' + IntToStr(I + 1) + ' succeeded [' + Src + ']');
       Exit(True);
     except
       on E: Exception do
       begin
         LastError := E.Message;
-        OutputDebugString(PChar('SafeCopyWithRetry: Retry ' + IntToStr(I + 1) + ' failed [' + Src + ']: ' + E.Message));
+        Logger.LogWarning('FileCopy', 'Retry ' + IntToStr(I + 1) + ' failed [' + Src + ']: ' + E.Message);
       end;
     end;
   end;
   
-  OutputDebugString(PChar('SafeCopyWithRetry: All retries exhausted for [' + Src + ']. Last error: ' + LastError));
+  Logger.LogError('FileCopy', 'All retries exhausted for [' + Src + ']. Last error: ' + LastError);
   if Assigned(FOnComplete) then
     FOnComplete(False, '文件拷贝失败 [' + ExtractFileName(Src) + ']: ' + LastError);
 end;

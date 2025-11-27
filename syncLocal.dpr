@@ -19,6 +19,7 @@ uses
   uDatabaseMigration in 'uDatabaseMigration.pas',
   uDatabaseConfig in 'uDatabaseConfig.pas',
   uSyncLocalTrayIcon in 'uSyncLocalTrayIcon.pas',
+  uLogger in 'uLogger.pas',
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB;
 
 {$R *.res}
@@ -53,6 +54,12 @@ begin
 end;
 
 begin
+  // 初始化日志系统
+  Logger.Targets := [ltDebugOutput, ltFile];
+  Logger.MinLevel := llInfo;
+  Logger.SetLogFile(TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'logs\syncLocal.log'));
+  Logger.LogInfo('Application', 'Application starting...');
+  
   // 单实例校验
   var MutexName: string;
   MutexName := 'Global\' + ChangeFileExt(ExtractFileName(ParamStr(0)), '') + '_SingleInstance';
@@ -61,6 +68,7 @@ begin
   begin
     if hSingleInstanceMutex <> 0 then
       CloseHandle(hSingleInstanceMutex);
+    Logger.LogWarning('Application', 'Another instance is already running');
     MessageBox(0,
       PChar('程序已在运行，不能同时启动多个实例。'),
       PChar('提示'),
@@ -107,5 +115,8 @@ begin
     // 释放单实例互斥量
     if hSingleInstanceMutex <> 0 then
       CloseHandle(hSingleInstanceMutex);
+    
+    Logger.LogInfo('Application', 'Application terminated');
+    Logger.CloseLogFile;
   end;
 end.
