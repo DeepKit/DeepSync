@@ -1,0 +1,1027 @@
+unit uSyncEngine;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
+  System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
+  uDelayedDelete;
+
+type
+  TSyncProgress = record
+    CurrentFile: string;
+    Percent: Double;
+    BytesTransferred: Int64;
+    FilesProcessed: Integer;
+  end;
+
+  TSyncProgressEvent = procedure(const P: TSyncProgress) of object;
+  TSyncCompleteEvent = procedure(Success: Boolean; const Msg: string) of object;
+
+  TSyncTask = class(TPersistent)
+  private
+    FName: string;
+    FSourcePath: string;
+    FTargetPath: string;
+    FMode: uSyncDatabase.TSyncMode;
+    FStatus: uSyncDatabase.TSyncStatus;
+    FCategory: uSyncDatabase.TSyncCategory;
+    FEnabled: Boolean;
+    FOnProgress: TSyncProgressEvent;
+    FOnComplete: TSyncCompleteEvent;
+    FDatabase: TSyncDatabase;
+    FTaskID: Integer;
+    FConflictStrategy: uSyncDatabase.TConflictStrategy;
+    FSyncDirection: uSyncDatabase.TSyncDirection;
+    FFilterRules: string;
+    FPresetID: Integer;
+    // Realtime
+    FWatcher: TFileSystemWatcher;
+    FDebounceLock: TCriticalSection;
+    FPendingChange: Boolean;
+    FDebounceThread: TThread;
+    FDebounceIntervalMs: Cardinal;
+    FChangeBuffer: TList<TFileChange>;
+    // Realtime params
+    FRealtimeIntervalMs: Cardinal;
+    FRealtimeRecursive: Boolean;
+    FWatchMode: uFileSystemWatcher.TWatchMode;
+    // Ignore rules (comma/semicolon separated masks)
+    FIgnoreRulesText: string;
+    FIgnoreMasks: TArray<string>;
+    procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
+    procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
+    procedure StartRealtime;
+    procedure StopRealtime;
+    procedure ExecuteIncremental(const Changes: TArray<TFileChange>);
+    function ShouldIgnore(const APath: string): Boolean;
+    procedure ParseIgnoreRules;
+    procedure SaveToDatabase;
+    procedure LoadFromDatabase;
+    procedure SyncOneDirection(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string; var Info: TSyncProgress; var FilesProcessed: Integer; TotalFiles: Integer);
+    procedure DetectAndPropagateDeletes(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string);
+    procedure CleanupRecycleBins;
+    function WaitUntilStable(const APath: string; QuietMs, TimeoutMs: Cardinal): Boolean;
+    function CanOpenReadShared(const APath: string): Boolean;
+    function SafeCopyWithRetry(const Src, Dst: string): Boolean;
+  public
+    constructor Create; virtual;
+    constructor CreateWithDatabase(ADatabase: TSyncDatabase); virtual;
+    destructor Destroy; override;
+    procedure Execute; virtual;
+    procedure Start; virtual;
+    procedure Stop; virtual;
+    procedure Pause; virtual;
+    procedure Resume; virtual;
+    procedure Save;
+    procedure Load;
+    property TaskID: Integer read FTaskID write FTaskID;
+    property Name: string read FName write FName;
+    property SourcePath: string read FSourcePath write FSourcePath;
+    property TargetPath: string read FTargetPath write FTargetPath;
+    property Mode: uSyncDatabase.TSyncMode read FMode write FMode;
+    property Status: uSyncDatabase.TSyncStatus read FStatus write FStatus;
+    property Category: uSyncDatabase.TSyncCategory read FCategory write FCategory;
+    property Enabled: Boolean read FEnabled write FEnabled;
+    property OnProgress: TSyncProgressEvent read FOnProgress write FOnProgress;
+    property OnComplete: TSyncCompleteEvent read FOnComplete write FOnComplete;
+    property Database: TSyncDatabase read FDatabase write FDatabase;
+    property ConflictStrategy: uSyncDatabase.TConflictStrategy read FConflictStrategy write FConflictStrategy;
+    property SyncDirection: uSyncDatabase.TSyncDirection read FSyncDirection write FSyncDirection;
+    property FilterRules: string read FFilterRules write FFilterRules;
+    property PresetID: Integer read FPresetID write FPresetID;
+    property RealtimeIntervalMs: Cardinal read FRealtimeIntervalMs write FRealtimeIntervalMs;
+    property RealtimeRecursive: Boolean read FRealtimeRecursive write FRealtimeRecursive;
+    property WatchMode: uFileSystemWatcher.TWatchMode read FWatchMode write FWatchMode;
+    property IgnoreRulesText: string read FIgnoreRulesText write FIgnoreRulesText;
+  end;
+
+  TSyncEngine = class(TComponent)
+  private
+    FTasks: TObjectList<TSyncTask>;
+    FDatabase: TSyncDatabase;
+    function GetTaskCount: Integer;
+  public
+    constructor Create(AOwner: TComponent); override;
+    constructor CreateWithDatabase(AOwner: TComponent; ADatabase: TSyncDatabase);
+    destructor Destroy; override;
+    function AddTask(ATask: TSyncTask): Integer;
+    procedure RemoveTask(ATask: TSyncTask);
+    property Tasks: TObjectList<TSyncTask> read FTasks;
+    property TaskCount: Integer read GetTaskCount;
+    property Database: TSyncDatabase read FDatabase write FDatabase;
+    procedure EnsurePresets;
+    procedure LoadTasksFromDatabase;
+    procedure SaveTasksToDatabase;
+    procedure StartAllSyncTasks;
+    procedure StartRealtimeTasks;
+    procedure RunInitialSyncForEnabledTasks;
+    procedure PauseSync;
+    procedure ResumeSync;
+    procedure RunPeriodicFullRescan;
+end;
+
+// Standalone handler for file system changes
+procedure FileSystemChangeHandler(const Changes: TArray<TFileChange>; Task: TSyncTask);
+
+implementation
+
+{ TSyncTask }
+
+constructor TSyncTask.Create;
+begin
+  inherited Create;
+  FName := '';
+  FSourcePath := '';
+  FTargetPath := '';
+  FMode := uSyncDatabase.smManual;
+  FStatus := uSyncDatabase.ssIdle;
+  FCategory := uSyncDatabase.scCustom;
+  FEnabled := True;
+  FConflictStrategy := uSyncDatabase.csAskUser;
+  FSyncDirection := uSyncDatabase.sdSourceToTarget;
+  FFilterRules := '';
+  FPresetID := -1;
+  FTaskID := -1;
+  // Realtime
+  FDebounceLock := TCriticalSection.Create;
+  FDebounceIntervalMs := 2000;
+  FChangeBuffer := TList<TFileChange>.Create;
+  FRealtimeIntervalMs := 500;
+  FRealtimeRecursive := True;
+  FWatchMode := uFileSystemWatcher.wmNative;
+  FIgnoreRulesText := '';
+  SetLength(FIgnoreMasks, 0);
+end;
+
+constructor TSyncTask.CreateWithDatabase(ADatabase: TSyncDatabase);
+begin
+  Create;
+  FDatabase := ADatabase;
+end;
+
+destructor TSyncTask.Destroy;
+begin
+  try
+    StopRealtime;
+  except end;
+  FreeAndNil(FWatcher);
+  FreeAndNil(FDebounceLock);
+  FreeAndNil(FChangeBuffer);
+  inherited Destroy;
+end;
+
+procedure TSyncTask.SyncOneDirection(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string; var Info: TSyncProgress; var FilesProcessed: Integer; TotalFiles: Integer);
+var
+  Files: TArray<string>;
+  I: Integer;
+  Src, Dst, Rel: string;
+  Dir: string;
+  SrcTime, DstTime: TDateTime;
+  NeedCopy: Boolean;
+begin
+  if not TDirectory.Exists(FromPath) then Exit;
+  
+  Files := TDirectory.GetFiles(FromPath, '*', TSearchOption.soAllDirectories);
+  for I := 0 to High(Files) do
+  begin
+    Src := Files[I];
+    if ShouldIgnore(Src) then Continue;
+    
+    Rel := Src.Substring(Length(FromPath));
+    if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+      Rel := Rel.Substring(1);
+    Dst := TPath.Combine(ToPath, Rel);
+    Dir := TPath.GetDirectoryName(Dst);
+    if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+      TDirectory.CreateDirectory(Dir);
+
+    // 确定是否需要复制
+    NeedCopy := False;
+    try
+      if not TFile.Exists(Dst) then
+        NeedCopy := True  // 目标不存在，复制
+      else
+      begin
+        SrcTime := TFile.GetLastWriteTime(Src);
+        DstTime := TFile.GetLastWriteTime(Dst);
+        // 双向同步时使用时间戳比较；单向同步也使用时间戳
+        if (TFile.GetSize(Src) <> TFile.GetSize(Dst)) then
+          NeedCopy := (SrcTime > DstTime)  // 大小不同，新的覆盖旧的
+        else if (SrcTime > DstTime) then
+          NeedCopy := True;  // 源更新
+      end;
+      
+      if NeedCopy then
+        TFile.Copy(Src, Dst, True);
+    except
+      on E: Exception do
+      begin
+        Success := False;
+        ErrMsg := E.Message;
+      end;
+    end;
+
+    Inc(FilesProcessed);
+    Info.CurrentFile := Src;
+    Info.FilesProcessed := FilesProcessed;
+    if TotalFiles > 0 then
+      Info.Percent := FilesProcessed * 100.0 / TotalFiles
+    else
+      Info.Percent := 100.0;
+    if Assigned(FOnProgress) then FOnProgress(Info);
+  end;
+end;
+
+procedure TSyncTask.Execute;
+var
+  Info: TSyncProgress;
+  Success: Boolean;
+  ErrMsg: string;
+  FilesProcessed, TotalFiles: Integer;
+  SourceFiles, TargetFiles: TArray<string>;
+begin
+  Success := True;
+  ErrMsg := '';
+  FilesProcessed := 0;
+  
+  // 验证源路径存在
+  if not TDirectory.Exists(FSourcePath) then
+  begin
+    // 双向同步时，源路径不存在可能需要创建
+    if FSyncDirection = uSyncDatabase.sdBidirectional then
+    begin
+      try
+        TDirectory.CreateDirectory(FSourcePath);
+      except
+        on E: Exception do
+        begin
+          Success := False;
+          ErrMsg := 'Source path not found: ' + FSourcePath;
+        end;
+      end;
+    end
+    else
+    begin
+      Success := False;
+      ErrMsg := 'Source path not found: ' + FSourcePath;
+    end;
+  end;
+  
+  // 验证目标路径存在
+  if Success and (not TDirectory.Exists(FTargetPath)) then
+  begin
+    try
+      TDirectory.CreateDirectory(FTargetPath);
+    except
+      on E: Exception do
+      begin
+        Success := False;
+        ErrMsg := 'Failed to create target path: ' + E.Message;
+      end;
+    end;
+  end;
+
+  if not Success then
+  begin
+    if Assigned(FOnComplete) then FOnComplete(False, '任务[' + FName + '] 同步失败：' + ErrMsg);
+    Exit;
+  end;
+
+  FStatus := uSyncDatabase.ssRunning;
+  ParseIgnoreRules;
+  FillChar(Info, SizeOf(Info), 0);
+  
+  // 计算总文件数（用于进度显示）
+  TotalFiles := 0;
+  if TDirectory.Exists(FSourcePath) then
+  begin
+    SourceFiles := TDirectory.GetFiles(FSourcePath, '*', TSearchOption.soAllDirectories);
+    TotalFiles := Length(SourceFiles);
+  end;
+  if (FSyncDirection = uSyncDatabase.sdBidirectional) and TDirectory.Exists(FTargetPath) then
+  begin
+    TargetFiles := TDirectory.GetFiles(FTargetPath, '*', TSearchOption.soAllDirectories);
+    TotalFiles := TotalFiles + Length(TargetFiles);
+  end;
+  
+  // 根据同步方向执行同步
+  case FSyncDirection of
+    uSyncDatabase.sdSourceToTarget:
+      begin
+        SyncOneDirection(FSourcePath, FTargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+        // 检测删除：源中删除的文件应该从目标中移除
+        DetectAndPropagateDeletes(FSourcePath, FTargetPath, Success, ErrMsg);
+      end;
+      
+    uSyncDatabase.sdTargetToSource:
+      begin
+        SyncOneDirection(FTargetPath, FSourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+        // 检测删除：目标中删除的文件应该从源中移除
+        DetectAndPropagateDeletes(FTargetPath, FSourcePath, Success, ErrMsg);
+      end;
+      
+    uSyncDatabase.sdBidirectional:
+      begin
+        // 先同步源到目标
+        SyncOneDirection(FSourcePath, FTargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+        // 再同步目标到源
+        SyncOneDirection(FTargetPath, FSourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+        // 双向同步时，两个方向都检测删除
+        DetectAndPropagateDeletes(FSourcePath, FTargetPath, Success, ErrMsg);
+        DetectAndPropagateDeletes(FTargetPath, FSourcePath, Success, ErrMsg);
+      end;
+  end;
+  
+  // 清理过期的回收站文件
+  CleanupRecycleBins;
+
+  if Success then
+    FStatus := uSyncDatabase.ssCompleted
+  else
+    FStatus := uSyncDatabase.ssError;
+
+  if Assigned(FOnComplete) then FOnComplete(Success, ErrMsg);
+end;
+
+procedure TSyncTask.DetectAndPropagateDeletes(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string);
+var
+  ToFiles: TArray<string>;
+  F, Rel, FromFile: string;
+begin
+  // 检测 ToPath 中存在但 FromPath 中不存在的文件（意味着已从 FromPath 删除）
+  if not TDirectory.Exists(ToPath) then Exit;
+  if not TDirectory.Exists(FromPath) then Exit;
+  
+  try
+    ToFiles := TDirectory.GetFiles(ToPath, '*', TSearchOption.soAllDirectories);
+    for F in ToFiles do
+    begin
+      // 跳过回收站中的文件
+      if TDelayedDeleteManager.IsInRecycleBin(F) then Continue;
+      if ShouldIgnore(F) then Continue;
+      
+      // 计算相对路径
+      Rel := F.Substring(Length(ToPath));
+      if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+        Rel := Rel.Substring(1);
+      
+      // 检查对应的源文件是否存在
+      FromFile := TPath.Combine(FromPath, Rel);
+      if not TFile.Exists(FromFile) then
+      begin
+        // 源文件不存在，将目标文件移动到回收站
+        // 传递TaskID和数据库连接以记录到数据库
+        if not TDelayedDeleteManager.MoveToRecycle(F, ToPath, FTaskID, 
+          FDatabase.Connection) then
+        begin
+          // 移动失败不中断整体同步
+          OutputDebugString(PChar('Failed to move to recycle: ' + F));
+        end;
+      end;
+    end;
+  except
+    on E: Exception do
+    begin
+      Success := False;
+      ErrMsg := 'Delete detection failed: ' + E.Message;
+    end;
+  end;
+end;
+
+procedure TSyncTask.CleanupRecycleBins;
+begin
+  // 清理源目录和目标目录的过期回收站文件
+  try
+    if TDirectory.Exists(FSourcePath) then
+      TDelayedDeleteManager.CleanupExpired(FSourcePath, FDatabase.Connection);
+    if TDirectory.Exists(FTargetPath) then
+      TDelayedDeleteManager.CleanupExpired(FTargetPath, FDatabase.Connection);
+  except
+    // 清理失败不影响同步
+  end;
+end;
+
+procedure TSyncTask.Start;
+begin
+  if not FEnabled then Exit;
+  if FMode = uSyncDatabase.smRealtime then
+    StartRealtime
+  else
+    Execute;
+end;
+
+procedure TSyncTask.Stop;
+begin
+  if FMode = uSyncDatabase.smRealtime then
+    StopRealtime;
+end;
+
+procedure TSyncTask.Pause;
+begin
+end;
+
+procedure TSyncTask.Resume;
+begin
+end;
+
+procedure TSyncTask.Save;
+begin
+  if Assigned(FDatabase) then
+    SaveToDatabase;
+end;
+
+procedure TSyncTask.Load;
+begin
+  if Assigned(FDatabase) and (FTaskID > 0) then
+    LoadFromDatabase;
+end;
+
+procedure TSyncTask.SaveToDatabase;
+var
+  DBTask: uSyncDatabase.TSyncTask;
+  NewID: Integer;
+begin
+  if not Assigned(FDatabase) then 
+  begin
+    OutputDebugString('SaveToDatabase: Database not assigned');
+    Exit;
+  end;
+  
+  try
+    OutputDebugString(PChar('SaveToDatabase: Preparing task data: ' + FName));
+    
+    DBTask.TaskID := FTaskID;
+    DBTask.Name := FName;
+    DBTask.SourcePath := FSourcePath;
+    DBTask.TargetPath := FTargetPath;
+    DBTask.SyncMode := FMode;
+    DBTask.ConflictStrategy := FConflictStrategy;
+    DBTask.SyncDirection := FSyncDirection;
+    DBTask.IsEnabled := FEnabled;
+    DBTask.FilterRules := FFilterRules;
+    DBTask.PresetID := FPresetID;
+    
+    OutputDebugString(PChar('SaveToDatabase: Task data prepared, TaskID: ' + IntToStr(FTaskID)));
+    
+    if FTaskID > 0 then
+    begin
+      OutputDebugString(PChar('SaveToDatabase: Updating task ' + IntToStr(FTaskID)));
+      if not FDatabase.UpdateSyncTask(DBTask) then
+      begin
+        OutputDebugString('SaveToDatabase: Update failed');
+        Exit;
+      end;
+      OutputDebugString(PChar('SaveToDatabase: Task updated successfully'));
+    end
+    else
+    begin
+      OutputDebugString(PChar('SaveToDatabase: Creating new task: ' + FName));
+      NewID := FDatabase.CreateSyncTask(DBTask);
+      OutputDebugString(PChar('SaveToDatabase: CreateSyncTask returned: ' + IntToStr(NewID)));
+      
+      if NewID > 0 then
+      begin
+        FTaskID := NewID;
+        OutputDebugString(PChar('SaveToDatabase: Task created with ID ' + IntToStr(NewID)));
+      end
+      else
+      begin
+        OutputDebugString('SaveToDatabase: Failed to create task - returned -1');
+      end;
+    end;
+  except
+    on E: Exception do
+    begin
+      OutputDebugString(PChar('SaveToDatabase: Exception: ' + E.Message));
+    end;
+  end;
+end;
+
+procedure TSyncTask.LoadFromDatabase;
+var
+  DBTask: uSyncDatabase.TSyncTask;
+begin
+  if not Assigned(FDatabase) or (FTaskID <= 0) then Exit;
+  
+  DBTask := FDatabase.GetSyncTask(FTaskID);
+  if DBTask.TaskID > 0 then
+  begin
+    FName := DBTask.Name;
+    FSourcePath := DBTask.SourcePath;
+    FTargetPath := DBTask.TargetPath;
+    FMode := DBTask.SyncMode;
+    FConflictStrategy := DBTask.ConflictStrategy;
+    FSyncDirection := DBTask.SyncDirection;
+    FEnabled := DBTask.IsEnabled;
+    FFilterRules := DBTask.FilterRules;
+    FPresetID := DBTask.PresetID;
+  end;
+end;
+
+procedure TSyncTask.HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
+begin
+  HandleFsChangesInternal(Changes);
+end;
+
+procedure TSyncTask.HandleFsChangesInternal(const Changes: TArray<TFileChange>);
+begin
+  // 标记有新变更，交给防抖线程合并处理
+  FDebounceLock.Enter;
+  try
+    // 缓存变化集
+    for var C in Changes do
+      FChangeBuffer.Add(C);
+    FPendingChange := True;
+    if not Assigned(FDebounceThread) then
+    begin
+      FDebounceThread := TThread.CreateAnonymousThread(
+        procedure
+        var
+          LocalPending: Boolean;
+          LocalChanges: TArray<TFileChange>;
+        begin
+          while True do
+          begin
+            // 等待一段时间，若期间无新变更，则触发一次完整同步
+            TThread.Sleep(FDebounceIntervalMs);
+            FDebounceLock.Enter;
+            try
+              LocalPending := FPendingChange;
+              FPendingChange := False;
+              if FChangeBuffer.Count > 0 then
+              begin
+                SetLength(LocalChanges, FChangeBuffer.Count);
+                for var I := 0 to FChangeBuffer.Count - 1 do
+                  LocalChanges[I] := FChangeBuffer[I];
+                FChangeBuffer.Clear;
+              end
+              else
+                SetLength(LocalChanges, 0);
+            finally
+              FDebounceLock.Leave;
+            end;
+            if not LocalPending then
+            begin
+              // 没有新增事件，应用增量同步并退出线程
+              if Length(LocalChanges) > 0 then
+                ExecuteIncremental(LocalChanges)
+              else
+                Execute; // 容错：极少数情况下无变化集则执行一次
+              Break;
+            end;
+          end;
+          // 退出时将线程句柄清空
+          FDebounceLock.Enter;
+          try
+            FDebounceThread := nil;
+          finally
+            FDebounceLock.Leave;
+          end;
+        end);
+      FDebounceThread.FreeOnTerminate := True;
+      FDebounceThread.Start;
+    end;
+  finally
+    FDebounceLock.Leave;
+  end;
+end;
+
+procedure TSyncTask.StartRealtime;
+begin
+  if Assigned(FWatcher) and FWatcher.Active then Exit;
+  if not TDirectory.Exists(FSourcePath) then Exit;
+  if not Assigned(FWatcher) then
+  begin
+    FWatcher := TFileSystemWatcher.Create(nil);
+  end;
+  FWatcher.Path := FSourcePath;
+  FWatcher.Recursive := FRealtimeRecursive;
+  FWatcher.IntervalMs := FRealtimeIntervalMs;
+  FWatcher.Mode := FWatchMode;
+  FWatcher.OnChangeEvent := HandleFsChangesEvent;
+  FWatcher.Start;
+  FStatus := uSyncDatabase.ssRunning;
+end;
+
+procedure TSyncTask.StopRealtime;
+var
+  T: TThread;
+begin
+  if Assigned(FWatcher) and FWatcher.Active then
+    FWatcher.Stop;
+  FStatus := uSyncDatabase.ssIdle;
+  // 若仍有防抖线程在等待，直接让其退出（不会再触发 Execute）
+  FDebounceLock.Enter;
+  try
+    T := FDebounceThread;
+    FDebounceThread := nil;
+  finally
+    FDebounceLock.Leave;
+  end;
+  if Assigned(T) then
+  begin
+    // 无直接终止API，等待自然结束；缩短等待：重置Pending以促使其尽快退出而不执行
+    FPendingChange := False;
+    T.WaitFor;
+  end;
+end;
+
+procedure TSyncTask.ExecuteIncremental(const Changes: TArray<TFileChange>);
+var
+  SrcLower, SrcRootLower, Rel, Src, Dst, Dir: string;
+  C: TFileChange;
+begin
+  if (FSourcePath = '') or (FTargetPath = '') then Exit;
+  SrcRootLower := FSourcePath.ToLower;
+  ParseIgnoreRules;
+  for C in Changes do
+  begin
+    SrcLower := C.Path.ToLower;
+    // 计算相对路径（基于小写比较）
+    if SrcLower.StartsWith(SrcRootLower) then
+    begin
+      Rel := Copy(SrcLower, Length(SrcRootLower) + 1, MaxInt);
+      while (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) do
+        Rel := Copy(Rel, 2, MaxInt);
+      // 尽力还原实际大小写路径：用原始C.Path作为源，目标按相对路径组合
+      Src := C.Path; // 可能是小写，但文件系统不区分大小写
+      Dst := TPath.Combine(FTargetPath, Rel);
+      if (C.Action <> faDeleted) and ShouldIgnore(Src) then
+        Continue;
+      case C.Action of
+        faAdded, faModified:
+        begin
+          Dir := TPath.GetDirectoryName(Dst);
+          if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+            TDirectory.CreateDirectory(Dir);
+          if TFile.Exists(Src) then
+            SafeCopyWithRetry(Src, Dst);
+        end;
+        faDeleted:
+        begin
+          try
+            if TFile.Exists(Dst) then
+              TFile.Delete(Dst);
+          except
+          end;
+        end;
+      else
+        // faRenamed 已由新增/删除体现
+      end;
+    end;
+  end;
+  // 简化回调：增量完成后给一次完成事件
+  if Assigned(FOnComplete) then FOnComplete(True, '任务[' + FName + '] 增量同步完成');
+end;
+
+function TSyncTask.ShouldIgnore(const APath: string): Boolean;
+var
+  M: string;
+  FileNameOnly: string;
+begin
+  Result := False;
+  if Length(FIgnoreMasks) = 0 then Exit;
+  FileNameOnly := ExtractFileName(APath);
+  for M in FIgnoreMasks do
+  begin
+    if (M <> '') and (MatchesMask(FileNameOnly, M) or MatchesMask(APath, M)) then
+      Exit(True);
+  end;
+end;
+
+procedure TSyncTask.ParseIgnoreRules;
+var
+  Parts: TArray<string>;
+  S: string;
+  L: TList<string>;
+begin
+  Parts := FIgnoreRulesText.Split([',',';'], TStringSplitOptions.ExcludeEmpty);
+  L := TList<string>.Create;
+  try
+    for S in Parts do
+    begin
+      var Trimmed := Trim(S);
+      if Trimmed <> '' then L.Add(Trimmed);
+    end;
+    FIgnoreMasks := L.ToArray;
+  finally
+    L.Free;
+  end;
+end;
+
+{ TSyncEngine }
+
+constructor TSyncEngine.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FTasks := TObjectList<TSyncTask>.Create(True);
+end;
+
+constructor TSyncEngine.CreateWithDatabase(AOwner: TComponent; ADatabase: TSyncDatabase);
+begin
+  Create(AOwner);
+  FDatabase := ADatabase;
+end;
+
+destructor TSyncEngine.Destroy;
+begin
+  FTasks.Free;
+  inherited Destroy;
+end;
+
+function TSyncEngine.AddTask(ATask: TSyncTask): Integer;
+begin
+  Result := FTasks.Add(ATask);
+end;
+
+procedure TSyncEngine.RemoveTask(ATask: TSyncTask);
+begin
+  FTasks.Remove(ATask);
+end;
+
+function TSyncEngine.GetTaskCount: Integer;
+begin
+  Result := FTasks.Count;
+end;
+
+procedure TSyncEngine.EnsurePresets;
+begin
+  // 移除mock数据，仅从数据库加载任务
+  // 这个方法现在为空，所有任务都通过数据库持久化
+end;
+
+procedure TSyncEngine.LoadTasksFromDatabase;
+var
+  DBTasks: TArray<uSyncDatabase.TSyncTask>;
+  DBTask: uSyncDatabase.TSyncTask;
+  Task: TSyncTask;
+begin
+  if not Assigned(FDatabase) then 
+  begin
+    OutputDebugString('LoadTasksFromDatabase: Database not assigned');
+    Exit;
+  end;
+  
+  OutputDebugString('LoadTasksFromDatabase: Clearing existing tasks');
+  FTasks.Clear;
+  
+  OutputDebugString('LoadTasksFromDatabase: Loading from database');
+  DBTasks := FDatabase.GetAllSyncTasks;
+  
+  OutputDebugString(PChar('LoadTasksFromDatabase: Found ' + IntToStr(Length(DBTasks)) + ' tasks in database'));
+  
+  for DBTask in DBTasks do
+  begin
+    Task := TSyncTask.CreateWithDatabase(FDatabase);
+    Task.FTaskID := DBTask.TaskID;
+    Task.LoadFromDatabase;
+    FTasks.Add(Task);
+    OutputDebugString(PChar('LoadTasksFromDatabase: Loaded task ' + IntToStr(DBTask.TaskID) + ': ' + Task.Name));
+  end;
+  
+  OutputDebugString(PChar('LoadTasksFromDatabase: Total loaded tasks: ' + IntToStr(FTasks.Count)));
+end;
+
+procedure TSyncEngine.SaveTasksToDatabase;
+var
+  Task: TSyncTask;
+begin
+  if not Assigned(FDatabase) then Exit;
+  
+  for Task in FTasks do
+  begin
+    Task.Save;
+  end;
+end;
+
+procedure TSyncEngine.StartAllSyncTasks;
+var
+  Task: TSyncTask;
+begin
+  if FTasks.Count = 0 then Exit;
+  
+  for Task in FTasks do
+  begin
+    if Task.Enabled then
+      Task.Start;
+  end;
+end;
+
+procedure TSyncEngine.StartRealtimeTasks;
+var
+  Task: TSyncTask;
+begin
+  if FTasks.Count = 0 then Exit;
+  for Task in FTasks do
+  begin
+    if Task.Enabled and (Task.Mode = uSyncDatabase.smRealtime) then
+    begin
+      var CurTask := Task;
+      TThread.CreateAnonymousThread(
+        procedure
+        var
+          Tsk: TSyncTask;
+        begin
+          Tsk := CurTask;
+          try
+            // 先执行一次完整同步（后台），完成后再启动实时监听
+            Tsk.Execute;
+          except
+          end;
+          TThread.Queue(nil,
+            procedure
+            begin
+              Tsk.Start;
+            end);
+        end).Start;
+    end;
+  end;
+end;
+
+procedure TSyncEngine.RunInitialSyncForEnabledTasks;
+var
+  Task: TSyncTask;
+begin
+  if FTasks.Count = 0 then Exit;
+  for Task in FTasks do
+  begin
+    if Task.Enabled and (Task.Mode = uSyncDatabase.smManual) then
+    begin
+      var CurTask := Task;
+      TThread.CreateAnonymousThread(
+        procedure
+        var
+          Tsk: TSyncTask;
+        begin
+          Tsk := CurTask;
+          try
+            Tsk.Execute;
+          except
+          end;
+        end).Start;
+    end;
+  end;
+end;
+
+procedure TSyncEngine.RunPeriodicFullRescan;
+var
+  Task: TSyncTask;
+begin
+  if FTasks.Count = 0 then Exit;
+  for Task in FTasks do
+  begin
+    if Task.Enabled then
+    begin
+      var CurTask := Task;
+      TThread.CreateAnonymousThread(
+        procedure
+        var
+          Tsk: TSyncTask;
+        begin
+          Tsk := CurTask;
+          try
+            Tsk.Execute;
+          except
+          end;
+        end).Start;
+    end;
+  end;
+end;
+
+procedure TSyncEngine.PauseSync;
+var
+  Task: TSyncTask;
+begin
+  for Task in FTasks do
+  begin
+    if Task.Status = uSyncDatabase.ssRunning then
+      Task.Pause;
+  end;
+end;
+
+procedure TSyncEngine.ResumeSync;
+var
+  Task: TSyncTask;
+begin
+  for Task in FTasks do
+  begin
+    if Task.Status = uSyncDatabase.ssPaused then
+      Task.Resume;
+  end;
+end;
+
+function TSyncTask.CanOpenReadShared(const APath: string): Boolean;
+var
+  FS: TFileStream;
+begin
+  Result := False;
+  try
+    FS := TFileStream.Create(APath, fmOpenRead or fmShareDenyNone);
+    try
+      Result := True;
+    finally
+      FS.Free;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+function TSyncTask.WaitUntilStable(const APath: string; QuietMs, TimeoutMs: Cardinal): Boolean;
+var
+  StartTick, StableStart: UInt64;
+  LastSize, CurSize: Int64;
+  LastTime, CurTime: TDateTime;
+  NowTick: UInt64;
+begin
+  Result := False;
+  if not TFile.Exists(APath) then Exit;
+  StartTick := GetTickCount64;
+  StableStart := 0;
+  LastSize := -1;
+  LastTime := 0;
+  while (GetTickCount64 - StartTick) < TimeoutMs do
+  begin
+    if not TFile.Exists(APath) then Exit(False);
+    try
+      CurSize := TFile.GetSize(APath);
+      CurTime := TFile.GetLastWriteTime(APath);
+    except
+      CurSize := -1;
+      CurTime := 0;
+    end;
+
+    if (CurSize <> LastSize) or (CurTime <> LastTime) then
+    begin
+      LastSize := CurSize;
+      LastTime := CurTime;
+      StableStart := 0;
+    end
+    else
+    begin
+      if StableStart = 0 then
+        StableStart := GetTickCount64
+      else
+      begin
+        NowTick := GetTickCount64;
+        if (NowTick - StableStart >= QuietMs) and CanOpenReadShared(APath) then
+          Exit(True);
+      end;
+    end;
+    TThread.Sleep(300);
+  end;
+end;
+
+function TSyncTask.SafeCopyWithRetry(const Src, Dst: string): Boolean;
+const
+  RetryDelays: array[0..2] of Integer = (10, 30, 60);
+var
+  I: Integer;
+  LastError: string;
+begin
+  Result := False;
+  LastError := '';
+  WaitUntilStable(Src, 10000, 120000);
+  try
+    TFile.Copy(Src, Dst, True);
+    Exit(True);
+  except
+    on E: Exception do
+    begin
+      LastError := E.Message;
+      OutputDebugString(PChar('SafeCopyWithRetry: Initial copy failed [' + Src + ']: ' + E.Message));
+    end;
+  end;
+
+  for I := Low(RetryDelays) to High(RetryDelays) do
+  begin
+    TThread.Sleep(RetryDelays[I] * 1000);
+    WaitUntilStable(Src, 5000, 60000);
+    try
+      TFile.Copy(Src, Dst, True);
+      OutputDebugString(PChar('SafeCopyWithRetry: Retry ' + IntToStr(I + 1) + ' succeeded [' + Src + ']'));
+      Exit(True);
+    except
+      on E: Exception do
+      begin
+        LastError := E.Message;
+        OutputDebugString(PChar('SafeCopyWithRetry: Retry ' + IntToStr(I + 1) + ' failed [' + Src + ']: ' + E.Message));
+      end;
+    end;
+  end;
+  
+  OutputDebugString(PChar('SafeCopyWithRetry: All retries exhausted for [' + Src + ']. Last error: ' + LastError));
+  if Assigned(FOnComplete) then
+    FOnComplete(False, '文件拷贝失败 [' + ExtractFileName(Src) + ']: ' + LastError);
+end;
+
+// Standalone handler for file system changes
+procedure FileSystemChangeHandler(const Changes: TArray<TFileChange>; Task: TSyncTask);
+begin
+  if Assigned(Task) then
+    Task.HandleFsChangesInternal(Changes);
+end;
+
+end.
+
