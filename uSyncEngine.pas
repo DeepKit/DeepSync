@@ -811,28 +811,41 @@ end;
 procedure TSyncEngine.StartRealtimeTasks;
 var
   Task: TSyncTask;
+  TaskID: Integer;
+  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled and (Task.Mode = uSyncDatabase.smRealtime) then
     begin
-      var CurTask := Task;
+      TaskID := Task.TaskID;
+      TaskRef := Task;
       TThread.CreateAnonymousThread(
         procedure
         var
-          Tsk: TSyncTask;
+          LocalTask: TSyncTask;
         begin
-          Tsk := CurTask;
+          LocalTask := TaskRef;
           try
-            // 先执行一次完整同步（后台），完成后再启动实时监听
-            Tsk.Execute;
+            LocalTask.Execute;
           except
           end;
           TThread.Queue(nil,
             procedure
+            var
+              FoundTask: TSyncTask;
+              Idx: Integer;
             begin
-              Tsk.Start;
+              FoundTask := nil;
+              for Idx := 0 to FTasks.Count - 1 do
+                if FTasks[Idx].TaskID = TaskID then
+                begin
+                  FoundTask := FTasks[Idx];
+                  Break;
+                end;
+              if Assigned(FoundTask) then
+                FoundTask.Start;
             end);
         end).Start;
     end;
@@ -842,21 +855,22 @@ end;
 procedure TSyncEngine.RunInitialSyncForEnabledTasks;
 var
   Task: TSyncTask;
+  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled and (Task.Mode = uSyncDatabase.smManual) then
     begin
-      var CurTask := Task;
+      TaskRef := Task;
       TThread.CreateAnonymousThread(
         procedure
         var
-          Tsk: TSyncTask;
+          LocalTask: TSyncTask;
         begin
-          Tsk := CurTask;
+          LocalTask := TaskRef;
           try
-            Tsk.Execute;
+            LocalTask.Execute;
           except
           end;
         end).Start;
@@ -867,21 +881,22 @@ end;
 procedure TSyncEngine.RunPeriodicFullRescan;
 var
   Task: TSyncTask;
+  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled then
     begin
-      var CurTask := Task;
+      TaskRef := Task;
       TThread.CreateAnonymousThread(
         procedure
         var
-          Tsk: TSyncTask;
+          LocalTask: TSyncTask;
         begin
-          Tsk := CurTask;
+          LocalTask := TaskRef;
           try
-            Tsk.Execute;
+            LocalTask.Execute;
           except
           end;
         end).Start;

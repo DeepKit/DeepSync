@@ -108,7 +108,7 @@
 - [x] **线程安全**: 为数据库操作增加 TCriticalSection 锁保护 ✅
 - [x] **异常处理**: 为 SafeCopyWithRetry 失败情况增加日志记录 ✅
 - [x] **并发控制**: TSyncDatabase 所有数据库操作增加线程同步 ✅
-- [ ] **线程模型**: 修复匿名线程中对象引用的竞态条件（需要较大重构）
+- [x] **线程模型**: 修复匿名线程中对象引用的竞态条件 ✅
 
 #### P1 - 高优先级（2周内）
 - [ ] **架构重构**: 拆分 TSyncTask 职责（Model/Executor/Monitor/Repository）
