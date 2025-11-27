@@ -113,8 +113,8 @@
 #### P1 - 高优先级（2周内）
 - [ ] **架构重构**: 拆分 TSyncTask 职责（Model/Executor/Monitor/Repository）
 - [ ] **日志系统**: 引入结构化日志框架（Log4D/CodeSite）
-- [ ] **安全加固**: 增加路径遍历检查（../ 和符号链接）
-- [ ] **性能优化**: 数据库批量操作（BeginTransaction/Commit）
+- [x] **安全加固**: 增加路径遍历检查（../ 和符号链接） ✅
+- [x] **性能优化**: 数据库批量操作（BeginTransaction/Commit） ✅
 
 #### P2 - 中等优先级（1个月内）
 - [ ] **哈希比较**: 增加可选的文件内容哈希校验（SHA256）

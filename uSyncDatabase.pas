@@ -9,7 +9,7 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf, FireDAC.VCLUI.Wait, FireDAC.Comp.UI,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig;
+  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity;
 
 type
   // 同步模式枚举
@@ -149,6 +149,12 @@ type
     
     // 获取项目根目录下的数据库路径
     class function GetProjectDatabasePath: string;
+    
+    // 事务管理
+    procedure BeginTransaction;
+    procedure CommitTransaction;
+    procedure RollbackTransaction;
+    function InTransaction: Boolean;
     
     // 属性
     property Connection: TFDConnection read FConnection;
@@ -465,6 +471,7 @@ end;
 function TSyncDatabase.CreateSyncTask(const ATask: TSyncTask): Integer;
 var
   PresetParam: TFDParam;
+  ValidationResult: TPathValidationResult;
 begin
   Result := -1;
   FDatabaseLock.Enter;
@@ -480,6 +487,20 @@ begin
       begin
         LogError('数据库连接已断开');
         Exit;
+      end;
+      
+      ValidationResult := TPathSecurity.ValidatePath(ATask.SourcePath);
+      if ValidationResult <> pvrValid then
+      begin
+        LogError('源路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+      end;
+      
+      ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
+      if ValidationResult <> pvrValid then
+      begin
+        LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
       end;
       
       OutputDebugString('CreateSyncTask: Preparing SQL statement');
@@ -535,10 +556,26 @@ begin
 end;
 
 function TSyncDatabase.UpdateSyncTask(const ATask: TSyncTask): Boolean;
+var
+  ValidationResult: TPathValidationResult;
 begin
   FDatabaseLock.Enter;
   try
     try
+      ValidationResult := TPathSecurity.ValidatePath(ATask.SourcePath);
+      if ValidationResult <> pvrValid then
+      begin
+        LogError('源路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+      end;
+      
+      ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
+      if ValidationResult <> pvrValid then
+      begin
+        LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+      end;
+      
       // 重建 SQL，避免在无预设时绑定 NULL 参数
       FQuery.Params.Clear;
     if ATask.PresetID > 0 then
@@ -1253,6 +1290,46 @@ begin
       LogError('创建默认预设失败: ' + E.Message);
     end;
   end;
+end;
+
+procedure TSyncDatabase.BeginTransaction;
+begin
+  FDatabaseLock.Enter;
+  try
+    if not Assigned(FConnection) or not FConnection.Connected then
+      raise Exception.Create('数据库未连接');
+    
+    if not FConnection.InTransaction then
+      FConnection.StartTransaction;
+  except
+    FDatabaseLock.Leave;
+    raise;
+  end;
+end;
+
+procedure TSyncDatabase.CommitTransaction;
+begin
+  try
+    if Assigned(FConnection) and FConnection.InTransaction then
+      FConnection.Commit;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+procedure TSyncDatabase.RollbackTransaction;
+begin
+  try
+    if Assigned(FConnection) and FConnection.InTransaction then
+      FConnection.Rollback;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.InTransaction: Boolean;
+begin
+  Result := Assigned(FConnection) and FConnection.InTransaction;
 end;
 
 end.

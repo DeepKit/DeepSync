@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete;
+  uDelayedDelete, uPathSecurity;
 
 type
   TSyncProgress = record
@@ -240,10 +240,33 @@ var
   ErrMsg: string;
   FilesProcessed, TotalFiles: Integer;
   SourceFiles, TargetFiles: TArray<string>;
+  ValidationResult: TPathValidationResult;
 begin
   Success := True;
   ErrMsg := '';
   FilesProcessed := 0;
+  
+  ValidationResult := TPathSecurity.ValidatePath(FSourcePath);
+  if ValidationResult <> pvrValid then
+  begin
+    Success := False;
+    ErrMsg := '源路径安全检查失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
+    if Assigned(FOnComplete) then
+      FOnComplete(False, ErrMsg);
+    OutputDebugString(PChar('Execute: ' + ErrMsg));
+    Exit;
+  end;
+  
+  ValidationResult := TPathSecurity.ValidatePath(FTargetPath);
+  if ValidationResult <> pvrValid then
+  begin
+    Success := False;
+    ErrMsg := '目标路径安全检查失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
+    if Assigned(FOnComplete) then
+      FOnComplete(False, ErrMsg);
+    OutputDebugString(PChar('Execute: ' + ErrMsg));
+    Exit;
+  end;
   
   // 验证源路径存在
   if not TDirectory.Exists(FSourcePath) then
