@@ -5,7 +5,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry;
+  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
+  uFileHasher;
 
 type
   TSyncProgress = record
@@ -49,6 +50,9 @@ type
     // Ignore rules (comma/semicolon separated masks)
     FIgnoreRulesText: string;
     FIgnoreMasks: TArray<string>;
+    // Hash comparison
+    FUseHashComparison: Boolean;
+    FHashOption: THashOption;
     procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
     procedure StartRealtime;
@@ -95,6 +99,8 @@ type
     property RealtimeRecursive: Boolean read FRealtimeRecursive write FRealtimeRecursive;
     property WatchMode: uFileSystemWatcher.TWatchMode read FWatchMode write FWatchMode;
     property IgnoreRulesText: string read FIgnoreRulesText write FIgnoreRulesText;
+    property UseHashComparison: Boolean read FUseHashComparison write FUseHashComparison;
+    property HashOption: THashOption read FHashOption write FHashOption;
   end;
 
   TSyncEngine = class(TComponent)
@@ -153,6 +159,9 @@ begin
   FWatchMode := uFileSystemWatcher.wmNative;
   FIgnoreRulesText := '';
   SetLength(FIgnoreMasks, 0);
+  // Hash comparison
+  FUseHashComparison := False;
+  FHashOption := hoSampleHash;
 end;
 
 constructor TSyncTask.CreateWithDatabase(ADatabase: TSyncDatabase);
@@ -216,13 +225,39 @@ begin
             NeedCopy := True  // 目标不存在，复制
           else
           begin
-            SrcTime := TFile.GetLastWriteTime(Src);
-            DstTime := TFile.GetLastWriteTime(Dst);
-            // 双向同步时使用时间戳比较；单向同步也使用时间戳
-            if (TFile.GetSize(Src) <> TFile.GetSize(Dst)) then
-              NeedCopy := (SrcTime > DstTime)  // 大小不同，新的覆盖旧的
-            else if (SrcTime > DstTime) then
-              NeedCopy := True;  // 源更新
+            // 首先检查文件大小
+            if TFile.GetSize(Src) <> TFile.GetSize(Dst) then
+            begin
+              // 大小不同，需要复制
+              SrcTime := TFile.GetLastWriteTime(Src);
+              DstTime := TFile.GetLastWriteTime(Dst);
+              NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
+            end
+            else
+            begin
+              // 大小相同，根据配置选择比较方式
+              if FUseHashComparison then
+              begin
+                // 使用哈希比较
+                if not TFileHasher.CompareFiles(Src, Dst, FHashOption) then
+                begin
+                  // 哈希不同，需要复制
+                  SrcTime := TFile.GetLastWriteTime(Src);
+                  DstTime := TFile.GetLastWriteTime(Dst);
+                  NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
+                  Logger.LogDebug('SyncTask', Format('Hash differs [%s], src newer=%d', 
+                    [ExtractFileName(Src), Ord(SrcTime > DstTime)]));
+                end;
+              end
+              else
+              begin
+                // 使用时间戳比较
+                SrcTime := TFile.GetLastWriteTime(Src);
+                DstTime := TFile.GetLastWriteTime(Dst);
+                if SrcTime > DstTime then
+                  NeedCopy := True;  // 源更新
+              end;
+            end;
           end;
           
           if NeedCopy then
@@ -637,6 +672,8 @@ begin
     DBTask.IsEnabled := FEnabled;
     DBTask.FilterRules := FFilterRules;
     DBTask.PresetID := FPresetID;
+    DBTask.UseHashComparison := FUseHashComparison;
+    DBTask.HashOption := Integer(FHashOption);
     
     OutputDebugString(PChar('SaveToDatabase: Task data prepared, TaskID: ' + IntToStr(FTaskID)));
     
@@ -692,6 +729,8 @@ begin
     FEnabled := DBTask.IsEnabled;
     FFilterRules := DBTask.FilterRules;
     FPresetID := DBTask.PresetID;
+    FUseHashComparison := DBTask.UseHashComparison;
+    FHashOption := THashOption(DBTask.HashOption);
   end;
 end;
 

@@ -47,6 +47,8 @@ type
     FilterRules: string; // JSON格式的过滤规则
     PresetID: Integer;
     FileType: TFileCategory; // 文件类型分类
+    UseHashComparison: Boolean; // 是否使用哈希比较
+    HashOption: Integer; // 哈希选项：0=全量，1=抽样，2=快速
     CreatedAt: TDateTime;
     UpdatedAt: TDateTime;
   end;
@@ -318,6 +320,24 @@ begin
       // 字段已存在，忽略错误
     end;
     
+    // 检查并添加 use_hash_comparison 字段
+    try
+      FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN use_hash_comparison BOOLEAN NOT NULL DEFAULT 0';
+      FQuery.ExecSQL;
+      OutputDebugString('CreateTables: use_hash_comparison column added to sync_tasks');
+    except
+      // 字段已存在，忽略错误
+    end;
+    
+    // 检查并添加 hash_option 字段（0=全量, 1=抽样, 2=快速）
+    try
+      FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN hash_option INTEGER NOT NULL DEFAULT 1';
+      FQuery.ExecSQL;
+      OutputDebugString('CreateTables: hash_option column added to sync_tasks');
+    except
+      // 字段已存在，忽略错误
+    end;
+    
     // 创建预设模板表
     OutputDebugString('CreateTables: Creating sync_presets table...');
     FQuery.SQL.Text := 
@@ -508,15 +528,15 @@ begin
       if ATask.PresetID > 0 then
         FQuery.SQL.Text :=
           'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type) ' +
+          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
           'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :filter_rules, :preset_id, :file_type)'
+          ':conflict_strategy, :is_enabled, :filter_rules, :preset_id, :file_type, :use_hash_comparison, :hash_option)'
       else
         FQuery.SQL.Text :=
           'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type) ' +
+          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
           'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :filter_rules, NULL, :file_type)';
+          ':conflict_strategy, :is_enabled, :filter_rules, NULL, :file_type, :use_hash_comparison, :hash_option)';
       
       OutputDebugString(PChar('CreateSyncTask: Setting parameters for task: ' + ATask.Name));
       FQuery.ParamByName('name').AsString := ATask.Name;
@@ -535,6 +555,8 @@ begin
         PresetParam.AsInteger := ATask.PresetID;
       end;
       FQuery.ParamByName('file_type').AsInteger := Integer(ATask.FileType);
+      FQuery.ParamByName('use_hash_comparison').AsBoolean := ATask.UseHashComparison;
+      FQuery.ParamByName('hash_option').AsInteger := ATask.HashOption;
       
       OutputDebugString('CreateSyncTask: Executing SQL');
       FQuery.ExecSQL;
@@ -584,14 +606,16 @@ begin
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
         'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, ' +
         'filter_rules = :filter_rules, preset_id = :preset_id, ' +
-        'file_type = :file_type, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
+        'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
+        'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
     else
       FQuery.SQL.Text :=
         'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
         'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, ' +
         'filter_rules = :filter_rules, preset_id = NULL, ' +
-        'file_type = :file_type, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
+        'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
+        'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
 
     // 绑定公共参数
     FQuery.ParamByName('id').AsInteger := ATask.TaskID;
@@ -606,6 +630,8 @@ begin
     if ATask.PresetID > 0 then
       FQuery.ParamByName('preset_id').AsInteger := ATask.PresetID;
     FQuery.ParamByName('file_type').AsInteger := Integer(ATask.FileType);
+    FQuery.ParamByName('use_hash_comparison').AsBoolean := ATask.UseHashComparison;
+    FQuery.ParamByName('hash_option').AsInteger := ATask.HashOption;
 
       FQuery.ExecSQL;
       Result := True;
@@ -667,11 +693,13 @@ begin
   Result.TaskID := -1;
   Result.FileType := fcCustom;
   Result.SyncDirection := sdSourceToTarget;
+  Result.UseHashComparison := False;
+  Result.HashOption := 1;
   try
     FQuery.SQL.Text := 
       'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
       'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, created_at, updated_at FROM sync_tasks WHERE id = :id';
+      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id';
     
     FQuery.ParamByName('id').AsInteger := ATaskID;
     FQuery.Open;
@@ -689,6 +717,10 @@ begin
       Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
       Result.PresetID := FQuery.FieldByName('preset_id').AsInteger;
       Result.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+      if not FQuery.FieldByName('use_hash_comparison').IsNull then
+        Result.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean;
+      if not FQuery.FieldByName('hash_option').IsNull then
+        Result.HashOption := FQuery.FieldByName('hash_option').AsInteger;
       Result.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
       Result.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
     end;
@@ -711,7 +743,7 @@ begin
     FQuery.SQL.Text := 
       'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
       'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, created_at, updated_at FROM sync_tasks ORDER BY name';
+      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name';
     
     FQuery.Open;
     while not FQuery.Eof do
@@ -728,6 +760,14 @@ begin
       Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
       Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
       Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+      if not FQuery.FieldByName('use_hash_comparison').IsNull then
+        Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
+      else
+        Task.UseHashComparison := False;
+      if not FQuery.FieldByName('hash_option').IsNull then
+        Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
+      else
+        Task.HashOption := 1;
       Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
       Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
       
@@ -751,7 +791,7 @@ begin
     FQuery.SQL.Text := 
       'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
       'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
+      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
     
     FQuery.Open;
     while not FQuery.Eof do
@@ -768,6 +808,14 @@ begin
       Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
       Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
       Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+      if not FQuery.FieldByName('use_hash_comparison').IsNull then
+        Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
+      else
+        Task.UseHashComparison := False;
+      if not FQuery.FieldByName('hash_option').IsNull then
+        Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
+      else
+        Task.HashOption := 1;
       Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
       Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
       
