@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity, uLogger, uFileScanner;
+  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery;
 
 type
   TSyncProgress = record
@@ -287,6 +287,35 @@ begin
       FOnComplete(False, ErrMsg);
     OutputDebugString(PChar('Execute: ' + ErrMsg));
     Exit;
+  end;
+  
+  // 检查并恢复网络路径
+  if TNetworkRecoveryManager.Instance.IsNetworkPath(FSourcePath) then
+  begin
+    Logger.LogInfo('SyncTask', 'Checking network path availability: ' + FSourcePath);
+    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FSourcePath).CheckAndWaitIfNeeded then
+    begin
+      Success := False;
+      ErrMsg := '源路径网络不可达，已尝试自动恢复但失败: ' + FSourcePath;
+      if Assigned(FOnComplete) then
+        FOnComplete(False, ErrMsg);
+      Logger.LogError('SyncTask', ErrMsg);
+      Exit;
+    end;
+  end;
+  
+  if TNetworkRecoveryManager.Instance.IsNetworkPath(FTargetPath) then
+  begin
+    Logger.LogInfo('SyncTask', 'Checking network path availability: ' + FTargetPath);
+    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FTargetPath).CheckAndWaitIfNeeded then
+    begin
+      Success := False;
+      ErrMsg := '目标路径网络不可达，已尝试自动恢复但失败: ' + FTargetPath;
+      if Assigned(FOnComplete) then
+        FOnComplete(False, ErrMsg);
+      Logger.LogError('SyncTask', ErrMsg);
+      Exit;
+    end;
   end;
   
   // 验证源路径存在
