@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery;
+  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry;
 
 type
   TSyncProgress = record
@@ -64,6 +64,7 @@ type
     function WaitUntilStable(const APath: string; QuietMs, TimeoutMs: Cardinal): Boolean;
     function CanOpenReadShared(const APath: string): Boolean;
     function SafeCopyWithRetry(const Src, Dst: string): Boolean;
+    procedure RetryFailedFiles;
   public
     constructor Create; virtual;
     constructor CreateWithDatabase(ADatabase: TSyncDatabase); virtual;
@@ -231,7 +232,21 @@ begin
           begin
             LocalSuccess := False;
             LocalErrMsg := E.Message;
-            Continue := False;
+            Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', [Src, E.Message]));
+            
+            // 记录失败到重试表
+            if Assigned(FDatabase) then
+            begin
+              var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+              try
+                RetryMgr.RecordFailure(FTaskID, Src, Dst, ffoCopy, E.Message, 5);
+              finally
+                RetryMgr.Free;
+              end;
+            end;
+            
+            // 不中止整个同步，继续处理其他文件
+            // Continue := False;
           end;
         end;
 
@@ -399,6 +414,14 @@ begin
   
   // 清理过期的回收站文件
   CleanupRecycleBins;
+  
+  // 重试之前失败的文件
+  try
+    RetryFailedFiles;
+  except
+    on E: Exception do
+      Logger.LogWarning('SyncTask', 'Failed file retry encountered error: ' + E.Message);
+  end;
 
   if Success then
     FStatus := uSyncDatabase.ssCompleted
@@ -480,6 +503,78 @@ begin
       TDelayedDeleteManager.CleanupExpired(FTargetPath, FDatabase.Connection);
   except
     // 清理失败不影响同步
+  end;
+end;
+
+procedure TSyncTask.RetryFailedFiles;
+var
+  RetryMgr: TFailedFileRetryManager;
+  FailedFiles: TArray<TFailedFileRecord>;
+  FailedFile: TFailedFileRecord;
+  Success: Boolean;
+begin
+  if not Assigned(FDatabase) then Exit;
+  
+  RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+  try
+    FailedFiles := RetryMgr.GetPendingRetries(FTaskID);
+    
+    if Length(FailedFiles) = 0 then
+    begin
+      Logger.LogInfo('SyncTask', Format('No pending failed files to retry for task #%d', [FTaskID]));
+      Exit;
+    end;
+    
+    Logger.LogInfo('SyncTask', Format('Retrying %d failed files for task #%d', [Length(FailedFiles), FTaskID]));
+    
+    for FailedFile in FailedFiles do
+    begin
+      Success := False;
+      
+      try
+        case FailedFile.Operation of
+          ffoCopy, ffoSync:
+          begin
+            // 重试文件复制
+            if TFile.Exists(FailedFile.SourcePath) then
+            begin
+              var Dir := TPath.GetDirectoryName(FailedFile.TargetPath);
+              if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+                TDirectory.CreateDirectory(Dir);
+              
+              TFile.Copy(FailedFile.SourcePath, FailedFile.TargetPath, True);
+              Success := True;
+              Logger.LogInfo('SyncTask', Format('Successfully retried file copy: %s', [FailedFile.SourcePath]));
+            end
+            else
+            begin
+              Logger.LogWarning('SyncTask', Format('Source file no longer exists: %s', [FailedFile.SourcePath]));
+              // 源文件不存在，标记为已解决
+              Success := True;
+            end;
+          end;
+        end;
+        
+        if Success then
+          RetryMgr.MarkAsResolved(FailedFile.ID)
+        else
+          RetryMgr.IncrementRetryCount(FailedFile.ID);
+          
+      except
+        on E: Exception do
+        begin
+          Logger.LogWarning('SyncTask', Format('Retry failed for [%s]: %s', [FailedFile.SourcePath, E.Message]));
+          RetryMgr.IncrementRetryCount(FailedFile.ID);
+        end;
+      end;
+    end;
+    
+    // 清理已解决的记录
+    RetryMgr.CleanupResolved(7);
+    RetryMgr.CleanupExceededRetries;
+    
+  finally
+    RetryMgr.Free;
   end;
 end;
 

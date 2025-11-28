@@ -1,4 +1,4 @@
-program syncLocal;
+﻿program syncLocal;
 
 uses
   Vcl.Forms,

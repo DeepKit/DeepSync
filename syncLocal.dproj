@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{7A2D4C3B-8E1F-4A9C-B5D2-E6F7A8B9C0D1}</ProjectGuid>
         <ProjectVersion>20.3</ProjectVersion>
@@ -18,6 +17,18 @@
     <PropertyGroup Condition="'$(Config)'=='Debug' or '$(Cfg_1)'!=''">
         <Cfg_1>true</Cfg_1>
         <CfgParent>Base</CfgParent>
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="('$(Platform)'=='Win32' and '$(Cfg_1)'=='true') or '$(Cfg_1_Win32)'!=''">
+        <Cfg_1_Win32>true</Cfg_1_Win32>
+        <CfgParent>Cfg_1</CfgParent>
+        <Cfg_1>true</Cfg_1>
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="('$(Platform)'=='Win64' and '$(Cfg_1)'=='true') or '$(Cfg_1_Win64)'!=''">
+        <Cfg_1_Win64>true</Cfg_1_Win64>
+        <CfgParent>Cfg_1</CfgParent>
+        <Cfg_1>true</Cfg_1>
         <Base>true</Base>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Release' or '$(Cfg_2)'!=''">
@@ -44,6 +55,12 @@
         <DCC_DebugInfoInExe>true</DCC_DebugInfoInExe>
         <DCC_RemoteDebug>true</DCC_RemoteDebug>
     </PropertyGroup>
+    <PropertyGroup Condition="'$(Cfg_1_Win32)'!=''">
+        <BT_BuildType>Debug</BT_BuildType>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Cfg_1_Win64)'!=''">
+        <BT_BuildType>Debug</BT_BuildType>
+    </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_2)'!=''">
         <DCC_LocalDebugSymbols>false</DCC_LocalDebugSymbols>
         <DCC_Define>RELEASE;$(DCC_Define)</DCC_Define>
@@ -58,41 +75,20 @@
             <Form>frmSyncLocalMain</Form>
             <FormType>dfm</FormType>
         </DCCReference>
-        <DCCReference Include="uSplash.pas">
-            <Form>frmSplash</Form>
-        </DCCReference>
-        <DCCReference Include="uIconManager.pas"/>
-        <DCCReference Include="uTrayIcon.pas"/>
-        <DCCReference Include="uEnhancedTrayIcon.pas"/>
         <DCCReference Include="uSyncDatabase.pas"/>
         <DCCReference Include="uSyncEngine.pas"/>
         <DCCReference Include="uFileSystemWatcher.pas"/>
         <DCCReference Include="uNativeFileWatcher.pas"/>
         <DCCReference Include="uRealtimeSyncManager.pas"/>
-        <DCCReference Include="uSyncExecutor.pas"/>
         <DCCReference Include="uSyncExecutorSimple.pas"/>
-        <DCCReference Include="uFileSyncComparer.pas"/>
         <DCCReference Include="uFileSyncComparerSimple.pas"/>
         <DCCReference Include="uConflictResolver.pas"/>
-        <DCCReference Include="uSyncSettingsBasic.pas">
-            <Form>frmSyncSettingsBasic</Form>
-            <FormType>dfm</FormType>
-        </DCCReference>
-        <DCCReference Include="uSyncTaskEdit.pas">
-            <Form>frmSyncTaskEdit</Form>
-            <FormType>dfm</FormType>
-        </DCCReference>
-        <DCCReference Include="uSyncHistory.pas">
-            <Form>frmSyncHistory</Form>
-            <FormType>dfm</FormType>
-        </DCCReference>
-        <DCCReference Include="uLogger.pas"/>
         <DCCReference Include="uNetworkPathManager.pas"/>
-        <DCCReference Include="uNetworkConnectionMonitor.pas"/>
         <DCCReference Include="uSyncPresets.pas"/>
         <DCCReference Include="uDatabaseMigration.pas"/>
         <DCCReference Include="uDatabaseConfig.pas"/>
         <DCCReference Include="uSyncLocalTrayIcon.pas"/>
+        <DCCReference Include="uLogger.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>
@@ -114,6 +110,13 @@
                     <Source Name="MainSource">syncLocal.dpr</Source>
                 </Source>
             </Delphi.Personality>
+            <Platforms>
+                <Platform value="Win32">True</Platform>
+                <Platform value="Win64">True</Platform>
+            </Platforms>
         </BorlandProject>
+        <ProjectFileVersion>12</ProjectFileVersion>
     </ProjectExtensions>
+    <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
+    <Import Project="$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj" Condition="Exists('$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj')"/>
 </Project>
