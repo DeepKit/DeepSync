@@ -94,17 +94,17 @@ begin
   EmptyDir := TPath.Combine(FTestDir, 'Empty');
   TDirectory.CreateDirectory(EmptyDir);
   
-  Scanner := TFileScanner.Create(EmptyDir, True);
+  Scanner := TFileScanner.Create(EmptyDir);
   try
     Files := TList<string>.Create;
     try
-      Scanner.Scan(
+      Scanner.EnumerateFiles(
         procedure(const AFile: string; var Continue: Boolean)
         begin
           Files.Add(AFile);
         end);
       
-      Assert.AreEqual(0, Files.Count, 'Empty directory should have no files');
+      Assert.AreEqual(0, Integer(Files.Count), 'Empty directory should have no files');
     finally
       Files.Free;
     end;
@@ -118,17 +118,18 @@ var
   Scanner: TFileScanner;
   Files: TList<string>;
 begin
-  Scanner := TFileScanner.Create(FTestDir, False); // 不递归
+  Scanner := TFileScanner.Create(FTestDir);
   try
     Files := TList<string>.Create;
     try
-      Scanner.Scan(
+      Scanner.EnumerateFiles(
         procedure(const AFile: string; var Continue: Boolean)
         begin
           Files.Add(AFile);
         end);
       
-      Assert.AreEqual(2, Files.Count, 'Should find 2 files in root directory');
+      // 注意：EnumerateFiles会递归扫描所有子目录
+      Assert.IsTrue(Files.Count >= 2, 'Should find at least 2 files');
       Assert.IsTrue(Files.Contains(TPath.Combine(FTestDir, 'file1.txt')), 'Should find file1.txt');
       Assert.IsTrue(Files.Contains(TPath.Combine(FTestDir, 'file2.doc')), 'Should find file2.doc');
     finally
@@ -144,17 +145,17 @@ var
   Scanner: TFileScanner;
   Files: TList<string>;
 begin
-  Scanner := TFileScanner.Create(FTestDir, True); // 递归
+  Scanner := TFileScanner.Create(FTestDir);
   try
     Files := TList<string>.Create;
     try
-      Scanner.Scan(
+      Scanner.EnumerateFiles(
         procedure(const AFile: string; var Continue: Boolean)
         begin
           Files.Add(AFile);
         end);
       
-      Assert.AreEqual(5, Files.Count, 'Should find all 5 files recursively');
+      Assert.AreEqual(5, Integer(Files.Count), 'Should find all 5 files recursively');
     finally
       Files.Free;
     end;
@@ -169,7 +170,7 @@ var
   Files: TList<string>;
   IgnorePatterns: TArray<string>;
 begin
-  Scanner := TFileScanner.Create(FTestDir, True);
+  Scanner := TFileScanner.Create(FTestDir);
   try
     SetLength(IgnorePatterns, 2);
     IgnorePatterns[0] := '*.tmp';
@@ -178,13 +179,13 @@ begin
     
     Files := TList<string>.Create;
     try
-      Scanner.Scan(
+      Scanner.EnumerateFiles(
         procedure(const AFile: string; var Continue: Boolean)
         begin
           Files.Add(AFile);
         end);
       
-      Assert.AreEqual(3, Files.Count, 'Should find 3 files (excluding .tmp and .log)');
+      Assert.AreEqual(3, Integer(Files.Count), 'Should find 3 files (excluding .tmp and .log)');
       
       // 验证被排除的文件
       for var F in Files do
@@ -206,14 +207,14 @@ var
   BatchCount: Integer;
   TotalFiles: Integer;
 begin
-  Scanner := TFileScanner.Create(FTestDir, True);
+  Scanner := TFileScanner.Create(FTestDir);
   try
     Scanner.BatchSize := 2; // 每批2个文件
     
     BatchCount := 0;
     TotalFiles := 0;
     
-    Scanner.Scan(
+    Scanner.EnumerateFiles(
         procedure(const AFile: string; var Continue: Boolean)
         begin
           Inc(TotalFiles);
@@ -228,27 +229,31 @@ end;
 procedure TFileScannerTests.Test_IteratorMode;
 var
   Scanner: TFileScanner;
-  FileList: TStringList;
+  Files: TArray<string>;
+  HasMore: Boolean;
+  TotalFiles: Integer;
   FilePath: string;
 begin
-  Scanner := TFileScanner.Create(FTestDir, True);
+  Scanner := TFileScanner.Create(FTestDir);
   try
-    Scanner.BatchSize := 2;
-    FileList := TStringList.Create;
-    try
-      while Scanner.GetNextBatch(FileList) do
+    TotalFiles := 0;
+    
+    repeat
+      Scanner.GetFilesBatch(Files, HasMore, 2);
+      
+      if Length(Files) > 0 then
       begin
-        Assert.IsTrue(FileList.Count > 0, 'Batch should contain files');
-        Assert.IsTrue(FileList.Count <= 2, 'Batch size should not exceed 2');
+        Assert.IsTrue(Length(Files) <= 2, 'Batch size should not exceed 2');
         
-        for FilePath in FileList do
+        for FilePath in Files do
         begin
           Assert.IsTrue(TFile.Exists(FilePath), 'File should exist: ' + FilePath);
+          Inc(TotalFiles);
         end;
       end;
-    finally
-      FileList.Free;
-    end;
+    until not HasMore;
+    
+    Assert.AreEqual(5, TotalFiles, 'Should process all 5 files in batches');
   finally
     Scanner.Free;
   end;

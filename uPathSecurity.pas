@@ -1,5 +1,8 @@
 unit uPathSecurity;
 
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
 interface
 
 uses
@@ -100,22 +103,26 @@ begin
 end;
 
 class function TPathSecurity.ValidatePath(const APath: string; const ARootPath: string = ''): TPathValidationResult;
+var
+  S: string;
 begin
-  if APath.IsEmpty then
+  // 统一在此处做 Trim，避免出现纯空白路径被当作有效路径
+  S := APath.Trim;
+  if S.IsEmpty then
     Exit(pvrEmpty);
   
-  if IsPathTraversalAttempt(APath) then
+  if IsPathTraversalAttempt(S) then
     Exit(pvrContainsTraversal);
   
-  if ContainsInvalidPathChars(APath) then
+  if ContainsInvalidPathChars(S) then
     Exit(pvrContainsInvalidChars);
   
-  if TFile.Exists(APath) or TDirectory.Exists(APath) then
-    if IsSymbolicLink(APath) then
+  if TFile.Exists(S) or TDirectory.Exists(S) then
+    if IsSymbolicLink(S) then
       Exit(pvrSymlinkDetected);
   
   if not ARootPath.IsEmpty then
-    if not IsPathWithinRoot(APath, ARootPath) then
+    if not IsPathWithinRoot(S, ARootPath) then
       Exit(pvrAbsolutePathOutsideRoot);
   
   Result := pvrValid;

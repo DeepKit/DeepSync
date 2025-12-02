@@ -1,4 +1,7 @@
-﻿unit uSyncLocalMain;
+unit uSyncLocalMain;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
 interface
 
@@ -7,7 +10,8 @@ uses
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls,
   Vcl.Menus, System.IOUtils, System.Win.Registry,
   uSyncEngine, uSyncDatabase, uSyncLocalTrayIcon, uDatabaseConfig, 
-  uSyncSettingsForm, uSyncTaskEditForm, uDelayedDelete, uRecycleManagerForm;
+  uSyncSettingsForm, uSyncTaskEditForm, uDelayedDelete, uRecycleManagerForm,
+  uSyncHistory, uGlobalExcludeForm, uPerformanceMonitor;
 
 type
   TfrmSyncLocalMain = class(TForm)
@@ -51,6 +55,8 @@ type
     procedure miRecycleManagerClick(Sender: TObject);
     procedure miRebuildDbClick(Sender: TObject);
     procedure miAboutClick(Sender: TObject);
+    procedure miHistoryClick(Sender: TObject);
+    procedure miGlobalExcludeClick(Sender: TObject);
     procedure WMQueryEndSession(var Message: TWMQueryEndSession); message WM_QUERYENDSESSION;
     procedure WMSize(var Message: TWMSize); message WM_SIZE;
 
@@ -62,8 +68,12 @@ type
     FAutoStartEnabled: Boolean;
     FCleanupTimer: TTimer;
     FRescanTimer: TTimer;
+    FPerfUpdateTimer: TTimer;
+    FMinimizeToTray: Boolean;
+    FShowNotifications: Boolean;
 
     procedure InitializeTrayIcon;
+    procedure PerfUpdateTimerProc(Sender: TObject);
     procedure LoadTasks;
     procedure UpdateUI;
     procedure LogMessage(const AMessage: string);
@@ -73,6 +83,9 @@ type
     procedure PerformRecycleCleanup;
     procedure HandleSyncProgress(const P: uSyncEngine.TSyncProgress);
     procedure RescanTimerProc(Sender: TObject);
+    function ReadSettingBool(const Name: string; Default: Boolean): Boolean;
+    procedure ApplySettingsFromRegistry;
+    procedure DoAsyncInitialization;
 
   public
     procedure MinimizeToTray;
@@ -94,15 +107,36 @@ begin
     FSyncEngine.RunPeriodicFullRescan;
 end;
 
+procedure TfrmSyncLocalMain.PerfUpdateTimerProc(Sender: TObject);
+var
+  Snapshot: TPerformanceSnapshot;
+begin
+  if not PerfMonitor.HasActiveSession then
+  begin
+    FPerfUpdateTimer.Enabled := False;
+    Exit;
+  end;
+  
+  Snapshot := PerfMonitor.GetCurrentSnapshot;
+  StatusBar1.SimpleText := Format('状态：同步中 | %s | %s/%s | 内存 %.1f MB | 剩余 %s',
+    [Snapshot.GetSpeedFormatted, 
+     FormatByteSize(Snapshot.BytesTransferred),
+     FormatByteSize(PerfMonitor.TotalBytesToTransfer),
+     Snapshot.MemoryUsageMB,
+     Snapshot.GetRemainingFormatted]);
+end;
+
 procedure TfrmSyncLocalMain.FormCreate(Sender: TObject);
 var
   DbPath: string;
+  HistoryItem: TMenuItem;
 begin
   // 初始化托盘图标（最先初始化，确保托盘可显示）
   InitializeTrayIcon;
   
   FTaskList := TList.Create;
   FAutoStartEnabled := IsAutoStartEnabled;
+  ApplySettingsFromRegistry;
   
   // 尝试连接数据库
   DbPath := TDatabaseConfig.GetDatabasePath;
@@ -112,21 +146,8 @@ begin
     if FDatabase.Connect then
     begin
       LogMessage('数据库已连接: ' + DbPath);
-      // 加载同步任务
+      // 加载同步任务列表（快速，不阻塞）
       LoadTasks;
-      // 启动实时同步任务（仅启动模式为实时且已启用的任务）
-      if Assigned(FSyncEngine) then
-      begin
-        FSyncEngine.Database := FDatabase;
-        FSyncEngine.LoadTasksFromDatabase;
-        for var I := 0 to FSyncEngine.Tasks.Count - 1 do
-          FSyncEngine.Tasks[I].OnProgress := HandleSyncProgress;
-        StatusBar1.SimpleText := '状态：首次同步中...';
-        // 启动实时任务，并为启用的手动任务执行一次初始同步
-        FSyncEngine.StartRealtimeTasks;
-        FSyncEngine.RunInitialSyncForEnabledTasks;
-        LogMessage('已启动实时同步任务');
-      end;
     end
     else
     begin
@@ -137,7 +158,7 @@ begin
       LogMessage('错误：数据库初始化异常 - ' + E.Message);
   end;
   
-  // 初始化定时清理器（每6小时清理一次过期回收站文件）
+  // 初始化定时器
   FCleanupTimer := TTimer.Create(Self);
   FCleanupTimer.Interval := 6 * 60 * 60 * 1000; // 6小时
   FCleanupTimer.OnTimer := CleanupTimerProc;
@@ -148,11 +169,21 @@ begin
   FRescanTimer.OnTimer := RescanTimerProc;
   FRescanTimer.Enabled := True;
   
-  // 启动时立即执行一次清理
-  PerformRecycleCleanup;
-  
   // 更新界面
   UpdateUI;
+  StatusBar1.SimpleText := '状态：初始化中...';
+
+  // 动态添加"同步历史"菜单项到"工具"菜单
+  HistoryItem := TMenuItem.Create(MainMenu1);
+  HistoryItem.Caption := '同步历史(&H)...';
+  HistoryItem.OnClick := miHistoryClick;
+  miTools.Add(HistoryItem);
+  
+  // 动态添加"全局排除规则"菜单项
+  var GlobalExcludeItem := TMenuItem.Create(MainMenu1);
+  GlobalExcludeItem.Caption := '全局排除规则(&G)...';
+  GlobalExcludeItem.OnClick := miGlobalExcludeClick;
+  miTools.Add(GlobalExcludeItem);
   
   // 支持 /silent 参数：开机自启时隐藏窗口到托盘
   for var I := 1 to ParamCount do
@@ -161,6 +192,69 @@ begin
     begin
       MinimizeToTray;
       Break;
+    end;
+  end;
+  
+  // 异步执行耗时初始化操作（不阻塞 UI）
+  TThread.CreateAnonymousThread(DoAsyncInitialization).Start;
+end;
+
+procedure TfrmSyncLocalMain.DoAsyncInitialization;
+begin
+  // 此方法在后台线程执行，不会阻塞 UI
+  try
+    // 1. 启动同步引擎
+    if Assigned(FSyncEngine) and Assigned(FDatabase) and FDatabase.IsConnected then
+    begin
+      FSyncEngine.Database := FDatabase;
+      FSyncEngine.LoadTasksFromDatabase;
+      
+      // 设置进度回调
+      for var I := 0 to FSyncEngine.Tasks.Count - 1 do
+        FSyncEngine.Tasks[I].OnProgress := HandleSyncProgress;
+      
+      TThread.Queue(nil,
+        procedure
+        begin
+          StatusBar1.SimpleText := '状态：首次同步中...';
+          LogMessage('开始后台初始化...');
+        end);
+      
+      // 启动实时任务
+      FSyncEngine.StartRealtimeTasks;
+      // 为启用的手动任务执行初始同步
+      FSyncEngine.RunInitialSyncForEnabledTasks;
+      
+      TThread.Queue(nil,
+        procedure
+        begin
+          LogMessage('已启动实时同步任务');
+        end);
+    end;
+    
+    // 2. 执行回收站清理（耗时操作）
+    TThread.Synchronize(nil,
+      procedure
+      begin
+        PerformRecycleCleanup;
+      end);
+    
+    // 3. 完成初始化
+    TThread.Queue(nil,
+      procedure
+      begin
+        StatusBar1.SimpleText := '状态：空闲 | ' + FormatDateTime('HH:mm:ss', Now);
+        LogMessage('后台初始化完成');
+      end);
+  except
+    on E: Exception do
+    begin
+      TThread.Queue(nil,
+        procedure
+        begin
+          LogMessage('后台初始化失败: ' + E.Message);
+          StatusBar1.SimpleText := '状态：初始化失败';
+        end);
     end;
   end;
 end;
@@ -176,6 +270,12 @@ begin
   begin
     FRescanTimer.Enabled := False;
     FreeAndNil(FRescanTimer);
+  end;
+  
+  if Assigned(FPerfUpdateTimer) then
+  begin
+    FPerfUpdateTimer.Enabled := False;
+    FreeAndNil(FPerfUpdateTimer);
   end;
   
   if Assigned(FTrayIcon) then
@@ -203,8 +303,11 @@ begin
   // 最小化到托盘而不是关闭
   if not (csDestroying in ComponentState) then
   begin
-    Action := caNone;
-    MinimizeToTray;
+    if FMinimizeToTray then
+    begin
+      Action := caNone;
+      MinimizeToTray;
+    end;
   end;
 end;
 
@@ -212,7 +315,10 @@ procedure TfrmSyncLocalMain.WMSize(var Message: TWMSize);
 begin
   inherited;
   if Message.SizeType = SIZE_MINIMIZED then
-    MinimizeToTray;
+  begin
+    if FMinimizeToTray then
+      MinimizeToTray;
+  end;
 end;
 
 procedure TfrmSyncLocalMain.WMQueryEndSession(var Message: TWMQueryEndSession);
@@ -283,11 +389,21 @@ begin
 end;
 
 procedure TfrmSyncLocalMain.HandleSyncProgress(const P: uSyncEngine.TSyncProgress);
+var
+  Snapshot: TPerformanceSnapshot;
 begin
+  // Update performance monitor
+  PerfMonitor.UpdateProgress(P.BytesTransferred, P.FilesProcessed);
+  
   TThread.Queue(nil,
     procedure
     begin
-      StatusBar1.SimpleText := Format('状态：同步中 %.0f%% | %s', [P.Percent, P.CurrentFile]);
+      Snapshot := PerfMonitor.GetCurrentSnapshot;
+      if Snapshot.BytesPerSecond > 0 then
+        StatusBar1.SimpleText := Format('状态：同步中 %.0f%% | %s | %s | 剩余 %s',
+          [P.Percent, P.CurrentFile, Snapshot.GetSpeedFormatted, Snapshot.GetRemainingFormatted])
+      else
+        StatusBar1.SimpleText := Format('状态：同步中 %.0f%% | %s', [P.Percent, P.CurrentFile]);
     end);
 end;
 
@@ -469,6 +585,8 @@ var
   TaskName: string;
   DBTask: uSyncDatabase.TSyncTask;
   SyncTask: uSyncEngine.TSyncTask;
+  LocalTaskID: Integer;
+  LocalTaskName: string;
 begin
   if lvTasks.Selected = nil then
   begin
@@ -507,6 +625,18 @@ begin
   StatusBar1.SimpleText := '状态：正在同步 "' + TaskName + '"...';
   Application.ProcessMessages;
   
+  // 启动性能监控会话
+  PerfMonitor.StartSession(TaskID, TaskName, 0, 0);  // 总字节数待扫描后更新
+  
+  // 启动性能更新定时器
+  if not Assigned(FPerfUpdateTimer) then
+  begin
+    FPerfUpdateTimer := TTimer.Create(Self);
+    FPerfUpdateTimer.Interval := 500;  // 500ms 更新一次
+    FPerfUpdateTimer.OnTimer := PerfUpdateTimerProc;
+  end;
+  FPerfUpdateTimer.Enabled := True;
+  
   SyncTask := uSyncEngine.TSyncTask.CreateWithDatabase(FDatabase);
   SyncTask.TaskID := DBTask.TaskID;
   SyncTask.Name := DBTask.Name;
@@ -517,29 +647,43 @@ begin
   SyncTask.Enabled := DBTask.IsEnabled;
   SyncTask.FilterRules := DBTask.FilterRules;
   SyncTask.OnProgress := HandleSyncProgress;
+  
+  // 保存到局部变量供匿名线程使用
+  LocalTaskID := TaskID;
+  LocalTaskName := TaskName;
 
   TThread.CreateAnonymousThread(
     procedure
     var
       TaskRef: uSyncEngine.TSyncTask;
+      Stats: TSyncPerformanceStats;
     begin
       TaskRef := SyncTask;
       try
         TaskRef.Execute;
+        
+        // 结束性能监控会话
+        Stats := PerfMonitor.EndSession(LocalTaskID);
+        
         TThread.Queue(nil,
           procedure
           begin
-            LogMessage('同步完成: ' + TaskName);
+            FPerfUpdateTimer.Enabled := False;
+            LogMessage('同步完成: ' + LocalTaskName);
+            LogMessage(Format('  统计: %s, 平均速度 %s, 峰值 %s',
+              [FormatByteSize(Stats.TotalBytes), FormatSpeed(Stats.AverageSpeedBps), FormatSpeed(Stats.PeakSpeedBps)]));
             StatusBar1.SimpleText := '状态：空闲 | ' + FormatDateTime('HH:mm:ss', Now);
             ShowMessage('同步完成!');
           end);
       except
         on E: Exception do
         begin
+          PerfMonitor.EndSession(LocalTaskID);
           TThread.Queue(nil,
             procedure
             begin
-              LogMessage('同步失败: ' + TaskName + ' - ' + E.Message);
+              FPerfUpdateTimer.Enabled := False;
+              LogMessage('同步失败: ' + LocalTaskName + ' - ' + E.Message);
               StatusBar1.SimpleText := '状态：空闲 | ' + FormatDateTime('HH:mm:ss', Now);
               ShowMessage('同步失败: ' + E.Message);
             end);
@@ -572,6 +716,13 @@ begin
   SettingsForm := TfrmSyncSettings.Create(Application);
   try
     SettingsForm.Initialize(FDatabase);
+    SettingsForm.OnSettingsChanged := 
+      procedure
+      begin
+        // 设置保存后立即同步到主窗体和托盘
+        ApplySettingsFromRegistry;
+        LogMessage('设置已更新');
+      end;
     SettingsForm.ShowModal;
   finally
     SettingsForm.Free;
@@ -605,13 +756,15 @@ begin
     Exit;
   end;
 
-  if MessageDlg('将删除并重建当前目录下的 SyncLocal.db，继续吗？', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+  var DbPath := FDatabase.DatabasePath;
+  if MessageDlg('将删除并重建以下数据库：' + sLineBreak + DbPath + sLineBreak + '是否继续？',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
     Exit;
 
   try
     if FDatabase.RebuildDatabase then
     begin
-      LogMessage('数据库已重建: ' + TDatabaseConfig.GetDatabasePath);
+      LogMessage('数据库已重建: ' + DbPath);
       LoadTasks;
       UpdateUI;
       ShowMessage('数据库重建完成。');
@@ -632,6 +785,19 @@ begin
     '© 2025 Augment Code' + sLineBreak +
     'https://github.com/yourusername/syncLocal'
   );
+end;
+
+procedure TfrmSyncLocalMain.miHistoryClick(Sender: TObject);
+begin
+  // 打开同步历史窗口
+  TfrmSyncHistory.ShowHistory(Self);
+end;
+
+procedure TfrmSyncLocalMain.miGlobalExcludeClick(Sender: TObject);
+begin
+  // 打开全局排除规则编辑窗口
+  if TfrmGlobalExclude.EditRules(Self) then
+    LogMessage('全局排除规则已更新');
 end;
 
 procedure TfrmSyncLocalMain.CleanupTimerProc(Sender: TObject);
@@ -680,6 +846,49 @@ begin
   except
     on E: Exception do
       LogMessage('清理过期文件时出错: ' + E.Message);
+  end;
+end;
+
+function TfrmSyncLocalMain.ReadSettingBool(const Name: string; Default: Boolean): Boolean;
+const
+  RegPath = 'Software\MoveC\syncLocal';
+begin
+  var Registry := TRegistry.Create;
+  try
+    Registry.RootKey := HKEY_CURRENT_USER;
+    if Registry.OpenKey(RegPath, False) then
+    begin
+      if Registry.ValueExists(Name) then
+        Result := Registry.ReadBool(Name)
+      else
+        Result := Default;
+      Registry.CloseKey;
+    end
+    else
+      Result := Default;
+  finally
+    Registry.Free;
+  end;
+end;
+
+procedure TfrmSyncLocalMain.ApplySettingsFromRegistry;
+var
+  MinToTray, ShowNoti: Boolean;
+begin
+  MinToTray := ReadSettingBool('MinimizeToTray', True);
+  ShowNoti := ReadSettingBool('ShowNotifications', True);
+
+  FMinimizeToTray := MinToTray;
+  FShowNotifications := ShowNoti;
+  // 同步开机自启状态（从 Run 注册表读取实际状态）
+  FAutoStartEnabled := IsAutoStartEnabled;
+  
+  if Assigned(FTrayIcon) then
+  begin
+    FTrayIcon.MinimizeToTray := FMinimizeToTray;
+    FTrayIcon.ShowNotifications := FShowNotifications;
+    FTrayIcon.EnableAutoStart := FAutoStartEnabled;
+    FTrayIcon.UpdateSyncMenu;
   end;
 end;
 

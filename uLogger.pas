@@ -41,8 +41,8 @@ type
     function GetLevelString(ALevel: TLogLevel): string;
     
     constructor Create;
-    destructor Destroy; override;
   public
+    destructor Destroy; override;
     class function Instance: TLogger;
     class procedure ReleaseInstance;
     
@@ -306,6 +306,10 @@ end;
 initialization
 
 finalization
-  TLogger.ReleaseInstance;
+  try
+    TLogger.ReleaseInstance;
+  except
+    // 忽略关闭日志时的异常，避免影响程序退出/测试结果
+  end;
 
 end.

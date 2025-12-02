@@ -4,7 +4,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
-  uFileHasher, uSyncDatabase;
+  uFileHasher, uSyncDatabase, uFastFileEnumerator;
 
 type
   // 文件差异类型
@@ -275,9 +275,9 @@ var
 begin
   Diffs := TList<TFileDiff>.Create;
   try
-    // 获取文件列表
-    SourceFiles := TDirectory.GetFiles(ASourcePath, '*', TSearchOption.soAllDirectories);
-    TargetFiles := TDirectory.GetFiles(ATargetPath, '*', TSearchOption.soAllDirectories);
+    // 获取文件列表（使用高效文件枚举）
+    SourceFiles := TFastFileEnumerator.GetFiles(ASourcePath, True);
+    TargetFiles := TFastFileEnumerator.GetFiles(ATargetPath, True);
     
     // 创建字典以便快速查找
     SourceDict := TDictionary<string, string>.Create;

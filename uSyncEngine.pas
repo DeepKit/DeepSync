@@ -4,9 +4,11 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
-  System.SyncObjs, System.Masks, Winapi.Windows, uFileSystemWatcher, uSyncDatabase,
-  uDelayedDelete, uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
-  uFileHasher;
+  System.SyncObjs, System.Masks, System.RegularExpressions, System.DateUtils,
+  System.Win.Registry, System.Threading,
+  Winapi.Windows, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
+  uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
+  uFileHasher, uFileCopyUtils;
 
 type
   TSyncProgress = record
@@ -50,9 +52,22 @@ type
     // Ignore rules (comma/semicolon separated masks)
     FIgnoreRulesText: string;
     FIgnoreMasks: TArray<string>;
+    FIgnoreRegexList: TList<TRegEx>;
+    // Advanced filters
+    FHasSizeMin: Boolean;
+    FHasSizeMax: Boolean;
+    FSizeMinBytes: Int64;
+    FSizeMaxBytes: Int64;
+    FHasTimeAfter: Boolean;
+    FHasTimeBefore: Boolean;
+    FTimeAfter: TDateTime;
+    FTimeBefore: TDateTime;
     // Hash comparison
     FUseHashComparison: Boolean;
     FHashOption: THashOption;
+    // Parallel copy
+    FUseParallelCopy: Boolean;
+    FParallelCopyThreads: Integer;
     procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
     procedure StartRealtime;
@@ -101,6 +116,8 @@ type
     property IgnoreRulesText: string read FIgnoreRulesText write FIgnoreRulesText;
     property UseHashComparison: Boolean read FUseHashComparison write FUseHashComparison;
     property HashOption: THashOption read FHashOption write FHashOption;
+    property UseParallelCopy: Boolean read FUseParallelCopy write FUseParallelCopy;
+    property ParallelCopyThreads: Integer read FParallelCopyThreads write FParallelCopyThreads;
   end;
 
   TSyncEngine = class(TComponent)
@@ -159,9 +176,21 @@ begin
   FWatchMode := uFileSystemWatcher.wmNative;
   FIgnoreRulesText := '';
   SetLength(FIgnoreMasks, 0);
+  FIgnoreRegexList := TList<TRegEx>.Create;
+  FHasSizeMin := False;
+  FHasSizeMax := False;
+  FSizeMinBytes := 0;
+  FSizeMaxBytes := 0;
+  FHasTimeAfter := False;
+  FHasTimeBefore := False;
+  FTimeAfter := 0;
+  FTimeBefore := 0;
   // Hash comparison
   FUseHashComparison := False;
   FHashOption := hoSampleHash;
+  // Parallel copy
+  FUseParallelCopy := True;  // 默认启用并行复制
+  FParallelCopyThreads := 4;  // 默认4线程
 end;
 
 constructor TSyncTask.CreateWithDatabase(ADatabase: TSyncDatabase);
@@ -178,6 +207,7 @@ begin
   FreeAndNil(FWatcher);
   FreeAndNil(FDebounceLock);
   FreeAndNil(FChangeBuffer);
+  FreeAndNil(FIgnoreRegexList);
   inherited Destroy;
 end;
 
@@ -192,6 +222,13 @@ var
   LocalErrMsg: string;
   LocalFilesProcessed: Integer;
   LocalInfo: TSyncProgress;
+  // 并行复制相关
+  FilesToCopy: TList<TPair<string, string>>;
+  Copier: TFileCopier;
+  Opts: TFileCopyOptions;
+  BatchResult: TBatchCopyResult;
+  I: Integer;
+  FailedResult: TFileCopyResult;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
   
@@ -200,102 +237,192 @@ begin
   LocalFilesProcessed := FilesProcessed;
   LocalInfo := Info;
   
-  Scanner := TFileScanner.Create(FromPath, 500);
+  FilesToCopy := TList<TPair<string, string>>.Create;
   try
-    Scanner.IgnorePatterns := FIgnoreMasks;
-    
-    Scanner.EnumerateFiles(
-      procedure(const FilePath: string; var Continue: Boolean)
-      begin
-        Src := FilePath;
-        if ShouldIgnore(Src) then Exit;
-    
-        Rel := Src.Substring(Length(FromPath));
-        if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
-          Rel := Rel.Substring(1);
-        Dst := TPath.Combine(ToPath, Rel);
-        Dir := TPath.GetDirectoryName(Dst);
-        if (Dir <> '') and (not TDirectory.Exists(Dir)) then
-          TDirectory.CreateDirectory(Dir);
+    Scanner := TFileScanner.Create(FromPath, 500);
+    try
+      Scanner.IgnorePatterns := FIgnoreMasks;
+      
+      // 阶段1：扫描并收集需要复制的文件
+      Scanner.EnumerateFiles(
+        procedure(const FilePath: string; var Continue: Boolean)
+        begin
+          Src := FilePath;
+          if ShouldIgnore(Src) then Exit;
+      
+          Rel := Src.Substring(Length(FromPath));
+          if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+            Rel := Rel.Substring(1);
+          Dst := TPath.Combine(ToPath, Rel);
+          Dir := TPath.GetDirectoryName(Dst);
+          if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+            TDirectory.CreateDirectory(Dir);
 
-        // 确定是否需要复制
-        NeedCopy := False;
-        try
-          if not TFile.Exists(Dst) then
-            NeedCopy := True  // 目标不存在，复制
-          else
-          begin
-            // 首先检查文件大小
-            if TFile.GetSize(Src) <> TFile.GetSize(Dst) then
-            begin
-              // 大小不同，需要复制
-              SrcTime := TFile.GetLastWriteTime(Src);
-              DstTime := TFile.GetLastWriteTime(Dst);
-              NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
-            end
+          // 确定是否需要复制
+          NeedCopy := False;
+          try
+            if not TFile.Exists(Dst) then
+              NeedCopy := True  // 目标不存在，复制
             else
             begin
-              // 大小相同，根据配置选择比较方式
-              if FUseHashComparison then
+              // 首先检查文件大小
+              if TFile.GetSize(Src) <> TFile.GetSize(Dst) then
               begin
-                // 使用哈希比较
-                if not TFileHasher.CompareFiles(Src, Dst, FHashOption) then
-                begin
-                  // 哈希不同，需要复制
-                  SrcTime := TFile.GetLastWriteTime(Src);
-                  DstTime := TFile.GetLastWriteTime(Dst);
-                  NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
-                  Logger.LogDebug('SyncTask', Format('Hash differs [%s], src newer=%d', 
-                    [ExtractFileName(Src), Ord(SrcTime > DstTime)]));
-                end;
+                // 大小不同，需要复制
+                SrcTime := TFile.GetLastWriteTime(Src);
+                DstTime := TFile.GetLastWriteTime(Dst);
+                NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
               end
               else
               begin
-                // 使用时间戳比较
-                SrcTime := TFile.GetLastWriteTime(Src);
-                DstTime := TFile.GetLastWriteTime(Dst);
-                if SrcTime > DstTime then
-                  NeedCopy := True;  // 源更新
+                // 大小相同，根据配置选择比较方式
+                if FUseHashComparison then
+                begin
+                  // 使用哈希比较
+                  if not TFileHasher.CompareFiles(Src, Dst, FHashOption) then
+                  begin
+                    // 哈希不同，需要复制
+                    SrcTime := TFile.GetLastWriteTime(Src);
+                    DstTime := TFile.GetLastWriteTime(Dst);
+                    NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
+                    Logger.LogDebug('SyncTask', Format('Hash differs [%s], src newer=%d', 
+                      [ExtractFileName(Src), Ord(SrcTime > DstTime)]));
+                  end;
+                end
+                else
+                begin
+                  // 使用时间戳比较
+                  SrcTime := TFile.GetLastWriteTime(Src);
+                  DstTime := TFile.GetLastWriteTime(Dst);
+                  if SrcTime > DstTime then
+                    NeedCopy := True;  // 源更新
+                end;
+              end;
+            end;
+            
+            if NeedCopy then
+              FilesToCopy.Add(TPair<string, string>.Create(Src, Dst));
+          except
+            on E: Exception do
+            begin
+              LocalSuccess := False;
+              LocalErrMsg := E.Message;
+              Logger.LogError('SyncTask', Format('File check failed [%s]: %s', [Src, E.Message]));
+            end;
+          end;
+
+          Inc(LocalFilesProcessed);
+          LocalInfo.CurrentFile := Src;
+          LocalInfo.FilesProcessed := LocalFilesProcessed;
+          if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+        end);
+    finally
+      Scanner.Free;
+    end;
+    
+    // 阶段2：执行文件复制
+    if FilesToCopy.Count > 0 then
+    begin
+      Logger.LogInfo('SyncTask', Format('开始复制 %d 个文件...', [Integer(FilesToCopy.Count)]));
+      
+      if FUseParallelCopy and (FilesToCopy.Count > 1) then
+      begin
+        // 并行复制
+        Opts := TFileCopyOptions.Default;
+        Opts.MaxParallel := FParallelCopyThreads;
+        Opts.RetryCount := 3;
+        Opts.RetryDelayMs := 5000;
+        Opts.PreserveTimestamp := True;
+        
+        Copier := TFileCopier.Create(Opts);
+        try
+          BatchResult := Copier.CopyFiles(FilesToCopy.ToArray);
+          
+          if BatchResult.FailedCount > 0 then
+          begin
+            LocalSuccess := False;
+            LocalErrMsg := Format('%d 个文件复制失败', [Integer(BatchResult.FailedCount)]);
+            
+            // 记录失败的文件
+            for I := 0 to High(BatchResult.FailedFiles) do
+            begin
+              FailedResult := BatchResult.FailedFiles[I];
+              Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
+                [FailedResult.SourcePath, FailedResult.ErrorMessage]));
+              
+              // 记录到重试表
+              if Assigned(FDatabase) then
+              begin
+                var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+                try
+                  RetryMgr.RecordFailure(FTaskID, FailedResult.SourcePath, 
+                    FailedResult.DestPath, ffoCopy, FailedResult.ErrorMessage, 5);
+                finally
+                  RetryMgr.Free;
+                end;
               end;
             end;
           end;
           
-          if NeedCopy then
-            TFile.Copy(Src, Dst, True);
-        except
-          on E: Exception do
-          begin
-            LocalSuccess := False;
-            LocalErrMsg := E.Message;
-            Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', [Src, E.Message]));
-            
-            // 记录失败到重试表
-            if Assigned(FDatabase) then
-            begin
-              var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
-              try
-                RetryMgr.RecordFailure(FTaskID, Src, Dst, ffoCopy, E.Message, 5);
-              finally
-                RetryMgr.Free;
-              end;
-            end;
-            
-            // 不中止整个同步，继续处理其他文件
-            // Continue := False;
-          end;
+          Logger.LogInfo('SyncTask', Format('批量复制完成: %d 成功, %d 失败, 耗时 %d ms',
+            [BatchResult.SuccessCount, BatchResult.FailedCount, BatchResult.ElapsedMs]));
+        finally
+          Copier.Free;
         end;
-
-        Inc(LocalFilesProcessed);
-        LocalInfo.CurrentFile := Src;
-        LocalInfo.FilesProcessed := LocalFilesProcessed;
-        if TotalFiles > 0 then
-          LocalInfo.Percent := LocalFilesProcessed * 100.0 / TotalFiles
-        else
-          LocalInfo.Percent := 100.0;
-        if Assigned(FOnProgress) then FOnProgress(LocalInfo);
-      end);
+      end
+      else
+      begin
+        // 顺序复制（单文件或禁用并行）
+        for I := 0 to FilesToCopy.Count - 1 do
+        begin
+          try
+            Opts := TFileCopyOptions.Default;
+            Opts.RetryCount := 3;
+            Opts.RetryDelayMs := 5000;
+            
+            Copier := TFileCopier.Create(Opts);
+            try
+              var CopyResult := Copier.CopyFile(FilesToCopy[I].Key, FilesToCopy[I].Value);
+              if not CopyResult.Success then
+              begin
+                LocalSuccess := False;
+                LocalErrMsg := CopyResult.ErrorMessage;
+                Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
+                  [FilesToCopy[I].Key, CopyResult.ErrorMessage]));
+                
+                // 记录到重试表
+                if Assigned(FDatabase) then
+                begin
+                  var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+                  try
+                    RetryMgr.RecordFailure(FTaskID, FilesToCopy[I].Key, 
+                      FilesToCopy[I].Value, ffoCopy, CopyResult.ErrorMessage, 5);
+                  finally
+                    RetryMgr.Free;
+                  end;
+                end;
+              end;
+            finally
+              Copier.Free;
+            end;
+          except
+            on E: Exception do
+            begin
+              LocalSuccess := False;
+              LocalErrMsg := E.Message;
+              Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
+                [FilesToCopy[I].Key, E.Message]));
+            end;
+          end;
+          
+          // 更新进度
+          LocalInfo.CurrentFile := FilesToCopy[I].Key;
+          if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+        end;
+      end;
+    end;
   finally
-    Scanner.Free;
+    FilesToCopy.Free;
   end;
   
   Success := LocalSuccess;
@@ -310,7 +437,6 @@ var
   Success: Boolean;
   ErrMsg: string;
   FilesProcessed, TotalFiles: Integer;
-  SourceFiles, TargetFiles: TArray<string>;
   ValidationResult: TPathValidationResult;
 begin
   Success := True;
@@ -670,7 +796,10 @@ begin
     DBTask.ConflictStrategy := FConflictStrategy;
     DBTask.SyncDirection := FSyncDirection;
     DBTask.IsEnabled := FEnabled;
-    DBTask.FilterRules := FFilterRules;
+    if FIgnoreRulesText <> '' then
+      DBTask.FilterRules := FIgnoreRulesText
+    else
+      DBTask.FilterRules := FFilterRules;
     DBTask.PresetID := FPresetID;
     DBTask.UseHashComparison := FUseHashComparison;
     DBTask.HashOption := Integer(FHashOption);
@@ -728,6 +857,7 @@ begin
     FSyncDirection := DBTask.SyncDirection;
     FEnabled := DBTask.IsEnabled;
     FFilterRules := DBTask.FilterRules;
+    FIgnoreRulesText := FFilterRules;
     FPresetID := DBTask.PresetID;
     FUseHashComparison := DBTask.UseHashComparison;
     FHashOption := THashOption(DBTask.HashOption);
@@ -894,14 +1024,73 @@ function TSyncTask.ShouldIgnore(const APath: string): Boolean;
 var
   M: string;
   FileNameOnly: string;
+  R: TRegEx;
+  Sz: Int64;
+  MT: TDateTime;
 begin
   Result := False;
-  if Length(FIgnoreMasks) = 0 then Exit;
   FileNameOnly := ExtractFileName(APath);
-  for M in FIgnoreMasks do
+  // Check wildcard masks
+  if Length(FIgnoreMasks) > 0 then
   begin
-    if (M <> '') and (MatchesMask(FileNameOnly, M) or MatchesMask(APath, M)) then
-      Exit(True);
+    for M in FIgnoreMasks do
+    begin
+      if (M <> '') and (MatchesMask(FileNameOnly, M) or MatchesMask(APath, M)) then
+        Exit(True);
+    end;
+  end;
+  // Check regex rules (prefix re: parsed as TRegEx)
+  if Assigned(FIgnoreRegexList) and (FIgnoreRegexList.Count > 0) then
+  begin
+    for R in FIgnoreRegexList do
+    begin
+      if R.IsMatch(APath) or R.IsMatch(FileNameOnly) then
+        Exit(True);
+    end;
+  end;
+  // Advanced size/time filters (exclude files not meeting constraints)
+  if TFile.Exists(APath) then
+  begin
+    if FHasSizeMin or FHasSizeMax then
+    begin
+      try
+        Sz := TFile.GetSize(APath);
+        if FHasSizeMin and (Sz < FSizeMinBytes) then Exit(True);
+        if FHasSizeMax and (Sz > FSizeMaxBytes) then Exit(True);
+      except
+      end;
+    end;
+    if FHasTimeAfter or FHasTimeBefore then
+    begin
+      try
+        MT := TFile.GetLastWriteTime(APath);
+        if FHasTimeAfter and (MT < FTimeAfter) then Exit(True);
+        if FHasTimeBefore and (MT > FTimeBefore) then Exit(True);
+      except
+      end;
+    end;
+  end;
+end;
+
+function GetGlobalExcludeRules: string;
+const
+  RegPath = 'Software\MoveC\syncLocal';
+  RegValue = 'GlobalExcludeRules';
+var
+  R: TRegistry;
+begin
+  Result := '';
+  R := TRegistry.Create;
+  try
+    R.RootKey := HKEY_CURRENT_USER;
+    if R.OpenKey(RegPath, False) then
+    begin
+      if R.ValueExists(RegValue) then
+        Result := R.ReadString(RegValue);
+      R.CloseKey;
+    end;
+  finally
+    R.Free;
   end;
 end;
 
@@ -910,14 +1099,140 @@ var
   Parts: TArray<string>;
   S: string;
   L: TList<string>;
+  Pattern: string;
+  GlobalRules: string;
+  function ParseSizeToBytes(const Txt: string; out Value: Int64): Boolean;
+  var
+    N: Double;
+    U: string;
+    Dig: string;
+  begin
+    Result := False;
+    Dig := '';
+    U := '';
+    for var C in Txt do
+    begin
+      if CharInSet(C, ['0'..'9','.']) then
+        Dig := Dig + C
+      else if not (C = ' ') then
+        U := U + C;
+    end;
+    if Dig = '' then Exit(False);
+    N := StrToFloatDef(Dig, -1);
+    if N < 0 then Exit(False);
+    U := LowerCase(Trim(U));
+    if (U = '') or (U = 'b') then
+      Value := Trunc(N)
+    else if (U = 'kb') or (U = 'k') then
+      Value := Trunc(N * 1024)
+    else if (U = 'mb') or (U = 'm') then
+      Value := Trunc(N * 1024 * 1024)
+    else if (U = 'gb') or (U = 'g') then
+      Value := Trunc(N * 1024 * 1024 * 1024)
+    else
+      Exit(False);
+    Result := True;
+  end;
+  function TryParseDate(const Txt: string; out D: TDateTime): Boolean;
+  begin
+    // try ISO format first
+    Result := TryISO8601ToDate(Txt, D) or TryStrToDate(Txt, D);
+  end;
 begin
-  Parts := FIgnoreRulesText.Split([',',';'], TStringSplitOptions.ExcludeEmpty);
+  // 合并任务级别和全局级别的排除规则
+  S := FIgnoreRulesText;
+  if S = '' then
+    S := FFilterRules;
+  GlobalRules := GetGlobalExcludeRules;
+  if GlobalRules <> '' then
+  begin
+    if S <> '' then
+      S := S + #10 + GlobalRules
+    else
+      S := GlobalRules;
+  end;
+  Parts := S.Split([',',';',#10,#13], TStringSplitOptions.ExcludeEmpty);
   L := TList<string>.Create;
   try
+    if Assigned(FIgnoreRegexList) then
+      FIgnoreRegexList.Clear;
+    // reset advanced filters
+    FHasSizeMin := False;
+    FHasSizeMax := False;
+    FSizeMinBytes := 0;
+    FSizeMaxBytes := 0;
+    FHasTimeAfter := False;
+    FHasTimeBefore := False;
+    FTimeAfter := 0;
+    FTimeBefore := 0;
     for S in Parts do
     begin
       var Trimmed := Trim(S);
-      if Trimmed <> '' then L.Add(Trimmed);
+      if Trimmed = '' then
+        Continue;
+      // advanced: size and time filters
+      if (Length(Trimmed) > 5) and SameText(Copy(Trimmed, 1, 5), 'size>') then
+      begin
+        var ValTxt := Trim(Copy(Trimmed, 6, MaxInt));
+        var Bytes: Int64;
+        if ParseSizeToBytes(ValTxt, Bytes) then
+        begin
+          FHasSizeMin := True;
+          FSizeMinBytes := Bytes;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 5) and SameText(Copy(Trimmed, 1, 5), 'size<') then
+      begin
+        var ValTxt := Trim(Copy(Trimmed, 6, MaxInt));
+        var Bytes: Int64;
+        if ParseSizeToBytes(ValTxt, Bytes) then
+        begin
+          FHasSizeMax := True;
+          FSizeMaxBytes := Bytes;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 6) and SameText(Copy(Trimmed, 1, 6), 'mtime>') then
+      begin
+        var ValTxt := Trim(Copy(Trimmed, 7, MaxInt));
+        var D: TDateTime;
+        if TryParseDate(ValTxt, D) then
+        begin
+          FHasTimeAfter := True;
+          FTimeAfter := D;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 6) and SameText(Copy(Trimmed, 1, 6), 'mtime<') then
+      begin
+        var ValTxt := Trim(Copy(Trimmed, 7, MaxInt));
+        var D: TDateTime;
+        if TryParseDate(ValTxt, D) then
+        begin
+          FHasTimeBefore := True;
+          FTimeBefore := D;
+          Continue;
+        end;
+      end;
+      // regex rule with prefix re:
+      if (Length(Trimmed) >= 3) and SameText(Copy(Trimmed, 1, 3), 're:') then
+      begin
+        Pattern := Trim(Copy(Trimmed, 4, MaxInt));
+        if Pattern <> '' then
+        begin
+          try
+            FIgnoreRegexList.Add(TRegEx.Create(Pattern, [roIgnoreCase]));
+          except
+            // ignore invalid regex and treat as mask fallback
+            L.Add(Trimmed);
+          end;
+        end;
+      end
+      else
+      begin
+        L.Add(Trimmed);
+      end;
     end;
     FIgnoreMasks := L.ToArray;
   finally
@@ -1204,46 +1519,33 @@ begin
 end;
 
 function TSyncTask.SafeCopyWithRetry(const Src, Dst: string): Boolean;
-const
-  RetryDelays: array[0..2] of Integer = (10, 30, 60);
 var
-  I: Integer;
-  LastError: string;
+  Copier: TFileCopier;
+  Opts: TFileCopyOptions;
+  CopyResult: TFileCopyResult;
 begin
-  Result := False;
-  LastError := '';
+  // 等待文件稳定（大文件或被占用的文件）
   WaitUntilStable(Src, 10000, 120000);
-  try
-    TFile.Copy(Src, Dst, True);
-    Exit(True);
-  except
-    on E: Exception do
-    begin
-      LastError := E.Message;
-      Logger.LogWarning('FileCopy', 'Initial copy failed [' + Src + ']: ' + E.Message);
-    end;
-  end;
-
-  for I := Low(RetryDelays) to High(RetryDelays) do
-  begin
-    TThread.Sleep(RetryDelays[I] * 1000);
-    WaitUntilStable(Src, 5000, 60000);
-    try
-      TFile.Copy(Src, Dst, True);
-      Logger.LogInfo('FileCopy', 'Retry ' + IntToStr(I + 1) + ' succeeded [' + Src + ']');
-      Exit(True);
-    except
-      on E: Exception do
-      begin
-        LastError := E.Message;
-        Logger.LogWarning('FileCopy', 'Retry ' + IntToStr(I + 1) + ' failed [' + Src + ']: ' + E.Message);
-      end;
-    end;
-  end;
   
-  Logger.LogError('FileCopy', 'All retries exhausted for [' + Src + ']. Last error: ' + LastError);
-  if Assigned(FOnComplete) then
-    FOnComplete(False, '文件拷贝失败 [' + ExtractFileName(Src) + ']: ' + LastError);
+  // 使用新的分块复制器
+  Opts := TFileCopyOptions.Default;
+  Opts.RetryCount := 3;
+  Opts.RetryDelayMs := 10000; // 10秒重试间隔
+  Opts.PreserveTimestamp := True;
+  
+  Copier := TFileCopier.Create(Opts);
+  try
+    CopyResult := Copier.CopyFile(Src, Dst);
+    Result := CopyResult.Success;
+    
+    if not Result then
+    begin
+      if Assigned(FOnComplete) then
+        FOnComplete(False, '文件拷贝失败 [' + ExtractFileName(Src) + ']: ' + CopyResult.ErrorMessage);
+    end;
+  finally
+    Copier.Free;
+  end;
 end;
 
 // Standalone handler for file system changes

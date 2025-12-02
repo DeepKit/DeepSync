@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
   System.Generics.Collections, Winapi.Windows, System.Win.Registry,
-  FireDAC.Comp.Client;
+  FireDAC.Comp.Client, uFastFileEnumerator;
 
 const
   RECYCLE_DIR_NAME = '.syncLocal_recycle';
@@ -200,7 +200,7 @@ begin
   ExpireDate := Now - RetentionDays;
   
   try
-    Files := TDirectory.GetFiles(RecyclePath, '*', TSearchOption.soAllDirectories);
+    Files := TFastFileEnumerator.GetFiles(RecyclePath, True);
     for F in Files do
     begin
       try
@@ -243,7 +243,7 @@ var
   D: string;
 begin
   try
-    Dirs := TDirectory.GetDirectories(RootPath, '*', TSearchOption.soAllDirectories);
+    Dirs := TFastFileEnumerator.GetDirectories(RootPath, True);
     // 从深到浅删除空目录
     for var I := High(Dirs) downto 0 do
     begin
@@ -299,7 +299,7 @@ begin
     Exit;
     
   try
-    Files := TDirectory.GetFiles(RecyclePath, '*', TSearchOption.soAllDirectories);
+    Files := TFastFileEnumerator.GetFiles(RecyclePath, True);
     for F in Files do
     begin
       try
@@ -333,7 +333,7 @@ begin
     Exit;
     
   try
-    Result := TDirectory.GetFiles(RecyclePath, '*', TSearchOption.soAllDirectories);
+    Result := TFastFileEnumerator.GetFiles(RecyclePath, True);
   except
     SetLength(Result, 0);
   end;
@@ -441,8 +441,6 @@ end;
 class function TDelayedDeleteManager.ComputeFileHash(const FilePath: string): string;
 var
   Stream: TFileStream;
-  Hash: TBytes;
-  I: Integer;
 begin
   Result := '';
   if not TFile.Exists(FilePath) then Exit;

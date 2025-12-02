@@ -1,4 +1,7 @@
-﻿unit uSyncLocalTrayIcon;
+unit uSyncLocalTrayIcon;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
 interface
 
@@ -46,6 +49,7 @@ type
     procedure MenuAutoStartClick(Sender: TObject);
     procedure MenuAboutClick(Sender: TObject);
     procedure MenuExitClick(Sender: TObject);
+    function IsAutoStartEnabled: Boolean;
 
   public
     constructor Create(AOwner: TComponent); override;
@@ -112,6 +116,8 @@ begin
   FDatabase := ADatabase;
   FSyncEngine := ASyncEngine;
   FStatus := stIdle;
+  // 从注册表读取当前开机自启状态，保持与设置窗口一致
+  FEnableAutoStart := IsAutoStartEnabled;
 
   // 创建图标资源（使用应用图标）
   if not Application.Icon.Empty then
@@ -399,6 +405,9 @@ begin
   for I := 0 to FPopupMenu.Items.Count - 1 do
   begin
     MenuItem := FPopupMenu.Items[I];
+    // 同步“开机自启”勾选状态
+    if MenuItem.Caption = '开机自启(&A)' then
+      MenuItem.Checked := FEnableAutoStart;
     if MenuItem.Tag = 1 then // 同步相关菜单
     begin
       case FStatus of
@@ -526,6 +535,7 @@ const
   RegKey = AutoStartKey;
 var
   Registry: TRegistry;
+  SettingsReg: TRegistry;
 begin
   Registry := TRegistry.Create;
   try
@@ -550,12 +560,46 @@ begin
 
       Registry.CloseKey;
 
+      // 同步更新设置注册表，保持设置窗口与托盘一致
+      SettingsReg := TRegistry.Create;
+      try
+        SettingsReg.RootKey := HKEY_CURRENT_USER;
+        if SettingsReg.OpenKey('Software\MoveC\syncLocal', True) then
+        begin
+          SettingsReg.WriteBool('AutoStart', FEnableAutoStart);
+          SettingsReg.CloseKey;
+        end;
+      finally
+        SettingsReg.Free;
+      end;
+
       // 更新菜单项的勾选状态
       UpdateSyncMenu;
       BuildMenu; // 重建菜单以更新勾选状态
     end;
   finally
     Registry.Free;
+  end;
+end;
+
+function TSyncLocalTrayIcon.IsAutoStartEnabled: Boolean;
+const
+  RegPath = AutoStartRegPath;
+  RegKey = AutoStartKey;
+var
+  R: TRegistry;
+begin
+  Result := False;
+  R := TRegistry.Create;
+  try
+    R.RootKey := HKEY_CURRENT_USER;
+    if R.OpenKey(RegPath, False) then
+    begin
+      Result := R.ValueExists(RegKey);
+      R.CloseKey;
+    end;
+  finally
+    R.Free;
   end;
 end;
 

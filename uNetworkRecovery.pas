@@ -4,7 +4,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, Winapi.Windows,
-  System.SyncObjs, System.Generics.Collections, uLogger;
+  System.SyncObjs, System.Generics.Collections, uLogger, uAppConfig;
 
 type
   TNetworkPathStatus = (npsUnknown, npsAvailable, npsUnavailable, npsRecovering);
@@ -24,7 +24,7 @@ type
     
     function InternalCheckAvailability: Boolean;
   public
-    constructor Create(const APath: string; ACheckInterval: Integer = 30; AMaxRetries: Integer = 5);
+    constructor Create(const APath: string; ACheckInterval: Integer = 0; AMaxRetries: Integer = 0);
     destructor Destroy; override;
     
     function IsAvailable: Boolean;
@@ -45,8 +45,8 @@ type
     FRecoveriesLock: TCriticalSection;
     
     constructor Create;
-    destructor Destroy; override;
   public
+    destructor Destroy; override;
     class function Instance: TNetworkRecoveryManager;
     class procedure ReleaseInstance;
     
@@ -63,15 +63,22 @@ uses
 
 { TNetworkRecovery }
 
-constructor TNetworkRecovery.Create(const APath: string; ACheckInterval: Integer = 30; AMaxRetries: Integer = 5);
+constructor TNetworkRecovery.Create(const APath: string; ACheckInterval: Integer = 0; AMaxRetries: Integer = 0);
 begin
   inherited Create;
   FPath := APath;
   FStatus := npsUnknown;
   FLastCheckTime := 0;
-  FCheckInterval := ACheckInterval;
+  // Use config defaults if parameters are 0
+  if ACheckInterval = 0 then
+    FCheckInterval := AppConfig.NetworkRecovery.CheckIntervalSec
+  else
+    FCheckInterval := ACheckInterval;
   FRetryCount := 0;
-  FMaxRetries := AMaxRetries;
+  if AMaxRetries = 0 then
+    FMaxRetries := AppConfig.NetworkRecovery.MaxRetries
+  else
+    FMaxRetries := AMaxRetries;
   FLock := TCriticalSection.Create;
   FOnRecovered := nil;
   
@@ -159,23 +166,27 @@ begin
 end;
 
 function TNetworkRecovery.CheckAndWaitIfNeeded: Boolean;
-const
-  RetryDelays: array[0..4] of Integer = (5, 10, 20, 30, 60); // 秒
 var
   I: Integer;
   Delay: Integer;
+  ConfigRetryDelays: TArray<Integer>;
 begin
   Result := IsAvailable;
   if Result then Exit;
+  
+  // Get retry delays from config
+  ConfigRetryDelays := AppConfig.NetworkRecovery.RetryDelays;
+  if Length(ConfigRetryDelays) = 0 then
+    ConfigRetryDelays := [5, 10, 20, 30, 60]; // fallback
   
   Logger.LogInfo('NetworkRecovery', Format('Starting recovery attempts for: %s (max %d retries)', [FPath, FMaxRetries]));
   
   for I := 0 to FMaxRetries - 1 do
   begin
-    if I < Length(RetryDelays) then
-      Delay := RetryDelays[I]
+    if I < Length(ConfigRetryDelays) then
+      Delay := ConfigRetryDelays[I]
     else
-      Delay := RetryDelays[High(RetryDelays)];
+      Delay := ConfigRetryDelays[High(ConfigRetryDelays)];
     
     Logger.LogInfo('NetworkRecovery', Format('Retry %d/%d after %d seconds...', [I + 1, FMaxRetries, Delay]));
     Sleep(Delay * 1000);

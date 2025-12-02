@@ -1,4 +1,4 @@
-﻿program syncLocal;
+program syncLocal;
 
 uses
   Vcl.Forms,
@@ -20,6 +20,14 @@ uses
   uDatabaseConfig in 'uDatabaseConfig.pas',
   uSyncLocalTrayIcon in 'uSyncLocalTrayIcon.pas',
   uLogger in 'uLogger.pas',
+  uSyncTaskModel in 'uSyncTaskModel.pas',
+  uSyncFilter in 'uSyncFilter.pas',
+  uSyncTaskRepository in 'uSyncTaskRepository.pas',
+  uSyncTaskExecutor in 'uSyncTaskExecutor.pas',
+  uSyncTaskMonitor in 'uSyncTaskMonitor.pas',
+  uAppConfig in 'uAppConfig.pas',
+  uPerformanceMonitor in 'uPerformanceMonitor.pas',
+  uFastFileEnumerator in 'uFastFileEnumerator.pas',
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB;
 
 {$R *.res}
@@ -54,11 +62,15 @@ begin
 end;
 
 begin
+  // 加载应用程序配置
+  AppConfig.LoadFromFile;
+  
   // 初始化日志系统
   Logger.Targets := [ltDebugOutput, ltFile];
   Logger.MinLevel := llInfo;
   Logger.SetLogFile(TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'logs\syncLocal.log'));
   Logger.LogInfo('Application', 'Application starting...');
+  Logger.LogInfo('Application', 'Config loaded from: ' + AppConfig.ConfigPath);
   
   // 单实例校验
   var MutexName: string;
@@ -87,6 +99,7 @@ begin
     // 入口前置关键资源自检（fail-closed）
     try
       DbPath := TDatabaseConfig.GetDatabasePath;
+      Logger.LogInfo('Application', 'Database path: ' + DbPath);
       // 如果数据库不存在，则报错并退出（严格依赖 root.txt 指定的项目根目录）
       if not TFile.Exists(DbPath) then
         raise Exception.Create('未找到数据库文件: ' + DbPath + sLineBreak +
@@ -102,8 +115,54 @@ begin
       end;
     end;
 
+    // 无界面一次性同步模式：/sync
+    if ExecuteSync then
+    begin
+      try
+        var DB := TSyncDatabase.Create(DbPath);
+        try
+          if not DB.Connect then
+            raise Exception.Create('数据库连接失败: ' + DbPath);
+          Logger.LogInfo('Application', 'Executing one-off sync for enabled tasks');
+          var Engine := TSyncEngine.CreateWithDatabase(nil, DB);
+          try
+            Engine.LoadTasksFromDatabase;
+            for var I := 0 to Engine.Tasks.Count - 1 do
+            begin
+              if Engine.Tasks[I].Enabled then
+              begin
+                try
+                  Engine.Tasks[I].Execute; // 同步执行，顺序处理
+                except
+                  on E: Exception do
+                    Logger.LogError('Application', 'Task execute failed: ' + E.Message);
+                end;
+              end;
+            end;
+          finally
+            Engine.Free;
+          end;
+        finally
+          DB.Disconnect;
+          DB.Free;
+        end;
+      except
+        on E: Exception do
+        begin
+          Logger.LogError('Application', 'One-off sync failed: ' + E.Message);
+          Halt(2);
+        end;
+      end;
+      Logger.LogInfo('Application', 'One-off sync completed');
+      Halt(0);
+    end;
+
     // 创建主窗体
     Application.CreateForm(TfrmSyncLocalMain, frmSyncLocalMain);
+
+    // 启动后自动打开设置窗口：/config
+    if ShowConfig then
+      frmSyncLocalMain.miSettingsClick(nil);
 
     // 根据命令行参数决定窗体显示
     if not IsSilent then

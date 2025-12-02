@@ -4,7 +4,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
-  System.Threading, System.Diagnostics, System.Hash, uFileHasher, uSyncDatabase;
+  System.Threading, System.Diagnostics, System.Hash, uFileHasher, uSyncDatabase, uFastFileEnumerator;
 
 type
   // 文件差异类型
@@ -350,24 +350,22 @@ var
   RelativePath: string;
   Diff: TFileDiff;
 begin
-  // 扫描目录
+  // 扫描目录（使用高效文件枚举）
   if Assigned(AProgressCallback) then
     AProgressCallback(10, '扫描源目录...');
   
-  SourceFiles := TDirectory.GetFiles(ASourcePath, '*.*', TSearchOption.soAllDirectories)
-    .Select(function(const Path: string): TFileInfo
-      begin
-        Result := TFileInfo.Create(Path);
-      end).ToArray;
+  var SourcePaths := TFastFileEnumerator.GetFiles(ASourcePath, True);
+  SetLength(SourceFiles, Length(SourcePaths));
+  for var I := 0 to High(SourcePaths) do
+    SourceFiles[I] := TFileInfo.Create(SourcePaths[I]);
   
   if Assigned(AProgressCallback) then
     AProgressCallback(30, '扫描目标目录...');
   
-  TargetFiles := TDirectory.GetFiles(ATargetPath, '*.*', TSearchOption.soAllDirectories)
-    .Select(function(const Path: string): TFileInfo
-      begin
-        Result := TFileInfo.Create(Path);
-      end).ToArray;
+  var TargetPaths := TFastFileEnumerator.GetFiles(ATargetPath, True);
+  SetLength(TargetFiles, Length(TargetPaths));
+  for var I := 0 to High(TargetPaths) do
+    TargetFiles[I] := TFileInfo.Create(TargetPaths[I]);
   
   if Assigned(AProgressCallback) then
     AProgressCallback(50, '比较文件...');

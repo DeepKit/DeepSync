@@ -1,11 +1,16 @@
-﻿unit uSyncHistory;
+unit uSyncHistory;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.StrUtils,
-  Vcl.Controls, Vcl.Forms, Vcl.StdCtrls, Vcl.ComCtrls,
-  FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB, System.IOUtils;
+  Vcl.Controls, Vcl.Forms, Vcl.StdCtrls, Vcl.ComCtrls, Vcl.Dialogs,
+  FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB, System.IOUtils,
+  System.DateUtils,
+  uDatabaseConfig;
 
 type
   TfrmSyncHistory = class(TForm)
@@ -22,9 +27,18 @@ type
     FConn: TFDConnection;
     FTaskId: string;
     FTaskIds: TStringList;
+    FDateFrom: TDateTimePicker;
+    FDateTo: TDateTimePicker;
+    FDateFilter: TCheckBox;
+    btnExport: TButton;
+    FLblStats: TLabel;
     procedure EnsureDatabase;
     procedure LoadTasks;
     procedure LoadHistory;
+    procedure DateFilterChanged(Sender: TObject);
+    procedure lvHistoryDblClick(Sender: TObject);
+    procedure btnExportClick(Sender: TObject);
+    procedure UpdateStats;
   public
     class procedure ShowHistory(AOwner: TComponent; const ATaskId: string = ''); static;
   end;
@@ -53,7 +67,7 @@ begin
     FConn := TFDConnection.Create(Self);
     FConn.DriverName := 'SQLite';
     FConn.LoginPrompt := False;
-    FConn.Params.Values['Database'] := TPath.Combine(ExtractFilePath(ParamStr(0)), 'MoveC.db');
+    FConn.Params.Values['Database'] := TDatabaseConfig.GetDatabasePath;
     FConn.Connected := True;
   end;
 end;
@@ -70,6 +84,72 @@ begin
   with lvHistory.Columns.Add do Caption := '结束时间';
   with lvHistory.Columns.Add do Caption := '状态';
   with lvHistory.Columns.Add do Caption := '错误信息';
+
+  // setup runtime controls for date filter and export
+  if not Assigned(FDateFilter) then
+  begin
+    FDateFilter := TCheckBox.Create(Self);
+    FDateFilter.Parent := Self;
+    FDateFilter.Caption := '按日期';
+    FDateFilter.Top := cbTasks.Top + 2;
+    FDateFilter.Left := cbTasks.Left + cbTasks.Width + 16;
+    FDateFilter.OnClick := DateFilterChanged;
+    FDateFilter.Anchors := [akTop, akLeft];
+  end;
+  if not Assigned(FDateFrom) then
+  begin
+    FDateFrom := TDateTimePicker.Create(Self);
+    FDateFrom.Parent := Self;
+    FDateFrom.Kind := dtkDate;
+    FDateFrom.Format := 'yyyy-MM-dd';
+    FDateFrom.Date := Date;
+    FDateFrom.Top := cbTasks.Top;
+    FDateFrom.Left := FDateFilter.Left + FDateFilter.Width + 8;
+    FDateFrom.OnChange := DateFilterChanged;
+    FDateFrom.Anchors := [akTop, akLeft];
+  end;
+  if not Assigned(FDateTo) then
+  begin
+    FDateTo := TDateTimePicker.Create(Self);
+    FDateTo.Parent := Self;
+    FDateTo.Kind := dtkDate;
+    FDateTo.Format := 'yyyy-MM-dd';
+    FDateTo.Date := Date;
+    FDateTo.Top := cbTasks.Top;
+    FDateTo.Left := FDateFrom.Left + FDateFrom.Width + 8;
+    FDateTo.OnChange := DateFilterChanged;
+    FDateTo.Anchors := [akTop, akLeft];
+  end;
+  if not Assigned(btnExport) then
+  begin
+    btnExport := TButton.Create(Self);
+    btnExport.Parent := Self;
+    btnExport.Caption := '导出CSV';
+    btnExport.Top := btnRefresh.Top;
+    btnExport.Left := btnRefresh.Left + btnRefresh.Width + 8;
+    btnExport.OnClick := btnExportClick;
+    btnExport.Anchors := [akTop, akLeft];
+  end;
+
+  // double-click to view error details
+  lvHistory.OnDblClick := lvHistoryDblClick;
+
+  // stats label at bottom-left
+  if not Assigned(FLblStats) then
+  begin
+    FLblStats := TLabel.Create(Self);
+    FLblStats.Parent := Self;
+    FLblStats.AutoSize := True;
+    FLblStats.Caption := '';
+    FLblStats.Left := lvHistory.Left;
+    try
+      FLblStats.Top := btnClose.Top + 3;
+    except
+      FLblStats.Top := ClientHeight - 24;
+    end;
+    FLblStats.Anchors := [akLeft, akBottom];
+  end;
+
   LoadTasks;
   LoadHistory;
 end;
@@ -139,6 +219,9 @@ var
   Q: TFDQuery;
   It: TListItem;
   SelId: string;
+  SQLText: string;
+  HasWhere: Boolean;
+  FromDT, ToDT: TDateTime;
 begin
   lvHistory.Items.BeginUpdate;
   try
@@ -151,14 +234,29 @@ begin
     Q := TFDQuery.Create(Self);
     try
       Q.Connection := FConn;
+      SQLText := 'SELECT start_time, end_time, status, error_message FROM sync_history';
+      HasWhere := False;
       if SelId <> '' then
       begin
-        Q.SQL.Text := 'SELECT start_time, end_time, status, error_message FROM sync_history WHERE task_id = :id ORDER BY start_time DESC';
-        Q.ParamByName('id').AsInteger := StrToIntDef(SelId, 0);
-      end
-      else
+        SQLText := SQLText + ' WHERE task_id = :id';
+        HasWhere := True;
+      end;
+      if Assigned(FDateFilter) and FDateFilter.Checked and Assigned(FDateFrom) and Assigned(FDateTo) then
       begin
-        Q.SQL.Text := 'SELECT start_time, end_time, status, error_message FROM sync_history ORDER BY start_time DESC';
+        if HasWhere then SQLText := SQLText + ' AND ' else SQLText := SQLText + ' WHERE ';
+        SQLText := SQLText + ' start_time >= :from AND start_time < :to';
+      end;
+      SQLText := SQLText + ' ORDER BY start_time DESC';
+      Q.SQL.Text := SQLText;
+
+      if SelId <> '' then
+        Q.ParamByName('id').AsInteger := StrToIntDef(SelId, 0);
+      if Assigned(FDateFilter) and FDateFilter.Checked and Assigned(FDateFrom) and Assigned(FDateTo) then
+      begin
+        FromDT := StartOfTheDay(FDateFrom.Date);
+        ToDT := IncDay(StartOfTheDay(FDateTo.Date), 1);
+        Q.ParamByName('from').AsDateTime := FromDT;
+        Q.ParamByName('to').AsDateTime := ToDT;
       end;
       Q.Open;
       while not Q.Eof do
@@ -176,6 +274,7 @@ begin
   finally
     lvHistory.Items.EndUpdate;
   end;
+  UpdateStats;
 end;
 
 procedure TfrmSyncHistory.cbTasksChange(Sender: TObject);
@@ -188,4 +287,140 @@ begin
   LoadHistory;
 end;
 
+procedure TfrmSyncHistory.DateFilterChanged(Sender: TObject);
+begin
+  LoadHistory;
+end;
+
+procedure TfrmSyncHistory.lvHistoryDblClick(Sender: TObject);
+var
+  It: TListItem;
+  Msg: string;
+begin
+  It := lvHistory.ItemFocused;
+  if Assigned(It) then
+  begin
+    if It.SubItems.Count >= 3 then
+      Msg := It.SubItems[2]
+    else
+      Msg := '';
+    if Msg <> '' then
+      MessageDlg(Msg, mtError, [mbOK], 0)
+    else
+      MessageDlg('没有错误信息。', mtInformation, [mbOK], 0);
+  end;
+end;
+
+procedure TfrmSyncHistory.btnExportClick(Sender: TObject);
+var
+  SD: TSaveDialog;
+  SL: TStringList;
+  I: Integer;
+  It: TListItem;
+  function CsvEsc(const S: string): string;
+  var T: string;
+  begin
+    T := StringReplace(S, '"', '""', [rfReplaceAll]);
+    Result := '"' + T + '"';
+  end;
+begin
+  SD := TSaveDialog.Create(Self);
+  try
+    SD.Filter := 'CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*';
+    SD.DefaultExt := 'csv';
+    SD.FileName := 'sync_history.csv';
+    if SD.Execute then
+    begin
+      SL := TStringList.Create;
+      try
+        SL.Add('开始时间,结束时间,状态,错误信息');
+        for I := 0 to lvHistory.Items.Count - 1 do
+        begin
+          It := lvHistory.Items[I];
+          SL.Add(
+            CsvEsc(It.Caption) + ',' +
+            CsvEsc(IfThen(It.SubItems.Count>0, It.SubItems[0], '')) + ',' +
+            CsvEsc(IfThen(It.SubItems.Count>1, It.SubItems[1], '')) + ',' +
+            CsvEsc(IfThen(It.SubItems.Count>2, It.SubItems[2], ''))
+          );
+        end;
+        TFile.WriteAllText(SD.FileName, SL.Text, TEncoding.UTF8);
+        MessageDlg('已导出：' + SD.FileName, mtInformation, [mbOK], 0);
+      finally
+        SL.Free;
+      end;
+    end;
+  finally
+    SD.Free;
+  end;
+end;
+
+procedure TfrmSyncHistory.UpdateStats;
+var
+  Q: TFDQuery;
+  SelId: string;
+  SQLText: string;
+  HasWhere: Boolean;
+  FromDT, ToDT: TDateTime;
+  TotalCnt, SuccCnt, ErrCnt, CancelCnt, RunCnt, Completed: Integer;
+  RateText: string;
+begin
+  if not Assigned(FLblStats) then Exit;
+  EnsureDatabase;
+  SelId := '';
+  if (cbTasks.ItemIndex >= 0) and (cbTasks.ItemIndex < FTaskIds.Count) then
+    SelId := FTaskIds[cbTasks.ItemIndex];
+
+  Q := TFDQuery.Create(Self);
+  try
+    Q.Connection := FConn;
+    SQLText := 'SELECT ' +
+      'COUNT(*) AS total_cnt, ' +
+      'SUM(CASE WHEN status = ''success'' THEN 1 ELSE 0 END) AS succ_cnt, ' +
+      'SUM(CASE WHEN status = ''error'' THEN 1 ELSE 0 END) AS err_cnt, ' +
+      'SUM(CASE WHEN status = ''cancelled'' THEN 1 ELSE 0 END) AS cancel_cnt, ' +
+      'SUM(CASE WHEN status = ''running'' THEN 1 ELSE 0 END) AS run_cnt ' +
+      'FROM sync_history';
+    HasWhere := False;
+    if SelId <> '' then
+    begin
+      SQLText := SQLText + ' WHERE task_id = :id';
+      HasWhere := True;
+    end;
+    if Assigned(FDateFilter) and FDateFilter.Checked and Assigned(FDateFrom) and Assigned(FDateTo) then
+    begin
+      if HasWhere then SQLText := SQLText + ' AND ' else SQLText := SQLText + ' WHERE ';
+      SQLText := SQLText + ' start_time >= :from AND start_time < :to';
+    end;
+    Q.SQL.Text := SQLText;
+    if SelId <> '' then
+      Q.ParamByName('id').AsInteger := StrToIntDef(SelId, 0);
+    if Assigned(FDateFilter) and FDateFilter.Checked and Assigned(FDateFrom) and Assigned(FDateTo) then
+    begin
+      FromDT := StartOfTheDay(FDateFrom.Date);
+      ToDT := IncDay(StartOfTheDay(FDateTo.Date), 1);
+      Q.ParamByName('from').AsDateTime := FromDT;
+      Q.ParamByName('to').AsDateTime := ToDT;
+    end;
+    Q.Open;
+    TotalCnt := Q.FieldByName('total_cnt').AsInteger;
+    SuccCnt := Q.FieldByName('succ_cnt').AsInteger;
+    ErrCnt := Q.FieldByName('err_cnt').AsInteger;
+    CancelCnt := Q.FieldByName('cancel_cnt').AsInteger;
+    RunCnt := Q.FieldByName('run_cnt').AsInteger;
+  finally
+    Q.Free;
+  end;
+
+  Completed := TotalCnt - RunCnt;
+  if Completed > 0 then
+    RateText := FormatFloat('0.0%', SuccCnt / Completed)
+  else
+    RateText := '-';
+
+  FLblStats.Caption := Format('统计: 共 %d 条，成功 %d，失败 %d，取消 %d，进行中 %d，成功率 %s',
+    [TotalCnt, SuccCnt, ErrCnt, CancelCnt, RunCnt, RateText]);
+end;
+
 end.
+

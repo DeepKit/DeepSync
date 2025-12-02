@@ -201,7 +201,7 @@ begin
   end;
   
   FRootPath := TPath.GetFullPath(APath);
-  if (FRootPath <> '') and (FRootPath[Length(FRootPath)] in ['\','/']) then
+  if (FRootPath <> '') and CharInSet(FRootPath[Length(FRootPath)], ['\','/']) then
     FRootPath := ExcludeTrailingPathDelimiter(FRootPath);
   
   // 打开目录句柄

@@ -1,5 +1,8 @@
 unit uDatabaseConfig;
 
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
 interface
 
 uses
@@ -48,7 +51,7 @@ var
   ExeName: string;
 begin
   ExeName := TPath.GetFileName(GetProgramPath).ToLower;
-  Result := (ExeName = 'synclocal.exe') or (ExeName = 'synclocal.rar');
+  Result := (ExeName = 'synclocal.exe');
 end;
 
 class function TDatabaseConfig.GetDatabasePath: string;

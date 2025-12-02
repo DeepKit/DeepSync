@@ -50,7 +50,6 @@ var
   HashSHA2: THashSHA2;
   FileSize: Int64;
   ReadSize: Int64;
-  HeadSize, TailSize: Int64;
 begin
   Result := '';
   

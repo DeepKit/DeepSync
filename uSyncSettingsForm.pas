@@ -1,4 +1,4 @@
-﻿unit uSyncSettingsForm;
+unit uSyncSettingsForm;
 
 interface
 
@@ -9,6 +9,8 @@ uses
   uSyncDatabase;
 
 type
+  TSettingsChangedProc = reference to procedure;
+
   TfrmSyncSettings = class(TForm)
     pnlTop: TPanel;
     lblTitle: TLabel;
@@ -34,11 +36,14 @@ type
     
   private
     FDatabase: TSyncDatabase;
+    FOnSettingsChanged: TSettingsChangedProc;
     procedure LoadSettings;
     procedure SaveSettings;
+    procedure SetupAutoStart(AEnable: Boolean);
     
   public
     procedure Initialize(ADatabase: TSyncDatabase);
+    property OnSettingsChanged: TSettingsChangedProc read FOnSettingsChanged write FOnSettingsChanged;
   end;
 
 var
@@ -106,6 +111,32 @@ begin
   end;
 end;
 
+procedure TfrmSyncSettings.SetupAutoStart(AEnable: Boolean);
+const
+  RunRegPath = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  RunRegKey = 'syncLocal';
+var
+  Registry: TRegistry;
+begin
+  Registry := TRegistry.Create;
+  try
+    Registry.RootKey := HKEY_CURRENT_USER;
+    if Registry.OpenKey(RunRegPath, True) then
+    begin
+      if AEnable then
+        Registry.WriteString(RunRegKey, '"' + ParamStr(0) + '" /silent')
+      else
+      begin
+        if Registry.ValueExists(RunRegKey) then
+          Registry.DeleteValue(RunRegKey);
+      end;
+      Registry.CloseKey;
+    end;
+  finally
+    Registry.Free;
+  end;
+end;
+
 procedure TfrmSyncSettings.SaveSettings;
 const
   RegPath = 'Software\MoveC\syncLocal';
@@ -128,7 +159,12 @@ begin
     Registry.Free;
   end;
   
-  ShowMessage('设置已保存');
+  // 同步写入 Run 注册表（开机自启）
+  SetupAutoStart(chkAutoStart.Checked);
+  
+  // 触发设置变更回调
+  if Assigned(FOnSettingsChanged) then
+    FOnSettingsChanged();
 end;
 
 procedure TfrmSyncSettings.btnSaveClick(Sender: TObject);

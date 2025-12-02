@@ -1,6 +1,6 @@
 ﻿# syncLocal 开发历史
 
-**更新时间**: 2025-11-27
+**更新时间**: 2025-12-02
 
 ---
 
@@ -120,9 +120,121 @@ CREATE TABLE recycle_items (
 
 ---
 
+---
+
+## Phase 6: UI完善和高级功能 (已完成)
+
+### 完成时间: 2025-12-02
+
+#### 6.1 回收站管理界面
+- 回收站文件列表显示
+- 文件预览功能
+- 恢复文件到原位置
+- 永久删除文件
+- 清空回收站
+- 回收站统计信息
+- 按任务筛选与总大小统计
+
+#### 6.2 同步历史查看
+- 同步历史记录界面
+- 按任务筛选历史
+- 按时间范围筛选
+- 同步结果统计
+- 错误日志查看
+- 导出历史报告
+
+#### 6.3 高级设置
+- 过滤规则自定义编辑器 (uFilterRulesEditorForm)
+- 正则表达式支持
+- 文件大小过滤
+- 修改时间过滤
+- 高级冲突策略设置 (uConflictStrategyForm)
+- 同步排除列表 (uGlobalExcludeForm) - 全局排除规则
+
+#### 6.4 性能优化
+- 大文件处理优化 - 分块流复制 (uFileCopyUtils.pas)
+- 并发同步支持 - TParallel.For 并行复制多文件
+- 内存使用优化 - 迭代式扫描
+
+**技术实现**:
+- 创建 uFileCopyUtils.pas 高性能文件复制器
+- TFileCopier 类支持分块复制、进度回调、取消支持
+- TFileCopyOptions 配置项（缓冲区大小、并行数、重试等）
+- CopyFiles 方法使用 TParallel.For 实现并行复制
+
+---
+
+## 技术债务清理 (已完成)
+
+### P0 - 严重问题 (完成时间: 2025-11-28)
+- **资源泄漏**: 修复 syncLocal.dpr 中 hSingleInstanceMutex 可能泄漏的问题
+- **线程安全**: 为数据库操作增加 TCriticalSection 锁保护
+- **异常处理**: 为 SafeCopyWithRetry 失败情况增加日志记录
+- **并发控制**: TSyncDatabase 所有数据库操作增加线程同步
+- **线程模型**: 修复匿名线程中对象引用的竞态条件
+
+### P1 - 高优先级 (完成时间: 2025-12-01)
+- **架构重构**: 拆分 TSyncTask 职责
+  - uSyncTaskModel.pas - 纯数据模型 (188行)
+  - uSyncFilter.pas - 过滤规则处理 (338行)
+  - uSyncTaskRepository.pas - 数据库持久化 (161行)
+  - uSyncTaskExecutor.pas - 同步执行器 (709行)
+  - uSyncTaskMonitor.pas - 文件监控器 (271行)
+- **设置联动一致性**: 托盘/设置/注册表状态统一
+- **日志系统**: 引入 uLogger.pas 结构化日志框架
+- **安全加固**: 增加路径遍历检查 (uPathSecurity.pas)
+- **性能优化**: 数据库批量操作 (BeginTransaction/Commit)
+
+### P2 - 中等优先级 (完成时间: 2025-12-01)
+- **哈希比较**: 增加可选的文件内容哈希校验 (uFileHasher.pas - SHA256)
+- **断点续传**: 实现失败文件列表持久化和重试机制 (uFailedFileRetry.pas)
+- **内存优化**: 大目录迭代式扫描 (uFileScanner.pas)
+- **错误恢复**: 网络路径断开自动重连机制 (uNetworkRecovery.pas)
+- **单元测试**: 关键模块测试覆盖率 60%+ (74/74 测试通过)
+
+### P3.1 - 配置管理 (完成时间: 2025-12-02)
+- **配置管理**: 提取硬编码参数到 JSON 配置文件 (uAppConfig.pas)
+  - TAppConfig 单例配置管理器
+  - TFileCopyConfig: 缓冲区大小、并行数、重试配置
+  - TNetworkRecoveryConfig: 检查间隔、重试延迟
+  - TSyncTaskDefaults: 默认同步参数
+  - TLogConfig/TRecycleBinConfig/TFileScanConfig
+  - 自动生成 config.json
+
+### P3.2 - 性能监控 (完成时间: 2025-12-02)
+- **性能监控单元**: uPerformanceMonitor.pas (614行)
+  - TPerformanceMonitor 单例监控器
+  - TPerformanceSnapshot 实时快照
+  - TSyncPerformanceStats 任务统计
+  - 实时速度/内存/耗时/预估剩余时间
+- **UI 集成**: StatusBar 显示性能指标
+
+### P3.3 - UI 优化 (完成时间: 2025-12-02)
+- **异步初始化**: DoAsyncInitialization 后台线程
+- **FormCreate 优化**: 耗时操作移至后台
+- **状态显示**: 初始化进度提示
+
+### P3.4 - I/O 优化 (完成时间: 2025-12-02)
+- **高效文件枚举器**: uFastFileEnumerator.pas (235行)
+  - TFastFileEnumerator 类
+  - 使用 FindFirstFile/FindNextFile 替代 TDirectory.GetFiles
+  - 非递归实现避免栈溢出
+  - 支持回调中断枚举
+- **优化文件**:
+  - uFileSyncComparer.pas - 目录扫描
+  - uDelayedDelete.pas - 回收站操作
+  - uFileSyncComparerSimple.pas - 文件比较
+  - uFileSystemWatcher.pas - 文件快照
+
+### 编译警告清理
+- 从 102 个警告减少到 3 个（平台特定 W1002 TFileAttribute）
+
+---
+
 ## 版本信息
 
-- **当前版本**: v1.0.0
-- **编译状态**:  成功（9037 行代码，0 错误）
+- **当前版本**: v1.1.0
+- **编译状态**: 成功（19059 行代码）
 - **数据库版本**: 支持所有核心表
-- **功能完成度**: Phase 1-5 核心功能完成
+- **测试状态**: 74/74 通过
+- **功能完成度**: Phase 1-6 完成，技术债务 P0-P3.4 完成

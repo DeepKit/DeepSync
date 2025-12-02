@@ -13,6 +13,10 @@ type
     FRootPath: string;
     FBatchSize: Integer;
     FIgnorePatterns: TArray<string>;
+    // 缓存全部文件列表以支持跨批次遍历
+    FAllFilesCache: TArray<string>;
+    FCacheIndex: Integer;
+    FCacheInitialized: Boolean;
     
     function ShouldIgnore(const FilePath: string): Boolean;
     procedure EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer);
@@ -61,6 +65,9 @@ begin
   FRootPath := ARootPath;
   FBatchSize := ABatchSize;
   SetLength(FIgnorePatterns, 0);
+  SetLength(FAllFilesCache, 0);
+  FCacheIndex := 0;
+  FCacheInitialized := False;
 end;
 
 function TFileScanner.ShouldIgnore(const FilePath: string): Boolean;
@@ -164,28 +171,54 @@ end;
 procedure TFileScanner.GetFilesBatch(var Files: TArray<string>; var HasMore: Boolean; MaxFiles: Integer = 1000);
 var
   FileList: TList<string>;
-  Continue: Boolean;
   TotalProcessed: Integer;
+  CountToTake, I: Integer;
 begin
-  FileList := TList<string>.Create;
-  try
-    Continue := True;
-    TotalProcessed := 0;
-    
-    EnumerateDirectoryBatch(FRootPath,
-      procedure(const FilePath: string; var Cont: Boolean)
-      begin
-        FileList.Add(FilePath);
-        if FileList.Count >= MaxFiles then
-          Cont := False;
-        Continue := Cont;
-      end, TotalProcessed);
-    
-    Files := FileList.ToArray;
-    HasMore := Continue and (FileList.Count >= MaxFiles);
-  finally
-    FileList.Free;
+  Files := nil;
+  HasMore := False;
+  
+  if not TDirectory.Exists(FRootPath) then
+    Exit;
+  
+  // 首次调用时缓存所有文件列表
+  if not FCacheInitialized then
+  begin
+    FileList := TList<string>.Create;
+    try
+      TotalProcessed := 0;
+      EnumerateDirectoryBatch(FRootPath,
+        procedure(const FilePath: string; var Cont: Boolean)
+        begin
+          FileList.Add(FilePath);
+          Cont := True; // 始终枚举完整列表
+        end, TotalProcessed);
+      FAllFilesCache := FileList.ToArray;
+      FCacheIndex := 0;
+      FCacheInitialized := True;
+    finally
+      FileList.Free;
+    end;
   end;
+  
+  // 如果没有更多文件
+  if FCacheIndex >= Length(FAllFilesCache) then
+  begin
+    Files := nil;
+    HasMore := False;
+    Exit;
+  end;
+  
+  // 计算本批次要返回的数量
+  CountToTake := MaxFiles;
+  if FCacheIndex + CountToTake > Length(FAllFilesCache) then
+    CountToTake := Length(FAllFilesCache) - FCacheIndex;
+  
+  SetLength(Files, CountToTake);
+  for I := 0 to CountToTake - 1 do
+    Files[I] := FAllFilesCache[FCacheIndex + I];
+  
+  Inc(FCacheIndex, CountToTake);
+  HasMore := FCacheIndex < Length(FAllFilesCache);
 end;
 
 { TFileIterator }

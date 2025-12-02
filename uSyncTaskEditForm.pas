@@ -1,11 +1,15 @@
-﻿unit uSyncTaskEditForm;
+unit uSyncTaskEditForm;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
 interface
 
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes, Vcl.Graphics,
-  Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls,
-  uSyncDatabase;
+  Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls,
+  System.JSON, System.Masks, System.RegularExpressions, System.DateUtils, System.IOUtils,
+  uSyncDatabase, uFilterRulesEditorForm, uConflictStrategyForm;
 
 type
   TfrmSyncTaskEdit = class(TForm)
@@ -40,11 +44,44 @@ type
     FDatabase: TSyncDatabase;
     FTaskID: Integer;
     FIsEditMode: Boolean;
+    FGrpIgnore: TGroupBox;
+    FMemoIgnore: TMemo;
+    FPresetsCombo: TComboBox;
+    FPresetIds: TStringList;
+    FBtnImportPreset: TButton;
+    FBtnTestRules: TButton;
+    FEdtTestPath: TEdit;
+    FLblTestResult: TLabel;
+    FLblRegexHint: TLabel;
+    FFiltersPanel: TPanel;
+    FChkSizeMin: TCheckBox;
+    FEdtSizeMin: TEdit;
+    FChkSizeMax: TCheckBox;
+    FEdtSizeMax: TEdit;
+    FChkTimeAfter: TCheckBox;
+    FTimeAfterPicker: TDateTimePicker;
+    FChkTimeBefore: TCheckBox;
+    FTimeBeforePicker: TDateTimePicker;
+    FBtnApplyFilters: TButton;
+    FBtnAdvancedEdit: TButton;
+    FBtnConflictStrategy: TButton;
+    FConflictConfig: TTaskConflictConfig;
+    procedure LoadPresets;
+    procedure btnImportPresetClick(Sender: TObject);
+    procedure btnTestRulesClick(Sender: TObject);
+    procedure btnAdvancedEditClick(Sender: TObject);
+    procedure btnConflictStrategyClick(Sender: TObject);
+    function ShouldIgnoreTest(const APath: string; const MasksText: string): Boolean;
+    procedure btnApplyFiltersClick(Sender: TObject);
+    procedure LoadFiltersFromMemo;
+    procedure ApplyFilterControlsToMemo;
     
   public
     procedure Initialize(ADatabase: TSyncDatabase; ATaskID: Integer = 0);
     function GetTaskID: Integer;
   end;
+
+
 
 var
   frmSyncTaskEdit: TfrmSyncTaskEdit;
@@ -60,6 +97,154 @@ procedure TfrmSyncTaskEdit.FormCreate(Sender: TObject);
 begin
   FTaskID := 0;
   FIsEditMode := False;
+  FGrpIgnore := TGroupBox.Create(Self);
+  FGrpIgnore.Parent := pnlContent;
+  FGrpIgnore.Caption := '忽略规则 (掩码与高级过滤，可用逗号、分号或换行分隔)';
+  FGrpIgnore.Align := alBottom;
+  FGrpIgnore.Height := 220;
+  FMemoIgnore := TMemo.Create(Self);
+  FMemoIgnore.Parent := FGrpIgnore;
+  FMemoIgnore.Align := alClient;
+  FMemoIgnore.ScrollBars := ssVertical;
+  FMemoIgnore.WordWrap := False;
+
+  // Regex hint
+  FLblRegexHint := TLabel.Create(Self);
+  FLblRegexHint.Parent := FGrpIgnore;
+  FLblRegexHint.AlignWithMargins := True;
+  FLblRegexHint.Align := alTop;
+  FLblRegexHint.Caption := '提示：支持正则表达式，使用前缀 re: ，例如 re:^~\\$.*';
+
+  // Advanced filters panel
+  FFiltersPanel := TPanel.Create(Self);
+  FFiltersPanel.Parent := FGrpIgnore;
+  FFiltersPanel.AlignWithMargins := True;
+  FFiltersPanel.Align := alTop;
+  FFiltersPanel.BevelOuter := bvNone;
+  FFiltersPanel.Height := 64;
+
+  FChkSizeMin := TCheckBox.Create(Self);
+  FChkSizeMin.Parent := FFiltersPanel;
+  FChkSizeMin.Left := 8;
+  FChkSizeMin.Top := 8;
+  FChkSizeMin.Caption := '最小大小(size>)';
+
+  FEdtSizeMin := TEdit.Create(Self);
+  FEdtSizeMin.Parent := FFiltersPanel;
+  FEdtSizeMin.Left := 140;
+  FEdtSizeMin.Top := 6;
+  FEdtSizeMin.Width := 80;
+  FEdtSizeMin.TextHint := '如 10MB';
+
+  FChkSizeMax := TCheckBox.Create(Self);
+  FChkSizeMax.Parent := FFiltersPanel;
+  FChkSizeMax.Left := 240;
+  FChkSizeMax.Top := 8;
+  FChkSizeMax.Caption := '最大大小(size<)';
+
+  FEdtSizeMax := TEdit.Create(Self);
+  FEdtSizeMax.Parent := FFiltersPanel;
+  FEdtSizeMax.Left := 372;
+  FEdtSizeMax.Top := 6;
+  FEdtSizeMax.Width := 80;
+  FEdtSizeMax.TextHint := '如 1GB';
+
+  FChkTimeAfter := TCheckBox.Create(Self);
+  FChkTimeAfter.Parent := FFiltersPanel;
+  FChkTimeAfter.Left := 8;
+  FChkTimeAfter.Top := 36;
+  FChkTimeAfter.Caption := '修改时间晚于(mtime>)';
+
+  FTimeAfterPicker := TDateTimePicker.Create(Self);
+  FTimeAfterPicker.Parent := FFiltersPanel;
+  FTimeAfterPicker.Left := 160;
+  FTimeAfterPicker.Top := 34;
+  FTimeAfterPicker.Width := 140;
+  FTimeAfterPicker.Format := 'yyyy-mm-dd';
+
+  FChkTimeBefore := TCheckBox.Create(Self);
+  FChkTimeBefore.Parent := FFiltersPanel;
+  FChkTimeBefore.Left := 320;
+  FChkTimeBefore.Top := 36;
+  FChkTimeBefore.Caption := '修改时间早于(mtime<)';
+
+  FTimeBeforePicker := TDateTimePicker.Create(Self);
+  FTimeBeforePicker.Parent := FFiltersPanel;
+  FTimeBeforePicker.Left := 480;
+  FTimeBeforePicker.Top := 34;
+  FTimeBeforePicker.Width := 140;
+  FTimeBeforePicker.Format := 'yyyy-mm-dd';
+
+  FBtnApplyFilters := TButton.Create(Self);
+  FBtnApplyFilters.Parent := FGrpIgnore;
+  FBtnApplyFilters.AlignWithMargins := True;
+  FBtnApplyFilters.Align := alTop;
+  FBtnApplyFilters.Height := 24;
+  FBtnApplyFilters.Caption := '应用高级过滤到规则';
+  FBtnApplyFilters.OnClick := btnApplyFiltersClick;
+
+  // Preset selector and import button
+  FPresetsCombo := TComboBox.Create(Self);
+  FPresetsCombo.Parent := FGrpIgnore;
+  FPresetsCombo.Align := alTop;
+  FPresetsCombo.Style := csDropDownList;
+  FPresetsCombo.Height := 22;
+  FPresetsCombo.Margins.Bottom := 4;
+  FPresetIds := TStringList.Create;
+
+  FBtnImportPreset := TButton.Create(Self);
+  FBtnImportPreset.Parent := FGrpIgnore;
+  FBtnImportPreset.AlignWithMargins := True;
+  FBtnImportPreset.Align := alTop;
+  FBtnImportPreset.Caption := '从预设导入';
+  FBtnImportPreset.Height := 24;
+  FBtnImportPreset.OnClick := btnImportPresetClick;
+
+  // Rule tester controls
+  FEdtTestPath := TEdit.Create(Self);
+  FEdtTestPath.Parent := FGrpIgnore;
+  FEdtTestPath.AlignWithMargins := True;
+  FEdtTestPath.Align := alTop;
+  FEdtTestPath.TextHint := '输入要测试的路径...';
+  FEdtTestPath.Height := 22;
+
+  FBtnTestRules := TButton.Create(Self);
+  FBtnTestRules.Parent := FGrpIgnore;
+  FBtnTestRules.AlignWithMargins := True;
+  FBtnTestRules.Align := alTop;
+  FBtnTestRules.Caption := '测试规则';
+  FBtnTestRules.Height := 24;
+  FBtnTestRules.OnClick := btnTestRulesClick;
+
+  FLblTestResult := TLabel.Create(Self);
+  FLblTestResult.Parent := FGrpIgnore;
+  FLblTestResult.AlignWithMargins := True;
+  FLblTestResult.Align := alTop;
+  FLblTestResult.Caption := '';
+
+  // 高级编辑按钮
+  FBtnAdvancedEdit := TButton.Create(Self);
+  FBtnAdvancedEdit.Parent := FGrpIgnore;
+  FBtnAdvancedEdit.AlignWithMargins := True;
+  FBtnAdvancedEdit.Align := alTop;
+  FBtnAdvancedEdit.Caption := '高级编辑器...';
+  FBtnAdvancedEdit.Height := 24;
+  FBtnAdvancedEdit.OnClick := btnAdvancedEditClick;
+
+  // 冲突策略按钮
+  FBtnConflictStrategy := TButton.Create(Self);
+  FBtnConflictStrategy.Parent := FGrpIgnore;
+  FBtnConflictStrategy.AlignWithMargins := True;
+  FBtnConflictStrategy.Align := alTop;
+  FBtnConflictStrategy.Caption := '冲突解决策略...';
+  FBtnConflictStrategy.Height := 24;
+  FBtnConflictStrategy.OnClick := btnConflictStrategyClick;
+
+  // 加载默认冲突策略配置
+  TfrmConflictStrategy.LoadConfigFromRegistry(FConflictConfig);
+
+  // load filters from memo (if any persisted tokens)
+  LoadFiltersFromMemo;
 end;
 
 procedure TfrmSyncTaskEdit.Initialize(ADatabase: TSyncDatabase; ATaskID: Integer = 0);
@@ -87,6 +272,7 @@ begin
     chkEnabled.Checked := Task.IsEnabled;
     cmbFileType.ItemIndex := Integer(Task.FileType);
     cmbSyncDirection.ItemIndex := Integer(Task.SyncDirection);
+    FMemoIgnore.Lines.Text := Task.FilterRules;
   end
   else
   begin
@@ -99,7 +285,11 @@ begin
     chkEnabled.Checked := True;
     cmbFileType.ItemIndex := 0;
     cmbSyncDirection.ItemIndex := 0;
+    FMemoIgnore.Clear;
   end;
+  // Sync advanced filter controls from current memo content
+  LoadFiltersFromMemo;
+  LoadPresets;
 end;
 
 function TfrmSyncTaskEdit.GetTaskID: Integer;
@@ -134,7 +324,7 @@ begin
   end;
   
   // Check whether the source path exists
-  if not DirectoryExists(edtSourcePath.Text) then
+  if not System.SysUtils.DirectoryExists(edtSourcePath.Text) then
   begin
     if MessageDlg('Source path does not exist. Continue saving?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
       Exit;
@@ -149,13 +339,13 @@ begin
   Task.IsEnabled := chkEnabled.Checked;
   Task.SyncMode := smManual; // 手动模式
   Task.SyncDirection := TSyncDirection(cmbSyncDirection.ItemIndex); // 同步方向
-  // 双向同步时使用时间优先策略
+  // 使用配置的冲突策略
   if Task.SyncDirection = sdBidirectional then
-    Task.ConflictStrategy := csNewerPriority
+    Task.ConflictStrategy := FConflictConfig.DefaultStrategy
   else
     Task.ConflictStrategy := csSourcePriority;
   Task.FileType := TFileCategory(cmbFileType.ItemIndex); // 文件类型
-  Task.FilterRules := ''; // 默认无过滤规则
+  Task.FilterRules := FMemoIgnore.Lines.Text; // 忽略/过滤规则
   Task.PresetID := 0;
   
   try
@@ -207,6 +397,345 @@ begin
   Dir := edtTargetPath.Text;
   if SelectDirectory('选择目标目录', '', Dir) then
     edtTargetPath.Text := Dir;
+end;
+
+procedure TfrmSyncTaskEdit.LoadPresets;
+var
+  Presets: TArray<TSyncPreset>;
+  P: TSyncPreset;
+begin
+  if not Assigned(FDatabase) then Exit;
+  FPresetsCombo.Items.BeginUpdate;
+  try
+    FPresetsCombo.Items.Clear;
+    FPresetIds.Clear;
+    Presets := FDatabase.GetAllPresets;
+    for P in Presets do
+    begin
+      FPresetsCombo.Items.Add(P.Name);
+      FPresetIds.Add(IntToStr(P.ID));
+    end;
+    if FPresetsCombo.Items.Count > 0 then
+      FPresetsCombo.ItemIndex := 0;
+  finally
+    FPresetsCombo.Items.EndUpdate;
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.btnImportPresetClick(Sender: TObject);
+var
+  Idx: Integer;
+  PresetId: Integer;
+  P: TSyncPreset;
+  JO: TJSONObject;
+  Arr: TJSONArray;
+  I: Integer;
+  L: TStringList;
+  S: string;
+begin
+  Idx := FPresetsCombo.ItemIndex;
+  if (Idx < 0) or (Idx >= FPresetIds.Count) then Exit;
+  PresetId := StrToIntDef(FPresetIds[Idx], 0);
+  if PresetId <= 0 then Exit;
+  P := FDatabase.GetPreset(PresetId);
+  if P.ID <= 0 then Exit;
+  L := TStringList.Create;
+  try
+    L.Text := FMemoIgnore.Lines.Text;
+    JO := TJSONObject(TJSONObject.ParseJSONValue(P.FilterRules));
+    try
+      if JO <> nil then
+      begin
+        // exclude_extensions -> direct masks
+        Arr := JO.GetValue<TJSONArray>('exclude_extensions');
+        if Assigned(Arr) then
+          for I := 0 to Arr.Count - 1 do
+          begin
+            S := Arr.Items[I].Value;
+            if S <> '' then L.Add(S);
+          end;
+        // exclude_directories -> convert to path masks
+        Arr := JO.GetValue<TJSONArray>('exclude_directories');
+        if Assigned(Arr) then
+          for I := 0 to Arr.Count - 1 do
+          begin
+            S := Arr.Items[I].Value;
+            if S <> '' then L.Add('*\\' + S + '\\*');
+          end;
+      end;
+    finally
+      JO.Free;
+    end;
+    // de-dup
+    L.CaseSensitive := False;
+    L.Sorted := True;
+    L.Duplicates := dupIgnore;
+    FMemoIgnore.Lines.Assign(L);
+  finally
+    L.Free;
+  end;
+end;
+
+function TfrmSyncTaskEdit.ShouldIgnoreTest(const APath: string; const MasksText: string): Boolean;
+var
+  Parts: TArray<string>;
+  Token, TrimmedToken, FN, Pattern: string;
+  RE: TRegEx;
+  HasSizeMin, HasSizeMax, HasTimeAfter, HasTimeBefore: Boolean;
+  SizeMinBytes, SizeMaxBytes: Int64;
+  TimeAfter, TimeBefore: TDateTime;
+  Sz: Int64;
+  MT: TDateTime;
+  function ParseSizeToBytes(const Txt: string; out Value: Int64): Boolean;
+  var
+    N: Double;
+    U, Dig: string;
+    C: Char;
+  begin
+    Result := False;
+    Dig := '';
+    U := '';
+    for C in Txt do
+      if CharInSet(C, ['0'..'9','.']) then
+        Dig := Dig + C
+      else if not (C = ' ') then
+        U := U + C;
+    if Dig = '' then Exit(False);
+    N := StrToFloatDef(Dig, -1);
+    if N < 0 then Exit(False);
+    U := LowerCase(Trim(U));
+    if (U = '') or (U = 'b') then
+      Value := Trunc(N)
+    else if (U = 'kb') or (U = 'k') then
+      Value := Trunc(N * 1024)
+    else if (U = 'mb') or (U = 'm') then
+      Value := Trunc(N * 1024 * 1024)
+    else if (U = 'gb') or (U = 'g') then
+      Value := Trunc(N * 1024 * 1024 * 1024)
+    else
+      Exit(False);
+    Result := True;
+  end;
+  function TryParseDate(const Txt: string; out D: TDateTime): Boolean;
+  begin
+    Result := TryISO8601ToDate(Txt, D) or TryStrToDate(Txt, D);
+  end;
+begin
+  Result := False;
+  FN := ExtractFileName(APath);
+  HasSizeMin := False;
+  HasSizeMax := False;
+  HasTimeAfter := False;
+  HasTimeBefore := False;
+  SizeMinBytes := 0;
+  SizeMaxBytes := 0;
+  TimeAfter := 0;
+  TimeBefore := 0;
+  Parts := MasksText.Split([',',';',#10,#13], TStringSplitOptions.ExcludeEmpty);
+  for Token in Parts do
+  begin
+    TrimmedToken := Trim(Token);
+    if TrimmedToken = '' then Continue;
+    if (Length(TrimmedToken) >= 3) and SameText(Copy(TrimmedToken, 1, 3), 're:') then
+    begin
+      Pattern := Trim(Copy(TrimmedToken, 4, MaxInt));
+      if Pattern = '' then Continue;
+      try
+        RE := TRegEx.Create(Pattern, [roIgnoreCase]);
+        if RE.IsMatch(APath) or RE.IsMatch(FN) then
+          Exit(True);
+      except
+      end;
+    end
+    else if (Length(TrimmedToken) > 5) and SameText(Copy(TrimmedToken, 1, 5), 'size>') then
+    begin
+      var ValTxt := Trim(Copy(TrimmedToken, 6, MaxInt));
+      var Bytes: Int64;
+      if ParseSizeToBytes(ValTxt, Bytes) then
+      begin
+        HasSizeMin := True;
+        SizeMinBytes := Bytes;
+      end;
+    end
+    else if (Length(TrimmedToken) > 5) and SameText(Copy(TrimmedToken, 1, 5), 'size<') then
+    begin
+      var ValTxt := Trim(Copy(TrimmedToken, 6, MaxInt));
+      var Bytes: Int64;
+      if ParseSizeToBytes(ValTxt, Bytes) then
+      begin
+        HasSizeMax := True;
+        SizeMaxBytes := Bytes;
+      end;
+    end
+    else if (Length(TrimmedToken) > 6) and SameText(Copy(TrimmedToken, 1, 6), 'mtime>') then
+    begin
+      var ValTxt := Trim(Copy(TrimmedToken, 7, MaxInt));
+      var D: TDateTime;
+      if TryParseDate(ValTxt, D) then
+      begin
+        HasTimeAfter := True;
+        TimeAfter := D;
+      end;
+    end
+    else if (Length(TrimmedToken) > 6) and SameText(Copy(TrimmedToken, 1, 6), 'mtime<') then
+    begin
+      var ValTxt := Trim(Copy(TrimmedToken, 7, MaxInt));
+      var D: TDateTime;
+      if TryParseDate(ValTxt, D) then
+      begin
+        HasTimeBefore := True;
+        TimeBefore := D;
+      end;
+    end
+    else
+    begin
+      if MatchesMask(FN, TrimmedToken) or MatchesMask(APath, TrimmedToken) then
+        Exit(True);
+    end;
+  end;
+  if TFile.Exists(APath) then
+  begin
+    if HasSizeMin or HasSizeMax then
+    begin
+      try
+        Sz := TFile.GetSize(APath);
+        if HasSizeMin and (Sz < SizeMinBytes) then Exit(True);
+        if HasSizeMax and (Sz > SizeMaxBytes) then Exit(True);
+      except
+      end;
+    end;
+    if HasTimeAfter or HasTimeBefore then
+    begin
+      try
+        MT := TFile.GetLastWriteTime(APath);
+        if HasTimeAfter and (MT < TimeAfter) then Exit(True);
+        if HasTimeBefore and (MT > TimeBefore) then Exit(True);
+      except
+      end;
+    end;
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.btnTestRulesClick(Sender: TObject);
+var
+  Path: string;
+  Ign: Boolean;
+begin
+  Path := Trim(FEdtTestPath.Text);
+  if Path = '' then
+  begin
+    FLblTestResult.Caption := '请输入测试路径';
+    Exit;
+  end;
+  Ign := ShouldIgnoreTest(Path, FMemoIgnore.Lines.Text);
+  if Ign then
+  begin
+    FLblTestResult.Font.Color := clRed;
+    FLblTestResult.Caption := '匹配：该路径将被忽略';
+  end
+  else
+  begin
+    FLblTestResult.Font.Color := clGreen;
+    FLblTestResult.Caption := '不匹配：该路径不会被忽略';
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.btnApplyFiltersClick(Sender: TObject);
+begin
+  ApplyFilterControlsToMemo;
+end;
+
+procedure TfrmSyncTaskEdit.LoadFiltersFromMemo;
+var
+  Tokens: TArray<string>;
+  Tkn: string;
+  function HasPrefix(const S, Pfx: string): Boolean;
+  begin
+    Result := (Length(S) >= Length(Pfx)) and SameText(Copy(S, 1, Length(Pfx)), Pfx);
+  end;
+begin
+  Tokens := FMemoIgnore.Lines.Text.Split([',',';',#10,#13], TStringSplitOptions.ExcludeEmpty);
+  for Tkn in Tokens do
+  begin
+    var S := Trim(Tkn);
+    if HasPrefix(S, 'size>') then
+    begin
+      FChkSizeMin.Checked := True;
+      FEdtSizeMin.Text := Trim(Copy(S, 6, MaxInt));
+    end
+    else if HasPrefix(S, 'size<') then
+    begin
+      FChkSizeMax.Checked := True;
+      FEdtSizeMax.Text := Trim(Copy(S, 6, MaxInt));
+    end
+    else if HasPrefix(S, 'mtime>') then
+    begin
+      FChkTimeAfter.Checked := True;
+      var D: TDateTime;
+      if TryISO8601ToDate(Trim(Copy(S, 7, MaxInt)), D) or TryStrToDate(Trim(Copy(S, 7, MaxInt)), D) then
+        FTimeAfterPicker.Date := D;
+    end
+    else if HasPrefix(S, 'mtime<') then
+    begin
+      FChkTimeBefore.Checked := True;
+      var D: TDateTime;
+      if TryISO8601ToDate(Trim(Copy(S, 7, MaxInt)), D) or TryStrToDate(Trim(Copy(S, 7, MaxInt)), D) then
+        FTimeBeforePicker.Date := D;
+    end;
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.ApplyFilterControlsToMemo;
+var
+  Tokens: TArray<string>;
+  Kept: TStringList;
+  Tkn: string;
+begin
+  Kept := TStringList.Create;
+  try
+    Tokens := FMemoIgnore.Lines.Text.Split([',',';',#10,#13], TStringSplitOptions.ExcludeEmpty);
+    for Tkn in Tokens do
+    begin
+      var S := Trim(Tkn);
+      if (S = '') then Continue;
+      if SameText(Copy(S,1,5),'size>') or SameText(Copy(S,1,5),'size<') or
+         SameText(Copy(S,1,6),'mtime>') or SameText(Copy(S,1,6),'mtime<') then
+        Continue;
+      Kept.Add(S);
+    end;
+    if FChkSizeMin.Checked and (Trim(FEdtSizeMin.Text) <> '') then
+      Kept.Add('size>' + Trim(FEdtSizeMin.Text));
+    if FChkSizeMax.Checked and (Trim(FEdtSizeMax.Text) <> '') then
+      Kept.Add('size<' + Trim(FEdtSizeMax.Text));
+    if FChkTimeAfter.Checked then
+      Kept.Add('mtime>' + FormatDateTime('yyyy-mm-dd', FTimeAfterPicker.Date));
+    if FChkTimeBefore.Checked then
+      Kept.Add('mtime<' + FormatDateTime('yyyy-mm-dd', FTimeBeforePicker.Date));
+    FMemoIgnore.Lines.Text := StringReplace(Trim(Kept.Text), sLineBreak, #13#10, [rfReplaceAll]);
+  finally
+    Kept.Free;
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.btnAdvancedEditClick(Sender: TObject);
+var
+  RulesText: string;
+begin
+  RulesText := FMemoIgnore.Lines.Text;
+  if TfrmFilterRulesEditor.EditRules(Self, RulesText) then
+  begin
+    FMemoIgnore.Lines.Text := RulesText;
+    LoadFiltersFromMemo;
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.btnConflictStrategyClick(Sender: TObject);
+begin
+  if TfrmConflictStrategy.EditConfig(Self, FConflictConfig) then
+  begin
+    // 保存到注册表
+    TfrmConflictStrategy.SaveConfigToRegistry(FConflictConfig);
+  end;
 end;
 
 end.

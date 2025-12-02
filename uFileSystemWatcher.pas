@@ -4,7 +4,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.Generics.Collections,
-  System.IOUtils, System.SyncObjs, uNativeFileWatcher;
+  System.IOUtils, System.SyncObjs, uNativeFileWatcher, uFastFileEnumerator;
 
 type
   TFileAction = (faAdded, faModified, faDeleted, faRenamed);
@@ -90,10 +90,8 @@ var
 begin
   Result := TDictionary<string, Int64>.Create;
   if (FPath = '') or (not TDirectory.Exists(FPath)) then Exit;
-  if FRecursive then
-    Files := TDirectory.GetFiles(FPath, '*', TSearchOption.soAllDirectories)
-  else
-    Files := TDirectory.GetFiles(FPath, '*', TSearchOption.soTopDirectoryOnly);
+  // 使用高效文件枚举
+  Files := TFastFileEnumerator.GetFiles(FPath, FRecursive);
   for F in Files do
   begin
     try

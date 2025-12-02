@@ -73,8 +73,8 @@ begin
   TempDir := TPath.GetTempPath;
   Recovery := TNetworkRecovery.Create(TempDir);
   try
-    Assert.IsTrue(Recovery.CheckPathAvailable, 'Local temp path should be available');
-    Assert.AreEqual(0, Recovery.RetryCount, 'Retry count should be 0 for successful check');
+    Assert.IsTrue(Recovery.IsAvailable, 'Local temp path should be available');
+    Assert.AreEqual(Integer(npsAvailable), Integer(Recovery.Status), 'Status should be Available');
   finally
     Recovery.Free;
   end;
@@ -88,7 +88,7 @@ begin
   InvalidPath := 'Z:\NonExistent\Path\That\Does\Not\Exist';
   Recovery := TNetworkRecovery.Create(InvalidPath);
   try
-    Assert.IsFalse(Recovery.CheckPathAvailable, 'Invalid path should not be available');
+    Assert.IsFalse(Recovery.IsAvailable, 'Invalid path should not be available');
   finally
     Recovery.Free;
   end;

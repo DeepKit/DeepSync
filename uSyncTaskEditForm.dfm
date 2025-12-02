@@ -1,4 +1,4 @@
-﻿object frmSyncTaskEdit: TfrmSyncTaskEdit
+object frmSyncTaskEdit: TfrmSyncTaskEdit
   Left = 0
   Top = 0
   BorderStyle = bsDialog
@@ -12,9 +12,7 @@
   Font.Name = 'Tahoma'
   Font.Style = []
   Position = poScreenCenter
-  OldCreateOrder = False
   OnCreate = FormCreate
-  PixelsPerInch = 96
   TextHeight = 13
   object pnlTop: TPanel
     Left = 0
@@ -27,7 +25,7 @@
     object lblTitle: TLabel
       Left = 16
       Top = 16
-      Width = 84
+      Width = 96
       Height = 16
       Caption = #28155#21152#21516#27493#20219#21153
       Font.Charset = DEFAULT_CHARSET
@@ -56,9 +54,37 @@
       object lblName: TLabel
         Left = 16
         Top = 24
-        Width = 52
+        Width = 48
         Height = 13
         Caption = #20219#21153#21517#31216
+      end
+      object lblSourcePath: TLabel
+        Left = 16
+        Top = 56
+        Width = 36
+        Height = 13
+        Caption = #28304#36335#24452
+      end
+      object lblTargetPath: TLabel
+        Left = 16
+        Top = 88
+        Width = 48
+        Height = 13
+        Caption = #30446#26631#36335#24452
+      end
+      object lblFileType: TLabel
+        Left = 16
+        Top = 120
+        Width = 48
+        Height = 13
+        Caption = #25991#20214#31867#22411
+      end
+      object lblSyncDirection: TLabel
+        Left = 16
+        Top = 152
+        Width = 48
+        Height = 13
+        Caption = #21516#27493#26041#21521
       end
       object edtName: TEdit
         Left = 100
@@ -66,13 +92,6 @@
         Width = 350
         Height = 21
         TabOrder = 0
-      end
-      object lblSourcePath: TLabel
-        Left = 16
-        Top = 56
-        Width = 39
-        Height = 13
-        Caption = #28304#36335#24452
       end
       object edtSourcePath: TEdit
         Left = 100
@@ -90,13 +109,6 @@
         TabOrder = 2
         OnClick = btnBrowseSourceClick
       end
-      object lblTargetPath: TLabel
-        Left = 16
-        Top = 88
-        Width = 52
-        Height = 13
-        Caption = #30446#26631#36335#24452
-      end
       object edtTargetPath: TEdit
         Left = 100
         Top = 84
@@ -113,13 +125,6 @@
         TabOrder = 4
         OnClick = btnBrowseTargetClick
       end
-      object lblFileType: TLabel
-        Left = 16
-        Top = 120
-        Width = 52
-        Height = 13
-        Caption = #25991#20214#31867#22411
-      end
       object cmbFileType: TComboBox
         Left = 100
         Top = 116
@@ -134,13 +139,6 @@
           #35270#39057#31867
           #25991#26723#31867
           #24320#21457#31867)
-      end
-      object lblSyncDirection: TLabel
-        Left = 16
-        Top = 152
-        Width = 52
-        Height = 13
-        Caption = #21516#27493#26041#21521
       end
       object cmbSyncDirection: TComboBox
         Left = 100

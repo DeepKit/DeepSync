@@ -1,6 +1,6 @@
 # syncLocal Bug 修复记录
 
-**更新时间**: 2025-11-27
+**更新时间**: 2025-12-02
 
 ---
 
@@ -56,17 +56,71 @@ TDelayedDeleteManager.CleanupExpired(FTargetPath, FDatabase.Connection);
 
 ---
 
+## 2025-12-02 修复记录
+
+### 1. 配置管理模块集成
+**问题**: 硬编码参数分散在各模块中，难以统一管理
+**解决方案**: 创建 uAppConfig.pas 集中式配置管理器
+```pascal
+// 更新的模块
+- uFileCopyUtils.pas: 从 AppConfig.FileCopy 读取默认值
+- uNetworkRecovery.pas: 从 AppConfig.NetworkRecovery 读取默认值
+- uSyncTaskModel.pas: 从 AppConfig.SyncTaskDefaults 读取默认值
+```
+
+### 2. uNetworkRecovery 构造函数声明不一致
+**问题**: 接口和实现的默认参数不一致，导致编译错误 E2037
+**解决方案**: 统一接口和实现的默认参数为 0
+```pascal
+// 接口和实现都修改为
+constructor Create(const APath: string; ACheckInterval: Integer = 0; AMaxRetries: Integer = 0);
+```
+
+### 3. 测试项目缺少依赖单元
+**问题**: syncLocalTests.dpr 缺少 uAppConfig 和其他依赖单元
+**解决方案**: 添加所有必要的单元引用
+```pascal
+// 添加的单元
+uAppConfig, uBasicProtection, uAntiTamperPackage, uDatabaseConfig,
+uNativeFileWatcher, uFileSystemWatcher, uNetworkPathManager,
+uConflictResolver, uRealtimeSyncManager, uSyncPresets, uSyncFilter,
+uSyncTaskModel, uSyncTaskRepository, uSyncTaskExecutor, uSyncTaskMonitor,
+uFileSyncComparerSimple, uSyncExecutorSimple
+```
+
+### 4. 测试项目重复声明 uDelayedDelete
+**问题**: uDelayedDelete 被声明了两次，导致编译错误 E2004
+**解决方案**: 删除重复的声明
+
+---
+
+## 2025-11-28 修复记录
+
+### 1. P0 资源泄漏修复
+**问题**: syncLocal.dpr 中 hSingleInstanceMutex 可能泄漏
+**解决方案**: 在 finally 块中确保释放 Mutex
+
+### 2. P0 线程安全修复
+**问题**: TSyncDatabase 数据库操作缺少线程同步
+**解决方案**: 为所有数据库操作增加 TCriticalSection 锁保护
+
+### 3. P0 匿名线程竞态条件
+**问题**: 匿名线程中对象引用可能在线程执行前被释放
+**解决方案**: 修复线程模型，确保对象生命周期正确
+
+---
+
 ## 已知问题（待解决）
 
 ### 轻微问题
-1. **编译警告**: 多处 `W1057 Implicit string cast` 警告（不影响功能）
-2. **未使用变量**: `MarkAsPurged` 方法暂未使用（预留接口）
+1. **编译警告**: W1057 Implicit string cast 警告 (uSyncEngine.pas:326,344)
+2. **平台特定警告**: W1002 TFileAttribute is platform specific
 3. **FireDAC Stan.Param 提示**: 内联函数未展开提示（不影响性能）
 
-### 功能增强建议
-1. **回收站UI管理界面** - 可视化管理回收站文件
-2. **文件哈希算法优化** - 当前使用简单组合，可升级为SHA256
-3. **清理间隔可配置** - 当前固定6小时，可设置为用户可配置
+### 功能增强建议 (已完成)
+1. ✅ **回收站UI管理界面** - Phase 6.1 完成
+2. ✅ **文件哈希算法优化** - P2 完成 (uFileHasher.pas SHA256)
+3. ✅ **清理间隔可配置** - P3.1 完成 (uAppConfig.pas)
 
 ---
 
