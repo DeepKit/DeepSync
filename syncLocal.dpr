@@ -28,6 +28,12 @@ uses
   uAppConfig in 'uAppConfig.pas',
   uPerformanceMonitor in 'uPerformanceMonitor.pas',
   uFastFileEnumerator in 'uFastFileEnumerator.pas',
+  uCredentialManager in 'uCredentialManager.pas',
+  uNetworkCredentialForm in 'uNetworkCredentialForm.pas' {frmNetworkCredential},
+  uExceptionHandler in 'uExceptionHandler.pas',
+  uWebDAVClient in 'uWebDAVClient.pas',
+  uWebDAVSyncProvider in 'uWebDAVSyncProvider.pas',
+  uWebDAVCredentialForm in 'uWebDAVCredentialForm.pas' {frmWebDAVCredential},
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB;
 
 {$R *.res}

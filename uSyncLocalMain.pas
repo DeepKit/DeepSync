@@ -11,7 +11,8 @@ uses
   Vcl.Menus, System.IOUtils, System.Win.Registry,
   uSyncEngine, uSyncDatabase, uSyncLocalTrayIcon, uDatabaseConfig, 
   uSyncSettingsForm, uSyncTaskEditForm, uDelayedDelete, uRecycleManagerForm,
-  uSyncHistory, uGlobalExcludeForm, uPerformanceMonitor;
+  uSyncHistory, uGlobalExcludeForm, uPerformanceMonitor, uNetworkCredentialForm,
+  uWebDAVCredentialForm;
 
 type
   TfrmSyncLocalMain = class(TForm)
@@ -57,6 +58,8 @@ type
     procedure miAboutClick(Sender: TObject);
     procedure miHistoryClick(Sender: TObject);
     procedure miGlobalExcludeClick(Sender: TObject);
+    procedure miNetworkCredentialClick(Sender: TObject);
+    procedure miWebDAVCredentialClick(Sender: TObject);
     procedure WMQueryEndSession(var Message: TWMQueryEndSession); message WM_QUERYENDSESSION;
     procedure WMSize(var Message: TWMSize); message WM_SIZE;
 
@@ -184,6 +187,18 @@ begin
   GlobalExcludeItem.Caption := '全局排除规则(&G)...';
   GlobalExcludeItem.OnClick := miGlobalExcludeClick;
   miTools.Add(GlobalExcludeItem);
+  
+  // 动态添加"网络凭据管理"菜单项
+  var NetworkCredItem := TMenuItem.Create(MainMenu1);
+  NetworkCredItem.Caption := '网络凭据管理(&N)...';
+  NetworkCredItem.OnClick := miNetworkCredentialClick;
+  miTools.Add(NetworkCredItem);
+  
+  // 动态添加"WebDAV 凭据管理"菜单项
+  var WebDAVCredItem := TMenuItem.Create(MainMenu1);
+  WebDAVCredItem.Caption := 'WebDAV 凭据管理(&W)...';
+  WebDAVCredItem.OnClick := miWebDAVCredentialClick;
+  miTools.Add(WebDAVCredItem);
   
   // 支持 /silent 参数：开机自启时隐藏窗口到托盘
   for var I := 1 to ParamCount do
@@ -798,6 +813,18 @@ begin
   // 打开全局排除规则编辑窗口
   if TfrmGlobalExclude.EditRules(Self) then
     LogMessage('全局排除规则已更新');
+end;
+
+procedure TfrmSyncLocalMain.miNetworkCredentialClick(Sender: TObject);
+begin
+  // 打开网络凭据管理窗口
+  TfrmNetworkCredential.EditCredential('');
+end;
+
+procedure TfrmSyncLocalMain.miWebDAVCredentialClick(Sender: TObject);
+begin
+  // 打开 WebDAV 凭据管理窗口
+  TfrmWebDAVCredential.EditCredential('');
 end;
 
 procedure TfrmSyncLocalMain.CleanupTimerProc(Sender: TObject);

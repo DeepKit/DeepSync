@@ -12,7 +12,8 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf, FireDAC.VCLUI.Wait, FireDAC.Comp.UI,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger;
+  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  uExceptionHandler, uWebDAVClient;
 
 type
   // 同步模式枚举
@@ -221,7 +222,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('数据库连接失败: ' + E.Message);
+      ExceptionHandler.Handle(E, 'SyncDatabase.Connect');
       Result := False;
     end;
   end;
@@ -262,7 +263,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('重建数据库失败: ' + E.Message);
+      ExceptionHandler.Handle(E, 'SyncDatabase.RebuildDatabase');
       raise;
     end;
   end;
@@ -519,11 +520,15 @@ begin
         raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
       end;
       
-      ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
-      if ValidationResult <> pvrValid then
+      // WebDAV URL 跳过本地路径验证
+      if not IsWebDAVPath(ATask.TargetPath) then
       begin
-        LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-        raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
+        if ValidationResult <> pvrValid then
+        begin
+          LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+          raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        end;
       end;
       
       OutputDebugString('CreateSyncTask: Preparing SQL statement');
@@ -594,11 +599,15 @@ begin
         raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
       end;
       
-      ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
-      if ValidationResult <> pvrValid then
+      // WebDAV URL 跳过本地路径验证
+      if not IsWebDAVPath(ATask.TargetPath) then
       begin
-        LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-        raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
+        if ValidationResult <> pvrValid then
+        begin
+          LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+          raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        end;
       end;
       
       // 重建 SQL，避免在无预设时绑定 NULL 参数

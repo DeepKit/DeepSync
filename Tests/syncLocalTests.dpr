@@ -57,7 +57,15 @@ uses
   uFileSyncComparerSimple in '..\uFileSyncComparerSimple.pas',
   uSyncExecutorSimple in '..\uSyncExecutorSimple.pas',
   uPerformanceMonitor in '..\uPerformanceMonitor.pas',
-  uFastFileEnumerator in '..\uFastFileEnumerator.pas';
+  uFastFileEnumerator in '..\uFastFileEnumerator.pas',
+  uCredentialManager in '..\uCredentialManager.pas',
+  uCredentialManagerTests in 'uCredentialManagerTests.pas',
+  uExceptionHandler in '..\uExceptionHandler.pas',
+  uExceptionHandlerTests in 'uExceptionHandlerTests.pas',
+  uWebDAVClient in '..\uWebDAVClient.pas',
+  uWebDAVSyncProvider in '..\uWebDAVSyncProvider.pas',
+  uWebDAVCredentialForm in '..\uWebDAVCredentialForm.pas',
+  uWebDAVResumeTests in 'uWebDAVResumeTests.pas';
 
 {$IFNDEF TESTINSIGHT}
 var

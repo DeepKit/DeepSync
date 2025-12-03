@@ -1,68 +1,98 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<test-results name="D:\_Progs\02Business\syncLocal\Tests\syncLocalTests.exe" total="74" errors="0" failures="0" ignored="0" inconclusive="0" not-run="0" skipped="0" invalid="0" date="2025-12-02" time="32.009">
+<test-results name="D:\_Progs\02Business\syncLocal\Tests\syncLocalTests.exe" total="95" errors="0" failures="0" ignored="0" inconclusive="0" not-run="0" skipped="0" invalid="0" date="2025-12-03" time="42.562">
   <culture-info current-culture="en" current-uiculture="en" />
-  <test-suite type="Assembly" name="syncLocalTests.exe" executed="true" result="Success" success="True" time="32.009" asserts="0">
+  <test-suite type="Assembly" name="syncLocalTests.exe" executed="true" result="Success" success="True" time="42.562" asserts="0">
     <results>
-        <test-suite type="Namespace" name="uFailedFileRetryTests" executed="true" result="Success" success="True" time="0.327" asserts="0" >
+        <test-suite type="Namespace" name="uCredentialManagerTests" executed="true" result="Success" success="True" time="0.043" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TFailedFileRetryTests" executed="True" result="Success" success="True" time="0.327" >
+              <test-suite type="Fixture" name="TCredentialManagerTests" executed="True" result="Success" success="True" time="0.043" >
                 <results>
-                  <test-case name="Test_RecordFailure" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="TestSaveAndLoadCredential" executed="True" result="Success" success="True" time="0.008" asserts="0" />
+                  <test-case name="TestCredentialExists" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="TestDeleteCredential" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                  <test-case name="TestNetworkCredentialHelpers" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="TestGetFullUserName" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestEmptyCredential" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="uExceptionHandlerTests" executed="true" result="Success" success="True" time="0.001" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TExceptionHandlerTests" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="TestESyncLocalExceptionCreate" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestESyncLocalExceptionGetFullMessage" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestSpecificExceptionTypes" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestExceptionHandlerSafeExecute" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestExceptionHandlerClassify" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestIsRetryable" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestGetRetryDelay" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestExceptionWrap" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="uFailedFileRetryTests" executed="true" result="Success" success="True" time="0.311" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TFailedFileRetryTests" executed="True" result="Success" success="True" time="0.311" >
+                <results>
+                  <test-case name="Test_RecordFailure" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_GetPendingRetries" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_MarkAsResolved" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_IncrementRetryCount" executed="True" result="Success" success="True" time="0.117" asserts="0" />
-                  <test-case name="Test_CleanupResolved" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_CleanupExceededRetries" executed="True" result="Success" success="True" time="0.068" asserts="0" />
+                  <test-case name="Test_MarkAsResolved" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_IncrementRetryCount" executed="True" result="Success" success="True" time="0.105" asserts="0" />
+                  <test-case name="Test_CleanupResolved" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_CleanupExceededRetries" executed="True" result="Success" success="True" time="0.067" asserts="0" />
                   <test-case name="Test_ProgressiveBackoff" executed="True" result="Success" success="True" time="0.106" asserts="0" />
                 </results>
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uFileCopyUtilsTests" executed="true" result="Success" success="True" time="6.220" asserts="0" >
+        <test-suite type="Namespace" name="uFileCopyUtilsTests" executed="true" result="Success" success="True" time="6.261" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TFileCopyUtilsTests" executed="True" result="Success" success="True" time="6.220" >
+              <test-suite type="Fixture" name="TFileCopyUtilsTests" executed="True" result="Success" success="True" time="6.261" >
                 <results>
-                  <test-case name="Test_SingleFileCopy_Success" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_SingleFileCopy_PreservesTimestamp" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_SingleFileCopy_SourceNotFound" executed="True" result="Success" success="True" time="2.023" asserts="0" />
-                  <test-case name="Test_SingleFileCopy_CreatesTargetDir" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_LargeFileCopy_Chunked" executed="True" result="Success" success="True" time="0.022" asserts="0" />
-                  <test-case name="Test_BatchCopy_Parallel" executed="True" result="Success" success="True" time="0.062" asserts="0" />
+                  <test-case name="Test_SingleFileCopy_Success" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_SingleFileCopy_PreservesTimestamp" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_SingleFileCopy_SourceNotFound" executed="True" result="Success" success="True" time="2.020" asserts="0" />
+                  <test-case name="Test_SingleFileCopy_CreatesTargetDir" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_LargeFileCopy_Chunked" executed="True" result="Success" success="True" time="0.025" asserts="0" />
+                  <test-case name="Test_BatchCopy_Parallel" executed="True" result="Success" success="True" time="0.092" asserts="0" />
                   <test-case name="Test_BatchCopy_EmptyList" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_BatchCopy_PartialFailure" executed="True" result="Success" success="True" time="2.013" asserts="0" />
-                  <test-case name="Test_CopyCancel" executed="True" result="Success" success="True" time="2.059" asserts="0" />
-                  <test-case name="Test_ProgressCallback" executed="True" result="Success" success="True" time="0.005" asserts="0" />
-                  <test-case name="Test_QuickCopyFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_CopyCancel" executed="True" result="Success" success="True" time="2.064" asserts="0" />
+                  <test-case name="Test_ProgressCallback" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="Test_QuickCopyFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
                 </results>
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uFileHasherTests" executed="true" result="Success" success="True" time="0.189" asserts="0" >
+        <test-suite type="Namespace" name="uFileHasherTests" executed="true" result="Success" success="True" time="0.203" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TFileHasherTests" executed="True" result="Success" success="True" time="0.189" >
+              <test-suite type="Fixture" name="TFileHasherTests" executed="True" result="Success" success="True" time="0.203" >
                 <results>
-                  <test-case name="Test_ComputeSHA256_FullHash" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_ComputeSHA256_FullHash" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_ComputeSHA256_SampleHash" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_ComputeSHA256_QuickHash" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_CompareFiles_Identical" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_CompareFiles_Different" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_CompareFiles_DifferentSize" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_VerifyFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LargeFile_SampleHash" executed="True" result="Success" success="True" time="0.165" asserts="0" />
+                  <test-case name="Test_CompareFiles_DifferentSize" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_VerifyFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_LargeFile_SampleHash" executed="True" result="Success" success="True" time="0.166" asserts="0" />
                 </results>
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uFileScannerTests" executed="true" result="Success" success="True" time="0.043" asserts="0" >
+        <test-suite type="Namespace" name="uFileScannerTests" executed="true" result="Success" success="True" time="0.037" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TFileScannerTests" executed="True" result="Success" success="True" time="0.043" >
+              <test-suite type="Fixture" name="TFileScannerTests" executed="True" result="Success" success="True" time="0.037" >
                 <results>
                   <test-case name="Test_ScanEmptyDirectory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_ScanSimpleDirectory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_ScanRecursiveDirectory" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_ScanWithIgnorePatterns" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ScanSimpleDirectory" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_ScanRecursiveDirectory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ScanWithIgnorePatterns" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_BatchProcessing" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_IteratorMode" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_IteratorMode" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                 </results>
               </test-suite>
           </results>
@@ -73,7 +103,7 @@
                 <results>
                   <test-case name="Test_LoggerInitialization" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_LogLevels" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogToFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_LogToMemory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_ThreadSafety" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_LogFiltering" executed="True" result="Success" success="True" time="0.000" asserts="0" />
@@ -96,55 +126,70 @@
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uPathSecurityTests" executed="true" result="Success" success="True" time="23.748" asserts="0" >
+        <test-suite type="Namespace" name="uPathSecurityTests" executed="true" result="Success" success="True" time="32.707" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TPathSecurityTests" executed="True" result="Success" success="True" time="23.748" >
+              <test-suite type="Fixture" name="TPathSecurityTests" executed="True" result="Success" success="True" time="32.707" >
                 <results>
                   <test-case name="Test_ValidPath" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_EmptyPath" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_DirectoryTraversal" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_InvalidCharacters" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_UNCPaths" executed="True" result="Success" success="True" time="23.747" asserts="0" />
+                  <test-case name="Test_UNCPaths" executed="True" result="Success" success="True" time="32.707" asserts="0" />
                   <test-case name="Test_RelativePaths" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_GetValidationErrorMessage" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                 </results>
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uSyncDatabaseTests" executed="true" result="Success" success="True" time="0.135" asserts="0" >
+        <test-suite type="Namespace" name="uSyncDatabaseTests" executed="true" result="Success" success="True" time="0.132" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TSyncDatabaseTests" executed="True" result="Success" success="True" time="0.135" >
+              <test-suite type="Fixture" name="TSyncDatabaseTests" executed="True" result="Success" success="True" time="0.132" >
                 <results>
                   <test-case name="Test_Connect_Creates_Database" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_Reconnect_Works" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="Test_Reconnect_Works" executed="True" result="Success" success="True" time="0.005" asserts="0" />
                   <test-case name="Test_CreateTask_Returns_Valid_ID" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_GetTask_Returns_Correct_Data" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_UpdateTask_Persists_Changes" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_DeleteTask_Removes_Record" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_GetAllTasks_Returns_All" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_GetEnabledTasks_Filters_Disabled" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_CreatePreset_Returns_Valid_ID" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_GetTask_Returns_Correct_Data" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_UpdateTask_Persists_Changes" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_DeleteTask_Removes_Record" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_GetAllTasks_Returns_All" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_GetEnabledTasks_Filters_Disabled" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_CreatePreset_Returns_Valid_ID" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_GetAllPresets_Returns_Presets" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_SystemPresets_Are_Created" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_CreateHistory_Returns_Valid_ID" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_GetHistory_Returns_Records" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_Transaction_Commit" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_GetHistory_Returns_Records" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_Transaction_Commit" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                   <test-case name="Test_Transaction_Rollback" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                 </results>
               </test-suite>
           </results>
         </test-suite>
-        <test-suite type="Namespace" name="uSyncEngineIntegrationTests" executed="true" result="Success" success="True" time="1.338" asserts="0" >
+        <test-suite type="Namespace" name="uSyncEngineIntegrationTests" executed="true" result="Success" success="True" time="1.343" asserts="0" >
           <results>
-              <test-suite type="Fixture" name="TSyncEngineIntegrationTests" executed="True" result="Success" success="True" time="1.338" >
+              <test-suite type="Fixture" name="TSyncEngineIntegrationTests" executed="True" result="Success" success="True" time="1.343" >
                 <results>
                   <test-case name="Test_Ignore_Masks_And_Regex" executed="True" result="Success" success="True" time="0.006" asserts="0" />
-                  <test-case name="Test_Ignore_Size_And_MTime" executed="True" result="Success" success="True" time="0.010" asserts="0" />
-                  <test-case name="Test_Basic_SourceToTarget_Sync" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="Test_Ignore_Size_And_MTime" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                  <test-case name="Test_Basic_SourceToTarget_Sync" executed="True" result="Success" success="True" time="0.006" asserts="0" />
                   <test-case name="Test_Bidirectional_Sync" executed="True" result="Success" success="True" time="0.006" asserts="0" />
-                  <test-case name="Test_Delete_Propagation" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="Test_Delete_Propagation" executed="True" result="Success" success="True" time="0.006" asserts="0" />
                   <test-case name="Test_Hash_Comparison_Mode" executed="True" result="Success" success="True" time="0.110" asserts="0" />
-                  <test-case name="Test_Update_Only_Modified_Files" executed="True" result="Success" success="True" time="1.116" asserts="0" />
+                  <test-case name="Test_Update_Only_Modified_Files" executed="True" result="Success" success="True" time="1.124" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="uWebDAVResumeTests" executed="true" result="Success" success="True" time="1.516" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TWebDAVResumeTests" executed="True" result="Success" success="True" time="1.516" >
+                <results>
+                  <test-case name="Test_ConfigDefaults_EnableResumeTrue" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConfigDefaults_ChunkSize4MB" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConfigDefaults_MaxResumeAge24Hours" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TransferState_SaveAndLoad" executed="True" result="Success" success="True" time="0.004" asserts="0" />
+                  <test-case name="Test_TransferState_Clear" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_TransferState_CleanupExpired" executed="True" result="Success" success="True" time="1.502" asserts="0" />
+                  <test-case name="Test_TransferStateFile_PathHashing" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                 </results>
               </test-suite>
           </results>

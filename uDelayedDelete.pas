@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
   System.Generics.Collections, Winapi.Windows, System.Win.Registry,
-  FireDAC.Comp.Client, uFastFileEnumerator;
+  FireDAC.Comp.Client, uFastFileEnumerator, uExceptionHandler;
 
 const
   RECYCLE_DIR_NAME = '.syncLocal_recycle';
@@ -174,7 +174,7 @@ begin
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('MoveToRecycle failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.MoveToRecycle:' + FilePath);
       Result := False;
     end;
   end;
@@ -233,7 +233,7 @@ begin
     CleanupEmptyDirs(RecyclePath);
   except
     on E: Exception do
-      OutputDebugString(PChar('CleanupExpired failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.CleanupExpired:' + BasePath);
   end;
 end;
 
@@ -275,7 +275,7 @@ begin
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('RestoreFromRecycle failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.RestoreFromRecycle:' + RecycledPath);
       Result := False;
     end;
   end;
@@ -318,7 +318,7 @@ begin
     end;
   except
     on E: Exception do
-      OutputDebugString(PChar('EmptyRecycleBin failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.EmptyRecycleBin:' + BasePath);
   end;
 end;
 
@@ -366,7 +366,7 @@ begin
     Result := True;
   except
     on E: Exception do
-      OutputDebugString(PChar('RecordToDatabase failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
   end;
   Query.Free;
 end;
@@ -387,7 +387,7 @@ begin
     Result := True;
   except
     on E: Exception do
-      OutputDebugString(PChar('MarkAsPurged failed: ' + E.Message));
+      ExceptionHandler.Handle(E, 'DelayedDelete.MarkAsPurged');
   end;
   Query.Free;
 end;

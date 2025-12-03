@@ -55,7 +55,7 @@ type
 implementation
 
 uses
-  System.Masks, uLogger;
+  System.Masks, uLogger, uExceptionHandler;
 
 { TFileScanner }
 
@@ -164,7 +164,7 @@ begin
     Logger.LogInfo('FileScanner', Format('File enumeration completed: %d files processed', [TotalProcessed]));
   except
     on E: Exception do
-      Logger.LogError('FileScanner', 'File enumeration failed: ' + E.Message);
+      ExceptionHandler.Handle(E, 'FileScanner.EnumerateFiles:' + FRootPath);
   end;
 end;
 

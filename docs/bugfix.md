@@ -1,6 +1,6 @@
 # syncLocal Bug 修复记录
 
-**更新时间**: 2025-12-02
+**更新时间**: 2025-12-03
 
 ---
 
@@ -124,9 +124,25 @@ uFileSyncComparerSimple, uSyncExecutorSimple
 
 ---
 
+## 2025-12-03 修复记录
+
+### 1. WebDAV RFC 1123 日期解析
+**问题**: DateTimeFromRFC1123 函数编译错误
+**解决方案**: 重写为手动解析 RFC 1123 日期格式，使用中间字符串变量
+
+### 2. DeleteFile/FindClose 函数冲突
+**问题**: WebDAV 单元中 DeleteFile 和 FindClose 与其他单元冲突
+**解决方案**: 使用完整限定符 System.SysUtils.DeleteFile 和 System.SysUtils.FindClose
+
+### 3. WebDAV Execute 方法
+**问题**: THTTPClient.Execute 方法参数不匹配
+**解决方案**: 改用 FHttpClient.Get() 方法进行文件下载
+
+---
+
 ## 修复统计
 
-- **编译错误**: 3个 ✅ 已修复
+- **编译错误**: 6个 ✅ 已修复
 - **功能缺陷**: 5个 ✅ 已修复  
 - **性能优化**: 3项 ✅ 已完成
 - **警告清理**: 轻微警告，不影响功能

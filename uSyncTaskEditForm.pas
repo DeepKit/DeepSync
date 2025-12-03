@@ -9,7 +9,8 @@ uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes, Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls,
   System.JSON, System.Masks, System.RegularExpressions, System.DateUtils, System.IOUtils,
-  uSyncDatabase, uFilterRulesEditorForm, uConflictStrategyForm;
+  uSyncDatabase, uFilterRulesEditorForm, uConflictStrategyForm, uWebDAVClient,
+  uWebDAVCredentialForm;
 
 type
   TfrmSyncTaskEdit = class(TForm)
@@ -66,6 +67,11 @@ type
     FBtnAdvancedEdit: TButton;
     FBtnConflictStrategy: TButton;
     FConflictConfig: TTaskConflictConfig;
+    // WebDAV 相关控件
+    FChkTargetWebDAV: TCheckBox;
+    FBtnWebDAVCredential: TButton;
+    FBtnTestWebDAV: TButton;
+    FLblWebDAVStatus: TLabel;
     procedure LoadPresets;
     procedure btnImportPresetClick(Sender: TObject);
     procedure btnTestRulesClick(Sender: TObject);
@@ -75,6 +81,12 @@ type
     procedure btnApplyFiltersClick(Sender: TObject);
     procedure LoadFiltersFromMemo;
     procedure ApplyFilterControlsToMemo;
+    // WebDAV 相关
+    procedure chkTargetWebDAVClick(Sender: TObject);
+    procedure btnWebDAVCredentialClick(Sender: TObject);
+    procedure btnTestWebDAVClick(Sender: TObject);
+    procedure UpdateWebDAVUI;
+    function ValidateWebDAVURL(const AURL: string): Boolean;
     
   public
     procedure Initialize(ADatabase: TSyncDatabase; ATaskID: Integer = 0);
@@ -240,6 +252,44 @@ begin
   FBtnConflictStrategy.Height := 24;
   FBtnConflictStrategy.OnClick := btnConflictStrategyClick;
 
+  // WebDAV 目标选项 - 创建在任务编辑区域
+  FChkTargetWebDAV := TCheckBox.Create(Self);
+  FChkTargetWebDAV.Parent := grpTask;
+  FChkTargetWebDAV.Left := 100;
+  FChkTargetWebDAV.Top := 207;
+  FChkTargetWebDAV.Width := 150;
+  FChkTargetWebDAV.Caption := '使用 WebDAV 目标';
+  FChkTargetWebDAV.OnClick := chkTargetWebDAVClick;
+
+  FBtnWebDAVCredential := TButton.Create(Self);
+  FBtnWebDAVCredential.Parent := grpTask;
+  FBtnWebDAVCredential.Left := 260;
+  FBtnWebDAVCredential.Top := 204;
+  FBtnWebDAVCredential.Width := 80;
+  FBtnWebDAVCredential.Height := 23;
+  FBtnWebDAVCredential.Caption := '凭据...';
+  FBtnWebDAVCredential.OnClick := btnWebDAVCredentialClick;
+  FBtnWebDAVCredential.Visible := False;
+
+  FBtnTestWebDAV := TButton.Create(Self);
+  FBtnTestWebDAV.Parent := grpTask;
+  FBtnTestWebDAV.Left := 346;
+  FBtnTestWebDAV.Top := 204;
+  FBtnTestWebDAV.Width := 80;
+  FBtnTestWebDAV.Height := 23;
+  FBtnTestWebDAV.Caption := '测试连接';
+  FBtnTestWebDAV.OnClick := btnTestWebDAVClick;
+  FBtnTestWebDAV.Visible := False;
+
+  FLblWebDAVStatus := TLabel.Create(Self);
+  FLblWebDAVStatus.Parent := grpTask;
+  FLblWebDAVStatus.Left := 100;
+  FLblWebDAVStatus.Top := 230;
+  FLblWebDAVStatus.Width := 330;
+  FLblWebDAVStatus.AutoSize := False;
+  FLblWebDAVStatus.Caption := '';
+  FLblWebDAVStatus.Visible := False;
+
   // 加载默认冲突策略配置
   TfrmConflictStrategy.LoadConfigFromRegistry(FConflictConfig);
 
@@ -273,6 +323,9 @@ begin
     cmbFileType.ItemIndex := Integer(Task.FileType);
     cmbSyncDirection.ItemIndex := Integer(Task.SyncDirection);
     FMemoIgnore.Lines.Text := Task.FilterRules;
+    // 检测是否为 WebDAV 目标
+    FChkTargetWebDAV.Checked := IsWebDAVPath(Task.TargetPath);
+    UpdateWebDAVUI;
   end
   else
   begin
@@ -286,6 +339,8 @@ begin
     cmbFileType.ItemIndex := 0;
     cmbSyncDirection.ItemIndex := 0;
     FMemoIgnore.Clear;
+    FChkTargetWebDAV.Checked := False;
+    UpdateWebDAVUI;
   end;
   // Sync advanced filter controls from current memo content
   LoadFiltersFromMemo;
@@ -323,11 +378,24 @@ begin
     Exit;
   end;
   
-  // Check whether the source path exists
-  if not System.SysUtils.DirectoryExists(edtSourcePath.Text) then
+  // WebDAV URL 验证
+  if FChkTargetWebDAV.Checked then
   begin
-    if MessageDlg('Source path does not exist. Continue saving?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    if not ValidateWebDAVURL(edtTargetPath.Text) then
+    begin
+      ShowMessage('请输入有效的 WebDAV URL (http:// 或 https://)');
+      edtTargetPath.SetFocus;
       Exit;
+    end;
+  end
+  else
+  begin
+    // Check whether the source path exists
+    if not System.SysUtils.DirectoryExists(edtSourcePath.Text) then
+    begin
+      if MessageDlg('Source path does not exist. Continue saving?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+        Exit;
+    end;
   end;
   
   // Prepare task record
@@ -736,6 +804,121 @@ begin
     // 保存到注册表
     TfrmConflictStrategy.SaveConfigToRegistry(FConflictConfig);
   end;
+end;
+
+procedure TfrmSyncTaskEdit.chkTargetWebDAVClick(Sender: TObject);
+begin
+  UpdateWebDAVUI;
+  if FChkTargetWebDAV.Checked then
+  begin
+    // 清空目标路径让用户输入 WebDAV URL
+    if not IsWebDAVPath(edtTargetPath.Text) then
+    begin
+      edtTargetPath.Text := '';
+      edtTargetPath.TextHint := 'https://server.com/webdav/folder/';
+    end;
+  end
+  else
+  begin
+    edtTargetPath.TextHint := '';
+    FLblWebDAVStatus.Caption := '';
+  end;
+end;
+
+procedure TfrmSyncTaskEdit.UpdateWebDAVUI;
+var
+  IsWebDAV: Boolean;
+begin
+  IsWebDAV := FChkTargetWebDAV.Checked;
+  FBtnWebDAVCredential.Visible := IsWebDAV;
+  FBtnTestWebDAV.Visible := IsWebDAV;
+  FLblWebDAVStatus.Visible := IsWebDAV;
+  btnBrowseTarget.Visible := not IsWebDAV;
+  
+  if IsWebDAV then
+    btnBrowseTarget.Enabled := False
+  else
+    btnBrowseTarget.Enabled := True;
+end;
+
+procedure TfrmSyncTaskEdit.btnWebDAVCredentialClick(Sender: TObject);
+begin
+  if edtTargetPath.Text = '' then
+  begin
+    ShowMessage('请先输入 WebDAV URL');
+    Exit;
+  end;
+  
+  if not ValidateWebDAVURL(edtTargetPath.Text) then
+  begin
+    ShowMessage('请输入有效的 WebDAV URL');
+    Exit;
+  end;
+  
+  TfrmWebDAVCredential.EditCredential(edtTargetPath.Text);
+end;
+
+procedure TfrmSyncTaskEdit.btnTestWebDAVClick(Sender: TObject);
+var
+  Config: TWebDAVConfig;
+  Client: TWebDAVClient;
+  TestResult: TWebDAVResult;
+  UserName, Password: string;
+begin
+  if edtTargetPath.Text = '' then
+  begin
+    FLblWebDAVStatus.Caption := '请输入 WebDAV URL';
+    FLblWebDAVStatus.Font.Color := clRed;
+    Exit;
+  end;
+  
+  if not ValidateWebDAVURL(edtTargetPath.Text) then
+  begin
+    FLblWebDAVStatus.Caption := '无效的 WebDAV URL';
+    FLblWebDAVStatus.Font.Color := clRed;
+    Exit;
+  end;
+  
+  Screen.Cursor := crHourGlass;
+  try
+    Config := TWebDAVConfig.Default;
+    Config.BaseURL := ExtractWebDAVBaseURL(edtTargetPath.Text);
+    Config.TimeoutSec := 10;
+    
+    // 尝试获取保存的凭据
+    if TfrmWebDAVCredential.GetWebDAVCredential(edtTargetPath.Text, UserName, Password) then
+    begin
+      Config.Username := UserName;
+      Config.Password := Password;
+    end;
+    
+    Client := TWebDAVClient.Create(Config);
+    try
+      TestResult := Client.TestConnection;
+      if TestResult.Success then
+      begin
+        FLblWebDAVStatus.Caption := '连接成功！';
+        FLblWebDAVStatus.Font.Color := clGreen;
+      end
+      else
+      begin
+        if TestResult.StatusCode = 401 then
+          FLblWebDAVStatus.Caption := '认证失败，请配置凭据'
+        else
+          FLblWebDAVStatus.Caption := '连接失败: ' + TestResult.ErrorMessage;
+        FLblWebDAVStatus.Font.Color := clRed;
+      end;
+    finally
+      Client.Free;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+end;
+
+function TfrmSyncTaskEdit.ValidateWebDAVURL(const AURL: string): Boolean;
+begin
+  Result := IsWebDAVPath(AURL);
 end;
 
 end.

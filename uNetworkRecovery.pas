@@ -4,7 +4,8 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, Winapi.Windows,
-  System.SyncObjs, System.Generics.Collections, uLogger, uAppConfig;
+  System.SyncObjs, System.Generics.Collections, uLogger, uAppConfig,
+  uExceptionHandler;
 
 type
   TNetworkPathStatus = (npsUnknown, npsAvailable, npsUnavailable, npsRecovering);
@@ -113,7 +114,7 @@ begin
   except
     on E: Exception do
     begin
-      Logger.LogWarning('NetworkRecovery', Format('Path check failed [%s]: %s', [FPath, E.Message]));
+      ExceptionHandler.Handle(E, 'NetworkRecovery.CheckPath:' + FPath);
       Result := False;
     end;
   end;

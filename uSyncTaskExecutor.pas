@@ -10,7 +10,8 @@ uses
   System.Threading, Winapi.Windows,
   uSyncDatabase, uSyncTaskModel, uSyncFilter, uFileCopyUtils, uFileScanner,
   uPathSecurity, uLogger, uNetworkRecovery, uFailedFileRetry, uDelayedDelete,
-  uFileHasher;
+  uFileHasher, uCredentialManager, uExceptionHandler,
+  uWebDAVClient, uWebDAVSyncProvider, uWebDAVCredentialForm;
 
 type
   TSyncProgress = record
@@ -43,6 +44,9 @@ type
     procedure RetryFailedFiles;
     function WaitUntilStable(const APath: string; QuietMs, TimeoutMs: Cardinal): Boolean;
     function CanOpenReadShared(const APath: string): Boolean;
+    // WebDAV 同步相关
+    function IsWebDAVTarget: Boolean;
+    procedure ExecuteWebDAVSync(var Success: Boolean; var ErrMsg: string);
   public
     constructor Create(AModel: TSyncTaskModel; AFilter: TSyncFilter; ADatabase: TSyncDatabase);
     destructor Destroy; override;
@@ -272,8 +276,8 @@ begin
             on E: Exception do
             begin
               LocalSuccess := False;
-              LocalErrMsg := E.Message;
-              Logger.LogError('SyncTaskExecutor', Format('File check failed [%s]: %s', [Src, E.Message]));
+              LocalErrMsg := ExceptionHandler.GetUserMessage(E);
+              ExceptionHandler.Handle(E, 'SyncTaskExecutor.FileCheck:' + Src);
             end;
           end;
 
@@ -375,9 +379,8 @@ begin
             on E: Exception do
             begin
               LocalSuccess := False;
-              LocalErrMsg := E.Message;
-              Logger.LogError('SyncTaskExecutor', Format('File copy failed [%s]: %s', 
-                [FilesToCopy[I].Key, E.Message]));
+              LocalErrMsg := ExceptionHandler.GetUserMessage(E);
+              ExceptionHandler.Handle(E, 'SyncTaskExecutor.FileCopy:' + FilesToCopy[I].Key);
             end;
           end;
           
@@ -445,7 +448,8 @@ begin
             on E: Exception do
             begin
               LocalSuccess := False;
-              LocalErrMsg := 'Delete detection failed: ' + E.Message;
+              LocalErrMsg := ExceptionHandler.GetUserMessage(E);
+              ExceptionHandler.Handle(E, 'SyncTaskExecutor.DeleteDetect:' + F);
               Continue := False;
             end;
           end;
@@ -529,7 +533,7 @@ begin
       except
         on E: Exception do
         begin
-          Logger.LogWarning('SyncTaskExecutor', Format('Retry failed for [%s]: %s', [FailedFile.SourcePath, E.Message]));
+          ExceptionHandler.Handle(E, 'SyncTaskExecutor.RetryFile:' + FailedFile.SourcePath);
           RetryMgr.IncrementRetryCount(FailedFile.ID);
         end;
       end;
@@ -567,21 +571,27 @@ begin
     Exit;
   end;
   
-  ValidationResult := TPathSecurity.ValidatePath(FModel.TargetPath);
-  if ValidationResult <> pvrValid then
+  // WebDAV URL 跳过本地路径安全检查
+  if not IsWebDAVTarget then
   begin
-    Success := False;
-    ErrMsg := 'Target path security check failed: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
-    if Assigned(FOnComplete) then
-      FOnComplete(False, ErrMsg);
-    OutputDebugString(PChar('Execute: ' + ErrMsg));
-    Exit;
+    ValidationResult := TPathSecurity.ValidatePath(FModel.TargetPath);
+    if ValidationResult <> pvrValid then
+    begin
+      Success := False;
+      ErrMsg := 'Target path security check failed: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
+      if Assigned(FOnComplete) then
+        FOnComplete(False, ErrMsg);
+      OutputDebugString(PChar('Execute: ' + ErrMsg));
+      Exit;
+    end;
   end;
   
-  // 检查并恢复网络路径
+  // 检查并恢复网络路径（带凭据认证）
   if TNetworkRecoveryManager.Instance.IsNetworkPath(FModel.SourcePath) then
   begin
     Logger.LogInfo('SyncTaskExecutor', 'Checking network path availability: ' + FModel.SourcePath);
+    // 尝试使用保存的凭据连接
+    TCredentialManager.ConnectWithCredential(FModel.SourcePath);
     if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FModel.SourcePath).CheckAndWaitIfNeeded then
     begin
       Success := False;
@@ -593,17 +603,23 @@ begin
     end;
   end;
   
-  if TNetworkRecoveryManager.Instance.IsNetworkPath(FModel.TargetPath) then
+  // 网络路径检查（WebDAV URL 跳过）
+  if not IsWebDAVTarget then
   begin
-    Logger.LogInfo('SyncTaskExecutor', 'Checking network path availability: ' + FModel.TargetPath);
-    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FModel.TargetPath).CheckAndWaitIfNeeded then
+    if TNetworkRecoveryManager.Instance.IsNetworkPath(FModel.TargetPath) then
     begin
-      Success := False;
-      ErrMsg := 'Target network path unreachable: ' + FModel.TargetPath;
-      if Assigned(FOnComplete) then
-        FOnComplete(False, ErrMsg);
-      Logger.LogError('SyncTaskExecutor', ErrMsg);
-      Exit;
+      Logger.LogInfo('SyncTaskExecutor', 'Checking network path availability: ' + FModel.TargetPath);
+      // 尝试使用保存的凭据连接
+      TCredentialManager.ConnectWithCredential(FModel.TargetPath);
+      if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FModel.TargetPath).CheckAndWaitIfNeeded then
+      begin
+        Success := False;
+        ErrMsg := 'Target network path unreachable: ' + FModel.TargetPath;
+        if Assigned(FOnComplete) then
+          FOnComplete(False, ErrMsg);
+        Logger.LogError('SyncTaskExecutor', ErrMsg);
+        Exit;
+      end;
     end;
   end;
   
@@ -630,8 +646,8 @@ begin
     end;
   end;
   
-  // 验证目标路径存在
-  if Success and (not TDirectory.Exists(FModel.TargetPath)) then
+  // 验证目标路径存在（WebDAV URL 跳过）
+  if Success and (not IsWebDAVTarget) and (not TDirectory.Exists(FModel.TargetPath)) then
   begin
     try
       TDirectory.CreateDirectory(FModel.TargetPath);
@@ -659,32 +675,41 @@ begin
   TotalFiles := 0;
   Logger.LogInfo('SyncTaskExecutor', 'Starting sync task: ' + FModel.Name);
   
-  // 根据同步方向执行同步
-  case FModel.SyncDirection of
-    sdSourceToTarget:
-      begin
-        SyncOneDirection(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
-        // 检测删除：源中删除的文件应该从目标中移除
-        DetectAndPropagateDeletes(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg);
-      end;
-      
-    sdTargetToSource:
-      begin
-        SyncOneDirection(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
-        // 检测删除：目标中删除的文件应该从源中移除
-        DetectAndPropagateDeletes(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg);
-      end;
-      
-    sdBidirectional:
-      begin
-        // 先同步源到目标
-        SyncOneDirection(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
-        // 再同步目标到源
-        SyncOneDirection(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
-        // 双向同步时，两个方向都检测删除
-        DetectAndPropagateDeletes(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg);
-        DetectAndPropagateDeletes(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg);
-      end;
+  // 检查是否为 WebDAV 目标
+  if IsWebDAVTarget then
+  begin
+    // 使用 WebDAV 同步
+    ExecuteWebDAVSync(Success, ErrMsg);
+  end
+  else
+  begin
+    // 根据同步方向执行本地同步
+    case FModel.SyncDirection of
+      sdSourceToTarget:
+        begin
+          SyncOneDirection(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+          // 检测删除：源中删除的文件应该从目标中移除
+          DetectAndPropagateDeletes(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg);
+        end;
+        
+      sdTargetToSource:
+        begin
+          SyncOneDirection(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+          // 检测删除：目标中删除的文件应该从源中移除
+          DetectAndPropagateDeletes(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg);
+        end;
+        
+      sdBidirectional:
+        begin
+          // 先同步源到目标
+          SyncOneDirection(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+          // 再同步目标到源
+          SyncOneDirection(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg, Info, FilesProcessed, TotalFiles);
+          // 双向同步时，两个方向都检测删除
+          DetectAndPropagateDeletes(FModel.SourcePath, FModel.TargetPath, Success, ErrMsg);
+          DetectAndPropagateDeletes(FModel.TargetPath, FModel.SourcePath, Success, ErrMsg);
+        end;
+    end;
   end;
   
   // 清理过期的回收站文件
@@ -695,7 +720,7 @@ begin
     RetryFailedFiles;
   except
     on E: Exception do
-      Logger.LogWarning('SyncTaskExecutor', 'Failed file retry encountered error: ' + E.Message);
+      ExceptionHandler.Handle(E, 'SyncTaskExecutor.RetryFailedFiles');
   end;
 
   if Success then
@@ -704,6 +729,90 @@ begin
     FModel.Status := ssError;
 
   if Assigned(FOnComplete) then FOnComplete(Success, ErrMsg);
+end;
+
+function TSyncTaskExecutor.IsWebDAVTarget: Boolean;
+begin
+  Result := IsWebDAVPath(FModel.TargetPath);
+end;
+
+procedure TSyncTaskExecutor.ExecuteWebDAVSync(var Success: Boolean; var ErrMsg: string);
+var
+  Config: TWebDAVConfig;
+  Provider: TWebDAVSyncProvider;
+  SyncResult: TWebDAVSyncResult;
+  UserName, Password: string;
+  RemotePath: string;
+  Info: TSyncProgress;
+begin
+  Success := True;
+  ErrMsg := '';
+  
+  Logger.LogInfo('SyncTaskExecutor', 'Starting WebDAV sync to: ' + FModel.TargetPath);
+  
+  // 配置 WebDAV 客户端
+  Config := TWebDAVConfig.Default;
+  Config.BaseURL := ExtractWebDAVBaseURL(FModel.TargetPath);
+  Config.TimeoutSec := 30;
+  
+  // 获取保存的凭据
+  if TfrmWebDAVCredential.GetWebDAVCredential(FModel.TargetPath, UserName, Password) then
+  begin
+    Config.Username := UserName;
+    Config.Password := Password;
+  end;
+  
+  // 提取远程路径
+  RemotePath := ExtractWebDAVResourcePath(FModel.TargetPath);
+  if RemotePath = '' then
+    RemotePath := '/';
+  
+  Provider := TWebDAVSyncProvider.Create(Config);
+  try
+    // 设置进度回调 (TWebDAVSyncProgressEvent 签名)
+    Provider.OnProgress := procedure(const CurrentFile: string; 
+      FilesProcessed, TotalFiles: Integer;
+      BytesTransferred, TotalBytes: Int64; var Cancel: Boolean)
+    begin
+      if Assigned(FOnProgress) then
+      begin
+        Info.CurrentFile := CurrentFile;
+        Info.FilesProcessed := FilesProcessed;
+        Info.BytesTransferred := BytesTransferred;
+        if TotalFiles > 0 then
+          Info.Percent := (FilesProcessed / TotalFiles) * 100
+        else
+          Info.Percent := 0;
+        FOnProgress(Info);
+      end;
+    end;
+    
+    // 设置过滤模式
+    if Assigned(FFilter) then
+      Provider.IgnorePatterns := FFilter.GetIgnorePatterns;
+    
+    // 根据同步方向执行同步
+    case FModel.SyncDirection of
+      sdSourceToTarget:
+        SyncResult := Provider.SyncLocalToRemote(FModel.SourcePath, RemotePath);
+      sdTargetToSource:
+        SyncResult := Provider.SyncRemoteToLocal(RemotePath, FModel.SourcePath);
+      sdBidirectional:
+        SyncResult := Provider.SyncBidirectional(FModel.SourcePath, RemotePath);
+    else
+      SyncResult := Provider.SyncLocalToRemote(FModel.SourcePath, RemotePath);
+    end;
+    
+    Success := SyncResult.Success;
+    if not Success then
+      ErrMsg := SyncResult.ErrorMessage;
+    
+    Logger.LogInfo('SyncTaskExecutor', Format('WebDAV sync completed: %d uploaded, %d downloaded, %d errors',
+      [SyncResult.FilesUploaded, SyncResult.FilesDownloaded, SyncResult.ErrorCount]));
+      
+  finally
+    Provider.Free;
+  end;
 end;
 
 end.

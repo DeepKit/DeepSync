@@ -1,6 +1,6 @@
 ﻿# syncLocal 开发历史
 
-**更新时间**: 2025-12-02
+**更新时间**: 2025-12-03
 
 ---
 
@@ -226,15 +226,149 @@ CREATE TABLE recycle_items (
   - uFileSyncComparerSimple.pas - 文件比较
   - uFileSystemWatcher.pas - 文件快照
 
+### P3.5 - 安全增强 (完成时间: 2025-12-02)
+- **凭据管理器**: uCredentialManager.pas (435行)
+  - TCredentialManager 类
+  - Windows Credential Manager API 封装
+  - CredWriteW/CredReadW/CredDeleteW 操作
+  - 网络路径凭据存储/读取/删除
+  - WNetAddConnection2W 自动连接网络共享
+- **测试**: 6 个新增测试用例
+
+### 网络同步增强 (完成时间: 2025-12-02)
+- **网络凭据管理 UI**: uNetworkCredentialForm.pas (242行)
+  - 网络路径凭据设置对话框
+  - 保存/加载/删除凭据
+  - 连接测试功能
+- **同步执行器集成**: uSyncTaskExecutor.pas
+  - 同步前自动连接网络路径
+  - 使用保存的凭据认证
+- **主窗体菜单**: 添加"网络凭据管理"菜单项
+
+### P3.6 - 异常处理框架 (完成时间: 2025-12-02)
+- **统一异常处理**: uExceptionHandler.pas (532行)
+  - ESyncLocalException 基类
+  - 派生类: EIOException, EDatabaseException, ENetworkException, ESecurityException, EConfigurationException, EValidationException, ESyncException, EPermissionException, ETimeoutException, ECancelledException
+  - TExceptionCategory 异常分类枚举
+  - TExceptionSeverity 严重级别枚举
+  - TExceptionAction 处理动作枚举
+  - TExceptionHandler 单例处理器
+  - Handle/SafeExecute/Wrap/GetUserMessage/IsRetryable/GetRetryDelay 方法
+  - 指数退避重试策略
+- **测试**: 8 个新增测试用例
+
+### P3.7 - 异常处理集成 (完成时间: 2025-12-03)
+- **核心模块集成**: 替换分散的 try/except 为统一异常处理
+  - uSyncTaskExecutor.pas - 同步执行器
+  - uFileCopyUtils.pas - 文件复制
+  - uNetworkRecovery.pas - 网络恢复
+  - uSyncDatabase.pas - 数据库操作
+  - uFileScanner.pas - 文件扫描
+  - uDelayedDelete.pas - 延迟删除
+
+### P4 - WebDAV 支持 (完成时间: 2025-12-03)
+- **WebDAV HTTP 客户端**: uWebDAVClient.pas (800行)
+  - TWebDAVClient 类封装 HTTP 客户端
+  - TWebDAVResource 资源信息记录
+  - TWebDAVResult 操作结果记录
+  - TWebDAVConfig 配置记录
+  - TestConnection - 连接测试 (OPTIONS)
+  - ListDirectory - 目录枚举 (PROPFIND)
+  - DownloadFile/UploadFile - 文件下载/上传 (GET/PUT)
+  - CreateDirectory - 创建目录 (MKCOL)
+  - Delete - 删除资源 (DELETE)
+  - Move/Copy - 移动/复制 (MOVE/COPY)
+  - Basic 认证支持
+  - 进度回调支持
+  - RFC 1123 日期解析
+- **WebDAV 同步提供者**: uWebDAVSyncProvider.pas (801行)
+  - TWebDAVSyncProvider 同步接口
+  - TWebDAVFileInfo 文件信息记录
+  - TWebDAVSyncItem 同步操作项
+  - TWebDAVSyncResult 同步结果
+  - PlanSync - 同步计划生成
+  - ExecuteSyncPlan - 执行同步计划
+  - SyncLocalToRemote - 本地到远程同步
+  - SyncRemoteToLocal - 远程到本地同步
+  - SyncBidirectional - 双向同步
+  - 文件比较 (ETag/LastModified/Size)
+  - 过滤模式支持
+
 ### 编译警告清理
 - 从 102 个警告减少到 3 个（平台特定 W1002 TFileAttribute）
+
+### P5.1 - WebDAV 任务配置 UI (完成时间: 2025-12-03)
+- **任务编辑表单增强**: uSyncTaskEditForm.pas
+  - 添加 "WebDAV 目标" 复选框
+  - WebDAV URL 输入和验证
+  - 连接测试按钮
+  - 凭据配置按钮
+- **数据库验证优化**: uSyncDatabase.pas
+  - WebDAV URL 跳过本地路径安全验证
+
+### P5.2 - WebDAV 凭据管理 UI (完成时间: 2025-12-03)
+- **WebDAV 凭据表单**: uWebDAVCredentialForm.pas (273行)
+  - TfrmWebDAVCredential 对话框
+  - WebDAV URL 输入与验证
+  - 用户名/密码配置
+  - SSL 证书验证选项
+  - 连接测试功能
+  - 凭据保存/加载/删除
+  - 复用 uCredentialManager 安全存储
+- **表单界面**: uWebDAVCredentialForm.dfm
+
+### P5.3 - WebDAV 同步执行集成 (完成时间: 2025-12-03)
+- **同步执行器增强**: uSyncTaskExecutor.pas
+  - IsWebDAVTarget - 检测目标是否为 WebDAV URL
+  - ExecuteWebDAVSync - WebDAV 同步执行方法
+  - WebDAV URL 跳过本地路径安全检查
+  - WebDAV URL 跳过网络路径恢复检查
+  - 集成进度回调
+  - 集成过滤规则
+- **支持的同步方向**:
+  - 本地 → WebDAV (上传)
+  - WebDAV → 本地 (下载)
+  - 双向同步
+
+### 主窗体 UI 更新 (完成时间: 2025-12-03)
+- **工具菜单增强**: uSyncLocalMain.pas
+  - 添加 "WebDAV 凭据管理" 菜单项
+  - miWebDAVCredentialClick 事件处理
+
+### P5.4 - WebDAV 断点续传支持 (完成时间: 2025-12-03)
+- **TWebDAVConfig 扩展**: uWebDAVClient.pas
+  - EnableResume: Boolean - 是否启用断点续传 (默认 True)
+  - ChunkSize: Int64 - 分块大小 (默认 4MB)
+  - MaxResumeAge: Integer - 状态文件最大保留时间 (默认 24小时)
+- **TWebDAVTransferState 传输状态记录**:
+  - 存储传输进度信息 (文件路径、已传输字节、总大小、ETag)
+  - 状态文件存储在 %TEMP%\syncLocal_webdav_transfer\
+  - 使用 JSON 格式 + MD5 哈希文件名
+- **DownloadFileResumable 方法**:
+  - HTTP Range 请求支持断点续传下载
+  - ETag 验证确保文件未被修改
+  - 临时文件 (.webdav_partial) 管理
+  - Range 不满足时自动重新开始
+- **UploadFileResumable 方法**:
+  - Content-Range 分块上传支持
+  - 每块保存传输状态
+  - 小文件直接完整上传
+  - 进度回调支持
+- **状态文件管理**:
+  - GetTransferState - 加载传输状态
+  - SaveTransferState - 保存传输状态
+  - ClearTransferState - 清理完成的状态
+  - CleanupExpiredStates - 自动清理过期状态
+- **WebDAVSyncProvider 集成**:
+  - ExecuteSyncPlan 自动使用可恢复传输方法
+- **单元测试**: uWebDAVResumeTests.pas (7 个新增测试)
 
 ---
 
 ## 版本信息
 
-- **当前版本**: v1.1.0
-- **编译状态**: 成功（19059 行代码）
+- **当前版本**: v1.2.4
+- **编译状态**: 成功 (23009 行代码)
 - **数据库版本**: 支持所有核心表
-- **测试状态**: 74/74 通过
-- **功能完成度**: Phase 1-6 完成，技术债务 P0-P3.4 完成
+- **测试状态**: 95/95 通过
+- **功能完成度**: Phase 1-6 完成，技术债务 P0-P4 完成，WebDAV 完整集成 P5 完成 (包含断点续传)

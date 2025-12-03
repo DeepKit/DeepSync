@@ -8,7 +8,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
   System.Generics.Collections, System.Threading, Winapi.Windows,
-  uLogger, uAppConfig;
+  uLogger, uAppConfig, uExceptionHandler;
 
 type
   // 复制进度回调
@@ -187,7 +187,8 @@ begin
     except
       on E: Exception do
       begin
-        Result.ErrorMessage := '无法创建目标目录: ' + E.Message;
+        Result.ErrorMessage := ExceptionHandler.GetUserMessage(E);
+        ExceptionHandler.Handle(E, 'FileCopy.CreateDir:' + DstDir);
         Exit;
       end;
     end;
@@ -261,13 +262,16 @@ begin
   except
     on E: Exception do
     begin
-      Result.ErrorMessage := E.Message;
+      Result.ErrorMessage := ExceptionHandler.GetUserMessage(E);
+      ExceptionHandler.Handle(E, 'FileCopy.CopyChunked:' + Src);
       // 清理失败的目标文件
       if System.IOUtils.TFile.Exists(Dst) then
       begin
         try
           System.IOUtils.TFile.Delete(Dst);
         except
+          on E2: Exception do
+            ExceptionHandler.Handle(E2, 'FileCopy.CleanupFailed:' + Dst);
         end;
       end;
     end;
