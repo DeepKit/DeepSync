@@ -1,5 +1,8 @@
 unit uMainForm;
 
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
 interface
 
 uses
@@ -9,7 +12,7 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
-  uNewLocalTaskForm, uNewRemoteTaskForm;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm;
 
 type
   TMainForm = class(TForm)
@@ -52,6 +55,7 @@ type
     FCurrentFilter: TSyncType;
     FShowAllTasks: Boolean;
     FTaskManager: TTaskManager;
+    FDeviceManagerForm: TDeviceManagerForm;
     procedure InitializeSidePanel;
     procedure InitializeTaskManager;
     procedure InitializeUI;
@@ -65,6 +69,8 @@ type
     procedure HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
     procedure HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
     procedure HandleTaskLog(Sender: TObject; const Message: string; Level: Integer);
+    procedure HandleDeviceAdded(Sender: TObject);
+    procedure HandleDeviceRemoved(Sender: TObject);
     procedure LoadTasksFromManager;
     procedure FilterTasksByType(ASyncType: TSyncType);
     procedure CreateTaskCard(Task: TOmniTask);
@@ -72,6 +78,10 @@ type
     function FindCardByTaskID(const TaskID: string): TTaskCardFrame;
     procedure ShowNewLocalTaskDialog;
     procedure ShowNewRemoteTaskDialog;
+    procedure ShowStatsInfo;
+    procedure ShowSettingsInfo;
+    procedure ShowDevicesInfo;
+    procedure RefreshDeviceManagerList;
   public
     procedure UpdateStatusBar;
   end;
@@ -244,7 +254,16 @@ begin
 end;
 
 procedure TMainForm.HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
+var
+  ShowTaskUI: Boolean;
 begin
+  ShowTaskUI := NavItem in [navLocalTasks, navRemoteTasks];
+  
+  // 显示/隐藏任务相关 UI
+  BtnNewTask.Visible := ShowTaskUI;
+  SearchBox.Visible := ShowTaskUI;
+  ScrollBoxCards.Visible := ShowTaskUI;
+  
   case NavItem of
     navLocalTasks:
       begin
@@ -262,23 +281,27 @@ begin
       end;
     navStats:
       begin
-        LblPageTitle.Text := '统计信息';
+        LblPageTitle.Text := '📊 统计信息';
         LblPageSubtitle.Text := '查看同步统计数据';
+        ShowStatsInfo;
       end;
     navLogs:
       begin
-        LblPageTitle.Text := '同步日志';
+        LblPageTitle.Text := '📝 同步日志';
         LblPageSubtitle.Text := '查看详细的同步日志';
+        // 日志区域已在底部显示
       end;
     navSettings:
       begin
-        LblPageTitle.Text := '设置';
+        LblPageTitle.Text := '⚙️ 设置';
         LblPageSubtitle.Text := '配置应用程序选项';
+        ShowSettingsInfo;
       end;
     navDevices:
       begin
-        LblPageTitle.Text := '设备管理';
+        LblPageTitle.Text := '📱 设备管理';
         LblPageSubtitle.Text := '管理 Syncthing 设备';
+        ShowDevicesInfo;
       end;
   end;
 end;
@@ -425,12 +448,68 @@ end;
 procedure TMainForm.HandleTaskCardClick(Sender: TObject);
 var
   Card: TTaskCardFrame;
+  Task: TOmniTask;
+  LocalDlg: TNewLocalTaskForm;
+  RemoteDlg: TNewRemoteTaskForm;
+  LocalData: TLocalTaskData;
+  RemoteData: TRemoteTaskData;
+  Devices: TArray<TSTDevice>;
+  DeviceIDs, DeviceNames: TArray<string>;
+  I: Integer;
 begin
   if Sender is TTaskCardFrame then
   begin
     Card := TTaskCardFrame(Sender);
-    // TODO: 打开任务详情或编辑对话框
-    Log(Format('查看任务: %s', [Card.TaskName]), 0);
+    Task := FTaskManager.GetTaskByID(Card.TaskID);
+    
+    if not Assigned(Task) then Exit;
+    
+    if Card.SyncType = stLocal then
+    begin
+      // 编辑局域网任务
+      LocalDlg := TNewLocalTaskForm.Create(Self);
+      try
+        LocalData := Task.LocalTaskData;
+        LocalDlg.LoadTaskData(LocalData);
+        
+        if LocalDlg.ShowModal = mrOk then
+        begin
+          FTaskManager.UpdateLocalTask(Task.ID, LocalDlg.TaskData);
+          Log(Format('任务已更新: %s', [LocalDlg.TaskData.TaskName]), 0);
+        end;
+      finally
+        LocalDlg.Free;
+      end;
+    end
+    else
+    begin
+      // 编辑远程任务
+      RemoteDlg := TNewRemoteTaskForm.Create(Self);
+      try
+        // 加载可用设备
+        Devices := FTaskManager.GetSyncthingDevices;
+        SetLength(DeviceIDs, Length(Devices));
+        SetLength(DeviceNames, Length(Devices));
+        for I := 0 to High(Devices) do
+        begin
+          DeviceIDs[I] := Devices[I].DeviceID;
+          DeviceNames[I] := Devices[I].Name;
+        end;
+        RemoteDlg.LoadAvailableDevices(DeviceIDs, DeviceNames);
+        
+        // 加载现有任务数据
+        RemoteData := Task.RemoteTaskData;
+        RemoteDlg.LoadTaskData(RemoteData);
+        
+        if RemoteDlg.ShowModal = mrOk then
+        begin
+          FTaskManager.UpdateRemoteTask(Task.ID, RemoteDlg.TaskData);
+          Log(Format('远程任务已更新: %s', [RemoteDlg.TaskData.FolderLabel]), 0);
+        end;
+      finally
+        RemoteDlg.Free;
+      end;
+    end;
   end;
 end;
 
@@ -594,11 +673,295 @@ end;
 
 procedure TMainForm.BtnExportLogClick(Sender: TObject);
 var
+  SaveDlg: TSaveDialog;
   FileName: string;
+  LogContent: TStringList;
 begin
-  FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
-  // TODO: 实现日志导出
-  Log(Format('日志已导出: %s', [FileName]), 0);
+  if MemoLog.Lines.Count = 0 then
+  begin
+    Log('日志为空，无需导出', 1);
+    Exit;
+  end;
+  
+  SaveDlg := TSaveDialog.Create(Self);
+  try
+    SaveDlg.Title := '导出日志';
+    SaveDlg.Filter := '文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*';
+    SaveDlg.DefaultExt := 'txt';
+    SaveDlg.FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
+    
+    if SaveDlg.Execute then
+    begin
+      FileName := SaveDlg.FileName;
+      LogContent := TStringList.Create;
+      try
+        // 添加头部信息
+        LogContent.Add('OmniSync 全能同步 - 日志导出');
+        LogContent.Add('导出时间: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
+        LogContent.Add('────────────────────────────────────────');
+        LogContent.Add('');
+        LogContent.AddStrings(MemoLog.Lines);
+        LogContent.SaveToFile(FileName, TEncoding.UTF8);
+        Log(Format('日志已导出: %s', [FileName]), 0);
+      finally
+        LogContent.Free;
+      end;
+    end;
+  finally
+    SaveDlg.Free;
+  end;
+end;
+
+procedure TMainForm.ShowStatsInfo;
+var
+  TotalTasks, RunningCount, PausedCount, IdleCount, CompleteCount, ErrorCount: Integer;
+  LocalCount, RemoteCount: Integer;
+  Card: TTaskCardFrame;
+  Devices: TArray<TSTDevice>;
+  OnlineDevices: Integer;
+  TotalProgress: Single;
+  AvgProgress: Single;
+  {$IFDEF MSWINDOWS}
+  FreeBytes, TotalBytes, TotalFreeBytes: Int64;
+  DriveLetter: string;
+  UsedPercent: Double;
+  {$ENDIF}
+begin
+  TotalTasks := FTaskCards.Count;
+  RunningCount := 0;
+  PausedCount := 0;
+  IdleCount := 0;
+  CompleteCount := 0;
+  ErrorCount := 0;
+  LocalCount := 0;
+  RemoteCount := 0;
+  TotalProgress := 0;
+  
+  for Card in FTaskCards do
+  begin
+    case Card.Status of
+      ssRunning: Inc(RunningCount);
+      ssPaused: Inc(PausedCount);
+      ssIdle: Inc(IdleCount);
+      ssComplete: Inc(CompleteCount);
+      ssError: Inc(ErrorCount);
+    end;
+    if Card.SyncType = stLocal then
+      Inc(LocalCount)
+    else
+      Inc(RemoteCount);
+    TotalProgress := TotalProgress + Card.Progress;
+  end;
+  
+  if TotalTasks > 0 then
+    AvgProgress := TotalProgress / TotalTasks
+  else
+    AvgProgress := 0;
+  
+  // 获取设备状态
+  Devices := FTaskManager.GetSyncthingDevices;
+  OnlineDevices := 0;
+  for var I := 0 to High(Devices) do
+    if Devices[I].Connected then
+      Inc(OnlineDevices);
+  
+  // 在日志区域显示统计信息
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               📊 同步统计信息');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add(Format('  📁 总任务数:     %d', [TotalTasks]));
+  MemoLog.Lines.Add(Format('  🏠 局域网任务:   %d', [LocalCount]));
+  MemoLog.Lines.Add(Format('  🌐 远程任务:     %d', [RemoteCount]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  任务状态分布:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  🟢 运行中:       %d', [RunningCount]));
+  MemoLog.Lines.Add(Format('  ✅ 已完成:       %d', [CompleteCount]));
+  MemoLog.Lines.Add(Format('  🟡 已暂停:       %d', [PausedCount]));
+  MemoLog.Lines.Add(Format('  ⚪ 空闲:         %d', [IdleCount]));
+  if ErrorCount > 0 then
+    MemoLog.Lines.Add(Format('  ❌ 错误:         %d', [ErrorCount]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  Syncthing 设备:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  📱 总设备数:     %d', [Length(Devices)]));
+  MemoLog.Lines.Add(Format('  🟢 在线设备:     %d', [OnlineDevices]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  同步进度:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  📊 平均进度:     %.1f%%', [AvgProgress]));
+  MemoLog.Lines.Add('');
+  
+  {$IFDEF MSWINDOWS}
+  // 磁盘空间信息
+  DriveLetter := System.IOUtils.TPath.GetDocumentsPath[1];
+  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
+  begin
+    UsedPercent := ((TotalBytes - FreeBytes) / TotalBytes) * 100;
+    MemoLog.Lines.Add('───────────────────────────────────────');
+    MemoLog.Lines.Add(Format('  💾 磁盘空间 (%s:):', [DriveLetter]));
+    MemoLog.Lines.Add('───────────────────────────────────────');
+    MemoLog.Lines.Add(Format('  总容量:         %.1f GB', [TotalBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(Format('  可用空间:       %.1f GB', [FreeBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(Format('  使用率:         %.1f%%', [UsedPercent]));
+    MemoLog.Lines.Add('');
+  end;
+  {$ENDIF}
+  
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+end;
+
+procedure TMainForm.ShowSettingsInfo;
+var
+  Dlg: TSettingsForm;
+begin
+  // 显示设置摘要
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               ⚙️ 应用设置');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  📂 数据存储位置:');
+  MemoLog.Lines.Add('     ' + System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync'));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  点击"编辑设置"打开设置对话框...');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  
+  // 打开设置对话框
+  Dlg := TSettingsForm.Create(Self);
+  try
+    if Dlg.ShowModal = mrOk then
+      Log('设置已保存', 0)
+    else
+      Log('设置未保存', 1);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TMainForm.HandleDeviceAdded(Sender: TObject);
+var
+  NewDevice: TSTDevice;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  NewDevice := FDeviceManagerForm.GetNewDevice;
+  try
+    if FTaskManager.AddSyncthingDevice(NewDevice) then
+    begin
+      Log(Format('添加设备成功: %s', [NewDevice.Name]), 0);
+      RefreshDeviceManagerList;
+    end
+    else
+      Log('添加设备失败', 2);
+  finally
+    NewDevice.Free;
+  end;
+end;
+
+procedure TMainForm.HandleDeviceRemoved(Sender: TObject);
+var
+  SelectedID: string;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  SelectedID := FDeviceManagerForm.GetSelectedDeviceID;
+  if SelectedID <> '' then
+  begin
+    if FTaskManager.RemoveSyncthingDevice(SelectedID) then
+    begin
+      Log(Format('移除设备成功: %s...', [Copy(SelectedID, 1, 7)]), 0);
+      RefreshDeviceManagerList;
+    end
+    else
+      Log('移除设备失败', 2);
+  end;
+end;
+
+procedure TMainForm.RefreshDeviceManagerList;
+var
+  DeviceList: TObjectList<TSTDevice>;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  DeviceList := FTaskManager.GetSyncthingDeviceList;
+  if Assigned(DeviceList) then
+    FDeviceManagerForm.LoadDevices(DeviceList);
+end;
+
+procedure TMainForm.ShowDevicesInfo;
+var
+  DeviceList: TObjectList<TSTDevice>;
+  DevicesArr: TArray<TSTDevice>;
+  I: Integer;
+begin
+  // 先在日志区显示摘要
+  DevicesArr := FTaskManager.GetSyncthingDevices;
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               📱 设备管理');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+  MemoLog.Lines.Add('');
+  for I := 0 to High(DevicesArr) do
+  begin
+    if DevicesArr[I].Connected then
+      MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+    else
+      MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
+  end;
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  
+  // 打开设备管理对话框
+  FDeviceManagerForm := TDeviceManagerForm.Create(Self);
+  try
+    // 获取设备列表并加载到对话框
+    DeviceList := FTaskManager.GetSyncthingDeviceList;
+    if Assigned(DeviceList) then
+      FDeviceManagerForm.LoadDevices(DeviceList)
+    else
+    begin
+      // 如果 API 未连接，创建空列表
+      DeviceList := TObjectList<TSTDevice>.Create(True);
+      FDeviceManagerForm.LoadDevices(DeviceList);
+    end;
+    
+    // 设置事件处理器
+    FDeviceManagerForm.OnDeviceAdded := HandleDeviceAdded;
+    FDeviceManagerForm.OnDeviceRemoved := HandleDeviceRemoved;
+    
+    FDeviceManagerForm.ShowModal;
+    
+    // 更新日志区域显示最新状态
+    DevicesArr := FTaskManager.GetSyncthingDevices;
+    MemoLog.Lines.Clear;
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add('               📱 设备管理');
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add('');
+    MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+    MemoLog.Lines.Add('');
+    for I := 0 to High(DevicesArr) do
+    begin
+      if DevicesArr[I].Connected then
+        MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+      else
+        MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
+    end;
+    MemoLog.Lines.Add('');
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+  finally
+    FDeviceManagerForm.Free;
+    FDeviceManagerForm := nil;
+  end;
 end;
 
 end.

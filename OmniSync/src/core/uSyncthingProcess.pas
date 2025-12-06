@@ -1,4 +1,4 @@
-unit uSyncthingProcess;
+﻿unit uSyncthingProcess;
 
 interface
 
