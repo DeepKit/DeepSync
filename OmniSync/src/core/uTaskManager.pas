@@ -5,8 +5,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uSyncthingModels,
-  uSyncEngine, uSyncDatabase;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uSyncthingModels, uSyncthingAPI,
+  uSyncthingProcess, uSyncEngine, uSyncDatabase;
 
 type
   TOmniTaskType = (ottLocal, ottRemote);
@@ -49,6 +49,8 @@ type
     FRemoteTasks: TObjectList<TOmniTask>;
     FSyncEngine: TSyncEngine;
     FSyncDatabase: TSyncDatabase;
+    FSyncthingProcess: TSyncthingProcess;
+    FSyncthingAPI: TSyncthingAPI;
     FDataPath: string;
     FRunningTaskIDs: TList<string>;
     FOnTaskAdded: TTaskChangeEvent;
@@ -126,6 +128,10 @@ begin
   FSyncDatabase.Connect;
   FSyncEngine := TSyncEngine.CreateWithDatabase(nil, FSyncDatabase);
   
+  // 初始化 Syncthing 进程管理和 API
+  FSyncthingProcess := TSyncthingProcess.Create;
+  FSyncthingAPI := TSyncthingAPI.Create;
+  
   LoadLocalTasks;
 end;
 
@@ -133,6 +139,8 @@ destructor TTaskManager.Destroy;
 begin
   SaveLocalTasks;
   FreeAndNil(FRunningTaskIDs);
+  FreeAndNil(FSyncthingAPI);
+  FreeAndNil(FSyncthingProcess);
   FreeAndNil(FSyncEngine);
   FreeAndNil(FSyncDatabase);
   FreeAndNil(FLocalTasks);
@@ -550,8 +558,51 @@ begin
 end;
 
 function TTaskManager.GetSyncthingDevices: TArray<TSTDevice>;
+var
+  Devices: TObjectList<TSTDevice>;
+  I: Integer;
 begin
   SetLength(Result, 0);
+  
+  // 尝试连接并获取设备列表
+  try
+    // 确保 API 已加载 Key
+    if FSyncthingAPI.ApiKey = '' then
+    begin
+      if not FSyncthingAPI.LoadApiKey then
+        Exit;  // 无法加载 API Key
+    end;
+    
+    // 检查 Syncthing 是否运行
+    if not FSyncthingAPI.IsRunning then
+    begin
+      // 尝试启动 Syncthing
+      if FSyncthingProcess.FindSyncthing then
+        FSyncthingProcess.Start
+      else
+        Exit;  // 找不到 Syncthing
+    end;
+    
+    // 连接并获取设备
+    if FSyncthingAPI.Connect then
+    begin
+      Devices := FSyncthingAPI.GetDevices;
+      SetLength(Result, Devices.Count);
+      for I := 0 to Devices.Count - 1 do
+      begin
+        Result[I].DeviceID := Devices[I].DeviceID;
+        Result[I].Name := Devices[I].Name;
+        Result[I].Connected := Devices[I].Connected;
+        Result[I].Addresses := Devices[I].Addresses;
+      end;
+    end;
+  except
+    on E: Exception do
+    begin
+      DoLog('Syncthing 设备获取失败: ' + E.Message, 2);
+      SetLength(Result, 0);
+    end;
+  end;
 end;
 
 function TTaskManager.GetLocalTasks: TArray<TOmniTask>;
