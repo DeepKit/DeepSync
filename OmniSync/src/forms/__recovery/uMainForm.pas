@@ -12,7 +12,10 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm
+  {$IFDEF MSWINDOWS}
+  , uTrayIcon
+  {$ENDIF};
 
 type
   TMainForm = class(TForm)
@@ -46,6 +49,7 @@ type
     LblStatusInfo: TLabel;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
+    procedure FormClose(Sender: TObject; var Action: TCloseAction);
     procedure BtnNewTaskClick(Sender: TObject);
     procedure BtnClearLogClick(Sender: TObject);
     procedure BtnExportLogClick(Sender: TObject);
@@ -56,6 +60,17 @@ type
     FShowAllTasks: Boolean;
     FTaskManager: TTaskManager;
     FDeviceManagerForm: TDeviceManagerForm;
+    FForceClose: Boolean;
+    {$IFDEF MSWINDOWS}
+    FTrayIcon: TTrayIcon;
+    procedure InitializeTrayIcon;
+    procedure HandleTrayClick(Sender: TObject);
+    procedure HandleTrayDblClick(Sender: TObject);
+    procedure HandleTrayShowClick(Sender: TObject);
+    procedure HandleTrayExitClick(Sender: TObject);
+    procedure HandleTrayStartAllClick(Sender: TObject);
+    procedure HandleTrayPauseAllClick(Sender: TObject);
+    {$ENDIF}
     procedure InitializeSidePanel;
     procedure InitializeTaskManager;
     procedure InitializeUI;
@@ -104,9 +119,13 @@ begin
   FTaskCards := TObjectList<TTaskCardFrame>.Create(False);
   FCurrentFilter := stLocal;
   FShowAllTasks := False;
+  FForceClose := False;
   
   InitializeSidePanel;
   InitializeTaskManager;
+  {$IFDEF MSWINDOWS}
+  InitializeTrayIcon;
+  {$ENDIF}
   ApplyTheme;
   InitializeUI;
   LoadTasksFromManager;
@@ -119,9 +138,107 @@ end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
 begin
+  {$IFDEF MSWINDOWS}
+  FreeAndNil(FTrayIcon);
+  {$ENDIF}
   FreeAndNil(FTaskManager);
   FTaskCards.Free;
 end;
+
+procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);
+begin
+  if not FForceClose then
+  begin
+    // 最小化到托盘而不是关闭
+    Action := TCloseAction.caNone;
+    Self.Hide;
+    {$IFDEF MSWINDOWS}
+    if Assigned(FTrayIcon) then
+      FTrayIcon.ShowBalloon('OmniSync', '程序已最小化到托盘，双击图标打开主窗口');
+    {$ENDIF}
+    Log('已最小化到系统托盘', 0);
+  end
+  else
+    Action := TCloseAction.caFree;
+end;
+
+{$IFDEF MSWINDOWS}
+procedure TMainForm.InitializeTrayIcon;
+begin
+  FTrayIcon := TTrayIcon.Create(Self);
+  FTrayIcon.OnClick := HandleTrayClick;
+  FTrayIcon.OnDblClick := HandleTrayDblClick;
+  FTrayIcon.OnShowClick := HandleTrayShowClick;
+  FTrayIcon.OnExitClick := HandleTrayExitClick;
+  FTrayIcon.OnStartAllClick := HandleTrayStartAllClick;
+  FTrayIcon.OnPauseAllClick := HandleTrayPauseAllClick;
+  FTrayIcon.UpdateTooltip('OmniSync 全能同步');
+  FTrayIcon.Show;
+end;
+
+procedure TMainForm.HandleTrayClick(Sender: TObject);
+begin
+  // 单击显示窗口
+  Self.Show;
+  Self.BringToFront;
+end;
+
+procedure TMainForm.HandleTrayDblClick(Sender: TObject);
+begin
+  // 双击显示窗口
+  Self.Show;
+  Self.BringToFront;
+end;
+
+procedure TMainForm.HandleTrayShowClick(Sender: TObject);
+begin
+  Self.Show;
+  Self.BringToFront;
+end;
+
+procedure TMainForm.HandleTrayExitClick(Sender: TObject);
+begin
+  FForceClose := True;
+  Log('用户退出程序', 0);
+  Application.Terminate;
+end;
+
+procedure TMainForm.HandleTrayStartAllClick(Sender: TObject);
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+begin
+  Tasks := FTaskManager.GetAllTasks;
+  for Task in Tasks do
+  begin
+    if Task.TaskType = ottLocal then
+      FTaskManager.StartLocalTask(Task.ID)
+    else
+      FTaskManager.StartRemoteTask(Task.ID);
+  end;
+  Log('已启动所有任务', 0);
+  if Assigned(FTrayIcon) then
+    FTrayIcon.ShowBalloon('OmniSync', '已启动所有同步任务');
+end;
+
+procedure TMainForm.HandleTrayPauseAllClick(Sender: TObject);
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+begin
+  Tasks := FTaskManager.GetAllTasks;
+  for Task in Tasks do
+  begin
+    if Task.TaskType = ottLocal then
+      FTaskManager.StopLocalTask(Task.ID)
+    else
+      FTaskManager.StopRemoteTask(Task.ID);
+  end;
+  Log('已暂停所有任务', 0);
+  if Assigned(FTrayIcon) then
+    FTrayIcon.ShowBalloon('OmniSync', '已暂停所有同步任务');
+end;
+{$ENDIF}
 
 procedure TMainForm.InitializeTaskManager;
 var

@@ -115,11 +115,25 @@ uses
   {$ENDIF};
 
 procedure TMainForm.FormCreate(Sender: TObject);
+var
+  StartMinimized: Boolean;
+  I: Integer;
 begin
   FTaskCards := TObjectList<TTaskCardFrame>.Create(False);
   FCurrentFilter := stLocal;
   FShowAllTasks := False;
   FForceClose := False;
+  
+  // 检查是否以最小化模式启动
+  StartMinimized := False;
+  for I := 1 to ParamCount do
+  begin
+    if (ParamStr(I) = '--minimized') or (ParamStr(I) = '-m') then
+    begin
+      StartMinimized := True;
+      Break;
+    end;
+  end;
   
   InitializeSidePanel;
   InitializeTaskManager;
@@ -134,6 +148,13 @@ begin
   
   Log('OmniSync 全能同步已启动', 0);
   Log('版本 1.0.0 - FMX 跨平台版本', 0);
+  
+  // 如果是最小化启动，隐藏窗口
+  if StartMinimized then
+  begin
+    Self.Hide;
+    Log('已以最小化模式启动', 0);
+  end;
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);

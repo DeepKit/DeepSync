@@ -58,6 +58,13 @@ type
     procedure BtnResetClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
   private
+    {$IFDEF MSWINDOWS}
+    FLblStartupTitle: TLabel;
+    FLblAutoStart: TLabel;
+    FSwitchAutoStart: TSwitch;
+    FLayoutStartup: TLayout;
+    procedure CreateStartupControls;
+    {$ENDIF}
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure LoadSettings;
@@ -73,14 +80,56 @@ implementation
 {$R *.fmx}
 
 uses
-  uAppConfig;
+  uAppConfig
+  {$IFDEF MSWINDOWS}
+  , uAutoStart
+  {$ENDIF};
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
+  {$IFDEF MSWINDOWS}
+  CreateStartupControls;
+  {$ENDIF}
   ApplyTheme;
   InitializeUI;
   LoadSettings;
 end;
+
+{$IFDEF MSWINDOWS}
+procedure TSettingsForm.CreateStartupControls;
+begin
+  // 创建启动设置布局
+  FLayoutStartup := TLayout.Create(Self);
+  FLayoutStartup.Parent := ScrollContent;
+  FLayoutStartup.Align := TAlignLayout.Top;
+  FLayoutStartup.Height := 80;
+  FLayoutStartup.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
+  
+  // 分组标题
+  FLblStartupTitle := TLabel.Create(Self);
+  FLblStartupTitle.Parent := FLayoutStartup;
+  FLblStartupTitle.Align := TAlignLayout.Top;
+  FLblStartupTitle.Height := 30;
+  FLblStartupTitle.Text := '🚀 启动设置';
+  FLblStartupTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblStartupTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 开机自启动标签
+  FLblAutoStart := TLabel.Create(Self);
+  FLblAutoStart.Parent := FLayoutStartup;
+  FLblAutoStart.Position.X := 10;
+  FLblAutoStart.Position.Y := 35;
+  FLblAutoStart.Width := 200;
+  FLblAutoStart.Text := '开机自动启动';
+  FLblAutoStart.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 开机自启动开关
+  FSwitchAutoStart := TSwitch.Create(Self);
+  FSwitchAutoStart.Parent := FLayoutStartup;
+  FSwitchAutoStart.Position.X := 220;
+  FSwitchAutoStart.Position.Y := 35;
+end;
+{$ENDIF}
 
 procedure TSettingsForm.ApplyTheme;
 begin
@@ -208,6 +257,11 @@ begin
   // 日志设置
   SwitchDebugOutput.IsChecked := Config.Log.EnableDebugOutput;
   SwitchFileLogging.IsChecked := Config.Log.EnableFileLogging;
+  
+  {$IFDEF MSWINDOWS}
+  if Assigned(FSwitchAutoStart) then
+    FSwitchAutoStart.IsChecked := TAutoStart.IsEnabled;
+  {$ENDIF}
 end;
 
 procedure TSettingsForm.SaveSettings;
@@ -247,6 +301,11 @@ begin
   
   // 保存到文件
   Config.SaveToFile;
+  
+  {$IFDEF MSWINDOWS}
+  if Assigned(FSwitchAutoStart) then
+    TAutoStart.SetEnabled(FSwitchAutoStart.IsChecked);
+  {$ENDIF}
 end;
 
 procedure TSettingsForm.BtnSaveClick(Sender: TObject);
