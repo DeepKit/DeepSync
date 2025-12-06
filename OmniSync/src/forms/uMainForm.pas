@@ -711,16 +711,28 @@ end;
 
 procedure TMainForm.ShowStatsInfo;
 var
-  TotalTasks, RunningCount, PausedCount, IdleCount: Integer;
+  TotalTasks, RunningCount, PausedCount, IdleCount, CompleteCount, ErrorCount: Integer;
   LocalCount, RemoteCount: Integer;
   Card: TTaskCardFrame;
+  Devices: TArray<TSTDevice>;
+  OnlineDevices: Integer;
+  TotalProgress: Single;
+  AvgProgress: Single;
+  {$IFDEF MSWINDOWS}
+  FreeBytes, TotalBytes, TotalFreeBytes: Int64;
+  DriveLetter: string;
+  UsedPercent: Double;
+  {$ENDIF}
 begin
   TotalTasks := FTaskCards.Count;
   RunningCount := 0;
   PausedCount := 0;
   IdleCount := 0;
+  CompleteCount := 0;
+  ErrorCount := 0;
   LocalCount := 0;
   RemoteCount := 0;
+  TotalProgress := 0;
   
   for Card in FTaskCards do
   begin
@@ -728,12 +740,27 @@ begin
       ssRunning: Inc(RunningCount);
       ssPaused: Inc(PausedCount);
       ssIdle: Inc(IdleCount);
+      ssComplete: Inc(CompleteCount);
+      ssError: Inc(ErrorCount);
     end;
     if Card.SyncType = stLocal then
       Inc(LocalCount)
     else
       Inc(RemoteCount);
+    TotalProgress := TotalProgress + Card.Progress;
   end;
+  
+  if TotalTasks > 0 then
+    AvgProgress := TotalProgress / TotalTasks
+  else
+    AvgProgress := 0;
+  
+  // 获取设备状态
+  Devices := FTaskManager.GetSyncthingDevices;
+  OnlineDevices := 0;
+  for var I := 0 to High(Devices) do
+    if Devices[I].Connected then
+      Inc(OnlineDevices);
   
   // 在日志区域显示统计信息
   MemoLog.Lines.Clear;
@@ -749,9 +776,40 @@ begin
   MemoLog.Lines.Add('  任务状态分布:');
   MemoLog.Lines.Add('───────────────────────────────────────');
   MemoLog.Lines.Add(Format('  🟢 运行中:       %d', [RunningCount]));
+  MemoLog.Lines.Add(Format('  ✅ 已完成:       %d', [CompleteCount]));
   MemoLog.Lines.Add(Format('  🟡 已暂停:       %d', [PausedCount]));
   MemoLog.Lines.Add(Format('  ⚪ 空闲:         %d', [IdleCount]));
+  if ErrorCount > 0 then
+    MemoLog.Lines.Add(Format('  ❌ 错误:         %d', [ErrorCount]));
   MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  Syncthing 设备:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  📱 总设备数:     %d', [Length(Devices)]));
+  MemoLog.Lines.Add(Format('  🟢 在线设备:     %d', [OnlineDevices]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  同步进度:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  📊 平均进度:     %.1f%%', [AvgProgress]));
+  MemoLog.Lines.Add('');
+  
+  {$IFDEF MSWINDOWS}
+  // 磁盘空间信息
+  DriveLetter := System.IOUtils.TPath.GetDocumentsPath[1];
+  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
+  begin
+    UsedPercent := ((TotalBytes - FreeBytes) / TotalBytes) * 100;
+    MemoLog.Lines.Add('───────────────────────────────────────');
+    MemoLog.Lines.Add(Format('  💾 磁盘空间 (%s:):', [DriveLetter]));
+    MemoLog.Lines.Add('───────────────────────────────────────');
+    MemoLog.Lines.Add(Format('  总容量:         %.1f GB', [TotalBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(Format('  可用空间:       %.1f GB', [FreeBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(Format('  使用率:         %.1f%%', [UsedPercent]));
+    MemoLog.Lines.Add('');
+  end;
+  {$ENDIF}
+  
   MemoLog.Lines.Add('═══════════════════════════════════════');
 end;
 
