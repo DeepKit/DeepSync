@@ -250,8 +250,9 @@ end;
 procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
 var
   Task: TOmniTask;
-  FolderID, DeviceID, DeviceName: string;
+  FolderID, DeviceID, DeviceName, FileName, FromState, ToState: string;
   Completion: Double;
+  NeedBytes, GlobalBytes: Int64;
 begin
   // 根据事件类型更新任务状态
   if AEvent.EventType = TSTEventTypes.FolderCompletion then
@@ -259,6 +260,8 @@ begin
     // 文件夹同步进度
     FolderID := AEvent.Data.GetValue<string>('folder', '');
     Completion := AEvent.Data.GetValue<Double>('completion', 0);
+    NeedBytes := AEvent.Data.GetValue<Int64>('needBytes', 0);
+    GlobalBytes := AEvent.Data.GetValue<Int64>('globalBytes', 0);
     
     for Task in FRemoteTasks do
     begin
@@ -266,9 +269,18 @@ begin
       begin
         Task.FProgress := Completion;
         if Completion >= 100 then
-          Task.FStatus := otsComplete
+        begin
+          Task.FStatus := otsComplete;
+          DoLog(Format('远程同步完成: %s', [Task.Name]), 0);
+        end
         else if Completion > 0 then
+        begin
           Task.FStatus := otsRunning;
+          // 显示进度信息
+          if (GlobalBytes > 0) and (NeedBytes > 0) then
+            DoLog(Format('%s: %.1f%% (剩余 %.2f MB)', 
+              [Task.Name, Completion, NeedBytes / (1024 * 1024)]), 0);
+        end;
         
         if Assigned(FOnTaskUpdated) then
           FOnTaskUpdated(Self, Task);
@@ -280,29 +292,72 @@ begin
   begin
     // 文件夹摘要更新
     FolderID := AEvent.Data.GetValue<string>('folder', '');
-    DoLog(Format('Syncthing: 文件夹 %s 状态已更新', [FolderID]), 0);
+    for Task in FRemoteTasks do
+    begin
+      if Task.RemoteTaskData.FolderID = FolderID then
+      begin
+        // 触发 UI 更新
+        if Assigned(FOnTaskUpdated) then
+          FOnTaskUpdated(Self, Task);
+        Break;
+      end;
+    end;
   end
   else if AEvent.EventType = TSTEventTypes.DeviceConnected then
   begin
     DeviceID := AEvent.Data.GetValue<string>('id', '');
     DeviceName := AEvent.Data.GetValue<string>('deviceName', DeviceID);
-    DoLog(Format('Syncthing: 设备已连接 - %s', [DeviceName]), 0);
+    DoLog(Format('🟢 设备已连接: %s', [DeviceName]), 0);
   end
   else if AEvent.EventType = TSTEventTypes.DeviceDisconnected then
   begin
     DeviceID := AEvent.Data.GetValue<string>('id', '');
-    DoLog(Format('Syncthing: 设备已断开 - %s', [Copy(DeviceID, 1, 7) + '...']), 1);
+    DoLog(Format('🔴 设备已断开: %s', [Copy(DeviceID, 1, 7) + '...']), 1);
   end
   else if AEvent.EventType = TSTEventTypes.ItemFinished then
   begin
     // 文件同步完成
     FolderID := AEvent.Data.GetValue<string>('folder', '');
-    DoLog(Format('Syncthing: 文件同步完成 [%s]', [FolderID]), 0);
+    FileName := AEvent.Data.GetValue<string>('item', '');
+    if FileName <> '' then
+      DoLog(Format('✓ 文件同步: %s', [ExtractFileName(FileName)]), 0);
   end
   else if AEvent.EventType = TSTEventTypes.StateChanged then
   begin
     FolderID := AEvent.Data.GetValue<string>('folder', '');
-    // 可以进一步解析 from/to 状态
+    FromState := AEvent.Data.GetValue<string>('from', '');
+    ToState := AEvent.Data.GetValue<string>('to', '');
+    
+    for Task in FRemoteTasks do
+    begin
+      if Task.RemoteTaskData.FolderID = FolderID then
+      begin
+        // 根据状态更新任务
+        if ToState = 'syncing' then
+        begin
+          Task.FStatus := otsRunning;
+          DoLog(Format('🔄 正在同步: %s', [Task.Name]), 0);
+        end
+        else if ToState = 'idle' then
+        begin
+          if Task.FProgress >= 100 then
+            Task.FStatus := otsComplete
+          else
+            Task.FStatus := otsIdle;
+        end
+        else if ToState = 'scanning' then
+          DoLog(Format('🔍 正在扫描: %s', [Task.Name]), 0)
+        else if ToState = 'error' then
+        begin
+          Task.FStatus := otsError;
+          DoLog(Format('❌ 同步错误: %s', [Task.Name]), 2);
+        end;
+        
+        if Assigned(FOnTaskUpdated) then
+          FOnTaskUpdated(Self, Task);
+        Break;
+      end;
+    end;
   end;
 end;
 

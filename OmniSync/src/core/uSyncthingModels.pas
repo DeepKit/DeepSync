@@ -119,15 +119,18 @@ type
     FEventType: string;
     FTime: TDateTime;
     FData: TJSONObject;
+    FOwnsData: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
     procedure LoadFromJSON(AJson: TJSONObject);
+    procedure CopyFrom(ASource: TSTEvent);
     
-    property ID: Int64 read FID;
-    property EventType: string read FEventType;
-    property Time: TDateTime read FTime;
-    property Data: TJSONObject read FData;
+    property ID: Int64 read FID write FID;
+    property EventType: string read FEventType write FEventType;
+    property Time: TDateTime read FTime write FTime;
+    property Data: TJSONObject read FData write FData;
+    property OwnsData: Boolean read FOwnsData write FOwnsData;
   end;
   
   // 事件类型常量
@@ -292,12 +295,26 @@ constructor TSTEvent.Create;
 begin
   inherited;
   FData := nil;
+  FOwnsData := True;
 end;
 
 destructor TSTEvent.Destroy;
 begin
-  FreeAndNil(FData);
+  if FOwnsData then
+    FreeAndNil(FData);
   inherited;
+end;
+
+procedure TSTEvent.CopyFrom(ASource: TSTEvent);
+begin
+  FID := ASource.ID;
+  FEventType := ASource.EventType;
+  FTime := ASource.Time;
+  FOwnsData := True;
+  if Assigned(ASource.Data) then
+    FData := ASource.Data.Clone as TJSONObject
+  else
+    FData := nil;
 end;
 
 procedure TSTEvent.LoadFromJSON(AJson: TJSONObject);

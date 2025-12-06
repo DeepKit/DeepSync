@@ -678,6 +678,7 @@ var
   JsonArray: TJSONArray;
   I: Integer;
   Event: TSTEvent;
+  EventCopy: TSTEvent;
 begin
   JsonArray := TJSONObject.ParseJSONValue(AEventsJson) as TJSONArray;
   if not Assigned(JsonArray) then Exit;
@@ -691,7 +692,24 @@ begin
         FLastEventID := Event.ID;
         
         if Assigned(FOnEvent) then
-          TThread.Queue(nil, procedure begin FOnEvent(Self, Event); end);
+        begin
+          // 创建事件副本供异步处理
+          EventCopy := TSTEvent.Create;
+          EventCopy.CopyFrom(Event);
+          
+          TThread.Queue(nil,
+            procedure
+            var
+              LocalEvent: TSTEvent;
+            begin
+              LocalEvent := EventCopy;
+              try
+                FOnEvent(Self, LocalEvent);
+              finally
+                LocalEvent.Free;
+              end;
+            end);
+        end;
       finally
         Event.Free;
       end;
