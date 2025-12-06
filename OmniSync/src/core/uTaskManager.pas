@@ -67,6 +67,8 @@ type
     procedure DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
     function EnsureSyncthingConnected: Boolean;
+    procedure HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
+    procedure HandleSyncthingError(Sender: TObject; const AError: string);
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
@@ -132,6 +134,8 @@ begin
   // 初始化 Syncthing 进程管理和 API
   FSyncthingProcess := TSyncthingProcess.Create;
   FSyncthingAPI := TSyncthingAPI.Create;
+  FSyncthingAPI.OnEvent := HandleSyncthingEvent;
+  FSyncthingAPI.OnError := HandleSyncthingError;
   
   LoadLocalTasks;
 end;
@@ -238,6 +242,70 @@ begin
     DoLog('Syncthing: 已连接 (ID: ' + Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7) + '...)', 0)
   else
     DoLog('Syncthing: 连接 API 失败', 2);
+end;
+
+procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
+var
+  Task: TOmniTask;
+  FolderID, DeviceID, DeviceName: string;
+  Completion: Double;
+begin
+  // 根据事件类型更新任务状态
+  if AEvent.EventType = TSTEventTypes.FolderCompletion then
+  begin
+    // 文件夹同步进度
+    FolderID := AEvent.Data.GetValue<string>('folder', '');
+    Completion := AEvent.Data.GetValue<Double>('completion', 0);
+    
+    for Task in FRemoteTasks do
+    begin
+      if Task.RemoteTaskData.FolderID = FolderID then
+      begin
+        Task.FProgress := Completion;
+        if Completion >= 100 then
+          Task.FStatus := otsComplete
+        else if Completion > 0 then
+          Task.FStatus := otsRunning;
+        
+        if Assigned(FOnTaskUpdated) then
+          FOnTaskUpdated(Self, Task);
+        Break;
+      end;
+    end;
+  end
+  else if AEvent.EventType = TSTEventTypes.FolderSummary then
+  begin
+    // 文件夹摘要更新
+    FolderID := AEvent.Data.GetValue<string>('folder', '');
+    DoLog(Format('Syncthing: 文件夹 %s 状态已更新', [FolderID]), 0);
+  end
+  else if AEvent.EventType = TSTEventTypes.DeviceConnected then
+  begin
+    DeviceID := AEvent.Data.GetValue<string>('id', '');
+    DeviceName := AEvent.Data.GetValue<string>('deviceName', DeviceID);
+    DoLog(Format('Syncthing: 设备已连接 - %s', [DeviceName]), 0);
+  end
+  else if AEvent.EventType = TSTEventTypes.DeviceDisconnected then
+  begin
+    DeviceID := AEvent.Data.GetValue<string>('id', '');
+    DoLog(Format('Syncthing: 设备已断开 - %s', [Copy(DeviceID, 1, 7) + '...']), 1);
+  end
+  else if AEvent.EventType = TSTEventTypes.ItemFinished then
+  begin
+    // 文件同步完成
+    FolderID := AEvent.Data.GetValue<string>('folder', '');
+    DoLog(Format('Syncthing: 文件同步完成 [%s]', [FolderID]), 0);
+  end
+  else if AEvent.EventType = TSTEventTypes.StateChanged then
+  begin
+    FolderID := AEvent.Data.GetValue<string>('folder', '');
+    // 可以进一步解析 from/to 状态
+  end;
+end;
+
+procedure TTaskManager.HandleSyncthingError(Sender: TObject; const AError: string);
+begin
+  DoLog('Syncthing 错误: ' + AError, 2);
 end;
 
 procedure TTaskManager.LoadLocalTasks;

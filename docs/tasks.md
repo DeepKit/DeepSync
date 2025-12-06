@@ -49,7 +49,7 @@
 - ✅ **Syncthing 进程实际集成** - 启动 syncthing.exe 并读取 API Key
 - ✅ **设备列表加载** - GetSyncthingDevices 返回真实数据
 - ✅ **文件夹同步** - StartRemoteTask/StopRemoteTask 调用 Syncthing API
-- ❌ **事件流监听** - 实时更新同步状态
+- ✅ **事件流监听** - 实时更新同步状态 (FolderCompletion/DeviceConnected/等)
 - ❌ **设备管理界面** - 添加/删除设备
 
 ### Syncthing REST API
