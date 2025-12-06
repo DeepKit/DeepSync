@@ -98,6 +98,8 @@ type
     procedure ShowDevicesInfo;
     procedure RefreshDeviceManagerList;
     procedure CheckSyncthingStatus;
+    procedure LoadWindowPosition;
+    procedure SaveWindowPosition;
   public
     procedure UpdateStatusBar;
   end;
@@ -110,10 +112,10 @@ implementation
 {$R *.fmx}
 
 uses
-  System.DateUtils, uSyncthingModels,
+  System.DateUtils, System.IniFiles, uSyncthingModels,
   FMX.DialogService
   {$IFDEF MSWINDOWS}
-  , Winapi.Windows
+  , Winapi.Windows, Winapi.ShellAPI
   {$ENDIF};
 
 procedure TMainForm.FormCreate(Sender: TObject);
@@ -144,6 +146,7 @@ begin
   {$ENDIF}
   ApplyTheme;
   InitializeUI;
+  LoadWindowPosition;
   LoadTasksFromManager;
   FilterTasksByType(stLocal);  // 默认显示局域网任务
   UpdateStatusBar;
@@ -164,6 +167,7 @@ end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
 begin
+  SaveWindowPosition;
   {$IFDEF MSWINDOWS}
   FreeAndNil(FTrayIcon);
   {$ENDIF}
@@ -716,9 +720,12 @@ procedure TMainForm.HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
 var
   Card: TTaskCardFrame;
   CardStatus: TSyncStatus;
+  OldStatus: TSyncStatus;
 begin
   Card := FindCardByTaskID(Task.ID);
   if not Assigned(Card) then Exit;
+  
+  OldStatus := Card.Status;
   
   // 转换状态
   case Task.Status of
@@ -736,6 +743,14 @@ begin
   Card.TargetPath := Task.TargetPath;
   Card.Status := CardStatus;
   Card.Progress := Task.Progress;
+  
+  // 任务完成通知
+  {$IFDEF MSWINDOWS}
+  if (CardStatus = ssComplete) and (OldStatus = ssRunning) and Assigned(FTrayIcon) then
+    FTrayIcon.ShowBalloon('同步完成', Format('任务 "%s" 已完成', [Task.Name]));
+  if (CardStatus = ssError) and (OldStatus = ssRunning) and Assigned(FTrayIcon) then
+    FTrayIcon.ShowBalloon('同步出错', Format('任务 "%s" 发生错误', [Task.Name]), NIIF_ERROR);
+  {$ENDIF}
   
   UpdateStatusBar;
 end;
@@ -1193,6 +1208,63 @@ begin
   else
   begin
     Log('✓ Syncthing 已安装: ' + FTaskManager.GetSyncthingPath, 0);
+  end;
+end;
+
+procedure TMainForm.LoadWindowPosition;
+var
+  IniFile: TIniFile;
+  IniPath: string;
+  L, T, W, H: Integer;
+begin
+  IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  if not System.IOUtils.TDirectory.Exists(IniPath) then
+    System.IOUtils.TDirectory.CreateDirectory(IniPath);
+  IniPath := System.IOUtils.TPath.Combine(IniPath, 'window.ini');
+  
+  if not System.IOUtils.TFile.Exists(IniPath) then Exit;
+  
+  IniFile := TIniFile.Create(IniPath);
+  try
+    L := IniFile.ReadInteger('Window', 'Left', -1);
+    T := IniFile.ReadInteger('Window', 'Top', -1);
+    W := IniFile.ReadInteger('Window', 'Width', -1);
+    H := IniFile.ReadInteger('Window', 'Height', -1);
+    
+    // 验证窗口位置合法性
+    if (L >= 0) and (T >= 0) and (W > 200) and (H > 200) then
+    begin
+      Self.Left := L;
+      Self.Top := T;
+      Self.Width := W;
+      Self.Height := H;
+    end;
+  finally
+    IniFile.Free;
+  end;
+end;
+
+procedure TMainForm.SaveWindowPosition;
+var
+  IniFile: TIniFile;
+  IniPath: string;
+begin
+  // 不保存最小化状态的位置
+  if Self.WindowState = TWindowState.wsMinimized then Exit;
+  
+  IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  if not System.IOUtils.TDirectory.Exists(IniPath) then
+    System.IOUtils.TDirectory.CreateDirectory(IniPath);
+  IniPath := System.IOUtils.TPath.Combine(IniPath, 'window.ini');
+  
+  IniFile := TIniFile.Create(IniPath);
+  try
+    IniFile.WriteInteger('Window', 'Left', Round(Self.Left));
+    IniFile.WriteInteger('Window', 'Top', Round(Self.Top));
+    IniFile.WriteInteger('Window', 'Width', Round(Self.Width));
+    IniFile.WriteInteger('Window', 'Height', Round(Self.Height));
+  finally
+    IniFile.Free;
   end;
 end;
 
