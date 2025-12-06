@@ -1,5 +1,8 @@
 unit TestTaskManager;
 
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
 interface
 
 uses
@@ -54,6 +57,21 @@ type
     
     [Test]
     procedure Test_TaskCounts;
+    
+    [Test]
+    procedure Test_UpdateRemoteTask;
+    
+    [Test]
+    procedure Test_DeleteRemoteTask;
+    
+    [Test]
+    procedure Test_RemoteTaskStatusTransitions;
+    
+    [Test]
+    procedure Test_MixedTaskTypes;
+    
+    [Test]
+    procedure Test_TaskPersistence;
   end;
 
 implementation
@@ -306,6 +324,178 @@ begin
   Assert.AreEqual(3, FTaskManager.GetTotalTaskCount, 'Total count should be 3');
   Assert.AreEqual(2, Integer(Length(FTaskManager.GetLocalTasks)), 'Should have 2 local tasks');
   Assert.AreEqual(1, Integer(Length(FTaskManager.GetRemoteTasks)), 'Should have 1 remote task');
+end;
+
+procedure TTestTaskManager.Test_UpdateRemoteTask;
+var
+  Data: TRemoteTaskData;
+  Task: TOmniTask;
+  UpdateResult: Boolean;
+begin
+  // 创建远程任务
+  Data.FolderID := 'update-test-id';
+  Data.FolderLabel := '原始名称';
+  Data.LocalPath := 'D:\Syncthing\Original';
+  Data.SyncType := 0;
+  Data.VersioningMode := 0;
+  Data.Enabled := True;
+  SetLength(Data.DeviceIDs, 1);
+  Data.DeviceIDs[0] := 'device-original';
+  Task := FTaskManager.AddRemoteTask(Data);
+  
+  // 更新任务
+  Data.FolderLabel := '更新后名称';
+  Data.LocalPath := 'D:\Syncthing\Updated';
+  Data.SyncType := 1;
+  SetLength(Data.DeviceIDs, 2);
+  Data.DeviceIDs[0] := 'device-1';
+  Data.DeviceIDs[1] := 'device-2';
+  
+  UpdateResult := FTaskManager.UpdateRemoteTask(Task.ID, Data);
+  
+  Assert.IsTrue(UpdateResult, 'Update should succeed');
+  Task := FTaskManager.GetTaskByID(Task.ID);
+  Assert.AreEqual('更新后名称', Task.Name, 'Task name should be updated');
+  Assert.AreEqual('D:\Syncthing\Updated', Task.SourcePath, 'LocalPath should be updated');
+  Assert.AreEqual(2, Integer(Length(Task.RemoteTaskData.DeviceIDs)), 'Should have 2 devices');
+end;
+
+procedure TTestTaskManager.Test_DeleteRemoteTask;
+var
+  Data: TRemoteTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  DeleteResult: Boolean;
+begin
+  Data.FolderID := 'delete-test-id';
+  Data.FolderLabel := '待删除远程任务';
+  Data.LocalPath := 'D:\Syncthing\ToDelete';
+  Data.Enabled := True;
+  Task := FTaskManager.AddRemoteTask(Data);
+  TaskID := Task.ID;
+  
+  Assert.AreEqual(1, Integer(Length(FTaskManager.GetRemoteTasks)), 'Should have 1 remote task');
+  
+  DeleteResult := FTaskManager.DeleteRemoteTask(TaskID);
+  
+  Assert.IsTrue(DeleteResult, 'Delete should succeed');
+  Assert.AreEqual(0, Integer(Length(FTaskManager.GetRemoteTasks)), 'Should have 0 remote tasks');
+  Assert.IsNull(FTaskManager.GetTaskByID(TaskID), 'Task should not be found');
+end;
+
+procedure TTestTaskManager.Test_RemoteTaskStatusTransitions;
+var
+  Data: TRemoteTaskData;
+  Task: TOmniTask;
+begin
+  Data.FolderID := 'status-test-id';
+  Data.FolderLabel := '状态测试任务';
+  Data.LocalPath := 'D:\Syncthing\Status';
+  Data.Enabled := True;
+  Task := FTaskManager.AddRemoteTask(Data);
+  
+  // 新任务应为 Idle 状态
+  Assert.AreEqual(Ord(otsIdle), Ord(Task.Status), 'New remote task should be Idle');
+  
+  // 测试状态转换逻辑
+  Task.Status := otsRunning;
+  Assert.AreEqual(Ord(otsRunning), Ord(Task.Status), 'Status should be Running');
+  
+  Task.Status := otsPaused;
+  Assert.AreEqual(Ord(otsPaused), Ord(Task.Status), 'Status should be Paused');
+  
+  Task.Status := otsComplete;
+  Assert.AreEqual(Ord(otsComplete), Ord(Task.Status), 'Status should be Complete');
+  
+  Task.Status := otsError;
+  Assert.AreEqual(Ord(otsError), Ord(Task.Status), 'Status should be Error');
+end;
+
+procedure TTestTaskManager.Test_MixedTaskTypes;
+var
+  LocalData: TLocalTaskData;
+  RemoteData: TRemoteTaskData;
+  AllTasks: TArray<TOmniTask>;
+  LocalCount, RemoteCount, I: Integer;
+begin
+  // 添加混合任务
+  LocalData.TaskName := '本地任务A';
+  LocalData.SourcePath := 'C:\LocalA';
+  LocalData.TargetPath := 'D:\LocalA';
+  LocalData.Enabled := True;
+  FTaskManager.AddLocalTask(LocalData);
+  
+  RemoteData.FolderID := 'remote-a';
+  RemoteData.FolderLabel := '远程任务A';
+  RemoteData.LocalPath := 'D:\RemoteA';
+  RemoteData.Enabled := True;
+  FTaskManager.AddRemoteTask(RemoteData);
+  
+  LocalData.TaskName := '本地任务B';
+  LocalData.SourcePath := 'C:\LocalB';
+  LocalData.TargetPath := 'D:\LocalB';
+  FTaskManager.AddLocalTask(LocalData);
+  
+  RemoteData.FolderID := 'remote-b';
+  RemoteData.FolderLabel := '远程任务B';
+  RemoteData.LocalPath := 'D:\RemoteB';
+  FTaskManager.AddRemoteTask(RemoteData);
+  
+  // 验证 GetAllTasks 返回所有任务
+  AllTasks := FTaskManager.GetAllTasks;
+  Assert.AreEqual(4, Integer(Length(AllTasks)), 'Should have 4 total tasks');
+  
+  // 统计任务类型
+  LocalCount := 0;
+  RemoteCount := 0;
+  for I := 0 to High(AllTasks) do
+  begin
+    if AllTasks[I].TaskType = ottLocal then
+      Inc(LocalCount)
+    else
+      Inc(RemoteCount);
+  end;
+  
+  Assert.AreEqual(2, LocalCount, 'Should have 2 local tasks');
+  Assert.AreEqual(2, RemoteCount, 'Should have 2 remote tasks');
+end;
+
+procedure TTestTaskManager.Test_TaskPersistence;
+var
+  Data: TLocalTaskData;
+  TaskID: string;
+  Task: TOmniTask;
+  NewTaskManager: TTaskManager;
+begin
+  // 添加任务
+  Data.TaskName := '持久化测试任务';
+  Data.SourcePath := 'C:\Persist';
+  Data.TargetPath := 'D:\Persist';
+  Data.SyncMode := 1;
+  Data.FileCategory := 2;
+  Data.Enabled := True;
+  Task := FTaskManager.AddLocalTask(Data);
+  TaskID := Task.ID;
+  
+  // 释放当前 TaskManager (会触发保存)
+  FreeAndNil(FTaskManager);
+  
+  // 创建新的 TaskManager (会加载保存的任务)
+  NewTaskManager := TTaskManager.Create(FTestDataPath);
+  try
+    Task := NewTaskManager.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'Task should persist after reload');
+    Assert.AreEqual('持久化测试任务', Task.Name, 'Task name should persist');
+    Assert.AreEqual('C:\Persist', Task.SourcePath, 'Source path should persist');
+    Assert.AreEqual('D:\Persist', Task.TargetPath, 'Target path should persist');
+    Assert.AreEqual(1, Task.LocalTaskData.SyncMode, 'SyncMode should persist');
+    Assert.AreEqual(2, Task.LocalTaskData.FileCategory, 'FileCategory should persist');
+  finally
+    NewTaskManager.Free;
+  end;
+  
+  // 重新创建用于 TearDown
+  FTaskManager := TTaskManager.Create(FTestDataPath);
 end;
 
 initialization
