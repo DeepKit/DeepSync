@@ -24,19 +24,19 @@
 
 ## Phase 4: 可用性与稳定性 (进行中)
 
-### 4.1 设备管理对话框接线
-- ❌ 主界面添加"设备管理"入口按钮
-- ❌ 对话框调用 AddSyncthingDevice/RemoveSyncthingDevice
-- ❌ 操作后刷新设备列表
+### 4.1 设备管理对话框接线 ✅
+- ✅ navDevices 点击打开 TDeviceManagerForm
+- ✅ 对话框调用 AddSyncthingDevice/RemoveSyncthingDevice
+- ✅ 操作后刷新设备列表
 
-### 4.2 日志导出功能
-- ❌ 实现 BtnExportLogClick 导出到文件
-- ❌ 支持选择保存路径
+### 4.2 日志导出功能 ✅
+- ✅ BtnExportLogClick 使用 TSaveDialog
+- ✅ 导出为 UTF-8 txt 文件
 
-### 4.3 设置页落地
-- ❌ 设置项可编辑 (而非只读展示)
-- ❌ 集成 uAppConfig 配置管理器
-- ❌ 保存设置到 JSON
+### 4.3 设置页落地 ✅
+- ✅ 创建 TSettingsForm 设置对话框
+- ✅ 集成 uAppConfig 配置管理器
+- ✅ 保存/重置默认/取消按钮
 
 ### 4.4 错误处理增强
 - ❌ Syncthing API 连接重试与超时退避
