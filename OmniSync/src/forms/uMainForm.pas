@@ -1216,6 +1216,8 @@ var
   IniFile: TIniFile;
   IniPath: string;
   L, T, W, H: Integer;
+  ScreenWidth, ScreenHeight: Integer;
+  NeedAdjust: Boolean;
 begin
   IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
   if not System.IOUtils.TDirectory.Exists(IniPath) then
@@ -1231,14 +1233,52 @@ begin
     W := IniFile.ReadInteger('Window', 'Width', -1);
     H := IniFile.ReadInteger('Window', 'Height', -1);
     
-    // 验证窗口位置合法性
-    if (L >= 0) and (T >= 0) and (W > 200) and (H > 200) then
+    // 验证窗口尺寸合法性
+    if (W < 200) or (H < 200) then Exit;
+    
+    // 获取当前主屏幕尺寸 (虚拟屏幕)
+    ScreenWidth := Round(Screen.Width);
+    ScreenHeight := Round(Screen.Height);
+    NeedAdjust := False;
+    
+    // 检查窗口是否超出当前屏幕范围 (多屏变单屏的情况)
+    // 确保窗口至少有 100px 在屏幕内可见
+    if L < -W + 100 then
     begin
-      Self.Left := L;
-      Self.Top := T;
-      Self.Width := W;
-      Self.Height := H;
+      L := 50;
+      NeedAdjust := True;
     end;
+    if L > ScreenWidth - 100 then
+    begin
+      L := ScreenWidth - W - 50;
+      if L < 0 then L := 50;
+      NeedAdjust := True;
+    end;
+    if T < -H + 100 then
+    begin
+      T := 50;
+      NeedAdjust := True;
+    end;
+    if T > ScreenHeight - 100 then
+    begin
+      T := ScreenHeight - H - 50;
+      if T < 0 then T := 50;
+      NeedAdjust := True;
+    end;
+    
+    // 确保窗口尺寸不超过屏幕
+    if W > ScreenWidth then
+      W := ScreenWidth - 100;
+    if H > ScreenHeight then
+      H := ScreenHeight - 100;
+    
+    Self.Left := L;
+    Self.Top := T;
+    Self.Width := W;
+    Self.Height := H;
+    
+    if NeedAdjust then
+      Log('窗口位置已调整以适应当前屏幕', 1);
   finally
     IniFile.Free;
   end;
