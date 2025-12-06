@@ -1,5 +1,8 @@
 unit uDeviceManagerForm;
 
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
 interface
 
 uses
@@ -68,7 +71,7 @@ implementation
 {$R *.fmx}
 
 uses
-  FMX.Platform;
+  FMX.Platform, FMX.DialogService;
 
 procedure TDeviceManagerForm.FormCreate(Sender: TObject);
 begin
@@ -259,12 +262,17 @@ procedure TDeviceManagerForm.BtnRemoveClick(Sender: TObject);
 begin
   if ListDevices.ItemIndex < 0 then Exit;
   
-  if MessageDlg('确定要移除选中的设备吗？', TMsgDlgType.mtConfirmation, 
-                [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo], 0) = mrYes then
-  begin
-    if Assigned(FOnDeviceRemoved) then
-      FOnDeviceRemoved(Self);
-  end;
+  TDialogService.MessageDialog('确定要移除选中的设备吗？', 
+    TMsgDlgType.mtConfirmation, [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo], 
+    TMsgDlgBtn.mbNo, 0,
+    procedure(const AResult: TModalResult)
+    begin
+      if AResult = mrYes then
+      begin
+        if Assigned(FOnDeviceRemoved) then
+          FOnDeviceRemoved(Self);
+      end;
+    end);
 end;
 
 procedure TDeviceManagerForm.BtnCloseClick(Sender: TObject);
