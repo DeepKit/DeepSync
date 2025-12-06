@@ -66,6 +66,7 @@ type
     procedure DoTaskUpdatedSync(Task: TOmniTask);
     procedure DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
+    function EnsureSyncthingConnected: Boolean;
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
@@ -190,6 +191,53 @@ begin
     begin
       DoLog(AMessage, ALevel);
     end);
+end;
+
+function TTaskManager.EnsureSyncthingConnected: Boolean;
+begin
+  Result := False;
+  
+  // 已连接则直接返回
+  if FSyncthingAPI.Connected then
+    Exit(True);
+  
+  // 加载 API Key
+  if FSyncthingAPI.ApiKey = '' then
+  begin
+    if not FSyncthingAPI.LoadApiKey then
+    begin
+      DoLog('Syncthing: 无法加载 API Key，请检查配置', 2);
+      Exit;
+    end;
+  end;
+  
+  // 检查 Syncthing 是否在运行
+  if not FSyncthingAPI.IsRunning then
+  begin
+    // 尝试启动
+    if FSyncthingProcess.FindSyncthing then
+    begin
+      DoLog('Syncthing: 正在启动服务...', 0);
+      if not FSyncthingProcess.Start then
+      begin
+        DoLog('Syncthing: 启动失败', 2);
+        Exit;
+      end;
+      Sleep(2000);  // 等待启动
+    end
+    else
+    begin
+      DoLog('Syncthing: 未找到 syncthing.exe', 2);
+      Exit;
+    end;
+  end;
+  
+  // 连接 API
+  Result := FSyncthingAPI.Connect;
+  if Result then
+    DoLog('Syncthing: 已连接 (ID: ' + Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7) + '...)', 0)
+  else
+    DoLog('Syncthing: 连接 API 失败', 2);
 end;
 
 procedure TTaskManager.LoadLocalTasks;
@@ -531,13 +579,63 @@ end;
 procedure TTaskManager.StartRemoteTask(const TaskID: string);
 var
   Task: TOmniTask;
+  Folder: TSTFolder;
+  DeviceList: TArray<string>;
+  I: Integer;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
   
-  Task.FStatus := otsRunning;
-  Task.FEnabled := True;
-  DoLog('启动远程任务: ' + Task.Name + ' (Syncthing 集成待完善)', 0);
+  // 尝试通过 Syncthing API 启动文件夹同步
+  try
+    if EnsureSyncthingConnected then
+    begin
+      // 创建或更新 Syncthing 文件夹
+      Folder := TSTFolder.Create;
+      try
+        Folder.FolderID := Task.RemoteTaskData.FolderID;
+        Folder.DisplayLabel := Task.RemoteTaskData.FolderLabel;
+        Folder.Path := Task.RemoteTaskData.LocalPath;
+        Folder.Paused := False;
+        
+        // 设置共享设备
+        SetLength(DeviceList, Length(Task.RemoteTaskData.DeviceIDs) + 1);
+        DeviceList[0] := FSyncthingAPI.SystemStatus.MyID;  // 包含本机
+        for I := 0 to High(Task.RemoteTaskData.DeviceIDs) do
+          DeviceList[I + 1] := Task.RemoteTaskData.DeviceIDs[I];
+        Folder.Devices := DeviceList;
+        
+        // 添加或更新文件夹
+        if FSyncthingAPI.AddFolder(Folder) then
+        begin
+          Task.FStatus := otsRunning;
+          Task.FEnabled := True;
+          DoLog('启动远程任务: ' + Task.Name, 0);
+          
+          // 触发扫描
+          FSyncthingAPI.ScanFolder(Folder.FolderID);
+        end
+        else
+        begin
+          Task.FStatus := otsError;
+          DoLog('启动远程任务失败: ' + Task.Name, 2);
+        end;
+      finally
+        Folder.Free;
+      end;
+    end
+    else
+    begin
+      Task.FStatus := otsError;
+      DoLog('Syncthing 未连接，无法启动远程任务', 2);
+    end;
+  except
+    on E: Exception do
+    begin
+      Task.FStatus := otsError;
+      DoLog('启动远程任务异常: ' + E.Message, 2);
+    end;
+  end;
   
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -550,8 +648,33 @@ begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
   
-  Task.FStatus := otsPaused;
-  DoLog('暂停远程任务: ' + Task.Name, 1);
+  // 通过 Syncthing API 暂停文件夹
+  try
+    if EnsureSyncthingConnected then
+    begin
+      if FSyncthingAPI.PauseFolder(Task.RemoteTaskData.FolderID) then
+      begin
+        Task.FStatus := otsPaused;
+        DoLog('暂停远程任务: ' + Task.Name, 1);
+      end
+      else
+      begin
+        Task.FStatus := otsPaused;  // 即使 API 失败也标记为暂停
+        DoLog('暂停远程任务 (API 响应异常): ' + Task.Name, 1);
+      end;
+    end
+    else
+    begin
+      Task.FStatus := otsPaused;
+      DoLog('Syncthing 未连接，任务已标记为暂停', 1);
+    end;
+  except
+    on E: Exception do
+    begin
+      Task.FStatus := otsPaused;
+      DoLog('暂停远程任务异常: ' + E.Message, 2);
+    end;
+  end;
   
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
