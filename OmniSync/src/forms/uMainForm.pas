@@ -9,7 +9,7 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
-  uNewLocalTaskForm, uNewRemoteTaskForm;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm;
 
 type
   TMainForm = class(TForm)
@@ -52,6 +52,7 @@ type
     FCurrentFilter: TSyncType;
     FShowAllTasks: Boolean;
     FTaskManager: TTaskManager;
+    FDeviceManagerForm: TDeviceManagerForm;
     procedure InitializeSidePanel;
     procedure InitializeTaskManager;
     procedure InitializeUI;
@@ -65,6 +66,8 @@ type
     procedure HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
     procedure HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
     procedure HandleTaskLog(Sender: TObject; const Message: string; Level: Integer);
+    procedure HandleDeviceAdded(Sender: TObject);
+    procedure HandleDeviceRemoved(Sender: TObject);
     procedure LoadTasksFromManager;
     procedure FilterTasksByType(ASyncType: TSyncType);
     procedure CreateTaskCard(Task: TOmniTask);
@@ -75,6 +78,7 @@ type
     procedure ShowStatsInfo;
     procedure ShowSettingsInfo;
     procedure ShowDevicesInfo;
+    procedure RefreshDeviceManagerList;
   public
     procedure UpdateStatusBar;
   end;
@@ -638,11 +642,43 @@ end;
 
 procedure TMainForm.BtnExportLogClick(Sender: TObject);
 var
+  SaveDlg: TSaveDialog;
   FileName: string;
+  LogContent: TStringList;
 begin
-  FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
-  // TODO: 实现日志导出
-  Log(Format('日志已导出: %s', [FileName]), 0);
+  if MemoLog.Lines.Count = 0 then
+  begin
+    Log('日志为空，无需导出', 1);
+    Exit;
+  end;
+  
+  SaveDlg := TSaveDialog.Create(Self);
+  try
+    SaveDlg.Title := '导出日志';
+    SaveDlg.Filter := '文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*';
+    SaveDlg.DefaultExt := 'txt';
+    SaveDlg.FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
+    
+    if SaveDlg.Execute then
+    begin
+      FileName := SaveDlg.FileName;
+      LogContent := TStringList.Create;
+      try
+        // 添加头部信息
+        LogContent.Add('OmniSync 全能同步 - 日志导出');
+        LogContent.Add('导出时间: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
+        LogContent.Add('────────────────────────────────────────');
+        LogContent.Add('');
+        LogContent.AddStrings(MemoLog.Lines);
+        LogContent.SaveToFile(FileName, TEncoding.UTF8);
+        Log(Format('日志已导出: %s', [FileName]), 0);
+      finally
+        LogContent.Free;
+      end;
+    end;
+  finally
+    SaveDlg.Free;
+  end;
 end;
 
 procedure TMainForm.ShowStatsInfo;
@@ -724,44 +760,123 @@ begin
   MemoLog.Lines.Add('═══════════════════════════════════════');
 end;
 
+procedure TMainForm.HandleDeviceAdded(Sender: TObject);
+var
+  NewDevice: TSTDevice;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  NewDevice := FDeviceManagerForm.GetNewDevice;
+  try
+    if FTaskManager.AddSyncthingDevice(NewDevice) then
+    begin
+      Log(Format('添加设备成功: %s', [NewDevice.Name]), 0);
+      RefreshDeviceManagerList;
+    end
+    else
+      Log('添加设备失败', 2);
+  finally
+    NewDevice.Free;
+  end;
+end;
+
+procedure TMainForm.HandleDeviceRemoved(Sender: TObject);
+var
+  SelectedID: string;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  SelectedID := FDeviceManagerForm.GetSelectedDeviceID;
+  if SelectedID <> '' then
+  begin
+    if FTaskManager.RemoveSyncthingDevice(SelectedID) then
+    begin
+      Log(Format('移除设备成功: %s...', [Copy(SelectedID, 1, 7)]), 0);
+      RefreshDeviceManagerList;
+    end
+    else
+      Log('移除设备失败', 2);
+  end;
+end;
+
+procedure TMainForm.RefreshDeviceManagerList;
+var
+  DeviceList: TObjectList<TSTDevice>;
+begin
+  if not Assigned(FDeviceManagerForm) then Exit;
+  
+  DeviceList := FTaskManager.GetSyncthingDeviceList;
+  if Assigned(DeviceList) then
+    FDeviceManagerForm.LoadDevices(DeviceList);
+end;
+
 procedure TMainForm.ShowDevicesInfo;
 var
-  Devices: TArray<TSTDevice>;
+  DeviceList: TObjectList<TSTDevice>;
+  DevicesArr: TArray<TSTDevice>;
   I: Integer;
 begin
-  Devices := FTaskManager.GetSyncthingDevices;
-  
+  // 先在日志区显示摘要
+  DevicesArr := FTaskManager.GetSyncthingDevices;
   MemoLog.Lines.Clear;
   MemoLog.Lines.Add('═══════════════════════════════════════');
   MemoLog.Lines.Add('               📱 设备管理');
   MemoLog.Lines.Add('═══════════════════════════════════════');
   MemoLog.Lines.Add('');
-  
-  if Length(Devices) = 0 then
+  MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+  MemoLog.Lines.Add('');
+  for I := 0 to High(DevicesArr) do
   begin
-    MemoLog.Lines.Add('  ⚠️ 未发现 Syncthing 设备');
-    MemoLog.Lines.Add('');
-    MemoLog.Lines.Add('  提示: 请确保 Syncthing 服务已启动,');
-    MemoLog.Lines.Add('        并已添加远程设备。');
-  end
-  else
-  begin
-    MemoLog.Lines.Add(Format('  已发现 %d 个设备:', [Length(Devices)]));
-    MemoLog.Lines.Add('');
-    for I := 0 to High(Devices) do
-    begin
-      MemoLog.Lines.Add(Format('  ─── 设备 %d ───', [I + 1]));
-      MemoLog.Lines.Add(Format('  名称: %s', [Devices[I].Name]));
-      MemoLog.Lines.Add(Format('  ID: %s...', [Copy(Devices[I].DeviceID, 1, 8)]));
-      if Devices[I].Connected then
-        MemoLog.Lines.Add('  状态: 🟢 在线')
-      else
-        MemoLog.Lines.Add('  状态: 🔴 离线');
-      MemoLog.Lines.Add('');
-    end;
+    if DevicesArr[I].Connected then
+      MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+    else
+      MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
   end;
-  
+  MemoLog.Lines.Add('');
   MemoLog.Lines.Add('═══════════════════════════════════════');
+  
+  // 打开设备管理对话框
+  FDeviceManagerForm := TDeviceManagerForm.Create(Self);
+  try
+    // 获取设备列表并加载到对话框
+    DeviceList := FTaskManager.GetSyncthingDeviceList;
+    if Assigned(DeviceList) then
+      FDeviceManagerForm.LoadDevices(DeviceList)
+    else
+    begin
+      // 如果 API 未连接，创建空列表
+      DeviceList := TObjectList<TSTDevice>.Create(True);
+      FDeviceManagerForm.LoadDevices(DeviceList);
+    end;
+    
+    // 设置事件处理器
+    FDeviceManagerForm.OnDeviceAdded := HandleDeviceAdded;
+    FDeviceManagerForm.OnDeviceRemoved := HandleDeviceRemoved;
+    
+    FDeviceManagerForm.ShowModal;
+    
+    // 更新日志区域显示最新状态
+    DevicesArr := FTaskManager.GetSyncthingDevices;
+    MemoLog.Lines.Clear;
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add('               📱 设备管理');
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add('');
+    MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+    MemoLog.Lines.Add('');
+    for I := 0 to High(DevicesArr) do
+    begin
+      if DevicesArr[I].Connected then
+        MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+      else
+        MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
+    end;
+    MemoLog.Lines.Add('');
+    MemoLog.Lines.Add('═══════════════════════════════════════');
+  finally
+    FDeviceManagerForm.Free;
+    FDeviceManagerForm := nil;
+  end;
 end;
 
 end.

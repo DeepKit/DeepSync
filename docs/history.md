@@ -490,18 +490,6 @@ OmniSync/
 
 ---
 
-## 版本信息
-
-**完成功能**:
-- ✅ StartLocalTask 改为 TThread.CreateAnonymousThread 异步执行
-- ✅ 同步过程中 UI 不阻塞
-- ✅ FRunningTaskIDs 跟踪运行中任务，防止重复启动
-- ✅ TThread.Synchronize 确保线程安全的 UI 更新
-- ✅ 独立数据库连接避免线程冲突
-- ✅ 新增 IsTaskRunning/CancelTask 方法
-
----
-
 ## OmniSync 其他页面实现 (2025-12-06)
 
 **完成功能**:
