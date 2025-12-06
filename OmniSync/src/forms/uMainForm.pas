@@ -446,8 +446,13 @@ procedure TMainForm.HandleTaskCardClick(Sender: TObject);
 var
   Card: TTaskCardFrame;
   Task: TOmniTask;
-  Dlg: TNewLocalTaskForm;
-  Data: TLocalTaskData;
+  LocalDlg: TNewLocalTaskForm;
+  RemoteDlg: TNewRemoteTaskForm;
+  LocalData: TLocalTaskData;
+  RemoteData: TRemoteTaskData;
+  Devices: TArray<TSTDevice>;
+  DeviceIDs, DeviceNames: TArray<string>;
+  I: Integer;
 begin
   if Sender is TTaskCardFrame then
   begin
@@ -456,28 +461,51 @@ begin
     
     if not Assigned(Task) then Exit;
     
-    // 目前只支持编辑局域网任务
     if Card.SyncType = stLocal then
     begin
-      Dlg := TNewLocalTaskForm.Create(Self);
+      // 编辑局域网任务
+      LocalDlg := TNewLocalTaskForm.Create(Self);
       try
-        // 加载现有任务数据
-        Data := Task.LocalTaskData;
-        Dlg.LoadTaskData(Data);
+        LocalData := Task.LocalTaskData;
+        LocalDlg.LoadTaskData(LocalData);
         
-        if Dlg.ShowModal = mrOk then
+        if LocalDlg.ShowModal = mrOk then
         begin
-          FTaskManager.UpdateLocalTask(Task.ID, Dlg.TaskData);
-          Log(Format('任务已更新: %s', [Dlg.TaskData.TaskName]), 0);
+          FTaskManager.UpdateLocalTask(Task.ID, LocalDlg.TaskData);
+          Log(Format('任务已更新: %s', [LocalDlg.TaskData.TaskName]), 0);
         end;
       finally
-        Dlg.Free;
+        LocalDlg.Free;
       end;
     end
     else
     begin
-      // 远程任务编辑待实现
-      Log(Format('查看远程任务: %s (编辑功能待完善)', [Card.TaskName]), 0);
+      // 编辑远程任务
+      RemoteDlg := TNewRemoteTaskForm.Create(Self);
+      try
+        // 加载可用设备
+        Devices := FTaskManager.GetSyncthingDevices;
+        SetLength(DeviceIDs, Length(Devices));
+        SetLength(DeviceNames, Length(Devices));
+        for I := 0 to High(Devices) do
+        begin
+          DeviceIDs[I] := Devices[I].DeviceID;
+          DeviceNames[I] := Devices[I].Name;
+        end;
+        RemoteDlg.LoadAvailableDevices(DeviceIDs, DeviceNames);
+        
+        // 加载现有任务数据
+        RemoteData := Task.RemoteTaskData;
+        RemoteDlg.LoadTaskData(RemoteData);
+        
+        if RemoteDlg.ShowModal = mrOk then
+        begin
+          FTaskManager.UpdateRemoteTask(Task.ID, RemoteDlg.TaskData);
+          Log(Format('远程任务已更新: %s', [RemoteDlg.TaskData.FolderLabel]), 0);
+        end;
+      finally
+        RemoteDlg.Free;
+      end;
     end;
   end;
 end;
