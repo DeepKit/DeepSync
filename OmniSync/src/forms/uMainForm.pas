@@ -425,12 +425,40 @@ end;
 procedure TMainForm.HandleTaskCardClick(Sender: TObject);
 var
   Card: TTaskCardFrame;
+  Task: TOmniTask;
+  Dlg: TNewLocalTaskForm;
+  Data: TLocalTaskData;
 begin
   if Sender is TTaskCardFrame then
   begin
     Card := TTaskCardFrame(Sender);
-    // TODO: 打开任务详情或编辑对话框
-    Log(Format('查看任务: %s', [Card.TaskName]), 0);
+    Task := FTaskManager.GetTaskByID(Card.TaskID);
+    
+    if not Assigned(Task) then Exit;
+    
+    // 目前只支持编辑局域网任务
+    if Card.SyncType = stLocal then
+    begin
+      Dlg := TNewLocalTaskForm.Create(Self);
+      try
+        // 加载现有任务数据
+        Data := Task.LocalTaskData;
+        Dlg.LoadTaskData(Data);
+        
+        if Dlg.ShowModal = mrOk then
+        begin
+          FTaskManager.UpdateLocalTask(Task.ID, Dlg.TaskData);
+          Log(Format('任务已更新: %s', [Dlg.TaskData.TaskName]), 0);
+        end;
+      finally
+        Dlg.Free;
+      end;
+    end
+    else
+    begin
+      // 远程任务编辑待实现
+      Log(Format('查看远程任务: %s (编辑功能待完善)', [Card.TaskName]), 0);
+    end;
   end;
 end;
 
