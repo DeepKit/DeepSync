@@ -86,6 +86,9 @@ type
     procedure StopRemoteTask(const TaskID: string);
     
     function GetSyncthingDevices: TArray<TSTDevice>;
+    function AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
+    function RemoveSyncthingDevice(const ADeviceID: string): Boolean;
+    function GetSyncthingDeviceList: TObjectList<TSTDevice>;
     
     function GetLocalTasks: TArray<TOmniTask>;
     function GetRemoteTasks: TArray<TOmniTask>;
@@ -793,6 +796,64 @@ begin
       DoLog('Syncthing 设备获取失败: ' + E.Message, 2);
       SetLength(Result, 0);
     end;
+  end;
+end;
+
+function TTaskManager.AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
+begin
+  Result := False;
+  try
+    if EnsureSyncthingConnected then
+    begin
+      Result := FSyncthingAPI.AddDevice(ADevice);
+      if Result then
+        DoLog('添加设备成功: ' + ADevice.Name, 0)
+      else
+        DoLog('添加设备失败: ' + ADevice.Name, 2);
+    end
+    else
+      DoLog('Syncthing 未连接，无法添加设备', 2);
+  except
+    on E: Exception do
+    begin
+      DoLog('添加设备异常: ' + E.Message, 2);
+      Result := False;
+    end;
+  end;
+end;
+
+function TTaskManager.RemoveSyncthingDevice(const ADeviceID: string): Boolean;
+begin
+  Result := False;
+  try
+    if EnsureSyncthingConnected then
+    begin
+      Result := FSyncthingAPI.RemoveDevice(ADeviceID);
+      if Result then
+        DoLog('移除设备成功: ' + Copy(ADeviceID, 1, 7) + '...', 0)
+      else
+        DoLog('移除设备失败', 2);
+    end
+    else
+      DoLog('Syncthing 未连接，无法移除设备', 2);
+  except
+    on E: Exception do
+    begin
+      DoLog('移除设备异常: ' + E.Message, 2);
+      Result := False;
+    end;
+  end;
+ end;
+
+function TTaskManager.GetSyncthingDeviceList: TObjectList<TSTDevice>;
+begin
+  Result := nil;
+  try
+    if EnsureSyncthingConnected then
+      Result := FSyncthingAPI.Devices;
+  except
+    on E: Exception do
+      DoLog('Syncthing 设备列表获取失败: ' + E.Message, 2);
   end;
 end;
 

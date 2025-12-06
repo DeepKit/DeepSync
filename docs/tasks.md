@@ -2,7 +2,7 @@
 
 **创建日期**: 2025-12-05
 **更新日期**: 2025-12-06
-**状态**: Phase 1 已完成，Phase 2 进行中
+**状态**: Phase 1-3 全部完成
 
 ### 项目信息
 - **英文名**: OmniSync
@@ -50,7 +50,7 @@
 - ✅ **设备列表加载** - GetSyncthingDevices 返回真实数据
 - ✅ **文件夹同步** - StartRemoteTask/StopRemoteTask 调用 Syncthing API
 - ✅ **事件流监听** - 实时更新同步状态 (FolderCompletion/DeviceConnected/等)
-- ❌ **设备管理界面** - 添加/删除设备
+- ✅ **设备管理界面** - 添加/删除设备 (uDeviceManagerForm)
 
 ### Syncthing REST API
 | API 端点 | 功能 | 状态 |
@@ -89,7 +89,7 @@
 | 阶段 | 任务 | 状态 |
 |------|------|------|
 | Phase 1 | 界面优化 | ✅ 已完成 |
-| Phase 2 | Syncthing 集成 | 🟡 进行中 |
+| Phase 2 | Syncthing 集成 | ✅ 已完成 |
 | Phase 3 | 功能完善 | ✅ 已完成 |
 
 ---

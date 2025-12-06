@@ -526,20 +526,22 @@ OmniSync/
 - ✅ 设备列表加载 - GetSyncthingDevices 返回真实数据
 - ✅ 文件夹同步 - StartRemoteTask/StopRemoteTask 调用 API
 - ✅ 事件流监听 - FolderCompletion/DeviceConnected/ItemFinished
+- ✅ 设备管理界面 - uDeviceManagerForm 添加/删除设备
 
 **技术实现**:
 - TTaskManager 集成 TSyncthingProcess 和 TSyncthingAPI
 - EnsureSyncthingConnected() - 确保连接的辅助方法
 - HandleSyncthingEvent() - 事件处理回调
 - HandleSyncthingError() - 错误处理回调
+- AddSyncthingDevice()/RemoveSyncthingDevice() - 设备管理
 - 实时更新任务进度和状态
 
 ---
 
 ## 版本信息
 
-- **当前版本**: v1.6.0 (OmniSync Syncthing 集成)
+- **当前版本**: v1.7.0 (OmniSync 全功能版)
 - **编译状态**: 成功
-- **代码统计**: 130+ 个源文件, 38000+ 行代码
+- **代码统计**: 135+ 个源文件, 39000+ 行代码
 - **测试状态**: 115/115 通过 (100%)
-- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1-3 + Syncthing 集成
+- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1-3 全部完成

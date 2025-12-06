@@ -14,7 +14,8 @@ uses
   // 任务管理
   uTaskManager in 'src\core\uTaskManager.pas',
   uNewLocalTaskForm in 'src\forms\uNewLocalTaskForm.pas' {NewLocalTaskForm},
-  uNewRemoteTaskForm in 'src\forms\uNewRemoteTaskForm.pas' {NewRemoteTaskForm};
+  uNewRemoteTaskForm in 'src\forms\uNewRemoteTaskForm.pas' {NewRemoteTaskForm},
+  uDeviceManagerForm in 'src\forms\uDeviceManagerForm.pas' {DeviceManagerForm};
 
 {$R *.res}
 
