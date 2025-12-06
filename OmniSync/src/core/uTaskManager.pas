@@ -653,14 +653,24 @@ var
   Folder: TSTFolder;
   DeviceList: TArray<string>;
   I: Integer;
+  ErrorMsg: string;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
+  
+  // 更新状态为正在连接
+  Task.FStatus := otsRunning;
+  Task.FProgress := 0;
+  DoLog('正在连接 Syncthing...', 0);
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
   
   // 尝试通过 Syncthing API 启动文件夹同步
   try
     if EnsureSyncthingConnected then
     begin
+      DoLog('Syncthing 已连接，正在配置文件夹...', 0);
+      
       // 创建或更新 Syncthing 文件夹
       Folder := TSTFolder.Create;
       try
@@ -681,15 +691,19 @@ begin
         begin
           Task.FStatus := otsRunning;
           Task.FEnabled := True;
-          DoLog('启动远程任务: ' + Task.Name, 0);
+          DoLog('启动远程任务成功: ' + Task.Name, 0);
           
           // 触发扫描
+          DoLog('正在扫描文件夹...', 0);
           FSyncthingAPI.ScanFolder(Folder.FolderID);
         end
         else
         begin
           Task.FStatus := otsError;
-          DoLog('启动远程任务失败: ' + Task.Name, 2);
+          ErrorMsg := '添加文件夹失败';
+          if FSyncthingAPI.LastError <> '' then
+            ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
+          DoLog('启动远程任务失败: ' + ErrorMsg, 2);
         end;
       finally
         Folder.Free;
@@ -698,13 +712,19 @@ begin
     else
     begin
       Task.FStatus := otsError;
-      DoLog('Syncthing 未连接，无法启动远程任务', 2);
+      ErrorMsg := 'Syncthing 未连接';
+      if FSyncthingAPI.LastError <> '' then
+        ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
+      DoLog(ErrorMsg, 2);
+      DoLog('提示: 请确保 Syncthing 已安装并正在运行', 1);
     end;
   except
     on E: Exception do
     begin
       Task.FStatus := otsError;
       DoLog('启动远程任务异常: ' + E.Message, 2);
+      if Pos('重试', E.Message) > 0 then
+        DoLog('提示: Syncthing 服务可能未启动或网络不可用', 1);
     end;
   end;
   

@@ -27,6 +27,10 @@ type
     FLastEventID: Int64;
     FStopEvents: Boolean;
     FLock: TCriticalSection;
+    FMaxRetries: Integer;
+    FRetryDelayMs: Integer;
+    FLastError: string;
+    FConnectionAttempts: Integer;
     
     // 事件
     FOnEvent: TOnSyncthingEvent;
@@ -34,6 +38,7 @@ type
     FOnConnected: TOnSyncthingConnected;
     
     function DoRequest(const AMethod, APath: string; const ABody: string = ''): string;
+    function DoRequestWithRetry(const AMethod, APath: string; const ABody: string = ''): string;
     function DoGet(const APath: string): string;
     function DoPost(const APath: string; const ABody: string = ''): string;
     function DoPut(const APath: string; const ABody: string): string;
@@ -86,6 +91,10 @@ type
     property SystemStatus: TSTSystemStatus read FSystemStatus;
     property Devices: TObjectList<TSTDevice> read FDevices;
     property Folders: TObjectList<TSTFolder> read FFolders;
+    property MaxRetries: Integer read FMaxRetries write FMaxRetries;
+    property RetryDelayMs: Integer read FRetryDelayMs write FRetryDelayMs;
+    property LastError: string read FLastError;
+    property ConnectionAttempts: Integer read FConnectionAttempts;
     
     // 事件
     property OnEvent: TOnSyncthingEvent read FOnEvent write FOnEvent;
@@ -108,6 +117,10 @@ begin
   FConnected := False;
   FLastEventID := 0;
   FStopEvents := True;
+  FMaxRetries := 3;
+  FRetryDelayMs := 1000;
+  FLastError := '';
+  FConnectionAttempts := 0;
   
   FHttpClient := THTTPClient.Create;
   FHttpClient.ConnectionTimeout := 5000;
@@ -171,24 +184,63 @@ begin
   end;
 end;
 
+function TSyncthingAPI.DoRequestWithRetry(const AMethod, APath: string; const ABody: string): string;
+var
+  RetryCount: Integer;
+  DelayMs: Integer;
+  LastException: Exception;
+begin
+  Result := '';
+  LastException := nil;
+  DelayMs := FRetryDelayMs;
+  
+  for RetryCount := 0 to FMaxRetries do
+  begin
+    try
+      Result := DoRequest(AMethod, APath, ABody);
+      FLastError := '';
+      Exit;  // 成功，直接返回
+    except
+      on E: Exception do
+      begin
+        FLastError := E.Message;
+        LastException := E;
+        
+        if RetryCount < FMaxRetries then
+        begin
+          // 指数退避延迟
+          Sleep(DelayMs);
+          DelayMs := DelayMs * 2;  // 下次延迟加倍
+          if DelayMs > 10000 then
+            DelayMs := 10000;  // 最大 10 秒
+        end;
+      end;
+    end;
+  end;
+  
+  // 所有重试失败
+  if Assigned(LastException) then
+    raise TSyncthingAPIError.CreateFmt('请求失败 (已重试 %d 次): %s', [FMaxRetries, FLastError]);
+end;
+
 function TSyncthingAPI.DoGet(const APath: string): string;
 begin
-  Result := DoRequest('GET', APath);
+  Result := DoRequestWithRetry('GET', APath);
 end;
 
 function TSyncthingAPI.DoPost(const APath: string; const ABody: string): string;
 begin
-  Result := DoRequest('POST', APath, ABody);
+  Result := DoRequestWithRetry('POST', APath, ABody);
 end;
 
 function TSyncthingAPI.DoPut(const APath: string; const ABody: string): string;
 begin
-  Result := DoRequest('PUT', APath, ABody);
+  Result := DoRequestWithRetry('PUT', APath, ABody);
 end;
 
 function TSyncthingAPI.DoDelete(const APath: string): string;
 begin
-  Result := DoRequest('DELETE', APath);
+  Result := DoRequestWithRetry('DELETE', APath);
 end;
 
 function TSyncthingAPI.Connect: Boolean;
@@ -197,14 +249,19 @@ var
   Json: TJSONObject;
 begin
   Result := False;
+  Inc(FConnectionAttempts);
+  
   try
-    Response := DoGet('/rest/system/status');
+    // 使用不带重试的请求检测连接
+    Response := DoRequest('GET', '/rest/system/status');
     Json := TJSONObject.ParseJSONValue(Response) as TJSONObject;
     try
       if Assigned(Json) then
       begin
         FSystemStatus.LoadFromJSON(Json);
         FConnected := True;
+        FLastError := '';
+        FConnectionAttempts := 0;  // 重置连接尝试计数
         Result := True;
         
         // 加载设备和文件夹
@@ -224,8 +281,9 @@ begin
     on E: Exception do
     begin
       FConnected := False;
+      FLastError := E.Message;
       if Assigned(FOnError) then
-        FOnError(Self, E.Message);
+        FOnError(Self, Format('连接失败 (第 %d 次尝试): %s', [FConnectionAttempts, E.Message]));
     end;
   end;
 end;
