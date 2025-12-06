@@ -9,7 +9,7 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm;
 
 type
   TMainForm = class(TForm)
@@ -728,8 +728,10 @@ begin
 end;
 
 procedure TMainForm.ShowSettingsInfo;
+var
+  Dlg: TSettingsForm;
 begin
-  // 在日志区域显示设置选项
+  // 显示设置摘要
   MemoLog.Lines.Clear;
   MemoLog.Lines.Add('═══════════════════════════════════════');
   MemoLog.Lines.Add('               ⚙️ 应用设置');
@@ -738,26 +740,20 @@ begin
   MemoLog.Lines.Add('  📂 数据存储位置:');
   MemoLog.Lines.Add('     ' + System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync'));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  🔧 同步设置:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  • 冲突处理: 保留较新文件');
-  MemoLog.Lines.Add('  • 删除同步: 启用');
-  MemoLog.Lines.Add('  • 隐藏文件: 忽略');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  🔔 通知设置:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  • 同步完成通知: 启用');
-  MemoLog.Lines.Add('  • 错误通知: 启用');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  ℹ️ 关于:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  OmniSync 全能同步 v1.0.0');
-  MemoLog.Lines.Add('  FMX 跨平台版本');
+  MemoLog.Lines.Add('  点击"编辑设置"打开设置对话框...');
   MemoLog.Lines.Add('');
   MemoLog.Lines.Add('═══════════════════════════════════════');
+  
+  // 打开设置对话框
+  Dlg := TSettingsForm.Create(Self);
+  try
+    if Dlg.ShowModal = mrOk then
+      Log('设置已保存', 0)
+    else
+      Log('设置未保存', 1);
+  finally
+    Dlg.Free;
+  end;
 end;
 
 procedure TMainForm.HandleDeviceAdded(Sender: TObject);
