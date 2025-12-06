@@ -114,9 +114,6 @@ type
     property OnLog: TLogEvent read FOnLog write FOnLog;
   end;
 
-var
-  TaskManager: TTaskManager;
-
 implementation
 
 uses
@@ -601,6 +598,8 @@ begin
           // 同步完成
           TThread.Synchronize(nil,
             procedure
+            var
+              Evt: TEvent;
             begin
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
@@ -618,7 +617,12 @@ begin
                   DoLog('局域网任务完成: ' + TaskName, 0);
                 end;
                 FRunningTaskIDs.Remove(TaskID);
-                FCancelTokens.Remove(TaskID);
+                // 统一释放取消令牌
+                if FCancelTokens.TryGetValue(TaskID, Evt) then
+                begin
+                  FCancelTokens.Remove(TaskID);
+                  Evt.Free;
+                end;
                 if Assigned(FOnTaskUpdated) then
                   FOnTaskUpdated(Self, LocalTask);
               end;
@@ -628,13 +632,20 @@ begin
           begin
             TThread.Synchronize(nil,
               procedure
+              var
+                Evt: TEvent;
               begin
                 LocalTask := GetTaskByID(TaskID);
                 if Assigned(LocalTask) then
                 begin
                   LocalTask.FStatus := otsError;
                   FRunningTaskIDs.Remove(TaskID);
-                  FCancelTokens.Remove(TaskID);
+                  // 统一释放取消令牌
+                  if FCancelTokens.TryGetValue(TaskID, Evt) then
+                  begin
+                    FCancelTokens.Remove(TaskID);
+                    Evt.Free;
+                  end;
                   DoLog('局域网任务失败: ' + TaskName + ' - ' + E.Message, 2);
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
@@ -645,21 +656,6 @@ begin
         EngineTask.Free;
       finally
         FreeAndNil(LocalDatabase);
-        // 释放取消事件
-        TThread.Synchronize(nil,
-          procedure
-          begin
-            if WasCancelled and Assigned(GetTaskByID(TaskID)) then
-            begin
-              FRunningTaskIDs.Remove(TaskID);
-              var Evt: TEvent;
-              if FCancelTokens.TryGetValue(TaskID, Evt) then
-              begin
-                FCancelTokens.Remove(TaskID);
-                Evt.Free;
-              end;
-            end;
-          end);
       end;
     end).Start;
 end;

@@ -11,7 +11,7 @@ uses
 
 const
   MUTEX_NAME = 'OmniSync_SingleInstance_Mutex';
-  WM_SHOW_MAINFORM = WM_USER + 200;  // 涓?uTrayIcon 涓畾涔変竴鑷?
+  WM_SHOW_MAINFORM = WM_USER + 200;  // 与 uTrayIcon 中定义一致
 
 type
   TSingleInstance = class
