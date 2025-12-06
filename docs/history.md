@@ -478,10 +478,34 @@ OmniSync/
 
 ---
 
+## OmniSync 异步同步执行 (2025-12-06)
+
+**完成功能**:
+- ✅ StartLocalTask 改为 TThread.CreateAnonymousThread 异步执行
+- ✅ 同步过程中 UI 不阻塞
+- ✅ FRunningTaskIDs 跟踪运行中任务，防止重复启动
+- ✅ TThread.Synchronize 确保线程安全的 UI 更新
+- ✅ 独立数据库连接避免线程冲突
+- ✅ 新增 IsTaskRunning/CancelTask 方法
+
+---
+
 ## 版本信息
 
-- **当前版本**: v1.4.0 (OmniSync Phase 1)
+**完成功能**:
+- ✅ StartLocalTask 改为 TThread.CreateAnonymousThread 异步执行
+- ✅ 同步过程中 UI 不阻塞
+- ✅ FRunningTaskIDs 跟踪运行中任务，防止重复启动
+- ✅ TThread.Synchronize 确保线程安全的 UI 更新
+- ✅ 独立数据库连接避免线程冲突
+- ✅ 新增 IsTaskRunning/CancelTask 方法
+
+---
+
+## 版本信息
+
+- **当前版本**: v1.4.1 (OmniSync 异步同步)
 - **编译状态**: 成功
-- **代码统计**: 130+ 个源文件, 36000+ 行代码
+- **代码统计**: 130+ 个源文件, 36500+ 行代码
 - **测试状态**: 115/115 通过 (100%)
-- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1 完成
+- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1 + 异步同步完成

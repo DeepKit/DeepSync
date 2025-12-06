@@ -50,6 +50,7 @@ type
     FSyncEngine: TSyncEngine;
     FSyncDatabase: TSyncDatabase;
     FDataPath: string;
+    FRunningTaskIDs: TList<string>;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
     FOnTaskUpdated: TTaskChangeEvent;
@@ -60,6 +61,9 @@ type
     procedure SaveLocalTasks;
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
+    procedure DoTaskUpdatedSync(Task: TOmniTask);
+    procedure DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
+    procedure DoLogSync(const AMessage: string; ALevel: Integer);
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
@@ -86,6 +90,8 @@ type
     function GetRunningCount: Integer;
     function GetPausedCount: Integer;
     function GetTotalTaskCount: Integer;
+    function IsTaskRunning(const TaskID: string): Boolean;
+    procedure CancelTask(const TaskID: string);
     
     property OnTaskAdded: TTaskChangeEvent read FOnTaskAdded write FOnTaskAdded;
     property OnTaskRemoved: TTaskChangeEvent read FOnTaskRemoved write FOnTaskRemoved;
@@ -110,6 +116,7 @@ begin
   FDataPath := ADataPath;
   FLocalTasks := TObjectList<TOmniTask>.Create(True);
   FRemoteTasks := TObjectList<TOmniTask>.Create(True);
+  FRunningTaskIDs := TList<string>.Create;
   
   if not TDirectory.Exists(FDataPath) then
     TDirectory.CreateDirectory(FDataPath);
@@ -125,6 +132,7 @@ end;
 destructor TTaskManager.Destroy;
 begin
   SaveLocalTasks;
+  FreeAndNil(FRunningTaskIDs);
   FreeAndNil(FSyncEngine);
   FreeAndNil(FSyncDatabase);
   FreeAndNil(FLocalTasks);
@@ -145,6 +153,35 @@ procedure TTaskManager.DoLog(const AMessage: string; ALevel: Integer);
 begin
   if Assigned(FOnLog) then
     FOnLog(Self, AMessage, ALevel);
+end;
+
+procedure TTaskManager.DoTaskUpdatedSync(Task: TOmniTask);
+begin
+  TThread.Synchronize(nil,
+    procedure
+    begin
+      if Assigned(FOnTaskUpdated) then
+        FOnTaskUpdated(Self, Task);
+    end);
+end;
+
+procedure TTaskManager.DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
+begin
+  TThread.Synchronize(nil,
+    procedure
+    begin
+      if Assigned(FOnTaskProgress) then
+        FOnTaskProgress(Self, Task, Progress, CurrentFile);
+    end);
+end;
+
+procedure TTaskManager.DoLogSync(const AMessage: string; ALevel: Integer);
+begin
+  TThread.Synchronize(nil,
+    procedure
+    begin
+      DoLog(AMessage, ALevel);
+    end);
 end;
 
 procedure TTaskManager.LoadLocalTasks;
@@ -291,10 +328,22 @@ end;
 procedure TTaskManager.StartLocalTask(const TaskID: string);
 var
   Task: TOmniTask;
-  EngineTask: uSyncEngine.TSyncTask;
+  TaskName, TaskSource, TaskTarget: string;
+  LocalDatabase: TSyncDatabase;
+  DBPath: string;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
+  
+  // 检查是否已在运行
+  if FRunningTaskIDs.Contains(TaskID) then
+  begin
+    DoLog('任务已在运行中: ' + Task.Name, 1);
+    Exit;
+  end;
+  
+  // 记录运行中的任务
+  FRunningTaskIDs.Add(TaskID);
   
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
@@ -303,31 +352,73 @@ begin
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
   
-  // 同步执行（简化版，后续可改为异步）
-  EngineTask := uSyncEngine.TSyncTask.CreateWithDatabase(FSyncDatabase);
-  try
-    EngineTask.Name := Task.Name;
-    EngineTask.SourcePath := Task.SourcePath;
-    EngineTask.TargetPath := Task.TargetPath;
-    EngineTask.Mode := uSyncDatabase.smManual;
-    EngineTask.Enabled := True;
-    EngineTask.Execute;
-    
-    Task.FStatus := otsComplete;
-    Task.FProgress := 100;
-    Task.FLastSync := Now;
-    DoLog('局域网任务完成: ' + Task.Name, 0);
-  except
-    on E: Exception do
-    begin
-      Task.FStatus := otsError;
-      DoLog('局域网任务失败: ' + Task.Name + ' - ' + E.Message, 2);
-    end;
-  end;
-  EngineTask.Free;
+  // 复制任务参数用于线程
+  TaskName := Task.Name;
+  TaskSource := Task.SourcePath;
+  TaskTarget := Task.TargetPath;
+  DBPath := TPath.Combine(FDataPath, 'omnisync.db');
   
-  if Assigned(FOnTaskUpdated) then
-    FOnTaskUpdated(Self, Task);
+  // 异步执行同步任务
+  TThread.CreateAnonymousThread(
+    procedure
+    var
+      EngineTask: uSyncEngine.TSyncTask;
+      LocalTask: TOmniTask;
+    begin
+      LocalDatabase := nil;
+      try
+        // 创建独立的数据库连接
+        LocalDatabase := TSyncDatabase.Create(DBPath);
+        LocalDatabase.Connect;
+        
+        EngineTask := uSyncEngine.TSyncTask.CreateWithDatabase(LocalDatabase);
+        try
+          EngineTask.Name := TaskName;
+          EngineTask.SourcePath := TaskSource;
+          EngineTask.TargetPath := TaskTarget;
+          EngineTask.Mode := uSyncDatabase.smManual;
+          EngineTask.Enabled := True;
+          EngineTask.Execute;
+          
+          // 同步完成
+          TThread.Synchronize(nil,
+            procedure
+            begin
+              LocalTask := GetTaskByID(TaskID);
+              if Assigned(LocalTask) then
+              begin
+                LocalTask.FStatus := otsComplete;
+                LocalTask.FProgress := 100;
+                LocalTask.FLastSync := Now;
+                FRunningTaskIDs.Remove(TaskID);
+                DoLog('局域网任务完成: ' + TaskName, 0);
+                if Assigned(FOnTaskUpdated) then
+                  FOnTaskUpdated(Self, LocalTask);
+              end;
+            end);
+        except
+          on E: Exception do
+          begin
+            TThread.Synchronize(nil,
+              procedure
+              begin
+                LocalTask := GetTaskByID(TaskID);
+                if Assigned(LocalTask) then
+                begin
+                  LocalTask.FStatus := otsError;
+                  FRunningTaskIDs.Remove(TaskID);
+                  DoLog('局域网任务失败: ' + TaskName + ' - ' + E.Message, 2);
+                  if Assigned(FOnTaskUpdated) then
+                    FOnTaskUpdated(Self, LocalTask);
+                end;
+              end);
+          end;
+        end;
+        EngineTask.Free;
+      finally
+        FreeAndNil(LocalDatabase);
+      end;
+    end).Start;
 end;
 
 procedure TTaskManager.StopLocalTask(const TaskID: string);
@@ -337,11 +428,36 @@ begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
   
+  // 如果任务正在运行，从运行列表移除（实际取消需要同步引擎支持）
+  FRunningTaskIDs.Remove(TaskID);
+  
   Task.FStatus := otsPaused;
   DoLog('暂停局域网任务: ' + Task.Name, 1);
   
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.IsTaskRunning(const TaskID: string): Boolean;
+begin
+  Result := FRunningTaskIDs.Contains(TaskID);
+end;
+
+procedure TTaskManager.CancelTask(const TaskID: string);
+var
+  Task: TOmniTask;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) then Exit;
+  
+  if FRunningTaskIDs.Contains(TaskID) then
+  begin
+    FRunningTaskIDs.Remove(TaskID);
+    Task.FStatus := otsPaused;
+    DoLog('取消任务: ' + Task.Name, 1);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
+  end;
 end;
 
 function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;

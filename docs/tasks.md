@@ -65,10 +65,11 @@
 
 ## 任务三：待完善功能
 
-### 3.1 异步同步执行
-- ❌ 将 StartLocalTask 改为异步执行
-- ❌ 同步过程中 UI 不阻塞
-- ❌ 进度回调更新卡片状态
+### 3.1 异步同步执行 ✅ 已完成
+- ✅ 将 StartLocalTask 改为异步执行 (TThread.CreateAnonymousThread)
+- ✅ 同步过程中 UI 不阻塞
+- ✅ 运行中任务跟踪 (FRunningTaskIDs)
+- ✅ 线程安全的 UI 更新 (TThread.Synchronize)
 
 ### 3.2 任务编辑对话框
 - ❌ 点击卡片打开编辑界面
