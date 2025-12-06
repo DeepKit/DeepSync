@@ -1,0 +1,604 @@
+unit uMainForm;
+
+interface
+
+uses
+  System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
+  System.Generics.Collections, System.IOUtils,
+  FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.Objects,
+  FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
+  FMX.Effects, FMX.Memo.Types,
+  uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
+  uNewLocalTaskForm, uNewRemoteTaskForm;
+
+type
+  TMainForm = class(TForm)
+    LayoutRoot: TLayout;
+    RectBackground: TRectangle;
+    LayoutSidebar: TLayout;
+    LayoutContent: TLayout;
+    LayoutHeader: TLayout;
+    HeaderRect: TRectangle;
+    HeaderShadow: TShadowEffect;
+    LblPageTitle: TLabel;
+    LblPageSubtitle: TLabel;
+    SearchBox: TRectangle;
+    LblSearchPlaceholder: TLabel;
+    BtnNewTask: TRectangle;
+    LblBtnNewTask: TLabel;
+    LayoutCards: TLayout;
+    ScrollBoxCards: TVertScrollBox;
+    FlowLayoutCards: TFlowLayout;
+    LayoutLog: TLayout;
+    LogPanel: TRectangle;
+    LogPanelShadow: TShadowEffect;
+    LblLogTitle: TLabel;
+    BtnClearLog: TRectangle;
+    LblBtnClearLog: TLabel;
+    BtnExportLog: TRectangle;
+    LblBtnExportLog: TLabel;
+    LogRect: TRectangle;
+    MemoLog: TMemo;
+    StatusBar: TLayout;
+    LblStatusInfo: TLabel;
+    procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
+    procedure BtnNewTaskClick(Sender: TObject);
+    procedure BtnClearLogClick(Sender: TObject);
+    procedure BtnExportLogClick(Sender: TObject);
+  private
+    FSidePanel: TSidePanelFrame;
+    FTaskCards: TObjectList<TTaskCardFrame>;
+    FCurrentFilter: TSyncType;
+    FShowAllTasks: Boolean;
+    FTaskManager: TTaskManager;
+    procedure InitializeSidePanel;
+    procedure InitializeTaskManager;
+    procedure InitializeUI;
+    procedure ApplyTheme;
+    procedure HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
+    procedure HandleTaskStartClick(Sender: TObject);
+    procedure HandleTaskPauseClick(Sender: TObject);
+    procedure HandleTaskDeleteClick(Sender: TObject);
+    procedure HandleTaskCardClick(Sender: TObject);
+    procedure HandleTaskAdded(Sender: TObject; Task: TOmniTask);
+    procedure HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
+    procedure HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
+    procedure HandleTaskLog(Sender: TObject; const Message: string; Level: Integer);
+    procedure LoadTasksFromManager;
+    procedure FilterTasksByType(ASyncType: TSyncType);
+    procedure CreateTaskCard(Task: TOmniTask);
+    procedure Log(const AMessage: string; AType: Integer = 0);
+    function FindCardByTaskID(const TaskID: string): TTaskCardFrame;
+    procedure ShowNewLocalTaskDialog;
+    procedure ShowNewRemoteTaskDialog;
+  public
+    procedure UpdateStatusBar;
+  end;
+
+var
+  MainForm: TMainForm;
+
+implementation
+
+{$R *.fmx}
+
+uses
+  System.DateUtils, uSyncthingModels
+  {$IFDEF MSWINDOWS}
+  , Winapi.Windows
+  {$ENDIF};
+
+procedure TMainForm.FormCreate(Sender: TObject);
+begin
+  FTaskCards := TObjectList<TTaskCardFrame>.Create(False);
+  FCurrentFilter := stLocal;
+  FShowAllTasks := False;
+  
+  InitializeSidePanel;
+  InitializeTaskManager;
+  ApplyTheme;
+  InitializeUI;
+  LoadTasksFromManager;
+  FilterTasksByType(stLocal);  // 默认显示局域网任务
+  UpdateStatusBar;
+  
+  Log('OmniSync 全能同步已启动', 0);
+  Log('版本 1.0.0 - FMX 跨平台版本', 0);
+end;
+
+procedure TMainForm.FormDestroy(Sender: TObject);
+begin
+  FreeAndNil(FTaskManager);
+  FTaskCards.Free;
+end;
+
+procedure TMainForm.InitializeTaskManager;
+var
+  DataPath: string;
+begin
+  DataPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  FTaskManager := TTaskManager.Create(DataPath);
+  FTaskManager.OnTaskAdded := HandleTaskAdded;
+  FTaskManager.OnTaskRemoved := HandleTaskRemoved;
+  FTaskManager.OnTaskUpdated := HandleTaskUpdated;
+  FTaskManager.OnLog := HandleTaskLog;
+end;
+
+procedure TMainForm.InitializeSidePanel;
+{$IFDEF MSWINDOWS}
+var
+  DataPath: string;
+  DriveLetter: string;
+  FreeBytes, TotalBytes, TotalFreeBytes: Int64;
+{$ENDIF}
+begin
+  FSidePanel := TSidePanelFrame.Create(Self);
+  FSidePanel.Name := '';  // 清除名称避免冲突
+  FSidePanel.Parent := LayoutSidebar;
+  FSidePanel.Align := TAlignLayout.Client;
+  FSidePanel.OnNavItemClick := HandleNavItemClick;
+  FSidePanel.RunningCount := 0;
+  FSidePanel.PausedCount := 0;
+  
+  {$IFDEF MSWINDOWS}
+  // 获取 OmniSync 数据目录所在磁盘的空间信息
+  DataPath := System.IOUtils.TPath.GetDocumentsPath;
+  if Length(DataPath) >= 1 then
+    DriveLetter := DataPath[1]
+  else
+    DriveLetter := 'C';
+    
+  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
+    FSidePanel.SetStorageInfo(TotalBytes - FreeBytes, TotalBytes, DriveLetter)
+  else
+    FSidePanel.SetStorageInfo(0, 0, DriveLetter);
+  {$ELSE}
+  FSidePanel.SetStorageInfo(0, 0);
+  {$ENDIF}
+end;
+
+procedure TMainForm.ApplyTheme;
+begin
+  // 主背景
+  RectBackground.Fill.Color := TAppTheme.BgMain;
+  
+  // 侧边栏
+  LayoutSidebar.Width := TAppTheme.SidebarWidth;
+  
+  // 头部
+  HeaderRect.Fill.Color := TAppTheme.BgCard;
+  HeaderShadow.Distance := 2;
+  HeaderShadow.Softness := 0.3;
+  HeaderShadow.Opacity := 0.08;
+  
+  LblPageTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblPageTitle.TextSettings.Font.Size := TAppTheme.FontSizeTitle;
+  LblPageTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LblPageTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  LblPageSubtitle.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblPageSubtitle.TextSettings.Font.Size := TAppTheme.FontSizeSmall;
+  LblPageSubtitle.TextSettings.FontColor := TAppTheme.TextSecondary;
+  
+  // 搜索框
+  SearchBox.Fill.Color := TAppTheme.BgInput;
+  SearchBox.Stroke.Color := TAppTheme.Border;
+  SearchBox.XRadius := TAppTheme.InputRadius;
+  SearchBox.YRadius := TAppTheme.InputRadius;
+  LblSearchPlaceholder.TextSettings.FontColor := TAppTheme.TextMuted;
+  
+  // 新建按钮
+  BtnNewTask.Fill.Color := TAppTheme.Primary;
+  BtnNewTask.XRadius := TAppTheme.ButtonRadius;
+  BtnNewTask.YRadius := TAppTheme.ButtonRadius;
+  LblBtnNewTask.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  
+  // 日志区域
+  LogPanel.Fill.Color := TAppTheme.BgCard;
+  LogPanel.XRadius := TAppTheme.CardRadius;
+  LogPanel.YRadius := TAppTheme.CardRadius;
+  LogPanelShadow.Distance := 2;
+  LogPanelShadow.Softness := 0.3;
+  LogPanelShadow.Opacity := 0.08;
+  
+  LblLogTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblLogTitle.TextSettings.Font.Size := 15;
+  LblLogTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LblLogTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  BtnClearLog.Fill.Color := TAppTheme.BgInput;
+  BtnClearLog.Stroke.Color := TAppTheme.Border;
+  BtnClearLog.XRadius := 5;
+  BtnClearLog.YRadius := 5;
+  
+  BtnExportLog.Fill.Color := TAppTheme.BgInput;
+  BtnExportLog.Stroke.Color := TAppTheme.Border;
+  BtnExportLog.XRadius := 5;
+  BtnExportLog.YRadius := 5;
+  
+  LogRect.Fill.Color := TAppTheme.BgLog;
+  LogRect.XRadius := 8;
+  LogRect.YRadius := 8;
+  
+  MemoLog.TextSettings.Font.Family := TAppTheme.FontFamilyLog;
+  MemoLog.TextSettings.Font.Size := TAppTheme.FontSizeSmall;
+  MemoLog.TextSettings.FontColor := TAppTheme.TextLog;
+  
+  // 状态栏
+  LblStatusInfo.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblStatusInfo.TextSettings.Font.Size := TAppTheme.FontSizeSmall;
+  LblStatusInfo.TextSettings.FontColor := TAppTheme.TextSecondary;
+end;
+
+procedure TMainForm.InitializeUI;
+begin
+  Caption := 'OmniSync 全能同步';
+  LblPageTitle.Text := '🏠 局域网同步';
+  LblPageSubtitle.Text := '本地文件夹同步任务';
+  LblSearchPlaceholder.Text := '🔍 搜索任务...';
+  LblBtnNewTask.Text := '+ 新建局域网任务';
+  LblLogTitle.Text := '📝 实时日志';
+  LblBtnClearLog.Text := '清空';
+  LblBtnExportLog.Text := '导出';
+end;
+
+procedure TMainForm.HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
+begin
+  case NavItem of
+    navLocalTasks:
+      begin
+        LblPageTitle.Text := '🏠 局域网同步';
+        LblPageSubtitle.Text := '本地文件夹同步任务';
+        LblBtnNewTask.Text := '+ 新建局域网任务';
+        FilterTasksByType(stLocal);
+      end;
+    navRemoteTasks:
+      begin
+        LblPageTitle.Text := '🌐 远程同步';
+        LblPageSubtitle.Text := 'Syncthing 多设备同步任务';
+        LblBtnNewTask.Text := '+ 新建远程任务';
+        FilterTasksByType(stRemote);
+      end;
+    navStats:
+      begin
+        LblPageTitle.Text := '统计信息';
+        LblPageSubtitle.Text := '查看同步统计数据';
+      end;
+    navLogs:
+      begin
+        LblPageTitle.Text := '同步日志';
+        LblPageSubtitle.Text := '查看详细的同步日志';
+      end;
+    navSettings:
+      begin
+        LblPageTitle.Text := '设置';
+        LblPageSubtitle.Text := '配置应用程序选项';
+      end;
+    navDevices:
+      begin
+        LblPageTitle.Text := '设备管理';
+        LblPageSubtitle.Text := '管理 Syncthing 设备';
+      end;
+  end;
+end;
+
+procedure TMainForm.FilterTasksByType(ASyncType: TSyncType);
+var
+  Card: TTaskCardFrame;
+begin
+  FCurrentFilter := ASyncType;
+  FShowAllTasks := False;
+  
+  for Card in FTaskCards do
+  begin
+    Card.Visible := (Card.SyncType = ASyncType);
+  end;
+end;
+
+procedure TMainForm.LoadTasksFromManager;
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+begin
+  // 清空现有卡片
+  while FTaskCards.Count > 0 do
+  begin
+    FTaskCards[0].Free;
+    FTaskCards.Delete(0);
+  end;
+  
+  // 加载局域网任务
+  Tasks := FTaskManager.GetLocalTasks;
+  for Task in Tasks do
+    CreateTaskCard(Task);
+  
+  // 加载远程任务
+  Tasks := FTaskManager.GetRemoteTasks;
+  for Task in Tasks do
+    CreateTaskCard(Task);
+    
+  // 如果没有任务，显示示例
+  if FTaskCards.Count = 0 then
+  begin
+    Log('暂无同步任务，点击"新建任务"开始', 0);
+  end;
+end;
+
+procedure TMainForm.CreateTaskCard(Task: TOmniTask);
+var
+  Card: TTaskCardFrame;
+  CardStatus: TSyncStatus;
+begin
+  Card := TTaskCardFrame.Create(Self);
+  Card.Name := '';  // 清除名称避免冲突
+  Card.Parent := FlowLayoutCards;
+  Card.Width := 310;
+  Card.Height := 155;
+  Card.Margins.Right := 20;
+  Card.Margins.Bottom := 15;
+  
+  // 设置任务类型
+  if Task.TaskType = ottLocal then
+    Card.SyncType := stLocal
+  else
+    Card.SyncType := stRemote;
+  
+  // 转换状态
+  case Task.Status of
+    otsIdle: CardStatus := ssIdle;
+    otsRunning: CardStatus := ssRunning;
+    otsPaused: CardStatus := ssPaused;
+    otsError: CardStatus := ssError;
+    otsComplete: CardStatus := ssComplete;
+  else
+    CardStatus := ssIdle;
+  end;
+  
+  Card.TaskID := Task.ID;
+  Card.TaskName := Task.Name;
+  Card.SourcePath := Task.SourcePath;
+  Card.TargetPath := Task.TargetPath;
+  Card.Status := CardStatus;
+  Card.Progress := Task.Progress;
+  
+  Card.OnStartClick := HandleTaskStartClick;
+  Card.OnPauseClick := HandleTaskPauseClick;
+  Card.OnDeleteClick := HandleTaskDeleteClick;
+  Card.OnClick := HandleTaskCardClick;
+  
+  FTaskCards.Add(Card);
+end;
+
+function TMainForm.FindCardByTaskID(const TaskID: string): TTaskCardFrame;
+var
+  Card: TTaskCardFrame;
+begin
+  Result := nil;
+  for Card in FTaskCards do
+    if Card.TaskID = TaskID then
+      Exit(Card);
+end;
+
+procedure TMainForm.HandleTaskStartClick(Sender: TObject);
+var
+  Card: TTaskCardFrame;
+begin
+  if Sender is TTaskCardFrame then
+  begin
+    Card := TTaskCardFrame(Sender);
+    if Card.SyncType = stLocal then
+      FTaskManager.StartLocalTask(Card.TaskID)
+    else
+      FTaskManager.StartRemoteTask(Card.TaskID);
+  end;
+end;
+
+procedure TMainForm.HandleTaskPauseClick(Sender: TObject);
+var
+  Card: TTaskCardFrame;
+begin
+  if Sender is TTaskCardFrame then
+  begin
+    Card := TTaskCardFrame(Sender);
+    if Card.SyncType = stLocal then
+      FTaskManager.StopLocalTask(Card.TaskID)
+    else
+      FTaskManager.StopRemoteTask(Card.TaskID);
+  end;
+end;
+
+procedure TMainForm.HandleTaskDeleteClick(Sender: TObject);
+var
+  Card: TTaskCardFrame;
+begin
+  if Sender is TTaskCardFrame then
+  begin
+    Card := TTaskCardFrame(Sender);
+    if Card.SyncType = stLocal then
+      FTaskManager.DeleteLocalTask(Card.TaskID)
+    else
+      FTaskManager.DeleteRemoteTask(Card.TaskID);
+  end;
+end;
+
+procedure TMainForm.HandleTaskCardClick(Sender: TObject);
+var
+  Card: TTaskCardFrame;
+begin
+  if Sender is TTaskCardFrame then
+  begin
+    Card := TTaskCardFrame(Sender);
+    // TODO: 打开任务详情或编辑对话框
+    Log(Format('查看任务: %s', [Card.TaskName]), 0);
+  end;
+end;
+
+procedure TMainForm.HandleTaskAdded(Sender: TObject; Task: TOmniTask);
+begin
+  CreateTaskCard(Task);
+  FilterTasksByType(FCurrentFilter);
+  UpdateStatusBar;
+end;
+
+procedure TMainForm.HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
+var
+  Card: TTaskCardFrame;
+  I: Integer;
+begin
+  for I := FTaskCards.Count - 1 downto 0 do
+  begin
+    if FTaskCards[I].TaskID = Task.ID then
+    begin
+      Card := FTaskCards[I];
+      FTaskCards.Delete(I);
+      Card.Free;
+      Break;
+    end;
+  end;
+  UpdateStatusBar;
+end;
+
+procedure TMainForm.HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
+var
+  Card: TTaskCardFrame;
+  CardStatus: TSyncStatus;
+begin
+  Card := FindCardByTaskID(Task.ID);
+  if not Assigned(Card) then Exit;
+  
+  // 转换状态
+  case Task.Status of
+    otsIdle: CardStatus := ssIdle;
+    otsRunning: CardStatus := ssRunning;
+    otsPaused: CardStatus := ssPaused;
+    otsError: CardStatus := ssError;
+    otsComplete: CardStatus := ssComplete;
+  else
+    CardStatus := ssIdle;
+  end;
+  
+  Card.TaskName := Task.Name;
+  Card.SourcePath := Task.SourcePath;
+  Card.TargetPath := Task.TargetPath;
+  Card.Status := CardStatus;
+  Card.Progress := Task.Progress;
+  
+  UpdateStatusBar;
+end;
+
+procedure TMainForm.HandleTaskLog(Sender: TObject; const Message: string; Level: Integer);
+begin
+  Log(Message, Level);
+end;
+
+procedure TMainForm.Log(const AMessage: string; AType: Integer);
+var
+  TimeStr: string;
+  Prefix: string;
+begin
+  TimeStr := FormatDateTime('hh:nn:ss', Now);
+  
+  case AType of
+    0: Prefix := '✓';
+    1: Prefix := '⚠';
+    2: Prefix := '✗';
+  else
+    Prefix := '•';
+  end;
+  
+  MemoLog.Lines.Add(Format('[%s] %s %s', [TimeStr, Prefix, AMessage]));
+  MemoLog.GoToTextEnd;
+end;
+
+procedure TMainForm.UpdateStatusBar;
+var
+  RunningCount, PausedCount: Integer;
+  Card: TTaskCardFrame;
+begin
+  RunningCount := 0;
+  PausedCount := 0;
+  
+  for Card in FTaskCards do
+  begin
+    case Card.Status of
+      ssRunning: Inc(RunningCount);
+      ssPaused: Inc(PausedCount);
+    end;
+  end;
+  
+  FSidePanel.RunningCount := RunningCount;
+  FSidePanel.PausedCount := PausedCount;
+  
+  LblStatusInfo.Text := Format('🟢 运行中 | 总任务: %d | 运行中: %d | %d 设备在线',
+    [FTaskCards.Count, RunningCount, 1]);
+end;
+
+procedure TMainForm.BtnNewTaskClick(Sender: TObject);
+begin
+  if FCurrentFilter = stLocal then
+    ShowNewLocalTaskDialog
+  else
+    ShowNewRemoteTaskDialog;
+end;
+
+procedure TMainForm.ShowNewLocalTaskDialog;
+var
+  Dlg: TNewLocalTaskForm;
+begin
+  Dlg := TNewLocalTaskForm.Create(Self);
+  try
+    if Dlg.ShowModal = mrOk then
+    begin
+      FTaskManager.AddLocalTask(Dlg.TaskData);
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TMainForm.ShowNewRemoteTaskDialog;
+var
+  Dlg: TNewRemoteTaskForm;
+  Devices: TArray<TSTDevice>;
+  DeviceIDs, DeviceNames: TArray<string>;
+  I: Integer;
+begin
+  Dlg := TNewRemoteTaskForm.Create(Self);
+  try
+    // 加载可用设备
+    Devices := FTaskManager.GetSyncthingDevices;
+    SetLength(DeviceIDs, Length(Devices));
+    SetLength(DeviceNames, Length(Devices));
+    for I := 0 to High(Devices) do
+    begin
+      DeviceIDs[I] := Devices[I].DeviceID;
+      DeviceNames[I] := Devices[I].Name;
+    end;
+    Dlg.LoadAvailableDevices(DeviceIDs, DeviceNames);
+    
+    if Dlg.ShowModal = mrOk then
+    begin
+      FTaskManager.AddRemoteTask(Dlg.TaskData);
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TMainForm.BtnClearLogClick(Sender: TObject);
+begin
+  MemoLog.Lines.Clear;
+  Log('日志已清空', 0);
+end;
+
+procedure TMainForm.BtnExportLogClick(Sender: TObject);
+var
+  FileName: string;
+begin
+  FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
+  // TODO: 实现日志导出
+  Log(Format('日志已导出: %s', [FileName]), 0);
+end;
+
+end.

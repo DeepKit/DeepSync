@@ -1,0 +1,511 @@
+unit uTaskManager;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
+  System.JSON,
+  uNewLocalTaskForm, uNewRemoteTaskForm, uSyncthingModels,
+  uSyncEngine, uSyncDatabase;
+
+type
+  TOmniTaskType = (ottLocal, ottRemote);
+  TOmniTaskStatus = (otsIdle, otsRunning, otsPaused, otsError, otsComplete);
+  
+  TOmniTask = class
+  private
+    FID: string;
+    FTaskType: TOmniTaskType;
+    FName: string;
+    FSourcePath: string;
+    FTargetPath: string;
+    FStatus: TOmniTaskStatus;
+    FProgress: Single;
+    FEnabled: Boolean;
+    FLastSync: TDateTime;
+    FLocalTaskData: TLocalTaskData;
+    FRemoteTaskData: TRemoteTaskData;
+  public
+    property ID: string read FID write FID;
+    property TaskType: TOmniTaskType read FTaskType write FTaskType;
+    property Name: string read FName write FName;
+    property SourcePath: string read FSourcePath write FSourcePath;
+    property TargetPath: string read FTargetPath write FTargetPath;
+    property Status: TOmniTaskStatus read FStatus write FStatus;
+    property Progress: Single read FProgress write FProgress;
+    property Enabled: Boolean read FEnabled write FEnabled;
+    property LastSync: TDateTime read FLastSync write FLastSync;
+    property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
+    property RemoteTaskData: TRemoteTaskData read FRemoteTaskData write FRemoteTaskData;
+  end;
+  
+  TTaskChangeEvent = procedure(Sender: TObject; Task: TOmniTask) of object;
+  TTaskProgressEvent = procedure(Sender: TObject; Task: TOmniTask; Progress: Single; const CurrentFile: string) of object;
+  TLogEvent = procedure(Sender: TObject; const Message: string; Level: Integer) of object;
+  
+  TTaskManager = class
+  private
+    FLocalTasks: TObjectList<TOmniTask>;
+    FRemoteTasks: TObjectList<TOmniTask>;
+    FSyncEngine: TSyncEngine;
+    FSyncDatabase: TSyncDatabase;
+    FDataPath: string;
+    FOnTaskAdded: TTaskChangeEvent;
+    FOnTaskRemoved: TTaskChangeEvent;
+    FOnTaskUpdated: TTaskChangeEvent;
+    FOnTaskProgress: TTaskProgressEvent;
+    FOnLog: TLogEvent;
+    
+    procedure LoadLocalTasks;
+    procedure SaveLocalTasks;
+    function GenerateTaskID: string;
+    procedure DoLog(const AMessage: string; ALevel: Integer = 0);
+  public
+    constructor Create(const ADataPath: string);
+    destructor Destroy; override;
+    
+    function AddLocalTask(const Data: TLocalTaskData): TOmniTask;
+    function UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
+    function DeleteLocalTask(const TaskID: string): Boolean;
+    procedure StartLocalTask(const TaskID: string);
+    procedure StopLocalTask(const TaskID: string);
+    
+    function AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
+    function UpdateRemoteTask(const TaskID: string; const Data: TRemoteTaskData): Boolean;
+    function DeleteRemoteTask(const TaskID: string): Boolean;
+    procedure StartRemoteTask(const TaskID: string);
+    procedure StopRemoteTask(const TaskID: string);
+    
+    function GetSyncthingDevices: TArray<TSTDevice>;
+    
+    function GetLocalTasks: TArray<TOmniTask>;
+    function GetRemoteTasks: TArray<TOmniTask>;
+    function GetAllTasks: TArray<TOmniTask>;
+    function GetTaskByID(const TaskID: string): TOmniTask;
+    
+    function GetRunningCount: Integer;
+    function GetPausedCount: Integer;
+    function GetTotalTaskCount: Integer;
+    
+    property OnTaskAdded: TTaskChangeEvent read FOnTaskAdded write FOnTaskAdded;
+    property OnTaskRemoved: TTaskChangeEvent read FOnTaskRemoved write FOnTaskRemoved;
+    property OnTaskUpdated: TTaskChangeEvent read FOnTaskUpdated write FOnTaskUpdated;
+    property OnTaskProgress: TTaskProgressEvent read FOnTaskProgress write FOnTaskProgress;
+    property OnLog: TLogEvent read FOnLog write FOnLog;
+  end;
+
+var
+  TaskManager: TTaskManager;
+
+implementation
+
+uses
+  System.DateUtils;
+
+constructor TTaskManager.Create(const ADataPath: string);
+var
+  DBPath: string;
+begin
+  inherited Create;
+  FDataPath := ADataPath;
+  FLocalTasks := TObjectList<TOmniTask>.Create(True);
+  FRemoteTasks := TObjectList<TOmniTask>.Create(True);
+  
+  if not TDirectory.Exists(FDataPath) then
+    TDirectory.CreateDirectory(FDataPath);
+  
+  DBPath := TPath.Combine(FDataPath, 'omnisync.db');
+  FSyncDatabase := TSyncDatabase.Create(DBPath);
+  FSyncDatabase.Connect;
+  FSyncEngine := TSyncEngine.CreateWithDatabase(nil, FSyncDatabase);
+  
+  LoadLocalTasks;
+end;
+
+destructor TTaskManager.Destroy;
+begin
+  SaveLocalTasks;
+  FreeAndNil(FSyncEngine);
+  FreeAndNil(FSyncDatabase);
+  FreeAndNil(FLocalTasks);
+  FreeAndNil(FRemoteTasks);
+  inherited;
+end;
+
+function TTaskManager.GenerateTaskID: string;
+var
+  GUID: TGUID;
+begin
+  CreateGUID(GUID);
+  Result := LowerCase(StringReplace(GUIDToString(GUID), '-', '', [rfReplaceAll]));
+  Result := Copy(Result, 2, 16);
+end;
+
+procedure TTaskManager.DoLog(const AMessage: string; ALevel: Integer);
+begin
+  if Assigned(FOnLog) then
+    FOnLog(Self, AMessage, ALevel);
+end;
+
+procedure TTaskManager.LoadLocalTasks;
+var
+  FilePath, JSONStr: string;
+  JSONArr: TJSONArray;
+  JSONObj: TJSONObject;
+  Task: TOmniTask;
+  I: Integer;
+begin
+  FilePath := TPath.Combine(FDataPath, 'local_tasks.json');
+  if not TFile.Exists(FilePath) then Exit;
+  
+  try
+    JSONStr := TFile.ReadAllText(FilePath, TEncoding.UTF8);
+    JSONArr := TJSONObject.ParseJSONValue(JSONStr) as TJSONArray;
+    if not Assigned(JSONArr) then Exit;
+    
+    try
+      for I := 0 to JSONArr.Count - 1 do
+      begin
+        JSONObj := JSONArr.Items[I] as TJSONObject;
+        Task := TOmniTask.Create;
+        Task.FID := JSONObj.GetValue<string>('id', '');
+        Task.FTaskType := ottLocal;
+        Task.FName := JSONObj.GetValue<string>('name', '');
+        Task.FSourcePath := JSONObj.GetValue<string>('source', '');
+        Task.FTargetPath := JSONObj.GetValue<string>('target', '');
+        Task.FEnabled := JSONObj.GetValue<Boolean>('enabled', True);
+        Task.FStatus := otsIdle;
+        
+        Task.FLocalTaskData.TaskName := Task.FName;
+        Task.FLocalTaskData.SourcePath := Task.FSourcePath;
+        Task.FLocalTaskData.TargetPath := Task.FTargetPath;
+        Task.FLocalTaskData.SyncMode := JSONObj.GetValue<Integer>('syncMode', 0);
+        Task.FLocalTaskData.FileCategory := JSONObj.GetValue<Integer>('fileCategory', 0);
+        Task.FLocalTaskData.Enabled := Task.FEnabled;
+        
+        FLocalTasks.Add(Task);
+      end;
+    finally
+      JSONArr.Free;
+    end;
+    
+    DoLog(Format('已加载 %d 个局域网同步任务', [FLocalTasks.Count]), 0);
+  except
+    on E: Exception do
+      DoLog('加载局域网任务失败: ' + E.Message, 2);
+  end;
+end;
+
+procedure TTaskManager.SaveLocalTasks;
+var
+  FilePath: string;
+  JSONArr: TJSONArray;
+  JSONObj: TJSONObject;
+  Task: TOmniTask;
+begin
+  FilePath := TPath.Combine(FDataPath, 'local_tasks.json');
+  JSONArr := TJSONArray.Create;
+  try
+    for Task in FLocalTasks do
+    begin
+      JSONObj := TJSONObject.Create;
+      JSONObj.AddPair('id', Task.ID);
+      JSONObj.AddPair('name', Task.Name);
+      JSONObj.AddPair('source', Task.SourcePath);
+      JSONObj.AddPair('target', Task.TargetPath);
+      JSONObj.AddPair('enabled', TJSONBool.Create(Task.Enabled));
+      JSONObj.AddPair('syncMode', TJSONNumber.Create(Task.LocalTaskData.SyncMode));
+      JSONObj.AddPair('fileCategory', TJSONNumber.Create(Task.LocalTaskData.FileCategory));
+      JSONArr.AddElement(JSONObj);
+    end;
+    TFile.WriteAllText(FilePath, JSONArr.ToJSON, TEncoding.UTF8);
+  finally
+    JSONArr.Free;
+  end;
+end;
+
+function TTaskManager.AddLocalTask(const Data: TLocalTaskData): TOmniTask;
+begin
+  Result := TOmniTask.Create;
+  Result.FID := GenerateTaskID;
+  Result.FTaskType := ottLocal;
+  Result.FName := Data.TaskName;
+  Result.FSourcePath := Data.SourcePath;
+  Result.FTargetPath := Data.TargetPath;
+  Result.FEnabled := Data.Enabled;
+  Result.FStatus := otsIdle;
+  Result.FLocalTaskData := Data;
+  
+  FLocalTasks.Add(Result);
+  SaveLocalTasks;
+  DoLog('创建局域网任务: ' + Data.TaskName, 0);
+  
+  if Assigned(FOnTaskAdded) then
+    FOnTaskAdded(Self, Result);
+end;
+
+function TTaskManager.UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
+var
+  Task: TOmniTask;
+begin
+  Result := False;
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
+  
+  Task.FName := Data.TaskName;
+  Task.FSourcePath := Data.SourcePath;
+  Task.FTargetPath := Data.TargetPath;
+  Task.FEnabled := Data.Enabled;
+  Task.FLocalTaskData := Data;
+  
+  SaveLocalTasks;
+  Result := True;
+  DoLog('更新局域网任务: ' + Data.TaskName, 0);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.DeleteLocalTask(const TaskID: string): Boolean;
+var
+  I: Integer;
+  Task: TOmniTask;
+begin
+  Result := False;
+  for I := FLocalTasks.Count - 1 downto 0 do
+  begin
+    if FLocalTasks[I].ID = TaskID then
+    begin
+      Task := FLocalTasks[I];
+      DoLog('删除局域网任务: ' + Task.Name, 0);
+      if Assigned(FOnTaskRemoved) then
+        FOnTaskRemoved(Self, Task);
+      FLocalTasks.Delete(I);
+      SaveLocalTasks;
+      Result := True;
+      Break;
+    end;
+  end;
+end;
+
+procedure TTaskManager.StartLocalTask(const TaskID: string);
+var
+  Task: TOmniTask;
+  EngineTask: uSyncEngine.TSyncTask;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
+  
+  Task.FStatus := otsRunning;
+  Task.FProgress := 0;
+  DoLog('启动局域网任务: ' + Task.Name, 0);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+  
+  // 同步执行（简化版，后续可改为异步）
+  EngineTask := uSyncEngine.TSyncTask.CreateWithDatabase(FSyncDatabase);
+  try
+    EngineTask.Name := Task.Name;
+    EngineTask.SourcePath := Task.SourcePath;
+    EngineTask.TargetPath := Task.TargetPath;
+    EngineTask.Mode := uSyncDatabase.smManual;
+    EngineTask.Enabled := True;
+    EngineTask.Execute;
+    
+    Task.FStatus := otsComplete;
+    Task.FProgress := 100;
+    Task.FLastSync := Now;
+    DoLog('局域网任务完成: ' + Task.Name, 0);
+  except
+    on E: Exception do
+    begin
+      Task.FStatus := otsError;
+      DoLog('局域网任务失败: ' + Task.Name + ' - ' + E.Message, 2);
+    end;
+  end;
+  EngineTask.Free;
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+procedure TTaskManager.StopLocalTask(const TaskID: string);
+var
+  Task: TOmniTask;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
+  
+  Task.FStatus := otsPaused;
+  DoLog('暂停局域网任务: ' + Task.Name, 1);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
+begin
+  Result := TOmniTask.Create;
+  Result.FID := Data.FolderID;
+  Result.FTaskType := ottRemote;
+  Result.FName := Data.FolderLabel;
+  Result.FSourcePath := Data.LocalPath;
+  Result.FTargetPath := 'Syncthing 多设备同步';
+  Result.FEnabled := Data.Enabled;
+  Result.FStatus := otsIdle;
+  Result.FRemoteTaskData := Data;
+  
+  FRemoteTasks.Add(Result);
+  DoLog('创建远程任务: ' + Data.FolderLabel, 0);
+  
+  if Assigned(FOnTaskAdded) then
+    FOnTaskAdded(Self, Result);
+end;
+
+function TTaskManager.UpdateRemoteTask(const TaskID: string; const Data: TRemoteTaskData): Boolean;
+var
+  Task: TOmniTask;
+begin
+  Result := False;
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
+  
+  Task.FName := Data.FolderLabel;
+  Task.FSourcePath := Data.LocalPath;
+  Task.FEnabled := Data.Enabled;
+  Task.FRemoteTaskData := Data;
+  
+  Result := True;
+  DoLog('更新远程任务: ' + Data.FolderLabel, 0);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.DeleteRemoteTask(const TaskID: string): Boolean;
+var
+  I: Integer;
+  Task: TOmniTask;
+begin
+  Result := False;
+  for I := FRemoteTasks.Count - 1 downto 0 do
+  begin
+    if FRemoteTasks[I].ID = TaskID then
+    begin
+      Task := FRemoteTasks[I];
+      DoLog('删除远程任务: ' + Task.Name, 0);
+      if Assigned(FOnTaskRemoved) then
+        FOnTaskRemoved(Self, Task);
+      FRemoteTasks.Delete(I);
+      Result := True;
+      Break;
+    end;
+  end;
+end;
+
+procedure TTaskManager.StartRemoteTask(const TaskID: string);
+var
+  Task: TOmniTask;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
+  
+  Task.FStatus := otsRunning;
+  Task.FEnabled := True;
+  DoLog('启动远程任务: ' + Task.Name + ' (Syncthing 集成待完善)', 0);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+procedure TTaskManager.StopRemoteTask(const TaskID: string);
+var
+  Task: TOmniTask;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
+  
+  Task.FStatus := otsPaused;
+  DoLog('暂停远程任务: ' + Task.Name, 1);
+  
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.GetSyncthingDevices: TArray<TSTDevice>;
+begin
+  SetLength(Result, 0);
+end;
+
+function TTaskManager.GetLocalTasks: TArray<TOmniTask>;
+var
+  I: Integer;
+begin
+  SetLength(Result, FLocalTasks.Count);
+  for I := 0 to FLocalTasks.Count - 1 do
+    Result[I] := FLocalTasks[I];
+end;
+
+function TTaskManager.GetRemoteTasks: TArray<TOmniTask>;
+var
+  I: Integer;
+begin
+  SetLength(Result, FRemoteTasks.Count);
+  for I := 0 to FRemoteTasks.Count - 1 do
+    Result[I] := FRemoteTasks[I];
+end;
+
+function TTaskManager.GetAllTasks: TArray<TOmniTask>;
+var
+  LocalArr, RemoteArr: TArray<TOmniTask>;
+  I: Integer;
+begin
+  LocalArr := GetLocalTasks;
+  RemoteArr := GetRemoteTasks;
+  SetLength(Result, Length(LocalArr) + Length(RemoteArr));
+  for I := 0 to High(LocalArr) do
+    Result[I] := LocalArr[I];
+  for I := 0 to High(RemoteArr) do
+    Result[Length(LocalArr) + I] := RemoteArr[I];
+end;
+
+function TTaskManager.GetTaskByID(const TaskID: string): TOmniTask;
+var
+  Task: TOmniTask;
+begin
+  Result := nil;
+  for Task in FLocalTasks do
+    if Task.ID = TaskID then Exit(Task);
+  for Task in FRemoteTasks do
+    if Task.ID = TaskID then Exit(Task);
+end;
+
+function TTaskManager.GetRunningCount: Integer;
+var
+  Task: TOmniTask;
+begin
+  Result := 0;
+  for Task in FLocalTasks do
+    if Task.Status = otsRunning then Inc(Result);
+  for Task in FRemoteTasks do
+    if Task.Status = otsRunning then Inc(Result);
+end;
+
+function TTaskManager.GetPausedCount: Integer;
+var
+  Task: TOmniTask;
+begin
+  Result := 0;
+  for Task in FLocalTasks do
+    if Task.Status = otsPaused then Inc(Result);
+  for Task in FRemoteTasks do
+    if Task.Status = otsPaused then Inc(Result);
+end;
+
+function TTaskManager.GetTotalTaskCount: Integer;
+begin
+  Result := FLocalTasks.Count + FRemoteTasks.Count;
+end;
+
+end.

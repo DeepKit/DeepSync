@@ -1,0 +1,291 @@
+object MainForm: TMainForm
+  Left = 0
+  Top = 0
+  Caption = 'OmniSync '#20840#33021#21516#27493
+  ClientHeight = 600
+  ClientWidth = 900
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+  object LayoutRoot: TLayout
+    Align = Client
+    Size.Width = 900.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    object RectBackground: TRectangle
+      Align = Client
+      Fill.Color = xF8FAFC
+      Stroke.Kind = None
+      Size.Width = 900.000000000000000000
+      Size.Height = 600.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object LayoutSidebar: TLayout
+      Align = Left
+      Size.Width = 220.000000000000000000
+      Size.Height = 600.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object LayoutContent: TLayout
+      Align = Client
+      Size.Width = 680.000000000000000000
+      Size.Height = 600.000000000000000000
+      Size.PlatformDefault = False
+      object LayoutHeader: TLayout
+        Align = Top
+        Size.Width = 680.000000000000000000
+        Size.Height = 70.000000000000000000
+        Size.PlatformDefault = False
+        object HeaderRect: TRectangle
+          Align = Client
+          Fill.Color = claWhite
+          Stroke.Kind = None
+          Size.Width = 680.000000000000000000
+          Size.Height = 70.000000000000000000
+          Size.PlatformDefault = False
+          object HeaderShadow: TShadowEffect
+            Distance = 2.000000000000000000
+            Direction = 90.000000000000000000
+            Softness = 0.300000000000000000
+            Opacity = 0.080000000000000000
+            ShadowColor = claBlack
+          end
+        end
+        object LblPageTitle: TLabel
+          Position.X = 30.000000000000000000
+          Position.Y = 12.000000000000000000
+          Size.Width = 200.000000000000000000
+          Size.Height = 28.000000000000000000
+          Size.PlatformDefault = False
+          StyledSettings = []
+          TextSettings.Font.Family = 'Segoe UI'
+          TextSettings.Font.Size = 22.000000000000000000
+          TextSettings.Font.StyleExt = {00070000000000000004000000}
+          TextSettings.FontColor = xFF0F172A
+          Text = #21516#27493#20219#21153
+        end
+        object LblPageSubtitle: TLabel
+          Position.X = 30.000000000000000000
+          Position.Y = 42.000000000000000000
+          Size.Width = 200.000000000000000000
+          Size.Height = 16.000000000000000000
+          Size.PlatformDefault = False
+          StyledSettings = []
+          TextSettings.Font.Family = 'Segoe UI'
+          TextSettings.Font.Size = 12.000000000000000000
+          TextSettings.FontColor = xFF64748B
+          Text = #31649#29702#24744#30340#25991#20214#21516#27493#20219#21153
+        end
+        object SearchBox: TRectangle
+          Position.X = 320.000000000000000000
+          Position.Y = 18.000000000000000000
+          Size.Width = 170.000000000000000000
+          Size.Height = 34.000000000000000000
+          Size.PlatformDefault = False
+          Fill.Color = xF1F5F9
+          Stroke.Color = xE2E8F0
+          XRadius = 17.000000000000000000
+          YRadius = 17.000000000000000000
+          object LblSearchPlaceholder: TLabel
+            Align = Client
+            Margins.Left = 15.000000000000000000
+            StyledSettings = []
+            TextSettings.Font.Family = 'Segoe UI'
+            TextSettings.Font.Size = 13.000000000000000000
+            TextSettings.FontColor = xFF94A3B8
+            Text = #128269' '#25628#32034#20219#21153'...'
+            Size.Width = 155.000000000000000000
+            Size.Height = 34.000000000000000000
+            Size.PlatformDefault = False
+          end
+        end
+        object BtnNewTask: TRectangle
+          Position.X = 510.000000000000000000
+          Position.Y = 18.000000000000000000
+          Size.Width = 100.000000000000000000
+          Size.Height = 34.000000000000000000
+          Size.PlatformDefault = False
+          Fill.Color = xFF0EA5E9
+          Stroke.Kind = None
+          XRadius = 8.000000000000000000
+          YRadius = 8.000000000000000000
+          OnClick = BtnNewTaskClick
+          object LblBtnNewTask: TLabel
+            Align = Client
+            StyledSettings = []
+            TextSettings.Font.Family = 'Segoe UI'
+            TextSettings.Font.Size = 13.000000000000000000
+            TextSettings.FontColor = claWhite
+            TextSettings.HorzAlign = Center
+            Text = '+ '#26032#24314#20219#21153
+            Size.Width = 100.000000000000000000
+            Size.Height = 34.000000000000000000
+            Size.PlatformDefault = False
+            HitTest = False
+          end
+        end
+      end
+      object LayoutCards: TLayout
+        Align = Client
+        Margins.Left = 20.000000000000000000
+        Margins.Top = 20.000000000000000000
+        Margins.Right = 20.000000000000000000
+        Size.Width = 640.000000000000000000
+        Size.Height = 345.000000000000000000
+        Size.PlatformDefault = False
+        object ScrollBoxCards: TVertScrollBox
+          Align = Client
+          Size.Width = 640.000000000000000000
+          Size.Height = 345.000000000000000000
+          Size.PlatformDefault = False
+          object FlowLayoutCards: TFlowLayout
+            Align = Top
+            Size.Width = 640.000000000000000000
+            Size.Height = 340.000000000000000000
+            Size.PlatformDefault = False
+            Justify = Left
+            JustifyLastLine = Left
+            FlowDirection = LeftToRight
+          end
+        end
+      end
+      object LayoutLog: TLayout
+        Align = Bottom
+        Size.Width = 680.000000000000000000
+        Size.Height = 165.000000000000000000
+        Size.PlatformDefault = False
+        Margins.Left = 20.000000000000000000
+        Margins.Right = 20.000000000000000000
+        Margins.Bottom = 20.000000000000000000
+        object LogPanel: TRectangle
+          Align = Client
+          Fill.Color = claWhite
+          Stroke.Kind = None
+          Size.Width = 640.000000000000000000
+          Size.Height = 165.000000000000000000
+          Size.PlatformDefault = False
+          XRadius = 12.000000000000000000
+          YRadius = 12.000000000000000000
+          object LogPanelShadow: TShadowEffect
+            Distance = 2.000000000000000000
+            Direction = 90.000000000000000000
+            Softness = 0.300000000000000000
+            Opacity = 0.080000000000000000
+            ShadowColor = claBlack
+          end
+          object LblLogTitle: TLabel
+            Position.X = 20.000000000000000000
+            Position.Y = 15.000000000000000000
+            Size.Width = 150.000000000000000000
+            Size.Height = 20.000000000000000000
+            Size.PlatformDefault = False
+            StyledSettings = []
+            TextSettings.Font.Family = 'Segoe UI'
+            TextSettings.Font.Size = 15.000000000000000000
+            TextSettings.Font.StyleExt = {00070000000000000004000000}
+            TextSettings.FontColor = xFF0F172A
+            Text = #128221' '#23454#26102#26085#24535
+          end
+          object BtnClearLog: TRectangle
+            Position.X = 510.000000000000000000
+            Position.Y = 12.000000000000000000
+            Size.Width = 50.000000000000000000
+            Size.Height = 24.000000000000000000
+            Size.PlatformDefault = False
+            Fill.Color = xF1F5F9
+            Stroke.Color = xE2E8F0
+            XRadius = 5.000000000000000000
+            YRadius = 5.000000000000000000
+            OnClick = BtnClearLogClick
+            object LblBtnClearLog: TLabel
+              Align = Client
+              StyledSettings = []
+              TextSettings.Font.Family = 'Segoe UI'
+              TextSettings.Font.Size = 10.000000000000000000
+              TextSettings.FontColor = xFF64748B
+              TextSettings.HorzAlign = Center
+              Text = #28165#31354
+              Size.Width = 50.000000000000000000
+              Size.Height = 24.000000000000000000
+              Size.PlatformDefault = False
+              HitTest = False
+            end
+          end
+          object BtnExportLog: TRectangle
+            Position.X = 570.000000000000000000
+            Position.Y = 12.000000000000000000
+            Size.Width = 50.000000000000000000
+            Size.Height = 24.000000000000000000
+            Size.PlatformDefault = False
+            Fill.Color = xF1F5F9
+            Stroke.Color = xE2E8F0
+            XRadius = 5.000000000000000000
+            YRadius = 5.000000000000000000
+            OnClick = BtnExportLogClick
+            object LblBtnExportLog: TLabel
+              Align = Client
+              StyledSettings = []
+              TextSettings.Font.Family = 'Segoe UI'
+              TextSettings.Font.Size = 10.000000000000000000
+              TextSettings.FontColor = xFF64748B
+              TextSettings.HorzAlign = Center
+              Text = #23548#20986
+              Size.Width = 50.000000000000000000
+              Size.Height = 24.000000000000000000
+              Size.PlatformDefault = False
+              HitTest = False
+            end
+          end
+          object LogRect: TRectangle
+            Position.X = 15.000000000000000000
+            Position.Y = 45.000000000000000000
+            Size.Width = 610.000000000000000000
+            Size.Height = 105.000000000000000000
+            Size.PlatformDefault = False
+            Fill.Color = xFF0F172A
+            Stroke.Kind = None
+            XRadius = 8.000000000000000000
+            YRadius = 8.000000000000000000
+            object MemoLog: TMemo
+              Align = Client
+              Margins.Left = 10.000000000000000000
+              Margins.Top = 10.000000000000000000
+              Margins.Right = 10.000000000000000000
+              Margins.Bottom = 10.000000000000000000
+              Size.Width = 590.000000000000000000
+              Size.Height = 85.000000000000000000
+              Size.PlatformDefault = False
+              StyledSettings = []
+              TextSettings.Font.Family = 'Consolas'
+              TextSettings.Font.Size = 12.000000000000000000
+              TextSettings.FontColor = xFF22C55E
+              ReadOnly = True
+            end
+          end
+        end
+      end
+    end
+  end
+  object StatusBar: TLayout
+    Align = Bottom
+    Position.Y = 580.000000000000000000
+    Size.Width = 900.000000000000000000
+    Size.Height = 20.000000000000000000
+    Size.PlatformDefault = False
+    object LblStatusInfo: TLabel
+      Align = Client
+      Margins.Left = 240.000000000000000000
+      StyledSettings = []
+      TextSettings.Font.Family = 'Segoe UI'
+      TextSettings.Font.Size = 12.000000000000000000
+      TextSettings.FontColor = xFF64748B
+      Text = #128994' '#36816#34892#20013' | '#24635#20219#21153': 4 | '#36816#34892#20013': 1 | 1 '#35774#22791#22312#32447
+      Size.Width = 660.000000000000000000
+      Size.Height = 20.000000000000000000
+      Size.PlatformDefault = False
+    end
+  end
+end
