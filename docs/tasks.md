@@ -38,9 +38,9 @@
 - ✅ 集成 uAppConfig 配置管理器
 - ✅ 保存/重置默认/取消按钮
 
-### 4.4 错误处理增强
-- ❌ Syncthing API 连接重试与超时退避
-- ❌ StartRemoteTask 失败时 UI 反馈
+### 4.4 错误处理增强 ✅
+- ✅ API 请求指数退避重试 (最多3次,1s-10s)
+- ✅ StartRemoteTask 详细状态反馈和错误提示
 
 ---
 
