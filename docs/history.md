@@ -518,10 +518,28 @@ OmniSync/
 
 ---
 
+## OmniSync Syncthing 集成 (2025-12-06)
+
+**完成功能**:
+- ✅ Syncthing 进程管理 - 自动启动/停止 syncthing.exe
+- ✅ API Key 加载 - 从 config.xml 读取
+- ✅ 设备列表加载 - GetSyncthingDevices 返回真实数据
+- ✅ 文件夹同步 - StartRemoteTask/StopRemoteTask 调用 API
+- ✅ 事件流监听 - FolderCompletion/DeviceConnected/ItemFinished
+
+**技术实现**:
+- TTaskManager 集成 TSyncthingProcess 和 TSyncthingAPI
+- EnsureSyncthingConnected() - 确保连接的辅助方法
+- HandleSyncthingEvent() - 事件处理回调
+- HandleSyncthingError() - 错误处理回调
+- 实时更新任务进度和状态
+
+---
+
 ## 版本信息
 
-- **当前版本**: v1.5.0 (OmniSync Phase 3 完成)
+- **当前版本**: v1.6.0 (OmniSync Syncthing 集成)
 - **编译状态**: 成功
-- **代码统计**: 130+ 个源文件, 37000+ 行代码
+- **代码统计**: 130+ 个源文件, 38000+ 行代码
 - **测试状态**: 115/115 通过 (100%)
-- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1-3 完成
+- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1-3 + Syncthing 集成
