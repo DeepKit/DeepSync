@@ -13,6 +13,7 @@ uses
 
 const
   WM_TRAYICON = WM_USER + 100;
+  WM_SHOW_MAINFORM = WM_USER + 200;  // 单实例激活消息
   
   // Menu item IDs
   IDM_SHOW = 1001;
@@ -85,6 +86,14 @@ begin
         if Assigned(TrayIconInstance) then
           TrayIconInstance.ShowTrayMenu;
     end;
+    Exit;
+  end
+  else if Msg = WM_SHOW_MAINFORM then
+  begin
+    // 收到单实例激活消息，显示窗口
+    if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnShowClick) then
+      TrayIconInstance.FOnShowClick(TrayIconInstance);
+    Result := 0;
     Exit;
   end
   else if Msg = WM_COMMAND then

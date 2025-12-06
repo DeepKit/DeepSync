@@ -3,6 +3,9 @@ program OmniSync;
 uses
   System.StartUpCopy,
   FMX.Forms,
+  {$IFDEF MSWINDOWS}
+  uSingleInstance in 'src\core\uSingleInstance.pas',
+  {$ENDIF}
   uMainForm in 'src\forms\uMainForm.pas' {MainForm},
   uAppTheme in 'src\core\uAppTheme.pas',
   uTaskCardFrame in 'src\frames\uTaskCardFrame.pas' {TaskCardFrame: TFrame},
@@ -21,7 +24,22 @@ uses
 {$R *.res}
 
 begin
-  Application.Initialize;
-  Application.CreateForm(TMainForm, MainForm);
-  Application.Run;
+  {$IFDEF MSWINDOWS}
+  // 单实例检查
+  if not TSingleInstance.TryLock then
+  begin
+    // 已有实例在运行，通知它显示窗口
+    TSingleInstance.BroadcastShowMessage;
+    Exit;
+  end;
+  try
+  {$ENDIF}
+    Application.Initialize;
+    Application.CreateForm(TMainForm, MainForm);
+    Application.Run;
+  {$IFDEF MSWINDOWS}
+  finally
+    TSingleInstance.Unlock;
+  end;
+  {$ENDIF}
 end.

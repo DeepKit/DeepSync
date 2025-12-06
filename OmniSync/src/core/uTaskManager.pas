@@ -7,7 +7,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
-  System.JSON,
+  System.JSON, System.SyncObjs,
   uNewLocalTaskForm, uNewRemoteTaskForm, uSyncthingModels, uSyncthingAPI,
   uSyncthingProcess, uSyncEngine, uSyncDatabase;
 
@@ -56,6 +56,7 @@ type
     FSyncthingAPI: TSyncthingAPI;
     FDataPath: string;
     FRunningTaskIDs: TList<string>;
+    FCancelTokens: TDictionary<string, TEvent>;  // 取消令牌
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
     FOnTaskUpdated: TTaskChangeEvent;
@@ -128,6 +129,7 @@ begin
   FLocalTasks := TObjectList<TOmniTask>.Create(True);
   FRemoteTasks := TObjectList<TOmniTask>.Create(True);
   FRunningTaskIDs := TList<string>.Create;
+  FCancelTokens := TDictionary<string, TEvent>.Create;
   
   if not TDirectory.Exists(FDataPath) then
     TDirectory.CreateDirectory(FDataPath);
@@ -147,7 +149,14 @@ begin
 end;
 
 destructor TTaskManager.Destroy;
+var
+  CancelEvent: TEvent;
 begin
+  // 清理所有取消令牌
+  for CancelEvent in FCancelTokens.Values do
+    CancelEvent.Free;
+  FreeAndNil(FCancelTokens);
+  
   SaveLocalTasks;
   FreeAndNil(FRunningTaskIDs);
   FreeAndNil(FSyncthingAPI);
@@ -516,6 +525,7 @@ var
   TaskName, TaskSource, TaskTarget: string;
   LocalDatabase: TSyncDatabase;
   DBPath: string;
+  CancelEvent: TEvent;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
@@ -529,6 +539,10 @@ begin
   
   // 记录运行中的任务
   FRunningTaskIDs.Add(TaskID);
+  
+  // 创建取消令牌
+  CancelEvent := TEvent.Create(nil, True, False, '');
+  FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
   
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
@@ -549,9 +563,18 @@ begin
     var
       EngineTask: uSyncEngine.TSyncTask;
       LocalTask: TOmniTask;
+      WasCancelled: Boolean;
     begin
       LocalDatabase := nil;
+      WasCancelled := False;
       try
+        // 检查是否在开始前已取消
+        if CancelEvent.WaitFor(0) = wrSignaled then
+        begin
+          WasCancelled := True;
+          Exit;
+        end;
+        
         // 创建独立的数据库连接
         LocalDatabase := TSyncDatabase.Create(DBPath);
         LocalDatabase.Connect;
@@ -563,7 +586,15 @@ begin
           EngineTask.TargetPath := TaskTarget;
           EngineTask.Mode := uSyncDatabase.smManual;
           EngineTask.Enabled := True;
+          
+          // 设置取消令牌供引擎检查
+          EngineTask.CancelEvent := CancelEvent;
+          
           EngineTask.Execute;
+          
+          // 检查是否被取消
+          if CancelEvent.WaitFor(0) = wrSignaled then
+            WasCancelled := True;
           
           // 同步完成
           TThread.Synchronize(nil,
@@ -572,11 +603,20 @@ begin
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
               begin
-                LocalTask.FStatus := otsComplete;
-                LocalTask.FProgress := 100;
-                LocalTask.FLastSync := Now;
+                if WasCancelled then
+                begin
+                  LocalTask.FStatus := otsPaused;
+                  DoLog('局域网任务已取消: ' + TaskName, 1);
+                end
+                else
+                begin
+                  LocalTask.FStatus := otsComplete;
+                  LocalTask.FProgress := 100;
+                  LocalTask.FLastSync := Now;
+                  DoLog('局域网任务完成: ' + TaskName, 0);
+                end;
                 FRunningTaskIDs.Remove(TaskID);
-                DoLog('局域网任务完成: ' + TaskName, 0);
+                FCancelTokens.Remove(TaskID);
                 if Assigned(FOnTaskUpdated) then
                   FOnTaskUpdated(Self, LocalTask);
               end;
@@ -592,6 +632,7 @@ begin
                 begin
                   LocalTask.FStatus := otsError;
                   FRunningTaskIDs.Remove(TaskID);
+                  FCancelTokens.Remove(TaskID);
                   DoLog('局域网任务失败: ' + TaskName + ' - ' + E.Message, 2);
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
@@ -602,6 +643,21 @@ begin
         EngineTask.Free;
       finally
         FreeAndNil(LocalDatabase);
+        // 释放取消事件
+        TThread.Synchronize(nil,
+          procedure
+          begin
+            if WasCancelled and Assigned(GetTaskByID(TaskID)) then
+            begin
+              FRunningTaskIDs.Remove(TaskID);
+              var Evt: TEvent;
+              if FCancelTokens.TryGetValue(TaskID, Evt) then
+              begin
+                FCancelTokens.Remove(TaskID);
+                Evt.Free;
+              end;
+            end;
+          end);
       end;
     end).Start;
 end;
@@ -609,18 +665,25 @@ end;
 procedure TTaskManager.StopLocalTask(const TaskID: string);
 var
   Task: TOmniTask;
+  CancelEvent: TEvent;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
   
-  // 如果任务正在运行，从运行列表移除（实际取消需要同步引擎支持）
-  FRunningTaskIDs.Remove(TaskID);
-  
-  Task.FStatus := otsPaused;
-  DoLog('暂停局域网任务: ' + Task.Name, 1);
-  
-  if Assigned(FOnTaskUpdated) then
-    FOnTaskUpdated(Self, Task);
+  // 发送取消信号
+  if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+  begin
+    CancelEvent.SetEvent;
+    DoLog('发送取消信号: ' + Task.Name, 1);
+  end
+  else
+  begin
+    // 任务未在运行，直接更新状态
+    Task.FStatus := otsPaused;
+    DoLog('暂停局域网任务: ' + Task.Name, 1);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
+  end;
 end;
 
 function TTaskManager.IsTaskRunning(const TaskID: string): Boolean;

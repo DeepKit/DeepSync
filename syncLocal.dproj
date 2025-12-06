@@ -89,6 +89,29 @@
         <DCCReference Include="uDatabaseConfig.pas"/>
         <DCCReference Include="uSyncLocalTrayIcon.pas"/>
         <DCCReference Include="uLogger.pas"/>
+        <DCCReference Include="uSyncTaskModel.pas"/>
+        <DCCReference Include="uSyncFilter.pas"/>
+        <DCCReference Include="uSyncTaskRepository.pas"/>
+        <DCCReference Include="uSyncTaskExecutor.pas"/>
+        <DCCReference Include="uSyncTaskMonitor.pas"/>
+        <DCCReference Include="uAppConfig.pas"/>
+        <DCCReference Include="uPerformanceMonitor.pas"/>
+        <DCCReference Include="uFastFileEnumerator.pas"/>
+        <DCCReference Include="uCredentialManager.pas"/>
+        <DCCReference Include="uNetworkCredentialForm.pas">
+            <Form>frmNetworkCredential</Form>
+        </DCCReference>
+        <DCCReference Include="uExceptionHandler.pas"/>
+        <DCCReference Include="uWebDAVClient.pas"/>
+        <DCCReference Include="uWebDAVSyncProvider.pas"/>
+        <DCCReference Include="uWebDAVCredentialForm.pas">
+            <Form>frmWebDAVCredential</Form>
+        </DCCReference>
+        <DCCReference Include="uSyncProgressForm.pas">
+            <Form>frmSyncProgress</Form>
+        </DCCReference>
+        <DCCReference Include="uSecureString.pas"/>
+        <DCCReference Include="uI18N.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

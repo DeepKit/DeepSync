@@ -2,7 +2,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
   Left = 0
   Top = 0
   Caption = 'syncLocal - '#25991#6587#20214#22120#27493#26381#21153
-  ClientHeight = 456
+  ClientHeight = 600
   ClientWidth = 800
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -19,7 +19,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
     Left = 0
     Top = 0
     Width = 800
-    Height = 456
+    Height = 600
     Align = alClient
     TabOrder = 0
     ExplicitWidth = 794
@@ -61,7 +61,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
       Left = 1
       Top = 41
       Width = 798
-      Height = 314
+      Height = 458
       Align = alClient
       TabOrder = 1
       ExplicitTop = 101
@@ -100,6 +100,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
             Width = 100
           end>
         GridLines = True
+        Items.ItemData = {050000000000000000}
         ReadOnly = True
         RowSelect = True
         TabOrder = 0
@@ -109,18 +110,17 @@ object frmSyncLocalMain: TfrmSyncLocalMain
         Left = 1
         Top = 148
         Width = 796
-        Height = 165
+        Height = 309
         Align = alClient
         ReadOnly = True
         ScrollBars = ssBoth
         TabOrder = 1
         WordWrap = False
-        ExplicitHeight = 133
       end
     end
     object pnlBottom: TPanel
       Left = 1
-      Top = 355
+      Top = 499
       Width = 798
       Height = 100
       Align = alBottom
@@ -189,7 +189,6 @@ object frmSyncLocalMain: TfrmSyncLocalMain
         Panels = <>
         SimplePanel = True
         SimpleText = #29366#24577#65306#31354#38386
-        ExplicitWidth = 790
       end
     end
   end

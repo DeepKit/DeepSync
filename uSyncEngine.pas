@@ -71,6 +71,8 @@ type
     // Parallel copy
     FUseParallelCopy: Boolean;
     FParallelCopyThreads: Integer;
+    // Cancellation support
+    FCancelEvent: TEvent;
     procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
     procedure StartRealtime;
@@ -87,6 +89,7 @@ type
     function CanOpenReadShared(const APath: string): Boolean;
     function SafeCopyWithRetry(const Src, Dst: string): Boolean;
     procedure RetryFailedFiles;
+    function IsCancelled: Boolean;
   public
     constructor Create; virtual;
     constructor CreateWithDatabase(ADatabase: TSyncDatabase); virtual;
@@ -121,6 +124,7 @@ type
     property HashOption: THashOption read FHashOption write FHashOption;
     property UseParallelCopy: Boolean read FUseParallelCopy write FUseParallelCopy;
     property ParallelCopyThreads: Integer read FParallelCopyThreads write FParallelCopyThreads;
+    property CancelEvent: TEvent read FCancelEvent write FCancelEvent;
   end;
 
   TSyncEngine = class(TComponent)
@@ -214,6 +218,11 @@ begin
   inherited Destroy;
 end;
 
+function TSyncTask.IsCancelled: Boolean;
+begin
+  Result := Assigned(FCancelEvent) and (FCancelEvent.WaitFor(0) = wrSignaled);
+end;
+
 procedure TSyncTask.SyncOneDirection(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string; var Info: TSyncProgress; var FilesProcessed: Integer; TotalFiles: Integer);
 var
   Scanner: TFileScanner;
@@ -233,8 +242,10 @@ var
   I: Integer;
   FailedResult: TFileCopyResult;
   IsFromSource: Boolean;
+  Cancelled: Boolean;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
+  if IsCancelled then Exit;
   
   LocalSuccess := Success;
   LocalErrMsg := ErrMsg;
@@ -250,9 +261,18 @@ begin
       Scanner.IgnorePatterns := FIgnoreMasks;
       
       // 阶段1：扫描并收集需要复制的文件
+      Cancelled := False;
       Scanner.EnumerateFiles(
         procedure(const FilePath: string; var Continue: Boolean)
         begin
+          // 检查取消
+          if IsCancelled then
+          begin
+            Continue := False;
+            Cancelled := True;
+            Exit;
+          end;
+          
           Src := FilePath;
           if ShouldIgnore(Src) then Exit;
       
@@ -371,7 +391,11 @@ begin
     end;
     
     // 阶段2：执行文件复制
-    if FilesToCopy.Count > 0 then
+    if Cancelled or IsCancelled then
+    begin
+      Logger.LogInfo('SyncTask', '任务已取消，跳过文件复制');
+    end
+    else if FilesToCopy.Count > 0 then
     begin
       Logger.LogInfo('SyncTask', Format('开始复制 %d 个文件...', [Integer(FilesToCopy.Count)]));
       
@@ -425,6 +449,12 @@ begin
         // 顺序复制（单文件或禁用并行）
         for I := 0 to FilesToCopy.Count - 1 do
         begin
+          // 检查取消
+          if IsCancelled then
+          begin
+            Logger.LogInfo('SyncTask', '任务已取消，停止复制');
+            Break;
+          end;
           try
             Opts := TFileCopyOptions.Default;
             Opts.RetryCount := 3;
