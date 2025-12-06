@@ -57,6 +57,7 @@ type
     FDataPath: string;
     FRunningTaskIDs: TList<string>;
     FCancelTokens: TDictionary<string, TEvent>;  // 取消令牌
+    FIsDestroying: Boolean;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
     FOnTaskUpdated: TTaskChangeEvent;
@@ -129,6 +130,7 @@ begin
   FRemoteTasks := TObjectList<TOmniTask>.Create(True);
   FRunningTaskIDs := TList<string>.Create;
   FCancelTokens := TDictionary<string, TEvent>.Create;
+  FIsDestroying := False;
   
   if not TDirectory.Exists(FDataPath) then
     TDirectory.CreateDirectory(FDataPath);
@@ -151,6 +153,7 @@ destructor TTaskManager.Destroy;
 var
   CancelEvent: TEvent;
 begin
+  FIsDestroying := True;
   // 清理所有取消令牌
   for CancelEvent in FCancelTokens.Values do
     CancelEvent.Free;
@@ -601,6 +604,8 @@ begin
             var
               Evt: TEvent;
             begin
+              if FIsDestroying then Exit;
+              
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
               begin
@@ -635,6 +640,8 @@ begin
               var
                 Evt: TEvent;
               begin
+                if FIsDestroying then Exit;
+                
                 LocalTask := GetTaskByID(TaskID);
                 if Assigned(LocalTask) then
                 begin

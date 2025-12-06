@@ -1195,13 +1195,19 @@ begin
               'Syncthing 未安装' + #13#10 + #13#10 +
               '远程同步功能需要 Syncthing。' + #13#10 +
               '局域网同步功能可正常使用。' + #13#10 + #13#10 +
-              '请将 syncthing.exe 放到程序目录的 syncthing 文件夹中，' + #13#10 +
-              '或安装到系统常见位置。',
+              '是否前往官网下载 Syncthing？' + #13#10 +
+              '(下载后请将 syncthing.exe 放入程序目录)',
               TMsgDlgType.mtInformation,
-              [TMsgDlgBtn.mbOK],
-              TMsgDlgBtn.mbOK,
+              [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
+              TMsgDlgBtn.mbYes,
               0,
-              nil);
+              procedure(const AResult: TModalResult)
+              begin
+                if AResult = mrYes then
+                begin
+                  ShellExecute(0, 'open', 'https://syncthing.net/downloads/', nil, nil, SW_SHOWNORMAL);
+                end;
+              end);
           end);
       end).Start;
   end
@@ -1216,8 +1222,9 @@ var
   IniFile: TIniFile;
   IniPath: string;
   L, T, W, H: Integer;
-  ScreenWidth, ScreenHeight: Integer;
-  NeedAdjust: Boolean;
+  CenterPoint: TPointF;
+  IsOnScreen: Boolean;
+  I: Integer;
 begin
   IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
   if not System.IOUtils.TDirectory.Exists(IniPath) then
@@ -1236,49 +1243,41 @@ begin
     // 验证窗口尺寸合法性
     if (W < 200) or (H < 200) then Exit;
     
-    // 获取当前主屏幕尺寸 (虚拟屏幕)
-    ScreenWidth := Round(Screen.Width);
-    ScreenHeight := Round(Screen.Height);
-    NeedAdjust := False;
+    // 计算窗口中心点
+    CenterPoint := PointF(L + W / 2, T + H / 2);
     
-    // 检查窗口是否超出当前屏幕范围 (多屏变单屏的情况)
-    // 确保窗口至少有 100px 在屏幕内可见
-    if L < -W + 100 then
+    // 检查中心点是否在任何有效屏幕内
+    IsOnScreen := False;
+    for I := 0 to Screen.DisplayCount - 1 do
     begin
-      L := 50;
-      NeedAdjust := True;
-    end;
-    if L > ScreenWidth - 100 then
-    begin
-      L := ScreenWidth - W - 50;
-      if L < 0 then L := 50;
-      NeedAdjust := True;
-    end;
-    if T < -H + 100 then
-    begin
-      T := 50;
-      NeedAdjust := True;
-    end;
-    if T > ScreenHeight - 100 then
-    begin
-      T := ScreenHeight - H - 50;
-      if T < 0 then T := 50;
-      NeedAdjust := True;
+      if Screen.Displays[I].Bounds.Contains(CenterPoint) then
+      begin
+        IsOnScreen := True;
+        Break;
+      end;
     end;
     
-    // 确保窗口尺寸不超过屏幕
-    if W > ScreenWidth then
-      W := ScreenWidth - 100;
-    if H > ScreenHeight then
-      H := ScreenHeight - 100;
-    
-    Self.Left := L;
-    Self.Top := T;
-    Self.Width := W;
-    Self.Height := H;
-    
-    if NeedAdjust then
-      Log('窗口位置已调整以适应当前屏幕', 1);
+    if IsOnScreen then
+    begin
+      // 位置有效，直接恢复
+      Self.Left := L;
+      Self.Top := T;
+      Self.Width := W;
+      Self.Height := H;
+    end
+    else
+    begin
+      // 位置无效（可能断开了显示器），重置到主屏幕中心
+      Self.Width := W;
+      Self.Height := H;
+      if Self.Width > Screen.Width then Self.Width := Round(Screen.Width * 0.8);
+      if Self.Height > Screen.Height then Self.Height := Round(Screen.Height * 0.8);
+      
+      Self.Left := Round((Screen.Width - Self.Width) / 2);
+      Self.Top := Round((Screen.Height - Self.Height) / 2);
+      
+      Log('检测到窗口位置在屏幕外，已重置到主屏幕', 1);
+    end;
   finally
     IniFile.Free;
   end;
