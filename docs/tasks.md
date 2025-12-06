@@ -2,7 +2,7 @@
 
 **创建日期**: 2025-12-05
 **更新日期**: 2025-12-06
-**状态**: Phase 4 进行中
+**状态**: Phase 6 进行中
 
 ### 项目信息
 - **英文名**: OmniSync
@@ -22,45 +22,22 @@
 
 ---
 
-## Phase 4: 可用性与稳定性 (进行中)
+## 已完成: Phase 4 可用性与稳定性
 
-### 4.1 设备管理对话框接线 ✅
-- ✅ navDevices 点击打开 TDeviceManagerForm
-- ✅ 对话框调用 AddSyncthingDevice/RemoveSyncthingDevice
-- ✅ 操作后刷新设备列表
+- ✅ 4.1 设备管理对话框接线
+- ✅ 4.2 日志导出功能
+- ✅ 4.3 设置页落地
+- ✅ 4.4 错误处理增强 (API 重试/状态反馈)
 
-### 4.2 日志导出功能 ✅
-- ✅ BtnExportLogClick 使用 TSaveDialog
-- ✅ 导出为 UTF-8 txt 文件
+## 已完成: Phase 5 同步体验提升
 
-### 4.3 设置页落地 ✅
-- ✅ 创建 TSettingsForm 设置对话框
-- ✅ 集成 uAppConfig 配置管理器
-- ✅ 保存/重置默认/取消按钮
-
-### 4.4 错误处理增强 ✅
-- ✅ API 请求指数退避重试 (最多3次,1s-10s)
-- ✅ StartRemoteTask 详细状态反馈和错误提示
+- ✅ 5.1 远程任务进度显示 (FolderCompletion/StateChanged/ItemFinished)
+- ✅ 5.2 远程任务编辑 (复用 NewRemoteTaskForm)
+- ✅ 5.3 统计页数据源 (任务状态/设备/进度/磁盘空间)
 
 ---
 
-## Phase 5: 同步体验提升 (待开始)
-
-### 5.1 远程任务进度显示
-- ❌ 任务卡片实时显示远程同步进度
-- ❌ HandleSyncthingEvent 更新 Card.Progress
-
-### 5.2 远程任务编辑
-- ❌ 复用 NewRemoteTaskForm 支持编辑模式
-- ❌ 更改设备/版本管理
-
-### 5.3 统计页数据源
-- ❌ 统计页接入真实数据源
-- ❌ 同步历史记录统计
-
----
-
-## Phase 6: 质量与构建 (待开始)
+## Phase 6: 质量与构建 (进行中)
 
 ### 6.1 编译警告清理
 - ❌ 清理 W1057 Implicit string cast 警告
