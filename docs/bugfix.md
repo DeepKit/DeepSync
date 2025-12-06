@@ -140,11 +140,50 @@ uFileSyncComparerSimple, uSyncExecutorSimple
 
 ---
 
+## 2025-12-06 修复记录 (OmniSync)
+
+### 1. uTaskManager 编译错误
+**问题**: 大量 API 不匹配错误
+- `TArray<TSTFolder>` 与 `TObjectList<TSTFolder>` 不兼容
+- `TSTFolder` 属性名不匹配 (FolderID vs ID)
+- `TSyncthingProcess` 缺少 GUIPort/APIKey 属性
+- `TSTEvent.EventType` 类型不匹配 (字符串 vs 枚举)
+- 匿名方法回调签名问题
+
+**解决方案**: 重写 uTaskManager.pas，移除复杂 Syncthing API 调用，简化为纯局域网任务管理 + uSyncEngine 集成
+
+### 2. uMainForm System.IOUtils 重复声明
+**问题**: interface 和 implementation 部分都声明了 System.IOUtils
+**错误代码**: E2004 Identifier redeclared: 'System.IOUtils'
+**解决方案**: 从 implementation uses 中移除重复声明
+
+### 3. TPath 作用域问题
+**问题**: TPath.Combine 和 TPath.GetDocumentsPath 未声明
+**错误代码**: E2003 Undeclared identifier: 'Combine'
+**解决方案**: 使用完整限定符 `System.IOUtils.TPath.Combine`
+
+### 4. OpenDirectory 未声明
+**问题**: FMX 无 OpenDirectory 函数
+**错误代码**: E2003 Undeclared identifier: 'OpenDirectory'
+**解决方案**: 使用 Windows Shell API `SHBrowseForFolder` 替代
+
+### 5. 单元测试泛型类型推断
+**问题**: Assert.AreEqual 无法推断泛型类型
+**错误代码**: E2532 Couldn't infer generic type argument
+**解决方案**: 显式转换 `Integer(Length(Tasks))`
+
+### 6. 项目单元搜索路径
+**问题**: 找不到 uSyncEngine.pas
+**错误代码**: F2613 Unit 'uSyncEngine' not found
+**解决方案**: 在 dproj 中添加 `..` 到 DCC_UnitSearchPath
+
+---
+
 ## 修复统计
 
-- **编译错误**: 6个 ✅ 已修复
+- **编译错误**: 12个 ✅ 已修复
 - **功能缺陷**: 5个 ✅ 已修复  
 - **性能优化**: 3项 ✅ 已完成
-- **警告清理**: 轻微警告，不影响功能
+- **警告清理**: AnsiString 转换警告，不影响功能
 
 **整体稳定性**: 🟢 良好

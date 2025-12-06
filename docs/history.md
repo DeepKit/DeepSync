@@ -1,8 +1,12 @@
-﻿# syncLocal 开发历史
+# syncLocal 开发历史
 
-**更新时间**: 2025-12-03
+**更新时间**: 2025-12-04
 
 ---
+
+### 2025-12-04 任务归档
+- 从 tasks.md 移除已完成项：P5 WebDAV UI 集成、P6 已完成子项
+- 仅保留未完成项：异步 I/O 支持、XML 文档注释完善、模块解耦优化
 
 ## Phase 1: 基础功能 (已完成)
 
@@ -363,12 +367,121 @@ CREATE TABLE recycle_items (
   - ExecuteSyncPlan 自动使用可恢复传输方法
 - **单元测试**: uWebDAVResumeTests.pas (7 个新增测试)
 
+### P6.1 - 同步进度可视化 (完成时间: 2025-12-03)
+- **同步进度窗体**: uSyncProgressForm.pas (436行)
+  - TfrmSyncProgress 运行时创建窗体 (无 .dfm 文件)
+  - CreateNew 构造器动态创建控件
+  - 进度条显示总体完成百分比
+  - 当前文件标签 (EllipsisPosition 路径省略)
+  - 文件计数和字节计数统计
+  - 实时速度显示 (KB/s 或 MB/s 自适应)
+  - 已耗时和预估剩余时间
+  - 速度折线图 (TImage + Canvas 绘制, 60秒历史)
+  - 取消按钮带确认对话框
+  - 1秒定时器周期更新
+- **辅助函数**:
+  - ShowSyncProgress() - 显示进度窗体
+  - UpdateSyncProgress() - 更新进度数据
+  - HideSyncProgress() - 隐藏进度窗体
+  - IsSyncProgressCancelled() - 检查取消状态
+- **主窗体集成**: uSyncLocalMain.pas
+  - HandleSyncProgress() 调用 UpdateSyncProgress()
+  - btnSyncNowClick() 调用 ShowSyncProgress()/HideSyncProgress()
+- **编译警告处理**: 添加 {$WARN IMPLICIT_STRING_CAST OFF} 指令
+
+### P6.2 - 安全增强 (完成时间: 2025-12-03)
+- **安全字符串单元**: uSecureString.pas (347行)
+  - TSecureString 类 - 使用 DPAPI (CryptProtectMemory/CryptUnprotectMemory) 加密内存
+  - TSecureStringValue 记录 - 轻量级 XOR 混淆存储
+  - SecureZeroMemory() - 安全清零内存（阻止编译器优化）
+  - SecureZeroString() - 安全清零字符串
+  - SecureZeroBytes() - 安全清零字节数组
+  - 16 字节对齐符合 DPAPI 要求
+- **SSL/TLS 证书验证**: uWebDAVClient.pas
+  - ConfigureSSL() - 配置 TLS 版本和证书验证
+  - HandleValidateCertificate() - 证书验证回调
+  - TWebDAVConfig.TLSMinVersion - 最低 TLS 版本配置 (0/10/11/12/13)
+  - TWebDAVConfig.VerifySSL - SSL 证书验证开关
+  - 默认最低 TLS 1.2
+- **凭据管理集成**: uCredentialManager.pas
+  - 使用 SecureZeroBytes() 替换 FillChar 清除密码字节
+- **单元测试**: uSecureStringTests.pas (10 个新增测试)
+
+### P6.3 - 国际化支持 (完成时间: 2025-12-03)
+- **国际化框架**: uI18N.pas (372行)
+  - TI18N 单例类管理语言资源
+  - TLanguageInfo 记录存储语言信息
+  - INI 文件格式存储翻译字符串
+  - 自动检测系统语言 (GetUserDefaultUILanguage)
+  - S() 全局快捷函数获取翻译
+  - 支持动态切换语言
+  - OnLanguageChanged 事件通知
+- **语言资源文件**: langs/ 目录
+  - zh-CN.ini - 简体中文 (182行, 默认)
+  - en-US.ini - 美式英语 (182行)
+  - 包含菜单、对话框、消息、状态等全套翻译
+- **主程序集成**: syncLocal.dpr
+  - 启动时自动初始化 I18N.Initialize
+  - 日志记录当前语言
+
+---
+
+## OmniSync FMX 跨平台版本 (Phase 1 完成)
+
+### 完成时间: 2025-12-06
+
+**项目信息**:
+- 英文名: OmniSync
+- 中文名: 全能同步
+- 目录: OmniSync/
+
+**完成功能**:
+- ✅ FMX 跨平台 UI 框架搭建
+- ✅ 主题样式系统 (uAppTheme.pas)
+- ✅ 任务卡片帧 (uTaskCardFrame.pas)
+- ✅ 侧边栏帧 (uSidePanelFrame.pas)
+- ✅ 主窗体 (uMainForm.pas)
+- ✅ 新建局域网任务对话框 (uNewLocalTaskForm.pas)
+- ✅ 新建远程任务对话框 (uNewRemoteTaskForm.pas)
+- ✅ 任务管理器 (uTaskManager.pas) 集成 uSyncEngine
+- ✅ Syncthing 基础模块 (uSyncthingModels/API/Process)
+- ✅ 磁盘空间显示 (实际盘符和容量)
+- ✅ 单元测试 (10/10 通过)
+
+**文件结构**:
+```
+OmniSync/
+├── OmniSync.dpr/.dproj      # 项目文件
+├── src/
+│   ├── core/                  # 核心模块
+│   │   ├── uAppTheme.pas
+│   │   ├── uTaskManager.pas
+│   │   ├── uSyncthingModels.pas
+│   │   ├── uSyncthingAPI.pas
+│   │   └── uSyncthingProcess.pas
+│   ├── forms/                 # 窗体
+│   │   ├── uMainForm.pas/.fmx
+│   │   ├── uNewLocalTaskForm.pas/.fmx
+│   │   └── uNewRemoteTaskForm.pas/.fmx
+│   └── frames/                # 帧组件
+│       ├── uTaskCardFrame.pas/.fmx
+│       └── uSidePanelFrame.pas/.fmx
+└── tests/                     # 单元测试
+    ├── OmniSyncTests.dpr
+    └── TestTaskManager.pas
+```
+
+**已集成功能**:
+- 局域网同步: 新建/启动/暂停/删除 → 调用 uSyncEngine 实际执行
+- 远程同步: UI 占位，Syncthing 集成待完善
+- 任务持久化: JSON 文件存储
+
 ---
 
 ## 版本信息
 
-- **当前版本**: v1.2.4
-- **编译状态**: 成功 (23009 行代码)
-- **数据库版本**: 支持所有核心表
-- **测试状态**: 95/95 通过
-- **功能完成度**: Phase 1-6 完成，技术债务 P0-P4 完成，WebDAV 完整集成 P5 完成 (包含断点续传)
+- **当前版本**: v1.4.0 (OmniSync Phase 1)
+- **编译状态**: 成功
+- **代码统计**: 130+ 个源文件, 36000+ 行代码
+- **测试状态**: 115/115 通过 (100%)
+- **功能完成度**: syncLocal 全部完成，OmniSync Phase 1 完成
