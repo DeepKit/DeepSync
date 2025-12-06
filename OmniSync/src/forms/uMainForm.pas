@@ -97,6 +97,7 @@ type
     procedure ShowSettingsInfo;
     procedure ShowDevicesInfo;
     procedure RefreshDeviceManagerList;
+    procedure CheckSyncthingStatus;
   public
     procedure UpdateStatusBar;
   end;
@@ -109,7 +110,8 @@ implementation
 {$R *.fmx}
 
 uses
-  System.DateUtils, uSyncthingModels
+  System.DateUtils, uSyncthingModels,
+  FMX.DialogService
   {$IFDEF MSWINDOWS}
   , Winapi.Windows
   {$ENDIF};
@@ -148,6 +150,9 @@ begin
   
   Log('OmniSync 全能同步已启动', 0);
   Log('版本 1.0.0 - FMX 跨平台版本', 0);
+  
+  // 检测 Syncthing 安装状态
+  CheckSyncthingStatus;
   
   // 如果是最小化启动，隐藏窗口
   if StartMinimized then
@@ -218,10 +223,41 @@ begin
 end;
 
 procedure TMainForm.HandleTrayExitClick(Sender: TObject);
+var
+  RunningCount: Integer;
+  Card: TTaskCardFrame;
 begin
-  FForceClose := True;
-  Log('用户退出程序', 0);
-  Application.Terminate;
+  // 检查是否有运行中的任务
+  RunningCount := 0;
+  for Card in FTaskCards do
+    if Card.Status = ssRunning then
+      Inc(RunningCount);
+  
+  if RunningCount > 0 then
+  begin
+    // 显示确认对话框
+    TDialogService.MessageDialog(
+      Format('当前有 %d 个任务正在运行中，确定要退出吗？', [RunningCount]),
+      TMsgDlgType.mtConfirmation,
+      [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
+      TMsgDlgBtn.mbNo,
+      0,
+      procedure(const AResult: TModalResult)
+      begin
+        if AResult = mrYes then
+        begin
+          FForceClose := True;
+          Log('用户退出程序', 0);
+          Application.Terminate;
+        end;
+      end);
+  end
+  else
+  begin
+    FForceClose := True;
+    Log('用户退出程序', 0);
+    Application.Terminate;
+  end;
 end;
 
 procedure TMainForm.HandleTrayStartAllClick(Sender: TObject);
@@ -730,17 +766,20 @@ end;
 
 procedure TMainForm.UpdateStatusBar;
 var
-  RunningCount, PausedCount: Integer;
+  RunningCount, PausedCount, ErrorCount: Integer;
   Card: TTaskCardFrame;
+  TrayStatus: string;
 begin
   RunningCount := 0;
   PausedCount := 0;
+  ErrorCount := 0;
   
   for Card in FTaskCards do
   begin
     case Card.Status of
       ssRunning: Inc(RunningCount);
       ssPaused: Inc(PausedCount);
+      ssError: Inc(ErrorCount);
     end;
   end;
   
@@ -749,6 +788,24 @@ begin
   
   LblStatusInfo.Text := Format('🟢 运行中 | 总任务: %d | 运行中: %d | %d 设备在线',
     [FTaskCards.Count, RunningCount, 1]);
+  
+  {$IFDEF MSWINDOWS}
+  // 更新托盘图标状态提示
+  if Assigned(FTrayIcon) then
+  begin
+    if ErrorCount > 0 then
+      TrayStatus := Format('OmniSync - %d 个任务出错', [ErrorCount])
+    else if RunningCount > 0 then
+      TrayStatus := Format('OmniSync - 同步中 (%d)', [RunningCount])
+    else if PausedCount > 0 then
+      TrayStatus := Format('OmniSync - %d 个任务已暂停', [PausedCount])
+    else if FTaskCards.Count > 0 then
+      TrayStatus := Format('OmniSync - %d 个任务就绪', [FTaskCards.Count])
+    else
+      TrayStatus := 'OmniSync 全能同步';
+    FTrayIcon.UpdateTooltip(TrayStatus);
+  end;
+  {$ENDIF}
 end;
 
 procedure TMainForm.BtnNewTaskClick(Sender: TObject);
@@ -1099,6 +1156,43 @@ begin
   finally
     FDeviceManagerForm.Free;
     FDeviceManagerForm := nil;
+  end;
+end;
+
+procedure TMainForm.CheckSyncthingStatus;
+begin
+  // 检测 Syncthing 是否安装
+  if not FTaskManager.IsSyncthingInstalled then
+  begin
+    Log('⚠ Syncthing 未安装 - 远程同步功能不可用', 1);
+    Log('提示: 局域网同步功能可正常使用', 0);
+    Log('下载 Syncthing: https://syncthing.net/downloads/', 0);
+    
+    // 延迟显示提示对话框
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        Sleep(500);
+        TThread.Synchronize(nil,
+          procedure
+          begin
+            TDialogService.MessageDialog(
+              'Syncthing 未安装' + #13#10 + #13#10 +
+              '远程同步功能需要 Syncthing。' + #13#10 +
+              '局域网同步功能可正常使用。' + #13#10 + #13#10 +
+              '请将 syncthing.exe 放到程序目录的 syncthing 文件夹中，' + #13#10 +
+              '或安装到系统常见位置。',
+              TMsgDlgType.mtInformation,
+              [TMsgDlgBtn.mbOK],
+              TMsgDlgBtn.mbOK,
+              0,
+              nil);
+          end);
+      end).Start;
+  end
+  else
+  begin
+    Log('✓ Syncthing 已安装: ' + FTaskManager.GetSyncthingPath, 0);
   end;
 end;
 

@@ -104,6 +104,8 @@ type
     function GetTotalTaskCount: Integer;
     function IsTaskRunning(const TaskID: string): Boolean;
     procedure CancelTask(const TaskID: string);
+    function IsSyncthingInstalled: Boolean;
+    function GetSyncthingPath: string;
     
     property OnTaskAdded: TTaskChangeEvent read FOnTaskAdded write FOnTaskAdded;
     property OnTaskRemoved: TTaskChangeEvent read FOnTaskRemoved write FOnTaskRemoved;
@@ -706,6 +708,16 @@ begin
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
   end;
+end;
+
+function TTaskManager.IsSyncthingInstalled: Boolean;
+begin
+  Result := FSyncthingProcess.FindSyncthing;
+end;
+
+function TTaskManager.GetSyncthingPath: string;
+begin
+  Result := FSyncthingProcess.SyncthingPath;
 end;
 
 function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
