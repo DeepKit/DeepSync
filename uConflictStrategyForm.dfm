@@ -1,4 +1,4 @@
-object frmConflictStrategy: TfrmConflictStrategy
+﻿object frmConflictStrategy: TfrmConflictStrategy
   Left = 0
   Top = 0
   BorderStyle = bsDialog

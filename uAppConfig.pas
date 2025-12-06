@@ -1,4 +1,4 @@
-unit uAppConfig;
+﻿unit uAppConfig;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -41,6 +41,8 @@ type
     RealtimeIntervalMs: Cardinal;
     DebounceIntervalMs: Cardinal;
     UseHashComparison: Boolean;
+    UseAsyncCopy: Boolean;
+    CallbackOnMainThread: Boolean;
     class function Default: TSyncTaskDefaults; static;
   end;
 
@@ -179,6 +181,8 @@ begin
   Result.RealtimeIntervalMs := 500;
   Result.DebounceIntervalMs := 2000;
   Result.UseHashComparison := False;
+  Result.UseAsyncCopy := False;
+  Result.CallbackOnMainThread := True;
 end;
 
 { TLogConfig }
@@ -339,6 +343,8 @@ begin
         FSyncTaskDefaults.RealtimeIntervalMs := Section.GetValue<Integer>('RealtimeIntervalMs', FSyncTaskDefaults.RealtimeIntervalMs);
         FSyncTaskDefaults.DebounceIntervalMs := Section.GetValue<Integer>('DebounceIntervalMs', FSyncTaskDefaults.DebounceIntervalMs);
         FSyncTaskDefaults.UseHashComparison := Section.GetValue<Boolean>('UseHashComparison', FSyncTaskDefaults.UseHashComparison);
+        FSyncTaskDefaults.UseAsyncCopy := Section.GetValue<Boolean>('UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
+        FSyncTaskDefaults.CallbackOnMainThread := Section.GetValue<Boolean>('CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
       end;
       
       // Log
@@ -433,6 +439,8 @@ begin
       Section.AddPair('RealtimeIntervalMs', TJSONNumber.Create(FSyncTaskDefaults.RealtimeIntervalMs));
       Section.AddPair('DebounceIntervalMs', TJSONNumber.Create(FSyncTaskDefaults.DebounceIntervalMs));
       Section.AddPair('UseHashComparison', TJSONBool.Create(FSyncTaskDefaults.UseHashComparison));
+      Section.AddPair('UseAsyncCopy', TJSONBool.Create(FSyncTaskDefaults.UseAsyncCopy));
+      Section.AddPair('CallbackOnMainThread', TJSONBool.Create(FSyncTaskDefaults.CallbackOnMainThread));
       JsonObj.AddPair('SyncTaskDefaults', Section);
       
       // Log
@@ -490,7 +498,9 @@ begin
     if SameText(Key, 'UseParallelCopy') then Result := FSyncTaskDefaults.UseParallelCopy
     else if SameText(Key, 'ParallelCopyThreads') then Result := FSyncTaskDefaults.ParallelCopyThreads
     else if SameText(Key, 'RealtimeIntervalMs') then Result := Integer(FSyncTaskDefaults.RealtimeIntervalMs)
-    else if SameText(Key, 'DebounceIntervalMs') then Result := Integer(FSyncTaskDefaults.DebounceIntervalMs);
+    else if SameText(Key, 'DebounceIntervalMs') then Result := Integer(FSyncTaskDefaults.DebounceIntervalMs)
+    else if SameText(Key, 'UseAsyncCopy') then Result := FSyncTaskDefaults.UseAsyncCopy
+    else if SameText(Key, 'CallbackOnMainThread') then Result := FSyncTaskDefaults.CallbackOnMainThread;
   end
   else if SameText(Section, 'RecycleBin') then
   begin
@@ -515,7 +525,9 @@ begin
     if SameText(Key, 'UseParallelCopy') then FSyncTaskDefaults.UseParallelCopy := Value
     else if SameText(Key, 'ParallelCopyThreads') then FSyncTaskDefaults.ParallelCopyThreads := Value
     else if SameText(Key, 'RealtimeIntervalMs') then FSyncTaskDefaults.RealtimeIntervalMs := Value
-    else if SameText(Key, 'DebounceIntervalMs') then FSyncTaskDefaults.DebounceIntervalMs := Value;
+    else if SameText(Key, 'DebounceIntervalMs') then FSyncTaskDefaults.DebounceIntervalMs := Value
+    else if SameText(Key, 'UseAsyncCopy') then FSyncTaskDefaults.UseAsyncCopy := Value
+    else if SameText(Key, 'CallbackOnMainThread') then FSyncTaskDefaults.CallbackOnMainThread := Value;
   end
   else if SameText(Section, 'RecycleBin') then
   begin

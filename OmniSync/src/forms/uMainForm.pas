@@ -72,6 +72,9 @@ type
     function FindCardByTaskID(const TaskID: string): TTaskCardFrame;
     procedure ShowNewLocalTaskDialog;
     procedure ShowNewRemoteTaskDialog;
+    procedure ShowStatsInfo;
+    procedure ShowSettingsInfo;
+    procedure ShowDevicesInfo;
   public
     procedure UpdateStatusBar;
   end;
@@ -244,7 +247,16 @@ begin
 end;
 
 procedure TMainForm.HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
+var
+  ShowTaskUI: Boolean;
 begin
+  ShowTaskUI := NavItem in [navLocalTasks, navRemoteTasks];
+  
+  // 显示/隐藏任务相关 UI
+  BtnNewTask.Visible := ShowTaskUI;
+  SearchBox.Visible := ShowTaskUI;
+  ScrollBoxCards.Visible := ShowTaskUI;
+  
   case NavItem of
     navLocalTasks:
       begin
@@ -262,23 +274,27 @@ begin
       end;
     navStats:
       begin
-        LblPageTitle.Text := '统计信息';
+        LblPageTitle.Text := '📊 统计信息';
         LblPageSubtitle.Text := '查看同步统计数据';
+        ShowStatsInfo;
       end;
     navLogs:
       begin
-        LblPageTitle.Text := '同步日志';
+        LblPageTitle.Text := '📝 同步日志';
         LblPageSubtitle.Text := '查看详细的同步日志';
+        // 日志区域已在底部显示
       end;
     navSettings:
       begin
-        LblPageTitle.Text := '设置';
+        LblPageTitle.Text := '⚙️ 设置';
         LblPageSubtitle.Text := '配置应用程序选项';
+        ShowSettingsInfo;
       end;
     navDevices:
       begin
-        LblPageTitle.Text := '设备管理';
+        LblPageTitle.Text := '📱 设备管理';
         LblPageSubtitle.Text := '管理 Syncthing 设备';
+        ShowDevicesInfo;
       end;
   end;
 end;
@@ -627,6 +643,125 @@ begin
   FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
   // TODO: 实现日志导出
   Log(Format('日志已导出: %s', [FileName]), 0);
+end;
+
+procedure TMainForm.ShowStatsInfo;
+var
+  TotalTasks, RunningCount, PausedCount, IdleCount: Integer;
+  LocalCount, RemoteCount: Integer;
+  Card: TTaskCardFrame;
+begin
+  TotalTasks := FTaskCards.Count;
+  RunningCount := 0;
+  PausedCount := 0;
+  IdleCount := 0;
+  LocalCount := 0;
+  RemoteCount := 0;
+  
+  for Card in FTaskCards do
+  begin
+    case Card.Status of
+      ssRunning: Inc(RunningCount);
+      ssPaused: Inc(PausedCount);
+      ssIdle: Inc(IdleCount);
+    end;
+    if Card.SyncType = stLocal then
+      Inc(LocalCount)
+    else
+      Inc(RemoteCount);
+  end;
+  
+  // 在日志区域显示统计信息
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               📊 同步统计信息');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add(Format('  📁 总任务数:     %d', [TotalTasks]));
+  MemoLog.Lines.Add(Format('  🏠 局域网任务:   %d', [LocalCount]));
+  MemoLog.Lines.Add(Format('  🌐 远程任务:     %d', [RemoteCount]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  任务状态分布:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add(Format('  🟢 运行中:       %d', [RunningCount]));
+  MemoLog.Lines.Add(Format('  🟡 已暂停:       %d', [PausedCount]));
+  MemoLog.Lines.Add(Format('  ⚪ 空闲:         %d', [IdleCount]));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+end;
+
+procedure TMainForm.ShowSettingsInfo;
+begin
+  // 在日志区域显示设置选项
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               ⚙️ 应用设置');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  📂 数据存储位置:');
+  MemoLog.Lines.Add('     ' + System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync'));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  🔧 同步设置:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  • 冲突处理: 保留较新文件');
+  MemoLog.Lines.Add('  • 删除同步: 启用');
+  MemoLog.Lines.Add('  • 隐藏文件: 忽略');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  🔔 通知设置:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  • 同步完成通知: 启用');
+  MemoLog.Lines.Add('  • 错误通知: 启用');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  ℹ️ 关于:');
+  MemoLog.Lines.Add('───────────────────────────────────────');
+  MemoLog.Lines.Add('  OmniSync 全能同步 v1.0.0');
+  MemoLog.Lines.Add('  FMX 跨平台版本');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+end;
+
+procedure TMainForm.ShowDevicesInfo;
+var
+  Devices: TArray<TSTDevice>;
+  I: Integer;
+begin
+  Devices := FTaskManager.GetSyncthingDevices;
+  
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               📱 设备管理');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  
+  if Length(Devices) = 0 then
+  begin
+    MemoLog.Lines.Add('  ⚠️ 未发现 Syncthing 设备');
+    MemoLog.Lines.Add('');
+    MemoLog.Lines.Add('  提示: 请确保 Syncthing 服务已启动,');
+    MemoLog.Lines.Add('        并已添加远程设备。');
+  end
+  else
+  begin
+    MemoLog.Lines.Add(Format('  已发现 %d 个设备:', [Length(Devices)]));
+    MemoLog.Lines.Add('');
+    for I := 0 to High(Devices) do
+    begin
+      MemoLog.Lines.Add(Format('  ─── 设备 %d ───', [I + 1]));
+      MemoLog.Lines.Add(Format('  名称: %s', [Devices[I].Name]));
+      MemoLog.Lines.Add(Format('  ID: %s...', [Copy(Devices[I].DeviceID, 1, 8)]));
+      if Devices[I].Connected then
+        MemoLog.Lines.Add('  状态: 🟢 在线')
+      else
+        MemoLog.Lines.Add('  状态: 🔴 离线');
+      MemoLog.Lines.Add('');
+    end;
+  end;
+  
+  MemoLog.Lines.Add('═══════════════════════════════════════');
 end;
 
 end.

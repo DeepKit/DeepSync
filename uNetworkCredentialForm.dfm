@@ -1,4 +1,4 @@
-object frmNetworkCredential: TfrmNetworkCredential
+﻿object frmNetworkCredential: TfrmNetworkCredential
   Left = 0
   Top = 0
   BorderStyle = bsDialog

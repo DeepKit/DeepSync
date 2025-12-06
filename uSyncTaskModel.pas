@@ -1,4 +1,4 @@
-unit uSyncTaskModel;
+﻿unit uSyncTaskModel;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -37,6 +37,9 @@ type
     // 并行复制
     FUseParallelCopy: Boolean;
     FParallelCopyThreads: Integer;
+    // 异步复制
+    FUseAsyncCopy: Boolean;
+    FCallbackOnMainThread: Boolean;
     // 实时监控参数
     FRealtimeIntervalMs: Cardinal;
     FRealtimeRecursive: Boolean;
@@ -75,6 +78,9 @@ type
     // 并行复制
     property UseParallelCopy: Boolean read FUseParallelCopy write FUseParallelCopy;
     property ParallelCopyThreads: Integer read FParallelCopyThreads write FParallelCopyThreads;
+    // 异步复制
+    property UseAsyncCopy: Boolean read FUseAsyncCopy write FUseAsyncCopy;
+    property CallbackOnMainThread: Boolean read FCallbackOnMainThread write FCallbackOnMainThread;
     // 实时监控参数
     property RealtimeIntervalMs: Cardinal read FRealtimeIntervalMs write FRealtimeIntervalMs;
     property RealtimeRecursive: Boolean read FRealtimeRecursive write FRealtimeRecursive;
@@ -115,6 +121,8 @@ begin
   FHashOption := hoSampleHash;
   FUseParallelCopy := Defaults.UseParallelCopy;
   FParallelCopyThreads := Defaults.ParallelCopyThreads;
+  FUseAsyncCopy := Defaults.UseAsyncCopy;
+  FCallbackOnMainThread := Defaults.CallbackOnMainThread;
   FRealtimeIntervalMs := Defaults.RealtimeIntervalMs;
   FRealtimeRecursive := True;
   FWatchMode := wmNative;
@@ -144,6 +152,8 @@ begin
     FHashOption := Src.FHashOption;
     FUseParallelCopy := Src.FUseParallelCopy;
     FParallelCopyThreads := Src.FParallelCopyThreads;
+    FUseAsyncCopy := Src.FUseAsyncCopy;
+    FCallbackOnMainThread := Src.FCallbackOnMainThread;
     FRealtimeIntervalMs := Src.FRealtimeIntervalMs;
     FRealtimeRecursive := Src.FRealtimeRecursive;
     FWatchMode := Src.FWatchMode;

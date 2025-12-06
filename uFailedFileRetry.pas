@@ -1,4 +1,4 @@
-unit uFailedFileRetry;
+﻿unit uFailedFileRetry;
 
 interface
 

@@ -65,7 +65,9 @@ uses
   uWebDAVClient in '..\uWebDAVClient.pas',
   uWebDAVSyncProvider in '..\uWebDAVSyncProvider.pas',
   uWebDAVCredentialForm in '..\uWebDAVCredentialForm.pas',
-  uWebDAVResumeTests in 'uWebDAVResumeTests.pas';
+  uWebDAVResumeTests in 'uWebDAVResumeTests.pas',
+  uSecureString in '..\uSecureString.pas',
+  uSecureStringTests in 'uSecureStringTests.pas';
 
 {$IFNDEF TESTINSIGHT}
 var

@@ -1,4 +1,4 @@
-unit uCredentialManager;
+﻿unit uCredentialManager;
 
 interface
 
@@ -103,7 +103,7 @@ type
 implementation
 
 uses
-  uLogger;
+  uLogger, uSecureString;
 
 { TNetworkCredential }
 
@@ -168,8 +168,8 @@ begin
     else
       Logger.LogError('CredentialManager', 'Failed to save credential: ' + SysErrorMessage(GetLastError));
       
-    // 清除密码字节
-    FillChar(PasswordBytes[0], Length(PasswordBytes), 0);
+    // 安全清除密码字节
+    SecureZeroBytes(PasswordBytes);
   except
     on E: Exception do
     begin
@@ -211,8 +211,8 @@ begin
           SetLength(PasswordBytes, PCred^.CredentialBlobSize);
           Move(PCred^.CredentialBlob^, PasswordBytes[0], PCred^.CredentialBlobSize);
           ACredential.Password := TEncoding.Unicode.GetString(PasswordBytes);
-          // 清除密码字节
-          FillChar(PasswordBytes[0], Length(PasswordBytes), 0);
+          // 安全清除密码字节
+          SecureZeroBytes(PasswordBytes);
         end;
         
         // 解析域名

@@ -1,4 +1,4 @@
-unit uSyncSettingsForm;
+﻿unit uSyncSettingsForm;
 
 interface
 
@@ -6,7 +6,7 @@ uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes, Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls,
   System.Win.Registry,
-  uSyncDatabase;
+  uSyncDatabase, uAppConfig;
 
 type
   TSettingsChangedProc = reference to procedure;
@@ -37,6 +37,10 @@ type
   private
     FDatabase: TSyncDatabase;
     FOnSettingsChanged: TSettingsChangedProc;
+    // 动态创建的控件：异步复制开关
+    FGrpCopy: TGroupBox;
+    FChkUseAsyncCopy: TCheckBox;
+    FChkCallbackOnMainThread: TCheckBox;
     procedure LoadSettings;
     procedure SaveSettings;
     procedure SetupAutoStart(AEnable: Boolean);
@@ -55,7 +59,25 @@ implementation
 
 procedure TfrmSyncSettings.FormCreate(Sender: TObject);
 begin
-  // 窗体在设计时已创建
+  // 动态添加“复制与回调”设置
+  FGrpCopy := TGroupBox.Create(Self);
+  FGrpCopy.Parent := pnlContent;
+  FGrpCopy.AlignWithMargins := True;
+  FGrpCopy.Align := alTop;
+  FGrpCopy.Caption := '复制与回调';
+  FGrpCopy.Height := 80;
+
+  FChkUseAsyncCopy := TCheckBox.Create(Self);
+  FChkUseAsyncCopy.Parent := FGrpCopy;
+  FChkUseAsyncCopy.Left := 12;
+  FChkUseAsyncCopy.Top := 24;
+  FChkUseAsyncCopy.Caption := '启用异步复制 (UseAsyncCopy)';
+
+  FChkCallbackOnMainThread := TCheckBox.Create(Self);
+  FChkCallbackOnMainThread.Parent := FGrpCopy;
+  FChkCallbackOnMainThread.Left := 12;
+  FChkCallbackOnMainThread.Top := 48;
+  FChkCallbackOnMainThread.Caption := '在主线程触发回调 (CallbackOnMainThread)';
 end;
 
 procedure TfrmSyncSettings.FormShow(Sender: TObject);
@@ -108,6 +130,14 @@ begin
     end;
   finally
     Registry.Free;
+  end;
+
+  // 从 AppConfig 读取默认的同步任务配置
+  try
+    FChkUseAsyncCopy.Checked := AppConfig.SyncTaskDefaults.UseAsyncCopy;
+    FChkCallbackOnMainThread.Checked := AppConfig.SyncTaskDefaults.CallbackOnMainThread;
+  except
+    // 忽略异常，保持控件默认状态
   end;
 end;
 
@@ -162,6 +192,17 @@ begin
   // 同步写入 Run 注册表（开机自启）
   SetupAutoStart(chkAutoStart.Checked);
   
+  // 将复制相关设置写入 AppConfig 并保存
+  try
+    var D := AppConfig.SyncTaskDefaults;
+    D.UseAsyncCopy := FChkUseAsyncCopy.Checked;
+    D.CallbackOnMainThread := FChkCallbackOnMainThread.Checked;
+    AppConfig.SyncTaskDefaults := D;
+    AppConfig.SaveToFile;
+  except
+    // 忽略异常
+  end;
+
   // 触发设置变更回调
   if Assigned(FOnSettingsChanged) then
     FOnSettingsChanged();

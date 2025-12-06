@@ -1,4 +1,4 @@
-unit uPerformanceMonitor;
+﻿unit uPerformanceMonitor;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}

@@ -1,4 +1,4 @@
-unit uFileCopyUtils;
+﻿unit uFileCopyUtils;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -43,6 +43,8 @@ type
     RetryDelayMs: Integer;     // 重试延迟（默认 1000ms）
     PreserveTimestamp: Boolean; // 保留时间戳（默认 True）
     OverwriteExisting: Boolean; // 覆盖已存在文件（默认 True）
+    AsyncEnabled: Boolean;      // 是否启用异步复制（默认 False）
+    CallbackOnMainThread: Boolean; // 回调是否在主线程触发（默认 True）
     class function Default: TFileCopyOptions; static;
   end;
 
@@ -63,6 +65,10 @@ type
     
     // 单文件复制
     function CopyFile(const Src, Dst: string): TFileCopyResult;
+
+    // 单文件复制（异步）
+    function CopyFileAsync(const Src, Dst: string;
+      const OnCompleted: TProc<TFileCopyResult> = nil): ITask;
     
     // 批量复制（并行）
     function CopyFiles(const Files: TArray<TPair<string, string>>): TBatchCopyResult;
@@ -83,6 +89,9 @@ function QuickCopyFile(const Src, Dst: string;
 function QuickCopyFiles(const Files: TArray<TPair<string, string>>;
   MaxParallel: Integer = 4; OnProgress: TFileCopyProgress = nil): TBatchCopyResult;
 
+function QuickCopyFileAsync(const Src, Dst: string;
+  OnCompleted: TProc<TFileCopyResult> = nil; CallbackOnMainThread: Boolean = True): ITask;
+
 implementation
 
 { TFileCopyOptions }
@@ -96,6 +105,8 @@ begin
   Result.RetryDelayMs := AppConfig.FileCopy.RetryDelayMs;
   Result.PreserveTimestamp := True;
   Result.OverwriteExisting := True;
+  Result.AsyncEnabled := False;
+  Result.CallbackOnMainThread := True;
 end;
 
 { TFileCopier }
@@ -313,6 +324,29 @@ begin
       [ExtractFileName(Src), ExtractFileName(Dst), Result.BytesCopied, Result.ElapsedMs]));
 end;
 
+function TFileCopier.CopyFileAsync(const Src, Dst: string;
+  const OnCompleted: TProc<TFileCopyResult>): ITask;
+begin
+  Result := TTask.Run(
+    procedure
+    var
+      R: TFileCopyResult;
+    begin
+      R := CopyWithRetry(Src, Dst);
+      if Assigned(OnCompleted) then
+      begin
+        if FOptions.CallbackOnMainThread then
+          TThread.Queue(nil,
+            procedure
+            begin
+              OnCompleted(R);
+            end)
+        else
+          OnCompleted(R);
+      end;
+    end);
+end;
+
 function TFileCopier.CopyFiles(const Files: TArray<TPair<string, string>>): TBatchCopyResult;
 var
   StartTick: UInt64;
@@ -425,6 +459,38 @@ begin
   finally
     Copier.Free;
   end;
+end;
+
+function QuickCopyFileAsync(const Src, Dst: string;
+  OnCompleted: TProc<TFileCopyResult>; CallbackOnMainThread: Boolean): ITask;
+begin
+  Result := TTask.Run(
+    procedure
+    var
+      Copier: TFileCopier;
+      Opts: TFileCopyOptions;
+      R: TFileCopyResult;
+    begin
+      Opts := TFileCopyOptions.Default;
+      Opts.CallbackOnMainThread := CallbackOnMainThread;
+      Copier := TFileCopier.Create(Opts);
+      try
+        R := Copier.CopyWithRetry(Src, Dst);
+      finally
+        Copier.Free;
+      end;
+      if Assigned(OnCompleted) then
+      begin
+        if Opts.CallbackOnMainThread then
+          TThread.Queue(nil,
+            procedure
+            begin
+              OnCompleted(R);
+            end)
+        else
+          OnCompleted(R);
+      end;
+    end);
 end;
 
 end.

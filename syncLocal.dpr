@@ -1,4 +1,4 @@
-program syncLocal;
+﻿program syncLocal;
 
 uses
   Vcl.Forms,
@@ -34,6 +34,9 @@ uses
   uWebDAVClient in 'uWebDAVClient.pas',
   uWebDAVSyncProvider in 'uWebDAVSyncProvider.pas',
   uWebDAVCredentialForm in 'uWebDAVCredentialForm.pas' {frmWebDAVCredential},
+  uSyncProgressForm in 'uSyncProgressForm.pas' {frmSyncProgress},
+  uSecureString in 'uSecureString.pas',
+  uI18N in 'uI18N.pas',
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, Data.DB;
 
 {$R *.res}
@@ -77,6 +80,10 @@ begin
   Logger.SetLogFile(TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'logs\syncLocal.log'));
   Logger.LogInfo('Application', 'Application starting...');
   Logger.LogInfo('Application', 'Config loaded from: ' + AppConfig.ConfigPath);
+  
+  // 初始化国际化系统
+  I18N.Initialize;
+  Logger.LogInfo('Application', 'Language: ' + I18N.CurrentLanguage);
   
   // 单实例校验
   var MutexName: string;

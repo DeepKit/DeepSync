@@ -1,4 +1,4 @@
-unit uSyncTaskMonitor;
+﻿unit uSyncTaskMonitor;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}

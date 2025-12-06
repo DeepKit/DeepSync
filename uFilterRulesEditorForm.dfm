@@ -1,4 +1,4 @@
-object frmFilterRulesEditor: TfrmFilterRulesEditor
+﻿object frmFilterRulesEditor: TfrmFilterRulesEditor
   Left = 0
   Top = 0
   BorderStyle = bsDialog

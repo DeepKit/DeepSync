@@ -1,4 +1,4 @@
-unit uSyncTaskExecutor;
+﻿unit uSyncTaskExecutor;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -153,6 +153,8 @@ var
   Copier: TFileCopier;
   Opts: TFileCopyOptions;
   CopyResult: TFileCopyResult;
+  Task: ITask;
+  AsyncResult: TFileCopyResult;
 begin
   // 等待文件稳定（大文件或被占用的文件）
   WaitUntilStable(Src, 10000, 120000);
@@ -162,10 +164,22 @@ begin
   Opts.RetryCount := 3;
   Opts.RetryDelayMs := 10000; // 10秒重试间隔
   Opts.PreserveTimestamp := True;
+  Opts.CallbackOnMainThread := FModel.CallbackOnMainThread;
   
   Copier := TFileCopier.Create(Opts);
   try
-    CopyResult := Copier.CopyFile(Src, Dst);
+    if FModel.UseAsyncCopy then
+    begin
+      Task := TTask.Run(
+        procedure
+        begin
+          AsyncResult := Copier.CopyFile(Src, Dst);
+        end);
+      Task.Wait;
+      CopyResult := AsyncResult;
+    end
+    else
+      CopyResult := Copier.CopyFile(Src, Dst);
     Result := CopyResult.Success;
     
     if not Result then
@@ -349,10 +363,25 @@ begin
             Opts := TFileCopyOptions.Default;
             Opts.RetryCount := 3;
             Opts.RetryDelayMs := 5000;
+            Opts.CallbackOnMainThread := FModel.CallbackOnMainThread;
             
             Copier := TFileCopier.Create(Opts);
             try
-              var CopyResult := Copier.CopyFile(FilesToCopy[I].Key, FilesToCopy[I].Value);
+              var CopyResult: TFileCopyResult;
+              if FModel.UseAsyncCopy then
+              begin
+                var Task: ITask;
+                var AsyncResult: TFileCopyResult;
+                Task := TTask.Run(
+                  procedure
+                  begin
+                    AsyncResult := Copier.CopyFile(FilesToCopy[I].Key, FilesToCopy[I].Value);
+                  end);
+                Task.Wait;
+                CopyResult := AsyncResult;
+              end
+              else
+                CopyResult := Copier.CopyFile(FilesToCopy[I].Key, FilesToCopy[I].Value);
               if not CopyResult.Success then
               begin
                 LocalSuccess := False;

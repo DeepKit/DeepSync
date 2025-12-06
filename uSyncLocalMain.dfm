@@ -2,7 +2,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
   Left = 0
   Top = 0
   Caption = 'syncLocal - '#25991#6587#20214#22120#27493#26381#21153
-  ClientHeight = 600
+  ClientHeight = 456
   ClientWidth = 800
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -19,7 +19,7 @@ object frmSyncLocalMain: TfrmSyncLocalMain
     Left = 0
     Top = 0
     Width = 800
-    Height = 600
+    Height = 456
     Align = alClient
     TabOrder = 0
     ExplicitWidth = 794
@@ -28,13 +28,15 @@ object frmSyncLocalMain: TfrmSyncLocalMain
       Left = 1
       Top = 1
       Width = 798
-      Height = 100
+      Height = 40
       Align = alTop
       TabOrder = 0
-      ExplicitWidth = 792
+      DesignSize = (
+        798
+        40)
       object lblTitle: TLabel
         Left = 16
-        Top = 16
+        Top = 11
         Width = 173
         Height = 16
         Caption = 'syncLocal - '#25991#20214#22120#27493#26381#21153
@@ -46,35 +48,39 @@ object frmSyncLocalMain: TfrmSyncLocalMain
         ParentFont = False
       end
       object lblStatus: TLabel
-        Left = 16
-        Top = 40
+        Left = 642
+        Top = 13
         Width = 144
         Height = 13
+        Alignment = taRightJustify
+        Anchors = [akTop, akRight]
         Caption = #26410#37197#32622#32040#20219#19968#20491#20010#21516#27493#20013#21153
       end
     end
     object pnlStatus: TPanel
       Left = 1
-      Top = 101
+      Top = 41
       Width = 798
-      Height = 398
+      Height = 314
       Align = alClient
       TabOrder = 1
+      ExplicitTop = 101
       ExplicitWidth = 792
       ExplicitHeight = 381
       object Splitter1: TSplitter
         Left = 1
-        Top = 200
+        Top = 145
         Width = 796
         Height = 3
         Cursor = crVSplit
         Align = alTop
+        ExplicitTop = 200
       end
       object lvTasks: TListView
         Left = 1
         Top = 1
         Width = 796
-        Height = 199
+        Height = 144
         Align = alTop
         Columns = <
           item
@@ -101,21 +107,20 @@ object frmSyncLocalMain: TfrmSyncLocalMain
       end
       object memoStatus: TMemo
         Left = 1
-        Top = 203
+        Top = 148
         Width = 796
-        Height = 194
+        Height = 165
         Align = alClient
         ReadOnly = True
         ScrollBars = ssBoth
         TabOrder = 1
         WordWrap = False
-        ExplicitWidth = 790
-        ExplicitHeight = 177
+        ExplicitHeight = 133
       end
     end
     object pnlBottom: TPanel
       Left = 1
-      Top = 499
+      Top = 355
       Width = 798
       Height = 100
       Align = alBottom

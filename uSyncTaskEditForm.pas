@@ -1,4 +1,4 @@
-unit uSyncTaskEditForm;
+﻿unit uSyncTaskEditForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -72,6 +72,9 @@ type
     FBtnWebDAVCredential: TButton;
     FBtnTestWebDAV: TButton;
     FLblWebDAVStatus: TLabel;
+    // 异步复制相关控件
+    FChkUseAsyncCopy: TCheckBox;
+    FChkCallbackOnMainThread: TCheckBox;
     procedure LoadPresets;
     procedure btnImportPresetClick(Sender: TObject);
     procedure btnTestRulesClick(Sender: TObject);
@@ -103,7 +106,7 @@ implementation
 {$R *.dfm}
 
 uses
-  Vcl.FileCtrl;
+  Vcl.FileCtrl, uAppConfig;
 
 procedure TfrmSyncTaskEdit.FormCreate(Sender: TObject);
 begin
@@ -290,6 +293,21 @@ begin
   FLblWebDAVStatus.Caption := '';
   FLblWebDAVStatus.Visible := False;
 
+  // 异步复制相关选项（当前不持久化，仅展示/提示默认值）
+  FChkUseAsyncCopy := TCheckBox.Create(Self);
+  FChkUseAsyncCopy.Parent := grpTask;
+  FChkUseAsyncCopy.Left := 100;
+  FChkUseAsyncCopy.Top := 260;
+  FChkUseAsyncCopy.Width := 280;
+  FChkUseAsyncCopy.Caption := '启用异步复制 (UseAsyncCopy)';
+
+  FChkCallbackOnMainThread := TCheckBox.Create(Self);
+  FChkCallbackOnMainThread.Parent := grpTask;
+  FChkCallbackOnMainThread.Left := 100;
+  FChkCallbackOnMainThread.Top := 284;
+  FChkCallbackOnMainThread.Width := 320;
+  FChkCallbackOnMainThread.Caption := '在主线程触发回调 (CallbackOnMainThread)';
+
   // 加载默认冲突策略配置
   TfrmConflictStrategy.LoadConfigFromRegistry(FConflictConfig);
 
@@ -341,6 +359,12 @@ begin
     FMemoIgnore.Clear;
     FChkTargetWebDAV.Checked := False;
     UpdateWebDAVUI;
+  end;
+  // 初始化异步复制选项（来自 AppConfig 默认值）
+  try
+    FChkUseAsyncCopy.Checked := AppConfig.SyncTaskDefaults.UseAsyncCopy;
+    FChkCallbackOnMainThread.Checked := AppConfig.SyncTaskDefaults.CallbackOnMainThread;
+  except
   end;
   // Sync advanced filter controls from current memo content
   LoadFiltersFromMemo;

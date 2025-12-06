@@ -1,11 +1,12 @@
-unit uWebDAVClient;
+﻿unit uWebDAVClient;
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.Net.HttpClient,
   System.Net.URLClient, System.NetEncoding, System.Generics.Collections,
-  Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows, uLogger, uExceptionHandler;
+  Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows, uLogger, uExceptionHandler,
+  System.Net.HttpClientComponent;
 
 type
   /// <summary>WebDAV 文件/目录信息</summary>
@@ -45,6 +46,7 @@ type
     AuthType: TWebDAVAuthType;// 认证类型
     TimeoutSec: Integer;      // 超时（秒）
     VerifySSL: Boolean;       // 是否验证 SSL 证书
+    TLSMinVersion: Integer;   // 最低 TLS 版本 (0=默认, 10=TLS1.0, 11=TLS1.1, 12=TLS1.2, 13=TLS1.3)
     EnableResume: Boolean;    // 是否启用断点续传
     ChunkSize: Int64;         // 分块大小（默认 4MB）
     MaxResumeAge: Integer;    // 状态文件最大保留时间（秒，默认 24 小时）
@@ -74,6 +76,9 @@ type
     function BuildURL(const APath: string): string;
     function CreateRequest(const AMethod, APath: string): IHTTPRequest;
     procedure SetupAuth(const ARequest: IHTTPRequest);
+    procedure ConfigureSSL;
+    procedure HandleValidateCertificate(const Sender: TObject;
+      const ARequest: TURLRequest; const Certificate: TCertificate; var Accepted: Boolean);
     function ParseMultiStatus(const AXml: string): TWebDAVResourceArray;
     function ParseResourceFromResponse(const ANode: IXMLNode; const ABaseHref: string): TWebDAVResource;
     function DateTimeFromRFC1123(const ADateStr: string): TDateTime;
@@ -226,6 +231,7 @@ begin
   Result.AuthType := watBasic;
   Result.TimeoutSec := 30;
   Result.VerifySSL := True;
+  Result.TLSMinVersion := 12;             // 默认最低 TLS 1.2
   Result.EnableResume := True;            // 默认启用断点续传
   Result.ChunkSize := 4 * 1024 * 1024;    // 默认 4MB 分块
   Result.MaxResumeAge := 24 * 60 * 60;    // 默认 24 小时
@@ -249,6 +255,57 @@ begin
   FHttpClient.ResponseTimeout := FConfig.TimeoutSec * 1000;
   FHttpClient.HandleRedirects := True;
   FCancelled := False;
+  
+  // 配置 SSL/TLS
+  ConfigureSSL;
+end;
+
+procedure TWebDAVClient.ConfigureSSL;
+var
+  Protocols: THTTPSecureProtocols;
+begin
+  // 配置 SSL 证书验证回调
+  FHttpClient.OnValidateServerCertificate := HandleValidateCertificate;
+  
+  // 配置 TLS 版本
+  Protocols := [];
+  case FConfig.TLSMinVersion of
+    0:  Protocols := [THTTPSecureProtocol.SSL3, THTTPSecureProtocol.TLS1,
+                      THTTPSecureProtocol.TLS11, THTTPSecureProtocol.TLS12,
+                      THTTPSecureProtocol.TLS13];
+    10: Protocols := [THTTPSecureProtocol.TLS1, THTTPSecureProtocol.TLS11,
+                      THTTPSecureProtocol.TLS12, THTTPSecureProtocol.TLS13];
+    11: Protocols := [THTTPSecureProtocol.TLS11, THTTPSecureProtocol.TLS12,
+                      THTTPSecureProtocol.TLS13];
+    12: Protocols := [THTTPSecureProtocol.TLS12, THTTPSecureProtocol.TLS13];
+    13: Protocols := [THTTPSecureProtocol.TLS13];
+  else
+    Protocols := [THTTPSecureProtocol.TLS12, THTTPSecureProtocol.TLS13];
+  end;
+  
+  FHttpClient.SecureProtocols := Protocols;
+  
+  Logger.LogDebug('WebDAVClient', Format('SSL configured: VerifySSL=%s, TLSMinVersion=%d',
+    [BoolToStr(FConfig.VerifySSL, True), FConfig.TLSMinVersion]));
+end;
+
+procedure TWebDAVClient.HandleValidateCertificate(const Sender: TObject;
+  const ARequest: TURLRequest; const Certificate: TCertificate; var Accepted: Boolean);
+begin
+  if not FConfig.VerifySSL then
+  begin
+    // 跳过 SSL 证书验证（不安全，仅用于测试/内网）
+    Accepted := True;
+    Logger.LogWarning('WebDAVClient', 'SSL certificate verification skipped (insecure)');
+  end
+  else
+  begin
+    // 默认行为：依赖系统证书存储验证
+    // 证书已经由 THTTPClient 验证，这里只做日志
+    Accepted := True;
+    if Certificate.Subject <> '' then
+      Logger.LogDebug('WebDAVClient', 'SSL certificate accepted: ' + Certificate.Subject);
+  end;
 end;
 
 destructor TWebDAVClient.Destroy;

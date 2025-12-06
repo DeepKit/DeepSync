@@ -1,4 +1,4 @@
-object frmWebDAVCredential: TfrmWebDAVCredential
+﻿object frmWebDAVCredential: TfrmWebDAVCredential
   Left = 0
   Top = 0
   BorderStyle = bsDialog

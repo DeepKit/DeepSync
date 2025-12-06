@@ -1,4 +1,4 @@
-object frmSyncTaskEdit: TfrmSyncTaskEdit
+﻿object frmSyncTaskEdit: TfrmSyncTaskEdit
   Left = 0
   Top = 0
   BorderStyle = bsDialog

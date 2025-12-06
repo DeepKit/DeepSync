@@ -1,4 +1,4 @@
-unit uGlobalExcludeForm;
+﻿unit uGlobalExcludeForm;
 
 interface
 

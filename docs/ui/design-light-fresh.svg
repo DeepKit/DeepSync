@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <defs>
+    <filter id="shadow2" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  
+  <!-- 背景 -->
+  <rect width="900" height="600" fill="#f8fafc"/>
+  
+  <!-- 侧边栏 - 纯白 -->
+  <rect x="0" y="0" width="220" height="600" fill="#ffffff"/>
+  <line x1="220" y1="0" x2="220" y2="600" stroke="#e2e8f0" stroke-width="1"/>
+  
+  <!-- Logo区域 -->
+  <rect x="20" y="20" width="180" height="50" rx="10" fill="#0ea5e9"/>
+  <text x="60" y="52" fill="white" font-family="Arial" font-size="18" font-weight="bold">🔄 文件同步</text>
+  
+  <!-- 侧边栏菜单 -->
+  <rect x="10" y="100" width="200" height="44" rx="8" fill="#0ea5e9" opacity="0.1"/>
+  <rect x="6" y="100" width="4" height="44" rx="2" fill="#0ea5e9"/>
+  <text x="50" y="128" fill="#0f172a" font-family="Arial" font-size="14" font-weight="bold">📋 同步任务</text>
+  
+  <text x="50" y="175" fill="#64748b" font-family="Arial" font-size="14">📊 统计信息</text>
+  <text x="50" y="215" fill="#64748b" font-family="Arial" font-size="14">📝 同步日志</text>
+  <text x="50" y="255" fill="#64748b" font-family="Arial" font-size="14">⚙️ 设置</text>
+  
+  <!-- 分隔线 -->
+  <line x1="30" y1="290" x2="190" y2="290" stroke="#e2e8f0" stroke-width="1"/>
+  
+  <!-- 快速状态 -->
+  <text x="20" y="320" fill="#94a3b8" font-family="Arial" font-size="12">状态概览</text>
+  <rect x="20" y="335" width="180" height="70" rx="10" fill="#f1f5f9"/>
+  <circle cx="40" cy="358" r="5" fill="#22c55e"/>
+  <text x="55" y="363" fill="#0f172a" font-family="Arial" font-size="13">运行中: 2</text>
+  <circle cx="40" cy="385" r="5" fill="#f59e0b"/>
+  <text x="55" y="390" fill="#0f172a" font-family="Arial" font-size="13">暂停中: 1</text>
+  
+  <!-- 存储空间 -->
+  <text x="20" y="430" fill="#94a3b8" font-family="Arial" font-size="12">存储空间</text>
+  <rect x="20" y="445" width="180" height="50" rx="10" fill="#f1f5f9"/>
+  <rect x="35" y="462" width="150" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="35" y="462" width="95" height="8" rx="4" fill="#0ea5e9"/>
+  <text x="35" y="485" fill="#64748b" font-family="Arial" font-size="11">62.5 GB / 100 GB</text>
+  
+  <!-- 主内容区顶部 -->
+  <rect x="220" y="0" width="680" height="70" fill="#ffffff" filter="url(#shadow2)"/>
+  <text x="250" y="38" fill="#0f172a" font-family="Arial" font-size="22" font-weight="bold">同步任务</text>
+  <text x="250" y="56" fill="#64748b" font-family="Arial" font-size="12">管理您的文件同步任务</text>
+  
+  <!-- 搜索框 -->
+  <rect x="540" y="20" width="170" height="34" rx="17" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="565" y="42" fill="#94a3b8" font-family="Arial" font-size="13">🔍 搜索任务...</text>
+  
+  <!-- 新建按钮 -->
+  <rect x="730" y="20" width="100" height="34" rx="8" fill="#0ea5e9"/>
+  <text x="752" y="42" fill="white" font-family="Arial" font-size="13">+ 新建任务</text>
+  
+  <!-- 任务卡片1 - 运行中 -->
+  <rect x="240" y="90" width="310" height="155" rx="12" fill="#ffffff" filter="url(#shadow2)"/>
+  <rect x="240" y="90" width="310" height="5" rx="2.5" fill="#22c55e"/>
+  <text x="265" y="125" fill="#0f172a" font-family="Arial" font-size="16" font-weight="bold">📁 代码同步 - 项目A</text>
+  <text x="265" y="150" fill="#64748b" font-family="Arial" font-size="12">D:\Projects\MyApp</text>
+  <text x="265" y="168" fill="#94a3b8" font-family="Arial" font-size="11">→ \\NAS\Backup\MyApp</text>
+  <rect x="265" y="185" width="265" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="265" y="185" width="175" height="8" rx="4" fill="#22c55e"/>
+  <text x="265" y="212" fill="#64748b" font-family="Arial" font-size="11">67% · 正在同步 1,234 个文件</text>
+  <rect x="450" y="218" width="55" height="22" rx="5" fill="#dcfce7"/>
+  <text x="460" y="233" fill="#16a34a" font-family="Arial" font-size="10">运行中</text>
+  <rect x="512" y="218" width="28" height="22" rx="5" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="520" y="234" fill="#64748b" font-family="Arial" font-size="12">⏸</text>
+  
+  <!-- 任务卡片2 - 暂停 -->
+  <rect x="570" y="90" width="310" height="155" rx="12" fill="#ffffff" filter="url(#shadow2)"/>
+  <rect x="570" y="90" width="310" height="5" rx="2.5" fill="#f59e0b"/>
+  <text x="595" y="125" fill="#0f172a" font-family="Arial" font-size="16" font-weight="bold">📄 文档备份</text>
+  <text x="595" y="150" fill="#64748b" font-family="Arial" font-size="12">D:\Documents</text>
+  <text x="595" y="168" fill="#94a3b8" font-family="Arial" font-size="11">→ E:\Backup\Docs</text>
+  <rect x="595" y="185" width="265" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="595" y="185" width="120" height="8" rx="4" fill="#f59e0b"/>
+  <text x="595" y="212" fill="#64748b" font-family="Arial" font-size="11">45% · 已暂停</text>
+  <rect x="780" y="218" width="45" height="22" rx="5" fill="#fef3c7"/>
+  <text x="790" y="233" fill="#d97706" font-family="Arial" font-size="10">暂停</text>
+  <rect x="832" y="218" width="28" height="22" rx="5" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="841" y="234" fill="#64748b" font-family="Arial" font-size="12">▶</text>
+  
+  <!-- 任务卡片3 - 完成 -->
+  <rect x="240" y="260" width="310" height="155" rx="12" fill="#ffffff" filter="url(#shadow2)"/>
+  <rect x="240" y="260" width="310" height="5" rx="2.5" fill="#0ea5e9"/>
+  <text x="265" y="295" fill="#0f172a" font-family="Arial" font-size="16" font-weight="bold">🖼️ 媒体文件同步</text>
+  <text x="265" y="320" fill="#64748b" font-family="Arial" font-size="12">D:\Media\Photos</text>
+  <text x="265" y="338" fill="#94a3b8" font-family="Arial" font-size="11">→ \\Server\Media\Photos</text>
+  <rect x="265" y="355" width="265" height="8" rx="4" fill="#0ea5e9"/>
+  <text x="265" y="382" fill="#64748b" font-family="Arial" font-size="11">✓ 完成 · 最后同步: 10分钟前</text>
+  <rect x="450" y="388" width="45" height="22" rx="5" fill="#e0f2fe"/>
+  <text x="460" y="403" fill="#0284c7" font-family="Arial" font-size="10">完成</text>
+  <rect x="502" y="388" width="40" height="22" rx="5" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="509" y="403" fill="#64748b" font-family="Arial" font-size="10">重新</text>
+  
+  <!-- 任务卡片4 - 待机 -->
+  <rect x="570" y="260" width="310" height="155" rx="12" fill="#ffffff" filter="url(#shadow2)"/>
+  <rect x="570" y="260" width="310" height="5" rx="2.5" fill="#94a3b8"/>
+  <text x="595" y="295" fill="#0f172a" font-family="Arial" font-size="16" font-weight="bold">💼 工作区备份</text>
+  <text x="595" y="320" fill="#64748b" font-family="Arial" font-size="12">C:\Workspace</text>
+  <text x="595" y="338" fill="#94a3b8" font-family="Arial" font-size="11">→ D:\Backup\Workspace</text>
+  <text x="595" y="382" fill="#64748b" font-family="Arial" font-size="11">⏰ 计划任务: 每天 23:00</text>
+  <rect x="780" y="388" width="45" height="22" rx="5" fill="#f1f5f9"/>
+  <text x="790" y="403" fill="#64748b" font-family="Arial" font-size="10">待机</text>
+  <rect x="832" y="388" width="40" height="22" rx="5" fill="#0ea5e9"/>
+  <text x="842" y="403" fill="white" font-family="Arial" font-size="10">启动</text>
+  
+  <!-- 底部日志区域 -->
+  <rect x="240" y="435" width="640" height="145" rx="12" fill="#ffffff" filter="url(#shadow2)"/>
+  <text x="265" y="465" fill="#0f172a" font-family="Arial" font-size="15" font-weight="bold">📝 实时日志</text>
+  <rect x="750" y="448" width="60" height="24" rx="5" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="762" y="464" fill="#64748b" font-family="Arial" font-size="10">清空</text>
+  <rect x="820" y="448" width="45" height="24" rx="5" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="828" y="464" fill="#64748b" font-family="Arial" font-size="10">导出</text>
+  
+  <rect x="260" y="480" width="605" height="85" rx="8" fill="#0f172a"/>
+  <text x="280" y="505" fill="#22c55e" font-family="Consolas, monospace" font-size="12">[16:45:32] ✓ 文件已同步: src/config.json</text>
+  <text x="280" y="525" fill="#22c55e" font-family="Consolas, monospace" font-size="12">[16:45:33] ✓ 文件已同步: src/main.pas</text>
+  <text x="280" y="545" fill="#f59e0b" font-family="Consolas, monospace" font-size="12">[16:45:34] ⚠ 文件冲突检测: docs/readme.md</text>
+</svg>

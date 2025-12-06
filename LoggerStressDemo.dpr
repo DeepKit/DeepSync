@@ -1,4 +1,4 @@
-program LoggerStressDemo;
+﻿program LoggerStressDemo;
 
 {$APPTYPE CONSOLE}
 

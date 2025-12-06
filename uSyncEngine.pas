@@ -1,4 +1,4 @@
-unit uSyncEngine;
+﻿unit uSyncEngine;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -232,6 +232,7 @@ var
   BatchResult: TBatchCopyResult;
   I: Integer;
   FailedResult: TFileCopyResult;
+  IsFromSource: Boolean;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
   
@@ -242,6 +243,8 @@ begin
   
   FilesToCopy := TList<TPair<string, string>>.Create;
   try
+    // 判断本次方向是否为 源->目标，用于冲突策略
+    IsFromSource := SameText(FromPath, FSourcePath);
     Scanner := TFileScanner.Create(FromPath, 500);
     try
       Scanner.IgnorePatterns := FIgnoreMasks;
@@ -275,6 +278,29 @@ begin
                 SrcTime := TFile.GetLastWriteTime(Src);
                 DstTime := TFile.GetLastWriteTime(Dst);
                 NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
+                // 双向同步下按冲突策略强制方向（当文件确实不同）
+                if FSyncDirection = uSyncDatabase.sdBidirectional then
+                begin
+                  case FConflictStrategy of
+                    uSyncDatabase.csSourcePriority:
+                      begin
+                        // 源优先：仅在 源->目标 方向强制复制
+                        if IsFromSource then
+                          NeedCopy := True
+                        else
+                          NeedCopy := False;
+                      end;
+                    uSyncDatabase.csTargetPriority:
+                      begin
+                        // 目标优先：仅在 目标->源 方向强制复制
+                        if not IsFromSource then
+                          NeedCopy := True
+                        else
+                          NeedCopy := False;
+                      end;
+                    // csNewerPriority 维持默认按时间戳
+                  end;
+                end;
               end
               else
               begin
@@ -288,6 +314,27 @@ begin
                     SrcTime := TFile.GetLastWriteTime(Src);
                     DstTime := TFile.GetLastWriteTime(Dst);
                     NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
+                    // 双向同步下按冲突策略强制方向
+                    if FSyncDirection = uSyncDatabase.sdBidirectional then
+                    begin
+                      case FConflictStrategy of
+                        uSyncDatabase.csSourcePriority:
+                          begin
+                            if IsFromSource then
+                              NeedCopy := True
+                            else
+                              NeedCopy := False;
+                          end;
+                        uSyncDatabase.csTargetPriority:
+                          begin
+                            if not IsFromSource then
+                              NeedCopy := True
+                            else
+                              NeedCopy := False;
+                          end;
+                        // csNewerPriority 维持默认按时间戳
+                      end;
+                    end;
                     Logger.LogDebug('SyncTask', Format('Hash differs [%s], src newer=%d', 
                       [ExtractFileName(Src), Ord(SrcTime > DstTime)]));
                   end;

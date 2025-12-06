@@ -1,4 +1,4 @@
-unit uSyncLocalMain;
+﻿unit uSyncLocalMain;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -12,7 +12,7 @@ uses
   uSyncEngine, uSyncDatabase, uSyncLocalTrayIcon, uDatabaseConfig, 
   uSyncSettingsForm, uSyncTaskEditForm, uDelayedDelete, uRecycleManagerForm,
   uSyncHistory, uGlobalExcludeForm, uPerformanceMonitor, uNetworkCredentialForm,
-  uWebDAVCredentialForm;
+  uWebDAVCredentialForm, uSyncProgressForm;
 
 type
   TfrmSyncLocalMain = class(TForm)
@@ -414,6 +414,18 @@ begin
     procedure
     begin
       Snapshot := PerfMonitor.GetCurrentSnapshot;
+      
+      // 更新进度窗体
+      UpdateSyncProgress(P.CurrentFile, P.FilesProcessed, PerfMonitor.TotalFilesToTransfer,
+        P.BytesTransferred, PerfMonitor.TotalBytesToTransfer, Snapshot.BytesPerSecond);
+      
+      // 检查是否取消（后续接入任务级取消）
+      if IsSyncProgressCancelled then
+      begin
+        // TODO: 接入取消当前同步任务
+      end;
+      
+      // 更新状态栏
       if Snapshot.BytesPerSecond > 0 then
         StatusBar1.SimpleText := Format('状态：同步中 %.0f%% | %s | %s | 剩余 %s',
           [P.Percent, P.CurrentFile, Snapshot.GetSpeedFormatted, Snapshot.GetRemainingFormatted])
@@ -638,7 +650,9 @@ begin
   LogMessage('  源: ' + DBTask.SourcePath);
   LogMessage('  目标: ' + DBTask.TargetPath);
   StatusBar1.SimpleText := '状态：正在同步 "' + TaskName + '"...';
-  Application.ProcessMessages;
+  
+  // 显示进度窗体
+  ShowSyncProgress(TaskName);
   
   // 启动性能监控会话
   PerfMonitor.StartSession(TaskID, TaskName, 0, 0);  // 总字节数待扫描后更新
@@ -683,6 +697,7 @@ begin
         TThread.Queue(nil,
           procedure
           begin
+            HideSyncProgress;  // 隐藏进度窗体
             FPerfUpdateTimer.Enabled := False;
             LogMessage('同步完成: ' + LocalTaskName);
             LogMessage(Format('  统计: %s, 平均速度 %s, 峰值 %s',
@@ -697,6 +712,7 @@ begin
           TThread.Queue(nil,
             procedure
             begin
+              HideSyncProgress;  // 隐藏进度窗体
               FPerfUpdateTimer.Enabled := False;
               LogMessage('同步失败: ' + LocalTaskName + ' - ' + E.Message);
               StatusBar1.SimpleText := '状态：空闲 | ' + FormatDateTime('HH:mm:ss', Now);

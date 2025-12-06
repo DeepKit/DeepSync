@@ -1,4 +1,4 @@
-object frmGlobalExclude: TfrmGlobalExclude
+﻿object frmGlobalExclude: TfrmGlobalExclude
   Left = 0
   Top = 0
   BorderStyle = bsDialog

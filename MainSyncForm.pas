@@ -57,6 +57,7 @@ type
     ProgressBar1: TProgressBar;
     Label5: TLabel;
     Timer1: TTimer;
+    TimerDelayedStart: TTimer;  // 延迟启动同步定时器
     PopupMenu1: TPopupMenu;
     StartSync1: TMenuItem;
     StopSync1: TMenuItem;
@@ -81,6 +82,7 @@ type
     procedure Button3Click(Sender: TObject);
     procedure Button4Click(Sender: TObject);
     procedure Timer1Timer(Sender: TObject);
+    procedure TimerDelayedStartTimer(Sender: TObject);  // 延迟启动同步
     procedure StartSync1Click(Sender: TObject);
     procedure StopSync1Click(Sender: TObject);
     procedure Properties1Click(Sender: TObject);
@@ -169,13 +171,13 @@ begin
   FNetworkManager.OnConnectionChange := HandleNetworkStatusChange;
   FConflictResolver.OnConflictDetected := HandleConflictDetected;
   
-  // 加载任务（仅从数据库，不使用mock数据）
-  FSyncEngine.LoadTasksFromDatabase;
-  Memo1.Lines.Add(Format('[信息] 已从数据库加载 %d 个同步任务', [FSyncEngine.TaskCount]));
-  LoadTasksToListView;
+  // 创建延迟启动定时器 - 延迟3秒后开始加载任务和启动同步
+  TimerDelayedStart := TTimer.Create(Self);
+  TimerDelayedStart.Interval := 3000;  // 3秒延迟
+  TimerDelayedStart.OnTimer := TimerDelayedStartTimer;
+  TimerDelayedStart.Enabled := True;
   
-  // 启动定时器
-  Timer1.Enabled := True;
+  Memo1.Lines.Add('[信息] 界面已加载，将在3秒后开始初始化同步...');
   
   Caption := '文件同步工具 v1.0';
   StatusBar1.Panels[0].Text := '就绪';
@@ -655,6 +657,25 @@ end;
 procedure TMainSyncForm.Timer1Timer(Sender: TObject);
 begin
   UpdateStatistics;
+end;
+
+procedure TMainSyncForm.TimerDelayedStartTimer(Sender: TObject);
+begin
+  // 只执行一次，禁用定时器
+  TimerDelayedStart.Enabled := False;
+  
+  Memo1.Lines.Add('[信息] 开始初始化同步引擎...');
+  
+  // 加载任务（仅从数据库，不使用mock数据）
+  FSyncEngine.LoadTasksFromDatabase;
+  Memo1.Lines.Add(Format('[信息] 已从数据库加载 %d 个同步任务', [FSyncEngine.TaskCount]));
+  LoadTasksToListView;
+  
+  // 启动统计更新定时器
+  Timer1.Enabled := True;
+  
+  StatusBar1.Panels[0].Text := '就绪';
+  Memo1.Lines.Add('[信息] 同步引擎初始化完成');
 end;
 
 procedure TMainSyncForm.StartSync1Click(Sender: TObject);
