@@ -33,12 +33,24 @@ type
     FMemoryBuffer: TList<TLogEntry>;
     FMaxMemoryEntries: Integer;
     FInstanceLock: TCriticalSection;
+    // 批量写入优化
+    FAsyncQueue: TList<TLogEntry>;
+    FAsyncThread: TThread;
+    FAsyncEvent: TEvent;
+    FAsyncEnabled: Boolean;
+    FFlushIntervalMs: Integer;
+    FBatchSize: Integer;
+    FShutdown: Boolean;
+    FLastFlushTime: TDateTime;
     
     procedure WriteToDebugOutput(const AEntry: TLogEntry);
     procedure WriteToFile(const AEntry: TLogEntry);
     procedure WriteToMemory(const AEntry: TLogEntry);
+    procedure WriteBatchToFile(const Entries: TArray<TLogEntry>);
     function FormatLogEntry(const AEntry: TLogEntry): string;
     function GetLevelString(ALevel: TLogLevel): string;
+    procedure AsyncWriteLoop;
+    procedure FlushAsyncQueue;
     
     constructor Create;
   public
@@ -62,6 +74,10 @@ type
     property Targets: TLogTargets read FTargets write FTargets;
     property MinLevel: TLogLevel read FMinLevel write FMinLevel;
     property MaxMemoryEntries: Integer read FMaxMemoryEntries write FMaxMemoryEntries;
+    property AsyncEnabled: Boolean read FAsyncEnabled write FAsyncEnabled;
+    property FlushIntervalMs: Integer read FFlushIntervalMs write FFlushIntervalMs;
+    property BatchSize: Integer read FBatchSize write FBatchSize;
+    procedure Flush;
   end;
 
 function Logger: TLogger;
@@ -112,15 +128,37 @@ begin
   inherited Create;
   FInstanceLock := TCriticalSection.Create;
   FMemoryBuffer := TList<TLogEntry>.Create;
+  FAsyncQueue := TList<TLogEntry>.Create;
+  FAsyncEvent := TEvent.Create(nil, False, False, '');
   FTargets := [ltDebugOutput];
   FMinLevel := llInfo;
   FMaxMemoryEntries := 1000;
   FLogFileOpen := False;
+  FAsyncEnabled := True;
+  FFlushIntervalMs := 1000;
+  FBatchSize := 100;
+  FShutdown := False;
+  FLastFlushTime := Now;
 end;
 
 destructor TLogger.Destroy;
 begin
+  FShutdown := True;
+  
+  // 停止异步线程
+  if Assigned(FAsyncThread) then
+  begin
+    FAsyncEvent.SetEvent;
+    FAsyncThread.WaitFor;
+    FreeAndNil(FAsyncThread);
+  end;
+  
+  // 刷新剩余日志
+  FlushAsyncQueue;
+  
   CloseLogFile;
+  FreeAndNil(FAsyncQueue);
+  FreeAndNil(FAsyncEvent);
   FreeAndNil(FMemoryBuffer);
   FreeAndNil(FInstanceLock);
   inherited Destroy;
@@ -129,6 +167,7 @@ end;
 procedure TLogger.Log(ALevel: TLogLevel; const ACategory, AMessage: string);
 var
   Entry: TLogEntry;
+  NeedFlush: Boolean;
 begin
   if ALevel < FMinLevel then Exit;
   
@@ -144,7 +183,28 @@ begin
       WriteToDebugOutput(Entry);
     
     if ltFile in FTargets then
-      WriteToFile(Entry);
+    begin
+      if FAsyncEnabled then
+      begin
+        // 异步模式：加入队列
+        FAsyncQueue.Add(Entry);
+        NeedFlush := (FAsyncQueue.Count >= FBatchSize) or (ALevel >= llError);
+        
+        // 启动异步写入线程（如果未启动）
+        if not Assigned(FAsyncThread) then
+        begin
+          FAsyncThread := TThread.CreateAnonymousThread(AsyncWriteLoop);
+          FAsyncThread.FreeOnTerminate := False;
+          FAsyncThread.Start;
+        end;
+        
+        // 触发写入
+        if NeedFlush then
+          FAsyncEvent.SetEvent;
+      end
+      else
+        WriteToFile(Entry);
+    end;
     
     if ltMemory in FTargets then
       WriteToMemory(Entry);
@@ -220,8 +280,88 @@ begin
   
   try
     WriteLn(FLogFile, FormatLogEntry(AEntry));
-    Flush(FLogFile);
+    // 不在每次写入后 Flush，由批量写入或定时刷新处理
   except
+  end;
+end;
+
+procedure TLogger.WriteBatchToFile(const Entries: TArray<TLogEntry>);
+var
+  Entry: TLogEntry;
+begin
+  if not FLogFileOpen then Exit;
+  if Length(Entries) = 0 then Exit;
+  
+  try
+    for Entry in Entries do
+      WriteLn(FLogFile, FormatLogEntry(Entry));
+    System.Flush(FLogFile);
+  except
+  end;
+end;
+
+procedure TLogger.AsyncWriteLoop;
+var
+  Entries: TArray<TLogEntry>;
+  WaitResult: TWaitResult;
+begin
+  while not FShutdown do
+  begin
+    WaitResult := FAsyncEvent.WaitFor(FFlushIntervalMs);
+    
+    if FShutdown then Break;
+    
+    // 获取队列中的日志条目
+    FInstanceLock.Enter;
+    try
+      if FAsyncQueue.Count > 0 then
+      begin
+        Entries := FAsyncQueue.ToArray;
+        FAsyncQueue.Clear;
+      end
+      else
+        SetLength(Entries, 0);
+    finally
+      FInstanceLock.Leave;
+    end;
+    
+    // 批量写入文件
+    if Length(Entries) > 0 then
+      WriteBatchToFile(Entries);
+  end;
+end;
+
+procedure TLogger.FlushAsyncQueue;
+var
+  Entries: TArray<TLogEntry>;
+begin
+  FInstanceLock.Enter;
+  try
+    if FAsyncQueue.Count > 0 then
+    begin
+      Entries := FAsyncQueue.ToArray;
+      FAsyncQueue.Clear;
+    end
+    else
+      SetLength(Entries, 0);
+  finally
+    FInstanceLock.Leave;
+  end;
+  
+  if Length(Entries) > 0 then
+    WriteBatchToFile(Entries);
+end;
+
+procedure TLogger.Flush;
+begin
+  if FAsyncEnabled then
+    FlushAsyncQueue
+  else if FLogFileOpen then
+  begin
+    try
+      System.Flush(FLogFile);
+    except
+    end;
   end;
 end;
 
@@ -257,7 +397,7 @@ begin
       FLogFileOpen := True;
       WriteLn(FLogFile, '');
       WriteLn(FLogFile, '========== Log Session Started ==========');
-      Flush(FLogFile);
+      System.Flush(FLogFile);
     except
       on E: Exception do
       begin

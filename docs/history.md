@@ -1,6 +1,86 @@
-# syncLocal 开发历史
+# OmniSync 开发历史
 
-**更新时间**: 2025-12-04
+**更新时间**: 2025-12-07
+
+---
+
+## OmniSync Phase 7: 功能扩展 (2025-12-07)
+
+### P0 PC必需功能
+- ✅ 7.1 系统托盘图标 (uTrayIcon.pas) - 最小化到托盘/右键菜单/气泡通知
+- ✅ 7.2 开机自启动 (uAutoStart.pas) - 注册表 Run 项/--minimized 启动参数
+- ✅ 7.3 单实例运行 (uSingleInstance.pas) - 互斥锁检测/重复启动激活
+- ✅ 7.4 任务取消功能 - FCancelTokens 取消令牌管理
+
+### P1 易用性提升
+- ✅ 7.5 托盘动态状态提示 - 根据任务状态更新 Tooltip
+- ✅ 7.6 安全退出确认 - 有运行中任务时弹出确认
+- ✅ 7.7 Syncthing 引导 - 检测安装状态/未安装时显示引导提示
+
+### P2 进阶功能
+- ✅ 7.8 窗口位置记忆 - 保存到 Documents/OmniSync/window.ini
+- ✅ 7.9 任务完成通知 - 托盘气泡通知 (完成/出错状态)
+
+### 深度代码审查第一轮修复 (2025-12-06)
+- ✅ 8.1 防止递归同步 (P0) - 检测源/目标目录嵌套
+- ✅ 8.2 窗口位置适配增强 - 多屏到单屏时位置自动重置
+- ✅ 8.3 线程安全 - 修复 CancelTokens Double Free 风险
+- ✅ 8.4 数据完整性 - 原子文件写入 (Write .tmp -> MoveFileEx)
+- ✅ 8.5 性能优化 - 限制 UI 日志行数 (Max 2000行)
+- ✅ 8.6 目录同步 - 支持空文件夹同步和自动创建目录
+- ✅ 8.7 路径安全 - 跳过 Symlink/Junction 递归
+
+### 深度代码审查第二轮修复 (2025-12-07)
+- ✅ P1: 事件线程60秒阻塞风险 (StopEventListener 超时处理)
+- ✅ P1: 增强路径输入验证 (存在性/可创建性/嵌套检查)
+- ✅ P1: TSTFolderStatus 内存泄漏修复
+- ✅ P1: 任务删除确认对话框
+- ✅ P2: 单实例广播消息安全风险 (FindWindow 替代 HWND_BROADCAST)
+- ✅ P2: 托盘图标窗口子类化错误处理
+- ✅ P2: 存储条初始化时机保护
+- ✅ P2: 空设备列表提示
+- ✅ P2: 文件类型预设过滤 (FileCategory 传递到同步引擎)
+- ✅ P3: 提取公共 BrowseForFolder 函数 (uDialogUtils.pas)
+
+### Phase 8 开发 (2025-12-07)
+- ✅ 8.1 残留 .tmp 文件清理机制 (uAtomicWrite.pas)
+  - TAtomicWrite 类：原子文件写入（先写 .tmp 再 MoveFileEx）
+  - WriteAllText/WriteAllBytes/SaveStringList 方法
+  - CleanupTempFiles/CleanupAppTempFiles 清理方法
+  - 启动时自动清理残留 .tmp 文件
+- ✅ 8.2 空目录删除同步支持 (uSyncEngine.pas)
+  - DetectAndPropagateDeletes 增加空目录检测逻辑
+  - 按路径长度降序排序确保子目录先删除
+  - 跳过回收站目录和忽略规则匹配的目录
+- ✅ 8.3 大规模同步日志性能优化 (uLogger.pas)
+  - 异步日志写入（后台线程批量处理）
+  - 批量写入减少 I/O 操作（默认100条/批次）
+  - 可配置刷新间隔（默认1秒）和批量大小
+  - 错误级别日志立即触发刷新
+- ✅ 8.4 新用户空状态引导 (uMainForm)
+  - 空任务列表时显示友好引导界面
+  - LayoutEmptyState 布局包含图标/标题/说明/按钮
+  - 根据当前页面类型（局域网/远程）显示不同引导文本
+  - 一键创建新任务按钮
+- ✅ 8.5 冲突解决 UI (uConflictResolveForm.pas)
+  - TConflictResolveForm 动态创建对话框
+  - 显示源/目标文件对比（路径/大小/修改时间）
+  - 支持四种解决方式：保留源/保留目标/保留两个/跳过
+  - "应用到所有冲突"复选框
+  - ShowConflictResolveDialog 辅助函数
+- ✅ 8.6 同步历史记录 (uSyncHistoryForm.pas)
+  - TSyncHistoryForm 动态创建对话框
+  - ListView 显示历史记录列表
+  - 按时间过滤（全部/7天/30天）
+  - 详情面板显示：时间/耗时/文件统计/传输大小/状态
+  - 支持清空历史记录
+  - ShowSyncHistoryDialog 辅助函数
+- ✅ 8.7 文件过滤规则 UI (uFilterRulesForm.pas)
+  - TFilterRulesForm 动态创建对话框
+  - 8 个常用预设（临时文件/编译产物/版本控制/包管理/日志/备份/大文件/隐藏文件）
+  - 多行编辑器支持规则编辑
+  - 语法说明：通配符/正则表达式/大小过滤/时间过滤
+  - ShowFilterRulesDialog 辅助函数
 
 ---
 

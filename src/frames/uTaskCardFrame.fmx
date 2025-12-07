@@ -1,0 +1,143 @@
+object TaskCardFrame: TTaskCardFrame
+  Size.Width = 310.000000000000000000
+  Size.Height = 155.000000000000000000
+  Size.PlatformDefault = False
+  OnResize = FrameResize
+  object CardRect: TRectangle
+    Align = Client
+    Fill.Color = claWhite
+    Stroke.Kind = None
+    Size.Width = 310.000000000000000000
+    Size.Height = 155.000000000000000000
+    Size.PlatformDefault = False
+    XRadius = 12.000000000000000000
+    YRadius = 12.000000000000000000
+    object ShadowEffect: TShadowEffect
+      Distance = 2.000000000000000000
+      Direction = 90.000000000000000000
+      Softness = 0.300000000000000000
+      Opacity = 0.080000000000000000
+      ShadowColor = claBlack
+    end
+    object StatusBar: TRectangle
+      Align = Top
+      Fill.Color = x94A3B8
+      Size.Width = 310.000000000000000000
+      Size.Height = 5.000000000000000000
+      Size.PlatformDefault = False
+      Stroke.Kind = None
+      XRadius = 2.500000000000000000
+      YRadius = 2.500000000000000000
+    end
+    object LayoutContent: TLayout
+      Align = Client
+      Margins.Left = 20.000000000000000000
+      Margins.Top = 15.000000000000000000
+      Margins.Right = 20.000000000000000000
+      Margins.Bottom = 15.000000000000000000
+      Size.Width = 270.000000000000000000
+      Size.Height = 120.000000000000000000
+      Size.PlatformDefault = False
+      object LblTitle: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 0.000000000000000000
+        Size.Width = 250.000000000000000000
+        Size.Height = 22.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.Font.Family = 'Segoe UI'
+        TextSettings.Font.Size = 16.000000000000000000
+        TextSettings.Font.StyleExt = {00070000000000000004000000}
+        TextSettings.FontColor = xFF0F172A
+        Text = #128193' '#20219#21153#21517#31216
+      end
+      object LblSourcePath: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 26.000000000000000000
+        Size.Width = 250.000000000000000000
+        Size.Height = 18.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.Font.Family = 'Segoe UI'
+        TextSettings.Font.Size = 12.000000000000000000
+        TextSettings.FontColor = xFF64748B
+        Text = 'D:\Projects\MyApp'
+      end
+      object LblTargetPath: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 44.000000000000000000
+        Size.Width = 250.000000000000000000
+        Size.Height = 16.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.Font.Family = 'Segoe UI'
+        TextSettings.Font.Size = 11.000000000000000000
+        TextSettings.FontColor = xFF94A3B8
+        Text = #8594' \\NAS\Backup\MyApp'
+      end
+      object ProgressBar: TProgressBar
+        Position.X = 0.000000000000000000
+        Position.Y = 68.000000000000000000
+        Size.Width = 265.000000000000000000
+        Size.Height = 8.000000000000000000
+        Size.PlatformDefault = False
+        Max = 100.000000000000000000
+        Value = 67.000000000000000000
+      end
+      object LblProgress: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 82.000000000000000000
+        Size.Width = 180.000000000000000000
+        Size.Height = 16.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.Font.Family = 'Segoe UI'
+        TextSettings.Font.Size = 11.000000000000000000
+        TextSettings.FontColor = xFF64748B
+        Text = '67% '#183' '#27491#22312#21516#27493'...'
+      end
+      object StatusBadge: TRectangle
+        Position.X = 185.000000000000000000
+        Position.Y = 97.000000000000000000
+        Size.Width = 50.000000000000000000
+        Size.Height = 22.000000000000000000
+        Size.PlatformDefault = False
+        Fill.Color = xDCFCE7
+        Stroke.Kind = None
+        XRadius = 5.000000000000000000
+        YRadius = 5.000000000000000000
+        object LblStatus: TLabel
+          Align = Client
+          TextSettings.Font.Family = 'Segoe UI'
+          TextSettings.Font.Size = 10.000000000000000000
+          TextSettings.FontColor = xFF16A34A
+          TextSettings.HorzAlign = Center
+          Text = #36816#34892#20013
+          Size.Width = 50.000000000000000000
+          Size.Height = 22.000000000000000000
+          Size.PlatformDefault = False
+        end
+      end
+      object BtnAction: TRectangle
+        Position.X = 242.000000000000000000
+        Position.Y = 97.000000000000000000
+        Size.Width = 28.000000000000000000
+        Size.Height = 22.000000000000000000
+        Size.PlatformDefault = False
+        Fill.Color = xF1F5F9
+        Stroke.Color = xE2E8F0
+        XRadius = 5.000000000000000000
+        YRadius = 5.000000000000000000
+        OnClick = BtnActionClick
+        object LblBtnAction: TLabel
+          Align = Client
+          TextSettings.Font.Family = 'Segoe UI'
+          TextSettings.Font.Size = 12.000000000000000000
+          TextSettings.FontColor = xFF64748B
+          TextSettings.HorzAlign = Center
+          Text = #9208
+          Size.Width = 28.000000000000000000
+          Size.Height = 22.000000000000000000
+          Size.PlatformDefault = False
+          HitTest = False
+        end
+      end
+    end
+  end
+end
