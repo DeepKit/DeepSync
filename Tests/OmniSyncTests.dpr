@@ -1,0 +1,71 @@
+program OmniSyncTests;
+
+{$IFNDEF TESTINSIGHT}
+{$APPTYPE CONSOLE}
+{$ENDIF}
+
+{$STRONGLINKTYPES ON}
+
+uses
+  System.SysUtils,
+  {$IFDEF TESTINSIGHT}
+  TestInsight.DUnitX,
+  {$ELSE}
+  DUnitX.Loggers.Console,
+  DUnitX.Loggers.Xml.NUnit,
+  {$ENDIF }
+  DUnitX.TestFramework,
+  TestTaskManager in 'TestTaskManager.pas',
+  TestAtomicWrite in 'TestAtomicWrite.pas',
+  TestAsyncLogger in 'TestAsyncLogger.pas',
+  TestUIForms in 'TestUIForms.pas';
+
+{$IFNDEF TESTINSIGHT}
+var
+  runner: ITestRunner;
+  results: IRunResults;
+  logger: ITestLogger;
+  nunitLogger: ITestLogger;
+{$ENDIF}
+
+begin
+  ReportMemoryLeaksOnShutdown := True;
+{$IFDEF TESTINSIGHT}
+  TestInsight.DUnitX.RunRegisteredTests;
+{$ELSE}
+  try
+    // Check command line options
+    TDUnitX.CheckCommandLine;
+    
+    // Create the test runner
+    runner := TDUnitX.CreateRunner;
+    runner.UseRTTI := True;
+    runner.FailsOnNoAsserts := False;
+    
+    // Add loggers
+    logger := TDUnitXConsoleLogger.Create(True);
+    runner.AddLogger(logger);
+    
+    // Generate NUnit XML output
+    nunitLogger := TDUnitXXMLNUnitFileLogger.Create(TDUnitX.Options.XMLOutputFile);
+    runner.AddLogger(nunitLogger);
+    
+    // Run tests
+    results := runner.Execute;
+    
+    if not results.AllPassed then
+      System.ExitCode := EXIT_ERRORS;
+    
+    {$IFNDEF CI}
+    if TDUnitX.Options.ExitBehavior = TDUnitXExitBehavior.Pause then
+    begin
+      System.Write('Press Enter to exit...');
+      System.Readln;
+    end;
+    {$ENDIF}
+  except
+    on E: Exception do
+      System.Writeln(E.ClassName, ': ', E.Message);
+  end;
+{$ENDIF}
+end.
