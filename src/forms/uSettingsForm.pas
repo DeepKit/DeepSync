@@ -63,8 +63,21 @@ type
     FLblAutoStart: TLabel;
     FSwitchAutoStart: TSwitch;
     FLayoutStartup: TLayout;
+    {$ENDIF}
+    // 远程同步设置
+    FLayoutRemote: TLayout;
+    FLblRemoteTitle: TLabel;
+    FLblMyDeviceID: TLabel;
+    FEditMyDeviceID: TEdit;
+    FBtnCopyID: TRectangle;
+    FLblBtnCopyID: TLabel;
+    FLblRemoteHint: TLabel;
+    {$IFDEF MSWINDOWS}
     procedure CreateStartupControls;
     {$ENDIF}
+    procedure CreateRemoteControls;
+    procedure BtnCopyIDClick(Sender: TObject);
+    procedure LoadMyDeviceID;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure LoadSettings;
@@ -80,19 +93,160 @@ implementation
 {$R *.fmx}
 
 uses
-  uAppConfig
+  uAppConfig, uSyncthingAPI, uSyncthingModels
   {$IFDEF MSWINDOWS}
   , uAutoStart
-  {$ENDIF};
+  {$ENDIF}
+  , FMX.Platform, System.Rtti;
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
   {$IFDEF MSWINDOWS}
   CreateStartupControls;
   {$ENDIF}
+  CreateRemoteControls;
   ApplyTheme;
   InitializeUI;
   LoadSettings;
+  LoadMyDeviceID;
+end;
+
+procedure TSettingsForm.CreateRemoteControls;
+begin
+  // 创建远程同步设置布局
+  FLayoutRemote := TLayout.Create(Self);
+  FLayoutRemote.Parent := ScrollContent;
+  FLayoutRemote.Align := TAlignLayout.Top;
+  FLayoutRemote.Height := 130;
+  FLayoutRemote.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
+  
+  // 分组标题
+  FLblRemoteTitle := TLabel.Create(Self);
+  FLblRemoteTitle.Parent := FLayoutRemote;
+  FLblRemoteTitle.Align := TAlignLayout.Top;
+  FLblRemoteTitle.Height := 30;
+  FLblRemoteTitle.Text := '🌐 远程同步';
+  FLblRemoteTitle.StyledSettings := [];
+  FLblRemoteTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblRemoteTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 本机设备ID标签
+  FLblMyDeviceID := TLabel.Create(Self);
+  FLblMyDeviceID.Parent := FLayoutRemote;
+  FLblMyDeviceID.Position.X := 10;
+  FLblMyDeviceID.Position.Y := 35;
+  FLblMyDeviceID.Width := 100;
+  FLblMyDeviceID.Text := '本机设备 ID';
+  FLblMyDeviceID.StyledSettings := [];
+  FLblMyDeviceID.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 本机设备ID输入框（只读）
+  FEditMyDeviceID := TEdit.Create(Self);
+  FEditMyDeviceID.Parent := FLayoutRemote;
+  FEditMyDeviceID.Position.X := 10;
+  FEditMyDeviceID.Position.Y := 55;
+  FEditMyDeviceID.Width := 350;
+  FEditMyDeviceID.Height := 28;
+  FEditMyDeviceID.ReadOnly := True;
+  FEditMyDeviceID.TextPrompt := '正在获取...';
+  
+  // 复制按钮
+  FBtnCopyID := TRectangle.Create(Self);
+  FBtnCopyID.Parent := FLayoutRemote;
+  FBtnCopyID.Position.X := 370;
+  FBtnCopyID.Position.Y := 55;
+  FBtnCopyID.Width := 80;
+  FBtnCopyID.Height := 28;
+  FBtnCopyID.Fill.Color := TAppTheme.Primary;
+  FBtnCopyID.XRadius := 6;
+  FBtnCopyID.YRadius := 6;
+  FBtnCopyID.OnClick := BtnCopyIDClick;
+  FBtnCopyID.Cursor := crHandPoint;
+  
+  FLblBtnCopyID := TLabel.Create(Self);
+  FLblBtnCopyID.Parent := FBtnCopyID;
+  FLblBtnCopyID.Align := TAlignLayout.Client;
+  FLblBtnCopyID.Text := '📋 复制';
+  FLblBtnCopyID.StyledSettings := [];
+  FLblBtnCopyID.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  FLblBtnCopyID.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnCopyID.HitTest := False;
+  
+  // 帮助说明
+  FLblRemoteHint := TLabel.Create(Self);
+  FLblRemoteHint.Parent := FLayoutRemote;
+  FLblRemoteHint.Position.X := 10;
+  FLblRemoteHint.Position.Y := 88;
+  FLblRemoteHint.Width := 450;
+  FLblRemoteHint.Height := 36;
+  FLblRemoteHint.WordWrap := True;
+  FLblRemoteHint.StyledSettings := [];
+  FLblRemoteHint.TextSettings.Font.Size := 11;
+  FLblRemoteHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  FLblRemoteHint.Text := '将此 ID 分享给其他设备，对方在"设备管理"中添加后即可建立连接。' + sLineBreak +
+                         '双方都需要添加对方的设备 ID 才能同步。';
+end;
+
+procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
+var
+  ClipboardService: IFMXClipboardService;
+begin
+  if FEditMyDeviceID.Text = '' then Exit;
+  
+  if TPlatformServices.Current.SupportsPlatformService(IFMXClipboardService, ClipboardService) then
+  begin
+    ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
+    FLblBtnCopyID.Text := '✓ 已复制';
+    // 2秒后恢复
+    TThread.CreateAnonymousThread(procedure
+    begin
+      Sleep(2000);
+      TThread.Queue(nil, procedure
+      begin
+        if Assigned(FLblBtnCopyID) then
+          FLblBtnCopyID.Text := '📋 复制';
+      end);
+    end).Start;
+  end;
+end;
+
+procedure TSettingsForm.LoadMyDeviceID;
+var
+  Form: TSettingsForm;
+begin
+  Form := Self;
+  TThread.CreateAnonymousThread(procedure
+  var
+    API: TSyncthingAPI;
+    Status: TSTSystemStatus;
+    MyID: string;
+  begin
+    MyID := '';
+    try
+      API := TSyncthingAPI.Create('http://127.0.0.1:8384', '');
+      try
+        if API.Connect then
+        begin
+          Status := API.GetSystemStatus;
+          MyID := Status.MyID;
+        end;
+      finally
+        API.Free;
+      end;
+    except
+    end;
+    
+    TThread.Queue(nil, procedure
+    begin
+      if Assigned(Form) and Assigned(Form.FEditMyDeviceID) then
+      begin
+        if MyID <> '' then
+          Form.FEditMyDeviceID.Text := MyID
+        else
+          Form.FEditMyDeviceID.TextPrompt := 'Syncthing 未运行';
+      end;
+    end);
+  end).Start;
 end;
 
 {$IFDEF MSWINDOWS}

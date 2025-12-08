@@ -50,8 +50,11 @@ type
     FDevices: TObjectList<TSTDevice>;
     FOnDeviceAdded: TNotifyEvent;
     FOnDeviceRemoved: TNotifyEvent;
+    FLblHelpTitle: TLabel;
+    FLblHelpText: TLabel;
     procedure ApplyTheme;
     procedure InitializeUI;
+    procedure CreateHelpSection;
     procedure RefreshDeviceList;
     function ValidateDeviceID(const AID: string): Boolean;
   public
@@ -76,8 +79,45 @@ uses
 procedure TDeviceManagerForm.FormCreate(Sender: TObject);
 begin
   FDevices := nil;
+  CreateHelpSection;
   ApplyTheme;
   InitializeUI;
+end;
+
+procedure TDeviceManagerForm.CreateHelpSection;
+begin
+  // 帮助标题
+  FLblHelpTitle := TLabel.Create(Self);
+  FLblHelpTitle.Parent := RectPanel;
+  FLblHelpTitle.Position.X := LayoutAddDevice.Position.X;
+  FLblHelpTitle.Position.Y := LayoutAddDevice.Position.Y + LayoutAddDevice.Height + 10;
+  FLblHelpTitle.Width := 450;
+  FLblHelpTitle.Height := 20;
+  FLblHelpTitle.Text := '💡 如何获取对方设备 ID？';
+  FLblHelpTitle.StyledSettings := [];
+  FLblHelpTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblHelpTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 帮助内容
+  FLblHelpText := TLabel.Create(Self);
+  FLblHelpText.Parent := RectPanel;
+  FLblHelpText.Position.X := LayoutAddDevice.Position.X;
+  FLblHelpText.Position.Y := FLblHelpTitle.Position.Y + 22;
+  FLblHelpText.Width := 450;
+  FLblHelpText.Height := 60;
+  FLblHelpText.WordWrap := True;
+  FLblHelpText.StyledSettings := [];
+  FLblHelpText.TextSettings.Font.Size := 11;
+  FLblHelpText.TextSettings.FontColor := TAppTheme.TextMuted;
+  FLblHelpText.Text := 
+    '1. 在对方电脑上打开 OmniSync → 设置 → 复制本机设备 ID' + sLineBreak +
+    '2. 或访问对方的 Syncthing 界面 (http://localhost:8384)' + sLineBreak +
+    '3. 将对方的设备 ID 粘贴到上方输入框' + sLineBreak +
+    '4. 注意：双方都需要添加对方的设备 ID 才能建立连接';
+  
+  // 调整面板高度
+  RectPanel.Height := RectPanel.Height + 95;
+  LayoutContent.Height := LayoutContent.Height + 95;
 end;
 
 procedure TDeviceManagerForm.ApplyTheme;

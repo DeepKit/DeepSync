@@ -271,10 +271,52 @@ begin
   if Length(ADevices) = 0 then
   begin
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := '无可用设备，请先在设备管理中添加设备';
+    Item.Text := '⚠️ 尚未添加任何设备';
     Item.Enabled := False;
     Item.Selectable := False;
+    Item.Height := 25;
+    Item.StyledSettings := [];
+    Item.TextSettings.FontColor := TAppTheme.Warning;
+    ListDevices.AddObject(Item);
+    
+    Item := TListBoxItem.Create(ListDevices);
+    Item.Text := '请先执行以下步骤：';
+    Item.Enabled := False;
+    Item.Selectable := False;
+    Item.Height := 22;
+    Item.StyledSettings := [];
     Item.TextSettings.FontColor := TAppTheme.TextMuted;
+    Item.TextSettings.Font.Size := 11;
+    ListDevices.AddObject(Item);
+    
+    Item := TListBoxItem.Create(ListDevices);
+    Item.Text := '1. 设置 → 复制本机设备 ID → 发给对方';
+    Item.Enabled := False;
+    Item.Selectable := False;
+    Item.Height := 20;
+    Item.StyledSettings := [];
+    Item.TextSettings.FontColor := TAppTheme.TextMuted;
+    Item.TextSettings.Font.Size := 11;
+    ListDevices.AddObject(Item);
+    
+    Item := TListBoxItem.Create(ListDevices);
+    Item.Text := '2. 获取对方设备 ID → 设备管理 → 添加';
+    Item.Enabled := False;
+    Item.Selectable := False;
+    Item.Height := 20;
+    Item.StyledSettings := [];
+    Item.TextSettings.FontColor := TAppTheme.TextMuted;
+    Item.TextSettings.Font.Size := 11;
+    ListDevices.AddObject(Item);
+    
+    Item := TListBoxItem.Create(ListDevices);
+    Item.Text := '3. 等待双方都添加完成后，设备将出现在此';
+    Item.Enabled := False;
+    Item.Selectable := False;
+    Item.Height := 20;
+    Item.StyledSettings := [];
+    Item.TextSettings.FontColor := TAppTheme.TextMuted;
+    Item.TextSettings.Font.Size := 11;
     ListDevices.AddObject(Item);
     Exit;
   end;
