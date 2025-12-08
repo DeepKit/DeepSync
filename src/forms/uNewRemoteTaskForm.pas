@@ -40,8 +40,10 @@ type
     LblBtnBrowsePath: TLabel;
     LblSyncType: TLabel;
     ComboSyncType: TComboBox;
+    LblSyncTypeHint: TLabel;
     LblVersioning: TLabel;
     ComboVersioning: TComboBox;
+    LblVersioningHint: TLabel;
     LblDevices: TLabel;
     ListDevices: TListBox;
     LayoutButtons: TLayout;
@@ -58,6 +60,9 @@ type
     FIsEdit: Boolean;
     procedure ApplyTheme;
     procedure InitializeUI;
+    procedure CreateDynamicControls;
+    procedure ComboSyncTypeChange(Sender: TObject);
+    procedure ComboVersioningChange(Sender: TObject);
     function ValidateInput: Boolean;
     function GenerateFolderID: string;
   public
@@ -93,8 +98,54 @@ procedure TNewRemoteTaskForm.FormCreate(Sender: TObject);
 begin
   FIsEdit := False;
   FTaskData.Enabled := True;
+  CreateDynamicControls;
   ApplyTheme;
   InitializeUI;
+end;
+
+procedure TNewRemoteTaskForm.CreateDynamicControls;
+begin
+  // 同步类型说明
+  LblSyncTypeHint := TLabel.Create(Self);
+  LblSyncTypeHint.Parent := RectPanel;
+  LblSyncTypeHint.Position.X := ComboSyncType.Position.X;
+  LblSyncTypeHint.Position.Y := ComboSyncType.Position.Y + ComboSyncType.Height + 2;
+  LblSyncTypeHint.Width := 350;
+  LblSyncTypeHint.Height := 32;
+  LblSyncTypeHint.WordWrap := True;
+  LblSyncTypeHint.StyledSettings := [];
+  
+  // 版本管理说明
+  LblVersioningHint := TLabel.Create(Self);
+  LblVersioningHint.Parent := RectPanel;
+  LblVersioningHint.Position.X := ComboVersioning.Position.X;
+  LblVersioningHint.Position.Y := ComboVersioning.Position.Y + ComboVersioning.Height + 2;
+  LblVersioningHint.Width := 350;
+  LblVersioningHint.Height := 32;
+  LblVersioningHint.WordWrap := True;
+  LblVersioningHint.StyledSettings := [];
+  
+  // 绑定事件
+  ComboSyncType.OnChange := ComboSyncTypeChange;
+  ComboVersioning.OnChange := ComboVersioningChange;
+end;
+
+procedure TNewRemoteTaskForm.ComboSyncTypeChange(Sender: TObject);
+begin
+  case ComboSyncType.ItemIndex of
+    0: LblSyncTypeHint.Text := '双向同步：本地和远程设备相互同步，保持文件一致';
+    1: LblSyncTypeHint.Text := '仅发送：本地文件发送到远程，远程更改不会同步回来';
+    2: LblSyncTypeHint.Text := '仅接收：接收远程文件，本地更改不会发送出去';
+  end;
+end;
+
+procedure TNewRemoteTaskForm.ComboVersioningChange(Sender: TObject);
+begin
+  case ComboVersioning.ItemIndex of
+    0: LblVersioningHint.Text := '不保留历史版本，文件覆盖后旧版本丢失';
+    1: LblVersioningHint.Text := '保留被覆盖文件到 .stversions 目录';
+    2: LblVersioningHint.Text := '保留带时间戳的历史版本，可追溯文件变更';
+  end;
 end;
 
 procedure TNewRemoteTaskForm.ApplyTheme;
@@ -124,6 +175,15 @@ begin
   LblSyncType.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblVersioning.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblDevices.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 说明标签样式
+  LblSyncTypeHint.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblSyncTypeHint.TextSettings.Font.Size := 11;
+  LblSyncTypeHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  
+  LblVersioningHint.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblVersioningHint.TextSettings.Font.Size := 11;
+  LblVersioningHint.TextSettings.FontColor := TAppTheme.TextMuted;
   
   // 浏览按钮
   BtnBrowsePath.Fill.Color := TAppTheme.BgInput;
@@ -174,6 +234,10 @@ begin
   ComboVersioning.Items.Add('简单版本');
   ComboVersioning.Items.Add('带时间戳');
   ComboVersioning.ItemIndex := 0;
+  
+  // 触发初始说明更新
+  ComboSyncTypeChange(nil);
+  ComboVersioningChange(nil);
 end;
 
 procedure TNewRemoteTaskForm.LoadTaskData(const AData: TRemoteTaskData);
@@ -187,6 +251,10 @@ begin
   EditLocalPath.Text := AData.LocalPath;
   ComboSyncType.ItemIndex := AData.SyncType;
   ComboVersioning.ItemIndex := AData.VersioningMode;
+  
+  // 更新说明
+  ComboSyncTypeChange(nil);
+  ComboVersioningChange(nil);
   
   LblTitle.Text := '🌐 编辑远程同步任务';
   LblBtnCreate.Text := '保存更改';
