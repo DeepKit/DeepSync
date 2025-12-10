@@ -348,33 +348,34 @@ end;
 
 procedure TSettingsForm.InitializeUI;
 begin
-  LblTitle.Text := '⚙️ 应用设置';
+  // 初始界面使用英文，避免在翻译前出现乱码
+  LblTitle.Text := '⚙️ Settings';
   
   // 同步设置
-  LblSyncTitle.Text := '🔄 同步设置';
-  LblParallelCopy.Text := '启用并行复制';
-  LblParallelThreads.Text := '并行线程数';
-  LblHashCompare.Text := '启用哈希比较';
+  LblSyncTitle.Text := '🔄 Sync settings';
+  LblParallelCopy.Text := 'Enable parallel copy';
+  LblParallelThreads.Text := 'Parallel threads';
+  LblHashCompare.Text := 'Enable hash comparison';
   
   // 文件复制设置
-  LblFileCopyTitle.Text := '📁 文件复制';
-  LblBufferSize.Text := '缓冲区大小 (MB)';
-  LblRetryCount.Text := '失败重试次数';
+  LblFileCopyTitle.Text := '📁 File copy';
+  LblBufferSize.Text := 'Buffer size (MB)';
+  LblRetryCount.Text := 'Retry count';
   
   // 回收站设置
-  LblRecycleTitle.Text := '🗑️ 回收站';
-  LblRetentionDays.Text := '保留天数';
-  LblCleanupInterval.Text := '清理间隔 (小时)';
+  LblRecycleTitle.Text := '🗑️ Recycle bin';
+  LblRetentionDays.Text := 'Retention days';
+  LblCleanupInterval.Text := 'Cleanup interval (hours)';
   
   // 日志设置
-  LblLogTitle.Text := '📝 日志';
-  LblDebugOutput.Text := '调试输出';
-  LblFileLogging.Text := '文件日志';
+  LblLogTitle.Text := '📝 Logs';
+  LblDebugOutput.Text := 'Debug output';
+  LblFileLogging.Text := 'File logging';
   
   // 按钮
-  LblBtnSave.Text := '💾 保存';
-  LblBtnReset.Text := '🔄 重置默认';
-  LblBtnCancel.Text := '取消';
+  LblBtnSave.Text := '💾 Save';
+  LblBtnReset.Text := '🔄 Reset defaults';
+  LblBtnCancel.Text := 'Cancel';
   
   // SpinBox 范围
   SpinParallelThreads.Min := 1;

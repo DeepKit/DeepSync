@@ -1,8 +1,12 @@
-program OmniSync;
+﻿program OmniSync;
 
 uses
+  System.SysUtils,
+  System.IOUtils,
   System.StartUpCopy,
   FMX.Forms,
+  FMX.Dialogs,
+  UniBase.Manager,
   {$IFDEF MSWINDOWS}
   uSingleInstance in 'src\core\uSingleInstance.pas',
   uAutoStart in 'src\core\uAutoStart.pas',
@@ -44,6 +48,11 @@ uses
 
 {$R *.res}
 
+var
+  RootPathDir: string;
+  RootPathFile: string;
+  UB: TUniBaseManager;
+
 begin
   {$IFDEF MSWINDOWS}
   // 单实例检查
@@ -56,8 +65,33 @@ begin
   try
   {$ENDIF}
     Application.Initialize;
+
+    // 确保 root.txt 存在（默认指向 EXE 目录）
+    RootPathDir := ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+    RootPathFile := TPath.Combine(RootPathDir, 'root.txt');
+    if not FileExists(RootPathFile) then
+      TFile.WriteAllText(RootPathFile, RootPathDir, TEncoding.UTF8);
+
+    // 初始化 UniBase（必须在 CreateForm 之前）
+    UB := UniBase.Manager.UniBase;
+    if not UB.Initialize then
+    begin
+      ShowMessage('UniBase init failed: ' + UB.LastError);
+      Exit;
+    end;
+
+    // 设置初始语言为英文，避免在翻译前出现乱码
+    UB.I18n.CurrentLanguage := 'en-US';
+
     Application.CreateForm(TMainForm, MainForm);
+
+    // 触发 UniBase 延迟初始化回调
+    UB.FireReadyCallbacks;
+
     Application.Run;
+
+    // 应用退出前释放 UniBase
+    UB.Finalize;
   {$IFDEF MSWINDOWS}
   finally
     TSingleInstance.Unlock;

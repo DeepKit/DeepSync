@@ -59,6 +59,9 @@ type
 
 implementation
 
+uses
+  System.Zip;
+
 { TSyncthingProcess }
 
 constructor TSyncthingProcess.Create;
@@ -116,9 +119,11 @@ begin
 end;
 
 function TSyncthingProcess.FindSyncthing: Boolean;
+const
+  EMBEDDED_ZIP_NAME = 'syncthing-windows-amd64-v2.0.12.zip';
 var
   SearchPaths: TArray<string>;
-  Path: string;
+  Path, ExeDir, ZipPath: string;
 begin
   Result := False;
   
@@ -130,9 +135,10 @@ begin
   end;
   
   // 搜索常见位置
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
   SearchPaths := [
-    TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'syncthing\syncthing.exe'),
-    TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'syncthing.exe'),
+    TPath.Combine(ExeDir, 'syncthing\syncthing.exe'),
+    TPath.Combine(ExeDir, 'syncthing.exe'),
     TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing\syncthing.exe'),
     'C:\Program Files\Syncthing\syncthing.exe',
     'C:\Syncthing\syncthing.exe'
@@ -143,6 +149,23 @@ begin
     if TFile.Exists(Path) then
     begin
       FSyncthingPath := Path;
+      Result := True;
+      Exit;
+    end;
+  end;
+  
+  // 若未找到，尝试从内置压缩包静默解压到 EXE 目录下的 syncthing\ 目录
+  ZipPath := TPath.Combine(ExeDir, EMBEDDED_ZIP_NAME);
+  if not TFile.Exists(ZipPath) then
+  begin
+    // 开发环境：zip 通常放在 dist\ 目录下
+    ZipPath := TPath.Combine(TPath.Combine(ExeDir, 'dist'), EMBEDDED_ZIP_NAME);
+  end;
+  
+  if TFile.Exists(ZipPath) then
+  begin
+    if ExtractSyncthing(ZipPath) and TFile.Exists(FSyncthingPath) then
+    begin
       Result := True;
       Exit;
     end;
@@ -358,22 +381,38 @@ end;
 
 function TSyncthingProcess.ExtractSyncthing(const AZipPath: string): Boolean;
 var
-  DestDir: string;
+  DestDir, ExeDir: string;
+  Zip: TZipFile;
+  I: Integer;
+  EntryName, FileName, TargetPath: string;
 begin
   Result := False;
   
   if not TFile.Exists(AZipPath) then Exit;
   
-  DestDir := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'syncthing');
-  
-  // 使用 Shell 解压
-  // 注意：实际实现可能需要使用第三方库如 Abbrevia 或调用 PowerShell
-  // 这里只是占位实现
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
+  DestDir := TPath.Combine(ExeDir, 'syncthing');
   
   try
     ForceDirectories(DestDir);
-    // TODO: 实现解压逻辑
-    // 可以使用 TZipFile 或调用 PowerShell Expand-Archive
+    
+    Zip := TZipFile.Create;
+    try
+      Zip.Open(AZipPath, zmRead);
+      // 解压 syncthing.exe（忽略内部目录结构，直接展开到 syncthing\ 目录）
+      for I := 0 to Zip.FileCount - 1 do
+      begin
+        EntryName := Zip.FileNames[I];
+        FileName := TPath.GetFileName(EntryName);
+        if SameText(FileName, 'syncthing.exe') then
+        begin
+          TargetPath := TPath.Combine(DestDir, FileName);
+          Zip.Extract(I, TargetPath);
+        end;
+      end;
+    finally
+      Zip.Free;
+    end;
     
     FSyncthingPath := TPath.Combine(DestDir, 'syncthing.exe');
     Result := TFile.Exists(FSyncthingPath);

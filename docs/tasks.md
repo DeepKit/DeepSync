@@ -1,8 +1,8 @@
 # OmniSync 全能同步 - 任务规划
 
 **创建日期**: 2025-12-05
-**更新日期**: 2025-12-09
-**状态**: Phase 8 全部完成，Phase 9 规划中
+**更新日期**: 2025-12-10
+**状态**: Phase 9 编译通过，UniBase基础集成完成，功能完善中
 
 ### 项目信息
 - **英文名**: OmniSync
@@ -24,150 +24,116 @@
 | Phase 6 | 质量与构建 | 2025-12-06 |
 || Phase 7 | 功能扩展 (P0/P1/P2) + 深度审查修复 | 2025-12-07 |
 || Phase 8 | 待修复问题 + 优化改进 + 未来功能 | 2025-12-07 |
+|| Phase 9 | 快传与屏幕共享核心代码 | 2025-12-10 |
 
 ---
 
 ## Phase 9: 快传与屏幕共享（进行中）
 
-### 9.0 UniBase 框架集成（基础设施）
-- 🔲 9.0.1 UniBase 初始化
-  - 在 OmniSync.dpr 中初始化 UniBase
-  - 配置 ConfigDB 和 DataDB 分离
-  - 创建 root.txt 和数据库文件
-- 🔲 9.0.2 配置迁移
-  - 将现有配置迁移到 UniBase.Config
-  - 窗口位置使用 UniBase.FormState
-  - 日志使用 Logger() 全局函数
-- 🔲 9.0.3 国际化集成
+### 9.0 UniBase 框架集成（P0 - 基础设施）
+- ☑ 9.0.1 UniBase 初始化
+  - ☑ 在 OmniSync.dpr 中初始化 UniBase
+  - ☑ 配置 ConfigDB 和 DataDB 分离
+  - ☑ 创建 root.txt 和数据库文件
+  - ☑ 修复 Delphi 单元名冲突问题 (UniBase.xxx vs 单元引用)
+- ☑ 9.0.2 配置与任务迁移
+  - ☑ 全局配置迁移到 UniBase.Config（uAppConfig.LoadFromUniBase/SaveToUniBase）
+  - ☑ OmniSync 局域网任务从 `local_tasks.json` 迁移到 DataDB `sync_tasks` 表（TTaskManager + TSyncDatabase）
+  - ☑ 主窗体窗口位置使用 UniBase.FormState 存储与恢复
+  - ☑ 日志统一通过 UniBase.Logger 持久化（UI + TaskManager 转发）
+- ▢ 9.0.3 国际化集成
   - 所有硬编码文本改为 T() / TFmt()
-  - 创建 zh-CN 和 en-US 翻译文件
+  - 创建 langs/zh-CN.ini 和 langs/en-US.ini
   - 在 I18nTexts 表中导入翻译
 
-### 9.1 Syncthing 自动初始化（P0）
-- 🔲 9.1.1 Syncthing 静默安装
-  - 打包时将 syncthing.exe 放入 syncthing/ 目录
-  - 首次启动检测并启动 Syncthing
-  - 完全静默，无用户提示
-- 🔲 9.1.2 Syncthing 状态检测
-  - 检测进程是否运行
-  - 检测 API (127.0.0.1:8384) 是否可用
-  - 至少 1 个设备已连接才启用远程功能
-- 🔲 9.1.3 设备列表同步
-  - 从 Syncthing API 获取设备列表
-  - 显示设备在线状态
-  - 支持设备昵称设置（本地和远程）
+### 9.1 Syncthing 自动初始化完善（P0）
+- ▢ 9.1.1 Syncthing 自动启动优化
+  - 检测 syncthing/ 目录是否存在
+  - 首次启动自动解压并初始化
+  - 完全静默，后台运行
+- ▢ 9.1.2 设备昵称管理
+  - 从 UniBase.Config 读取设备昵称
+  - 设备列表界面支持编辑昵称
+  - 同步到 Syncthing config.xml
 
-### 9.2 快传系统（P0 - 核心卖点）
-- 🔲 9.2.1 快传浮动窗口 UI
-  - 创建可 Dock 到主窗体或独立浮动的窗口
-  - Dock 状态：顶部显示 [发送▼] [接收(3)] [↗弹出]
-  - 独立状态：上部接收区 + 下部发送区
-  - 设备复选框列表（选择发送目标）
-- 🔲 9.2.2 文字快传
-  - 粘贴文字到快传区发送
-  - 接收方显示文字 + [复制] [删除] 按钮
-  - ☐ 自动复制到剪贴板选项
-  - ☐ 实时同步剪贴板选项
-- 🔲 9.2.3 图片快传
-  - 拖拽图片文件到快传区
-  - 接收方显示缩略图 + [保存] [打开] 按钮
-  - 图片保存到 data/quickshare/images/
-- 🔲 9.2.4 小文件快传 (<10MB)
-  - 直接 TCP 传输（通过 Syncthing 获取 IP）
-  - 简单进度条显示
-- 🔲 9.2.5 大文件快传 (10MB-100MB)
-  - 分块传输 + 断点续传
-  - 快传区变为进度显示面板
-  - 显示：块进度、速度、剩余时间
-  - [暂停] [取消] 按钮
-- 🔲 9.2.6 历史记录系统
-  - 每条记录一个 JSON 文件（时间戳_uuid.json）
-  - 免费版：10 条历史 + 10 张图片
-  - 解锁版：1000 条历史 + 1000 张图片
-  - [查看历史] 按钮弹出历史列表（支持删除、复制、拖动排序）
-- 🔲 9.2.7 文件大小限制
-  - 免费版：禁止选择 >100MB 文件
-  - 解锁版：无限制
-  - 提示用户升级
+### 9.2 快传 UI 功能完善（P0 - 核心卖点）
+- ▢ 9.2.1 快传窗口集成到主界面
+  - 主窗体添加快传按钮
+  - 实现 Dock 模式（顶部收起）
+  - 实现浮动模式（独立窗口）
+- ▢ 9.2.2 文字快传实现
+  - 粘贴/输入文字发送
+  - 接收方显示 + 一键复制
+  - 集成 TQuickShareManager
+- ▢ 9.2.3 图片快传实现
+  - 拖拽图片文件/粘贴剪贴板图片
+  - 显示缩略图预览
+  - [保存] [打开] 功能
+- ▢ 9.2.4 文件快传实现
+  - 拖拽文件到快传区
+  - TCP 直传 (<10MB)
+  - Syncthing 传输 (10-100MB)
+  - 进度条显示
+- ▢ 9.2.5 历史记录 UI
+  - [查看历史] 按钮
+  - 历史列表窗口
+  - 删除/复制/重新发送功能
+- ▢ 9.2.6 文件大小限制提示
+  - 100MB 限制检测
+  - 升级提示对话框
 
-### 9.3 屏幕共享系统（P1）
-- 🔲 9.3.1 Delphi TCP 屏幕共享（基础版）
-  - GDI 截图 + JPEG 压缩
-  - Indy TCP Server/Client
-  - 帧率：10-30fps 可调
-  - 质量：30-90 可调
-- 🔲 9.3.2 多光标系统
-  - 协议：光标坐标包 [type=cursor][x][y][user_id][color]
-  - 光标渲染：自动配色 + 设备名/昵称标签
-  - 延时淡出动画（2秒静止 + 0.5秒淡出）
-  - 性能优化：最多 3 个远程光标同时移动
-- 🔲 9.3.3 悬浮工具栏
-  - 位置：顶部中间，可拖动
-  - 第一排：🎥 共享中 | 观看: 4 | 光标: 3/3 | [⏸] [⏹]
-  - 第二排：☑ 设备A 🖱️  ☑ 设备B 🖱️  ☑ 设备C 🖱️  ☑ 设备D
-  - 点击 🖱️ 切换光标权限
-- 🔲 9.3.4 观看端 UI
-  - 显示远程屏幕画面
-  - 显示其他观看者的光标
-  - 连接状态、帧率、延迟统计
-  - [全屏] [画中画] 按钮
-- 🔲 9.3.5 WebRTC 屏幕共享（高级版）
-  - 复用 webrtc/js 代码
-  - 通过 WebView2 嵌入
-  - 自动选择：LAN 用 TCP，跨网用 WebRTC
-  - 信令服务器：提供公共服务器（需部署）
+### 9.3 屏幕共享 UI 功能完善（P1）
+- ▢ 9.3.1 屏幕共享集成到主界面
+  - 主窗体添加屏幕共享按钮
+  - 启动共享/观看屏幕功能
+  - 集成 TScreenShareServer/Client
+- ▢ 9.3.2 多光标系统实现
+  - 光标数据包发送/接收
+  - 光标渲染（颜色 + 昵称）
+  - 2秒静止 + 0.5秒淡出动画
+- ▢ 9.3.3 悬浮工具栏 UI
+  - 创建半透明浮动窗口
+  - 状态显示 + 控制按钮
+  - 设备列表 + 光标切换
+- ▢ 9.3.4 观看端优化
+  - 帧率/延迟统计显示
+  - 全屏/画中画模式
+  - 连接状态指示
 
-### 9.4 解锁功能边界
-- 🔲 9.4.1 快传解锁
-  - 免费版：10 条历史、10 张图片、<100MB 文件
-  - 解锁版：1000 条历史、1000 张图片、无限文件大小
-- 🔲 9.4.2 多光标解锁
-  - 免费版：1 本机 + 1 远程光标
-  - 解锁版：1 本机 + 3 远程光标
-  - 发送方在悬浮工具栏中选择哪些光标可见
-
----
-
-## Phase 8: 已完成任务（归档）
-
-### P1 待修复问题
-- ✅ 8.1 残留 .tmp 文件清理机制 (uAtomicWrite.pas)
-  - 原子文件写入（先写 .tmp 再 MoveFileEx）
-  - 启动时自动清理残留 .tmp 文件
-- ✅ 8.2 空目录删除同步支持 (uSyncEngine.pas)
-  - DetectAndPropagateDeletes 增加空目录检测
-  - 按路径长度降序排序确保子目录先删除
-  - 跳过回收站目录和忽略规则匹配的目录
-
-### P2 优化改进
-- ✅ 8.3 大规模同步日志性能优化 (uLogger.pas)
-  - 异步日志写入（后台线程批量处理）
-  - 批量写入减少 I/O 操作
-  - 可配置刷新间隔和批量大小
-- ✅ 8.4 新用户空状态引导 (uMainForm)
-  - 空任务列表时显示友好引导界面
-  - 根据当前页面类型显示不同引导文本
-  - 一键创建新任务按钮
-
-### P3 未来功能
-- ✅ 8.5 冲突解决 UI (uConflictResolveForm.pas)
-  - 显示源/目标文件对比信息
-  - 支持 保留源/保留目标/保留两个/跳过 四种选择
-  - 可选"应用到所有冲突"
-- ✅ 8.6 同步历史记录 (uSyncHistoryForm.pas)
-  - 显示同步历史列表
-  - 支持按时间过滤（全部/7天/30天）
-  - 详情面板显示文件统计
-  - 支持清空历史
-- ✅ 8.7 文件过滤规则 UI (uFilterRulesForm.pas)
-  - 常用预设列表（临时文件/编译产物/版本控制等）
-  - 多行编辑器支持
-  - 语法说明（通配符/正则/大小/时间）
+### 9.4 解锁功能边界（P2）
+- ▢ 9.4.1 快传解锁检测
+  - 集成 UniBase.Unlock 模块
+  - 历史记录数量限制（10/1000）
+  - 文件大小限制（100MB/无限）
+- ▢ 9.4.2 多光标解锁检测
+  - 远程光标数量限制（1/3）
+  - 工具栏显示解锁状态
 
 ---
 
 ## 参考资源
 
-- Syncthing 官网: https://syncthing.net/
-- Syncthing REST API 文档: https://docs.syncthing.net/dev/rest.html
-- Syncthing 下载: https://github.com/syncthing/syncthing/releases
+### Phase 9 技术文档
+- **WARP.md** - AI开发文档（项目根目录）
+- **docs/屏幕快传功能设计.md** - 需求分析文档
+- **技术设计计划** - Phase 9 技术架构和实现方案
+- **docs/ui/*.svg** - UI 设计原型
+
+### UniBase 框架
+- **UniBase 集成指南**: D:\_Progs\02Business\UniBase\docs\01.01.uniBase-4AI-集成指南-v1.0.md
+- **UniBase 文档索引**: D:\_Progs\02Business\UniBase\docs\00.00.uniBase-文档索引-v1.0.md
+- **发布更新指南**: D:\_Progs\02Business\UniBase\docs\10.01.uniBase-4AI-发布更新解锁集成指南-v1.0.md
+- **私域流量指南**: D:\_Progs\02Business\UniBase\docs\10.03.uniBase-4H-私域流量运营指南-v1.0.md
+
+### Delphi 开发规范
+- **Delphi 程序开发约定指南**: D:\_Progs\05docs\delphi程序开发约定指南.md
+
+### Syncthing
+- **Syncthing 官网**: https://syncthing.net/
+- **Syncthing REST API 文档**: https://docs.syncthing.net/dev/rest.html
+- **Syncthing 下载**: https://github.com/syncthing/syncthing/releases
+- **本地打包**: dist/syncthing-windows-amd64-v2.0.12.zip
+
+### WebRTC
+- **WebRTC 演示**: webrtc/index.html
+- **信令服务器**: scripts/signaling_server.py

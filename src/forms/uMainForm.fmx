@@ -155,10 +155,10 @@ object MainForm: TMainForm
         end
         object LayoutEmptyState: TLayout
           Align = Client
-          Visible = False
           Size.Width = 640.000000000000000000
           Size.Height = 305.000000000000000000
           Size.PlatformDefault = False
+          Visible = False
           object RectEmptyState: TRectangle
             Fill.Color = x08000000
             Position.X = 120.000000000000000000
@@ -178,7 +178,7 @@ object MainForm: TMainForm
               Size.PlatformDefault = False
               TextSettings.Font.Size = 40.000000000000000000
               TextSettings.HorzAlign = Center
-              Text = #128193
+              Text = #62657
             end
             object LblEmptyTitle: TLabel
               StyledSettings = []

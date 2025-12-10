@@ -64,8 +64,10 @@ type
     FOnTaskProgress: TTaskProgressEvent;
     FOnLog: TLogEvent;
     
-    procedure LoadLocalTasks;
-    procedure SaveLocalTasks;
+    procedure LoadLocalTasks;                // 从 DataDB 加载（若为空则尝试从旧 JSON 迁移）
+    procedure LoadLocalTasksFromJson;        // 仅用于 9.0.2 迁移兼容
+    procedure MigrateLocalTasksFromJsonToDatabase(const LegacyFile: string);
+    procedure SaveLocalTasks;                // 兼容旧调用，现为 no-op（任务持久化由 DataDB 负责）
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
     procedure DoTaskUpdatedSync(Task: TOmniTask);
@@ -119,7 +121,9 @@ type
 implementation
 
 uses
-  System.DateUtils;
+  System.DateUtils,
+  UniBase.Manager,
+  UniBase.Config;
 
 function IsPathNested(const Path1, Path2: string): Boolean;
 var
@@ -163,19 +167,32 @@ end;
 constructor TTaskManager.Create(const ADataPath: string);
 var
   DBPath: string;
+  RelDbPath: string;
 begin
   inherited Create;
-  FDataPath := ADataPath;
   FLocalTasks := TObjectList<TOmniTask>.Create(True);
   FRemoteTasks := TObjectList<TOmniTask>.Create(True);
   FRunningTaskIDs := TList<string>.Create;
   FCancelTokens := TDictionary<string, TEvent>.Create;
   FIsDestroying := False;
   
-  if not TDirectory.Exists(FDataPath) then
+  // 使用 UniBase.Config 管理 DB2 路径，默认 data\omnisync.db（相对 RootPath）
+  RelDbPath := GetConfig('DB2.Path', '');
+  if RelDbPath = '' then
+  begin
+    RelDbPath := 'data' + PathDelim + 'omnisync.db';
+    SetConfig('DB2.Path', RelDbPath);
+  end;
+  
+  if TPath.IsRelativePath(RelDbPath) then
+    DBPath := TPath.Combine(UniBase.Manager.UniBase().RootPath, RelDbPath)
+  else
+    DBPath := RelDbPath;
+  
+  FDataPath := TPath.GetDirectoryName(DBPath);
+  if (FDataPath <> '') and not TDirectory.Exists(FDataPath) then
     TDirectory.CreateDirectory(FDataPath);
   
-  DBPath := TPath.Combine(FDataPath, 'omnisync.db');
   FSyncDatabase := TSyncDatabase.Create(DBPath);
   FSyncDatabase.Connect;
   FSyncEngine := TSyncEngine.CreateWithDatabase(nil, FSyncDatabase);
@@ -221,8 +238,22 @@ end;
 
 procedure TTaskManager.DoLog(const AMessage: string; ALevel: Integer);
 begin
+  // Forward to UI
   if Assigned(FOnLog) then
     FOnLog(Self, AMessage, ALevel);
+  
+  // Also forward to UniBase logger for persistent logging
+  try
+    case ALevel of
+      0: UBLogger.Info(AMessage, 'OmniSync.TaskManager');
+      1: UBLogger.Warn(AMessage, 'OmniSync.TaskManager');
+      2: UBLogger.Error(AMessage, 'OmniSync.TaskManager');
+    else
+      UBLogger.Debug(AMessage, 'OmniSync.TaskManager');
+    end;
+  except
+    // Never raise from logging
+  end;
 end;
 
 procedure TTaskManager.DoTaskUpdatedSync(Task: TOmniTask);
@@ -422,6 +453,59 @@ end;
 
 procedure TTaskManager.LoadLocalTasks;
 var
+  DbTasks: TArray<uSyncDatabase.TSyncTask>;
+  DbTask: uSyncDatabase.TSyncTask;
+  Task: TOmniTask;
+  LegacyFile: string;
+begin
+  // 先尝试从 DataDB 加载
+  FLocalTasks.Clear;
+  try
+    DbTasks := FSyncDatabase.GetAllSyncTasks;
+    for DbTask in DbTasks do
+    begin
+      Task := TOmniTask.Create;
+      Task.FID := IntToStr(DbTask.TaskID);
+      Task.FTaskType := ottLocal;
+      Task.FName := DbTask.Name;
+      Task.FSourcePath := DbTask.SourcePath;
+      Task.FTargetPath := DbTask.TargetPath;
+      Task.FEnabled := DbTask.IsEnabled;
+      Task.FStatus := otsIdle;
+      
+      Task.FLocalTaskData.TaskName := Task.FName;
+      Task.FLocalTaskData.SourcePath := Task.FSourcePath;
+      Task.FLocalTaskData.TargetPath := Task.FTargetPath;
+      Task.FLocalTaskData.SyncMode := Integer(DbTask.SyncMode);
+      Task.FLocalTaskData.SyncDirection := Integer(DbTask.SyncDirection);
+      Task.FLocalTaskData.FileCategory := Integer(DbTask.FileType);
+      Task.FLocalTaskData.Enabled := Task.FEnabled;
+      
+      FLocalTasks.Add(Task);
+    end;
+  except
+    on E: Exception do
+      DoLog('从数据库加载局域网任务失败: ' + E.Message, 2);
+  end;
+
+  if FLocalTasks.Count > 0 then
+  begin
+    DoLog(Format('已从数据库加载 %d 个局域网同步任务', [FLocalTasks.Count]), 0);
+    Exit;
+  end;
+
+  // 如果数据库为空，尝试从旧 JSON 迁移（9.0.2）
+  LegacyFile := TPath.Combine(FDataPath, 'local_tasks.json');
+  if TFile.Exists(LegacyFile) then
+  begin
+    LoadLocalTasksFromJson;
+    if FLocalTasks.Count > 0 then
+      MigrateLocalTasksFromJsonToDatabase(LegacyFile);
+  end;
+end;
+
+procedure TTaskManager.LoadLocalTasksFromJson;
+var
   FilePath, JSONStr: string;
   JSONArr: TJSONArray;
   JSONObj: TJSONObject;
@@ -453,6 +537,7 @@ begin
         Task.FLocalTaskData.SourcePath := Task.FSourcePath;
         Task.FLocalTaskData.TargetPath := Task.FTargetPath;
         Task.FLocalTaskData.SyncMode := JSONObj.GetValue<Integer>('syncMode', 0);
+        // 旧 JSON 中未保存 SyncDirection，保留默认值 0（源→目标）
         Task.FLocalTaskData.FileCategory := JSONObj.GetValue<Integer>('fileCategory', 0);
         Task.FLocalTaskData.Enabled := Task.FEnabled;
         
@@ -462,53 +547,121 @@ begin
       JSONArr.Free;
     end;
     
-    DoLog(Format('已加载 %d 个局域网同步任务', [FLocalTasks.Count]), 0);
+    DoLog(Format('已从 local_tasks.json 加载 %d 个局域网同步任务（待迁移到 DataDB）', [FLocalTasks.Count]), 0);
   except
     on E: Exception do
-      DoLog('加载局域网任务失败: ' + E.Message, 2);
+      DoLog('加载旧版局域网任务失败: ' + E.Message, 2);
   end;
+end;
+
+procedure TTaskManager.MigrateLocalTasksFromJsonToDatabase(const LegacyFile: string);
+var
+  Task: TOmniTask;
+  DbTask: uSyncDatabase.TSyncTask;
+  NewID: Integer;
+begin
+  if not Assigned(FSyncDatabase) then Exit;
+  
+  for Task in FLocalTasks do
+  begin
+    if Task.TaskType <> ottLocal then
+      Continue;
+    FillChar(DbTask, SizeOf(DbTask), 0);
+    DbTask.TaskID := 0;
+    DbTask.Name := Task.Name;
+    DbTask.SourcePath := Task.SourcePath;
+    DbTask.TargetPath := Task.TargetPath;
+    DbTask.SyncMode := uSyncDatabase.TSyncMode(Task.LocalTaskData.SyncMode);
+    DbTask.SyncDirection := uSyncDatabase.sdSourceToTarget; // 旧版未保存方向，统一按源→目标处理
+    DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
+    DbTask.IsEnabled := Task.Enabled;
+    DbTask.FilterRules := '';
+    DbTask.PresetID := 0;
+    DbTask.FileType := uSyncDatabase.TFileCategory(Task.LocalTaskData.FileCategory);
+    DbTask.UseHashComparison := False;
+    DbTask.HashOption := 1;
+    
+    try
+      NewID := FSyncDatabase.CreateSyncTask(DbTask);
+    except
+      on E: Exception do
+      begin
+        DoLog('迁移任务到数据库失败: ' + Task.Name + ' - ' + E.Message, 2);
+        Continue;
+      end;
+    end;
+    
+    if NewID > 0 then
+      Task.FID := IntToStr(NewID)
+    else
+      DoLog('迁移任务到数据库失败: ' + Task.Name + '（CreateSyncTask 返回非正值）', 2);
+  end;
+
+  // 迁移完成后删除旧 JSON，避免重复迁移
+  try
+    if TFile.Exists(LegacyFile) then
+      TFile.Delete(LegacyFile);
+  except
+    // 删除失败不影响后续运行
+  end;
+  
+  DoLog('已将局域网任务从 local_tasks.json 迁移到 DataDB（sync_tasks 表）', 0);
 end;
 
 procedure TTaskManager.SaveLocalTasks;
-var
-  FilePath: string;
-  JSONArr: TJSONArray;
-  JSONObj: TJSONObject;
-  Task: TOmniTask;
 begin
-  FilePath := TPath.Combine(FDataPath, 'local_tasks.json');
-  JSONArr := TJSONArray.Create;
-  try
-    for Task in FLocalTasks do
-    begin
-      JSONObj := TJSONObject.Create;
-      JSONObj.AddPair('id', Task.ID);
-      JSONObj.AddPair('name', Task.Name);
-      JSONObj.AddPair('source', Task.SourcePath);
-      JSONObj.AddPair('target', Task.TargetPath);
-      JSONObj.AddPair('enabled', TJSONBool.Create(Task.Enabled));
-      JSONObj.AddPair('syncMode', TJSONNumber.Create(Task.LocalTaskData.SyncMode));
-      JSONObj.AddPair('fileCategory', TJSONNumber.Create(Task.LocalTaskData.FileCategory));
-      JSONArr.AddElement(JSONObj);
-    end;
-    TAtomicWrite.WriteAllText(FilePath, JSONArr.ToJSON, TEncoding.UTF8);
-  finally
-    JSONArr.Free;
-  end;
+  // 9.0.2 起，局域网任务改由 DataDB (TSyncDatabase.sync_tasks) 持久化，
+  // 此方法仅为兼容旧调用，不再写入 local_tasks.json。
 end;
 
 function TTaskManager.AddLocalTask(const Data: TLocalTaskData): TOmniTask;
+var
+  DbTask: uSyncDatabase.TSyncTask;
+  NewID: Integer;
 begin
+  Result := nil;
   // 检查路径嵌套
   if IsPathNested(Data.SourcePath, Data.TargetPath) then
   begin
     DoLog('创建任务失败: 源目录和目标目录不能相同或相互包含', 2);
-    Result := nil;
     Exit;
   end;
 
+  // 先写入 DataDB
+  FillChar(DbTask, SizeOf(DbTask), 0);
+  DbTask.TaskID := 0;
+  DbTask.Name := Data.TaskName;
+  DbTask.SourcePath := Data.SourcePath;
+  DbTask.TargetPath := Data.TargetPath;
+  DbTask.SyncMode := uSyncDatabase.TSyncMode(Data.SyncMode);
+  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(Data.SyncDirection);
+  DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
+  DbTask.IsEnabled := Data.Enabled;
+  DbTask.FilterRules := '';
+  DbTask.PresetID := 0;
+  DbTask.FileType := uSyncDatabase.TFileCategory(Data.FileCategory);
+  DbTask.UseHashComparison := False;
+  DbTask.HashOption := 1;
+
+  try
+    NewID := FSyncDatabase.CreateSyncTask(DbTask);
+  except
+    on E: Exception do
+    begin
+      DoLog('创建局域网任务失败（数据库错误）: ' + E.Message, 2);
+      Exit;
+    end;
+  end;
+
+  if NewID <= 0 then
+  begin
+    DoLog('创建局域网任务失败: 无法写入数据库', 2);
+    Exit;
+  end;
+
+  // 建立内存对象
   Result := TOmniTask.Create;
-  Result.FID := GenerateTaskID;
+  Result.FID := IntToStr(NewID);
   Result.FTaskType := ottLocal;
   Result.FName := Data.TaskName;
   Result.FSourcePath := Data.SourcePath;
@@ -518,7 +671,6 @@ begin
   Result.FLocalTaskData := Data;
   
   FLocalTasks.Add(Result);
-  SaveLocalTasks;
   DoLog('创建局域网任务: ' + Data.TaskName, 0);
   
   if Assigned(FOnTaskAdded) then
@@ -528,6 +680,8 @@ end;
 function TTaskManager.UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
 var
   Task: TOmniTask;
+  DbTask: uSyncDatabase.TSyncTask;
+  DbID: Integer;
 begin
   Result := False;
   Task := GetTaskByID(TaskID);
@@ -540,13 +694,49 @@ begin
     Exit;
   end;
   
+  // 更新内存对象
   Task.FName := Data.TaskName;
   Task.FSourcePath := Data.SourcePath;
   Task.FTargetPath := Data.TargetPath;
   Task.FEnabled := Data.Enabled;
   Task.FLocalTaskData := Data;
+
+  // 更新 DataDB
+  if not TryStrToInt(Task.ID, DbID) then
+  begin
+    DoLog('更新局域网任务失败: 无效的任务 ID（非数字）: ' + Task.ID, 2);
+    Exit;
+  end;
+
+  FillChar(DbTask, SizeOf(DbTask), 0);
+  DbTask.TaskID := DbID;
+  DbTask.Name := Data.TaskName;
+  DbTask.SourcePath := Data.SourcePath;
+  DbTask.TargetPath := Data.TargetPath;
+  DbTask.SyncMode := uSyncDatabase.TSyncMode(Data.SyncMode);
+  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(Data.SyncDirection);
+  DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
+  DbTask.IsEnabled := Data.Enabled;
+  DbTask.FilterRules := '';
+  DbTask.PresetID := 0;
+  DbTask.FileType := uSyncDatabase.TFileCategory(Data.FileCategory);
+  DbTask.UseHashComparison := False;
+  DbTask.HashOption := 1;
+
+  try
+    if not FSyncDatabase.UpdateSyncTask(DbTask) then
+    begin
+      DoLog('更新局域网任务失败: 数据库更新失败', 2);
+      Exit;
+    end;
+  except
+    on E: Exception do
+    begin
+      DoLog('更新局域网任务失败（数据库错误）: ' + E.Message, 2);
+      Exit;
+    end;
+  end;
   
-  SaveLocalTasks;
   Result := True;
   DoLog('更新局域网任务: ' + Data.TaskName, 0);
   
@@ -558,6 +748,7 @@ function TTaskManager.DeleteLocalTask(const TaskID: string): Boolean;
 var
   I: Integer;
   Task: TOmniTask;
+  DbID: Integer;
 begin
   Result := False;
   for I := FLocalTasks.Count - 1 downto 0 do
@@ -565,11 +756,23 @@ begin
     if FLocalTasks[I].ID = TaskID then
     begin
       Task := FLocalTasks[I];
+      
+      // 先尝试删除数据库记录
+      if TryStrToInt(Task.ID, DbID) then
+      begin
+        try
+          if not FSyncDatabase.DeleteSyncTask(DbID) then
+            DoLog('删除局域网任务数据库记录失败: ' + Task.Name, 1);
+        except
+          on E: Exception do
+            DoLog('删除局域网任务数据库记录异常: ' + E.Message, 2);
+        end;
+      end;
+      
       DoLog('删除局域网任务: ' + Task.Name, 0);
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
       FLocalTasks.Delete(I);
-      SaveLocalTasks;
       Result := True;
       Break;
     end;
@@ -612,8 +815,9 @@ begin
   TaskName := Task.Name;
   TaskSource := Task.SourcePath;
   TaskTarget := Task.TargetPath;
-  DBPath := TPath.Combine(FDataPath, 'omnisync.db');
+  DBPath := FSyncDatabase.DatabasePath;
   var TaskFileCategory := Task.LocalTaskData.FileCategory;
+  var TaskIntID := StrToIntDef(Task.ID, 0);
   
   // 异步执行同步任务
   TThread.CreateAnonymousThread(
@@ -639,6 +843,7 @@ begin
         
         EngineTask := uSyncEngine.TSyncTask.CreateWithDatabase(LocalDatabase);
         try
+          EngineTask.TaskID := TaskIntID;
           EngineTask.Name := TaskName;
           EngineTask.SourcePath := TaskSource;
           EngineTask.TargetPath := TaskTarget;

@@ -95,6 +95,8 @@ type
     constructor Create;
     function GetDefaultConfigPath: string;
     procedure LoadDefaults;
+    procedure LoadFromUniBase;
+    function SaveToUniBase: Boolean;
   public
     destructor Destroy; override;
     
@@ -145,7 +147,9 @@ function AppConfig: TAppConfig;
 implementation
 
 uses
-  System.Variants;
+  System.Variants,
+  UniBase.Manager,
+  UniBase.Config;
 
 function AppConfig: TAppConfig;
 begin
@@ -217,7 +221,14 @@ constructor TAppConfig.Create;
 begin
   inherited Create;
   FConfigPath := GetDefaultConfigPath;
+  // 先加载内置默认值
   LoadDefaults;
+  // 再从 UniBase.Config 覆盖（如有配置）
+  try
+    LoadFromUniBase;
+  except
+    // 如果 UniBase 尚未完全初始化或表结构未就绪，保持默认值即可
+  end;
   FDirty := False;
 end;
 
@@ -277,6 +288,57 @@ procedure TAppConfig.ResetToDefaults;
 begin
   LoadDefaults;
   FDirty := True;
+end;
+
+procedure TAppConfig.LoadFromUniBase;
+var
+  S: string;
+  Parts: TArray<string>;
+  I: Integer;
+begin
+  // FileCopy
+  FFileCopy.BufferSize := GetConfigInt('FileCopy.BufferSize', FFileCopy.BufferSize);
+  FFileCopy.MaxParallel := GetConfigInt('FileCopy.MaxParallel', FFileCopy.MaxParallel);
+  FFileCopy.RetryCount := GetConfigInt('FileCopy.RetryCount', FFileCopy.RetryCount);
+  FFileCopy.RetryDelayMs := GetConfigInt('FileCopy.RetryDelayMs', FFileCopy.RetryDelayMs);
+  S := GetConfig('FileCopy.LargeFileThreshold', '');
+  if S <> '' then
+    FFileCopy.LargeFileThreshold := StrToInt64Def(S, FFileCopy.LargeFileThreshold);
+
+  // NetworkRecovery
+  FNetworkRecovery.CheckIntervalSec := GetConfigInt('NetworkRecovery.CheckIntervalSec', FNetworkRecovery.CheckIntervalSec);
+  FNetworkRecovery.MaxRetries := GetConfigInt('NetworkRecovery.MaxRetries', FNetworkRecovery.MaxRetries);
+  S := GetConfig('NetworkRecovery.RetryDelays', '');
+  if S <> '' then
+  begin
+    Parts := S.Split([',']);
+    SetLength(FNetworkRecovery.RetryDelays, Length(Parts));
+    for I := 0 to High(Parts) do
+      FNetworkRecovery.RetryDelays[I] := StrToIntDef(Trim(Parts[I]), FNetworkRecovery.RetryDelays[I]);
+  end;
+
+  // SyncTaskDefaults
+  FSyncTaskDefaults.UseParallelCopy := GetConfigBool('SyncTaskDefaults.UseParallelCopy', FSyncTaskDefaults.UseParallelCopy);
+  FSyncTaskDefaults.ParallelCopyThreads := GetConfigInt('SyncTaskDefaults.ParallelCopyThreads', FSyncTaskDefaults.ParallelCopyThreads);
+  FSyncTaskDefaults.RealtimeIntervalMs := GetConfigInt('SyncTaskDefaults.RealtimeIntervalMs', Integer(FSyncTaskDefaults.RealtimeIntervalMs));
+  FSyncTaskDefaults.DebounceIntervalMs := GetConfigInt('SyncTaskDefaults.DebounceIntervalMs', Integer(FSyncTaskDefaults.DebounceIntervalMs));
+  FSyncTaskDefaults.UseHashComparison := GetConfigBool('SyncTaskDefaults.UseHashComparison', FSyncTaskDefaults.UseHashComparison);
+  FSyncTaskDefaults.UseAsyncCopy := GetConfigBool('SyncTaskDefaults.UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
+  FSyncTaskDefaults.CallbackOnMainThread := GetConfigBool('SyncTaskDefaults.CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
+
+  // Log
+  FLog.MaxFileSizeMB := GetConfigInt('Log.MaxFileSizeMB', FLog.MaxFileSizeMB);
+  FLog.MaxFileCount := GetConfigInt('Log.MaxFileCount', FLog.MaxFileCount);
+  FLog.EnableDebugOutput := GetConfigBool('Log.EnableDebugOutput', FLog.EnableDebugOutput);
+  FLog.EnableFileLogging := GetConfigBool('Log.EnableFileLogging', FLog.EnableFileLogging);
+
+  // RecycleBin
+  FRecycleBin.DefaultRetentionDays := GetConfigInt('RecycleBin.DefaultRetentionDays', FRecycleBin.DefaultRetentionDays);
+  FRecycleBin.CleanupIntervalHours := GetConfigInt('RecycleBin.CleanupIntervalHours', FRecycleBin.CleanupIntervalHours);
+
+  // FileScan
+  FFileScan.BatchSize := GetConfigInt('FileScan.BatchSize', FFileScan.BatchSize);
+  FFileScan.ProgressIntervalMs := GetConfigInt('FileScan.ProgressIntervalMs', FFileScan.ProgressIntervalMs);
 end;
 
 function TAppConfig.LoadFromFile(const APath: string): Boolean;
@@ -390,94 +452,64 @@ begin
 end;
 
 function TAppConfig.SaveToFile(const APath: string): Boolean;
+begin
+  // 9.0.2 之后配置改由 UniBase.Config 持久化，不再写入 config.json
+  Result := SaveToUniBase;
+end;
+
+function TAppConfig.SaveToUniBase: Boolean;
 var
-  FilePath: string;
-  JsonObj, Section: TJSONObject;
-  JsonArr: TJSONArray;
   I: Integer;
-  JsonStr: string;
-  Dir: string;
+  DelaysStr: string;
 begin
   Result := False;
-  
-  if APath <> '' then
-    FilePath := APath
-  else
-    FilePath := FConfigPath;
-  
   try
-    // 确保目录存在
-    Dir := TPath.GetDirectoryName(FilePath);
-    if (Dir <> '') and not TDirectory.Exists(Dir) then
-      TDirectory.CreateDirectory(Dir);
-    
-    JsonObj := TJSONObject.Create;
-    try
-      // FileCopy
-      Section := TJSONObject.Create;
-      Section.AddPair('BufferSize', TJSONNumber.Create(FFileCopy.BufferSize));
-      Section.AddPair('MaxParallel', TJSONNumber.Create(FFileCopy.MaxParallel));
-      Section.AddPair('RetryCount', TJSONNumber.Create(FFileCopy.RetryCount));
-      Section.AddPair('RetryDelayMs', TJSONNumber.Create(FFileCopy.RetryDelayMs));
-      Section.AddPair('LargeFileThreshold', TJSONNumber.Create(FFileCopy.LargeFileThreshold));
-      JsonObj.AddPair('FileCopy', Section);
-      
-      // NetworkRecovery
-      Section := TJSONObject.Create;
-      Section.AddPair('CheckIntervalSec', TJSONNumber.Create(FNetworkRecovery.CheckIntervalSec));
-      Section.AddPair('MaxRetries', TJSONNumber.Create(FNetworkRecovery.MaxRetries));
-      JsonArr := TJSONArray.Create;
-      for I := 0 to High(FNetworkRecovery.RetryDelays) do
-        JsonArr.Add(FNetworkRecovery.RetryDelays[I]);
-      Section.AddPair('RetryDelays', JsonArr);
-      JsonObj.AddPair('NetworkRecovery', Section);
-      
-      // SyncTaskDefaults
-      Section := TJSONObject.Create;
-      Section.AddPair('UseParallelCopy', TJSONBool.Create(FSyncTaskDefaults.UseParallelCopy));
-      Section.AddPair('ParallelCopyThreads', TJSONNumber.Create(FSyncTaskDefaults.ParallelCopyThreads));
-      Section.AddPair('RealtimeIntervalMs', TJSONNumber.Create(FSyncTaskDefaults.RealtimeIntervalMs));
-      Section.AddPair('DebounceIntervalMs', TJSONNumber.Create(FSyncTaskDefaults.DebounceIntervalMs));
-      Section.AddPair('UseHashComparison', TJSONBool.Create(FSyncTaskDefaults.UseHashComparison));
-      Section.AddPair('UseAsyncCopy', TJSONBool.Create(FSyncTaskDefaults.UseAsyncCopy));
-      Section.AddPair('CallbackOnMainThread', TJSONBool.Create(FSyncTaskDefaults.CallbackOnMainThread));
-      JsonObj.AddPair('SyncTaskDefaults', Section);
-      
-      // Log
-      Section := TJSONObject.Create;
-      Section.AddPair('MaxFileSizeMB', TJSONNumber.Create(FLog.MaxFileSizeMB));
-      Section.AddPair('MaxFileCount', TJSONNumber.Create(FLog.MaxFileCount));
-      Section.AddPair('EnableDebugOutput', TJSONBool.Create(FLog.EnableDebugOutput));
-      Section.AddPair('EnableFileLogging', TJSONBool.Create(FLog.EnableFileLogging));
-      JsonObj.AddPair('Log', Section);
-      
-      // RecycleBin
-      Section := TJSONObject.Create;
-      Section.AddPair('DefaultRetentionDays', TJSONNumber.Create(FRecycleBin.DefaultRetentionDays));
-      Section.AddPair('CleanupIntervalHours', TJSONNumber.Create(FRecycleBin.CleanupIntervalHours));
-      JsonObj.AddPair('RecycleBin', Section);
-      
-      // FileScan
-      Section := TJSONObject.Create;
-      Section.AddPair('BatchSize', TJSONNumber.Create(FFileScan.BatchSize));
-      Section.AddPair('ProgressIntervalMs', TJSONNumber.Create(FFileScan.ProgressIntervalMs));
-      JsonObj.AddPair('FileScan', Section);
-      
-      // 格式化输出
-      JsonStr := JsonObj.Format(2);
-      TFile.WriteAllText(FilePath, JsonStr, TEncoding.UTF8);
-      
-      FConfigPath := FilePath;
-      FDirty := False;
-      Result := True;
-    finally
-      JsonObj.Free;
-    end;
-  except
-    on E: Exception do
+    // FileCopy
+    SetConfigInt('FileCopy.BufferSize', FFileCopy.BufferSize);
+    SetConfigInt('FileCopy.MaxParallel', FFileCopy.MaxParallel);
+    SetConfigInt('FileCopy.RetryCount', FFileCopy.RetryCount);
+    SetConfigInt('FileCopy.RetryDelayMs', FFileCopy.RetryDelayMs);
+    SetConfig('FileCopy.LargeFileThreshold', FFileCopy.LargeFileThreshold.ToString);
+
+    // NetworkRecovery
+    SetConfigInt('NetworkRecovery.CheckIntervalSec', FNetworkRecovery.CheckIntervalSec);
+    SetConfigInt('NetworkRecovery.MaxRetries', FNetworkRecovery.MaxRetries);
+    DelaysStr := '';
+    for I := 0 to High(FNetworkRecovery.RetryDelays) do
     begin
-      OutputDebugString(PChar('TAppConfig.SaveToFile failed: ' + E.Message));
+      if DelaysStr <> '' then
+        DelaysStr := DelaysStr + ',';
+      DelaysStr := DelaysStr + FNetworkRecovery.RetryDelays[I].ToString;
     end;
+    SetConfig('NetworkRecovery.RetryDelays', DelaysStr);
+
+    // SyncTaskDefaults
+    SetConfigBool('SyncTaskDefaults.UseParallelCopy', FSyncTaskDefaults.UseParallelCopy);
+    SetConfigInt('SyncTaskDefaults.ParallelCopyThreads', FSyncTaskDefaults.ParallelCopyThreads);
+    SetConfigInt('SyncTaskDefaults.RealtimeIntervalMs', Integer(FSyncTaskDefaults.RealtimeIntervalMs));
+    SetConfigInt('SyncTaskDefaults.DebounceIntervalMs', Integer(FSyncTaskDefaults.DebounceIntervalMs));
+    SetConfigBool('SyncTaskDefaults.UseHashComparison', FSyncTaskDefaults.UseHashComparison);
+    SetConfigBool('SyncTaskDefaults.UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
+    SetConfigBool('SyncTaskDefaults.CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
+
+    // Log
+    SetConfigInt('Log.MaxFileSizeMB', FLog.MaxFileSizeMB);
+    SetConfigInt('Log.MaxFileCount', FLog.MaxFileCount);
+    SetConfigBool('Log.EnableDebugOutput', FLog.EnableDebugOutput);
+    SetConfigBool('Log.EnableFileLogging', FLog.EnableFileLogging);
+
+    // RecycleBin
+    SetConfigInt('RecycleBin.DefaultRetentionDays', FRecycleBin.DefaultRetentionDays);
+    SetConfigInt('RecycleBin.CleanupIntervalHours', FRecycleBin.CleanupIntervalHours);
+
+    // FileScan
+    SetConfigInt('FileScan.BatchSize', FFileScan.BatchSize);
+    SetConfigInt('FileScan.ProgressIntervalMs', FFileScan.ProgressIntervalMs);
+
+    FDirty := False;
+    Result := True;
+  except
+    // 配置写入失败时不抛出，让调用方继续运行
   end;
 end;
 

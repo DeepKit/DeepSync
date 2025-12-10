@@ -129,11 +129,39 @@ implementation
 {$R *.fmx}
 
 uses
-  System.DateUtils, System.IniFiles, uSyncthingModels, uAtomicWrite,
-  FMX.DialogService
+  System.DateUtils, uSyncthingModels, uAtomicWrite,
+  FMX.DialogService, UniBase.FormState, UniBase.i18n, UniBase.Manager
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.ShellAPI
   {$ENDIF};
+
+function GetDataRootPath: string;
+begin
+  // Temporarily use exe directory instead of UniBase RootPath
+  Result := System.IOUtils.TPath.Combine(
+    System.IOUtils.TPath.GetDirectoryName(ParamStr(0)), 'data');
+end;
+
+function GetSystemLanguageCode: string;
+{$IFDEF MSWINDOWS}
+var
+  LangID: Winapi.Windows.LANGID;
+  Primary: Word;
+begin
+  LangID := GetUserDefaultUILanguage;
+  Primary := LangID and $3FF;
+  case Primary of
+    LANG_CHINESE: Result := 'zh-CN';
+    LANG_ENGLISH: Result := 'en-US';
+  else
+    Result := 'en-US';
+  end;
+end;
+{$ELSE}
+begin
+  Result := 'en-US';
+end;
+{$ENDIF}
 
 procedure TMainForm.FormCreate(Sender: TObject);
 var
@@ -171,8 +199,12 @@ begin
   FilterTasksByType(stLocal);  // 默认显示局域网任务
   UpdateStatusBar;
   
-  Log('OmniSync 全能同步已启动', 0);
-  Log('版本 1.0.0 - FMX 跨平台版本', 0);
+  Log('OmniSync started', 0);
+  Log('Version 1.0.0 - FMX cross-platform edition', 0);
+  
+  // TODO: Re-enable UniBase i18n after fixing compilation
+  // UniBase.Manager.UniBase.WhenReady(
+  //   procedure ... );
   
   // 检测 Syncthing 安装状态
   CheckSyncthingStatus;
@@ -328,7 +360,7 @@ procedure TMainForm.InitializeTaskManager;
 var
   DataPath: string;
 begin
-  DataPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  DataPath := GetDataRootPath;
   FTaskManager := TTaskManager.Create(DataPath);
   FTaskManager.OnTaskAdded := HandleTaskAdded;
   FTaskManager.OnTaskRemoved := HandleTaskRemoved;
@@ -444,14 +476,15 @@ end;
 
 procedure TMainForm.InitializeUI;
 begin
-  Caption := 'OmniSync 全能同步';
-  LblPageTitle.Text := '🏠 局域网同步';
-  LblPageSubtitle.Text := '本地文件夹同步任务';
-  LblSearchPlaceholder.Text := '🔍 搜索任务...';
-  LblBtnNewTask.Text := '+ 新建局域网任务';
-  LblLogTitle.Text := '📝 实时日志';
-  LblBtnClearLog.Text := '清空';
-  LblBtnExportLog.Text := '导出';
+  // 使用英文作为初始界面语言，防止在翻译前出现乱码
+  Caption := 'OmniSync - Universal Sync';
+  LblPageTitle.Text := '🏠 Local Sync';
+  LblPageSubtitle.Text := 'Local folder sync tasks';
+  LblSearchPlaceholder.Text := '🔍 Search tasks...';
+  LblBtnNewTask.Text := '+ New local task';
+  LblLogTitle.Text := '📝 Live log';
+  LblBtnClearLog.Text := 'Clear';
+  LblBtnExportLog.Text := 'Export';
 end;
 
 procedure TMainForm.HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
@@ -476,51 +509,51 @@ begin
   case NavItem of
     navLocalTasks:
       begin
-        LblPageTitle.Text := '🏠 局域网同步';
-        LblPageSubtitle.Text := '本地文件夹同步任务';
-        LblBtnNewTask.Text := '+ 新建局域网任务';
+        LblPageTitle.Text := '🏠 Local Sync';
+        LblPageSubtitle.Text := 'Local folder sync tasks';
+        LblBtnNewTask.Text := '+ New local task';
         FilterTasksByType(stLocal);
       end;
     navRemoteTasks:
       begin
-        LblPageTitle.Text := '🌐 远程同步';
-        LblPageSubtitle.Text := 'Syncthing 多设备同步任务';
-        LblBtnNewTask.Text := '+ 新建远程任务';
+        LblPageTitle.Text := '🌐 Remote Sync';
+        LblPageSubtitle.Text := 'Syncthing multi-device sync tasks';
+        LblBtnNewTask.Text := '+ New remote task';
         FilterTasksByType(stRemote);
       end;
     navQuickShare:
       begin
-        LblPageTitle.Text := '⚡ 快传';
-        LblPageSubtitle.Text := '文件快传 / 文字快传';
+        LblPageTitle.Text := '⚡ Quick Share';
+        LblPageSubtitle.Text := 'File & text quick transfer';
         ShowQuickShareInfo;
       end;
     navScreenShare:
       begin
-        LblPageTitle.Text := '🖥 屏幕共享';
-        LblPageSubtitle.Text := '向其他设备广播屏幕画面';
+        LblPageTitle.Text := '🖥 Screen Sharing';
+        LblPageSubtitle.Text := 'Broadcast your screen to other devices';
         ShowScreenShareInfo;
       end;
     navStats:
       begin
-        LblPageTitle.Text := '📊 统计信息';
-        LblPageSubtitle.Text := '查看同步统计数据';
+        LblPageTitle.Text := '📊 Statistics';
+        LblPageSubtitle.Text := 'View sync statistics';
         ShowStatsInfo;
       end;
     navLogs:
       begin
-        LblPageTitle.Text := '📝 同步日志';
-        LblPageSubtitle.Text := '查看详细的同步日志';
+        LblPageTitle.Text := '📝 Sync logs';
+        LblPageSubtitle.Text := 'View detailed sync logs';
       end;
     navSettings:
       begin
-        LblPageTitle.Text := '⚙️ 设置';
-        LblPageSubtitle.Text := '配置应用程序选项';
+        LblPageTitle.Text := '⚙️ Settings';
+        LblPageSubtitle.Text := 'Configure application options';
         ShowSettingsInfo;
       end;
     navDevices:
       begin
-        LblPageTitle.Text := '📱 设备管理';
-        LblPageSubtitle.Text := '管理 Syncthing 设备';
+        LblPageTitle.Text := '📱 Devices';
+        LblPageSubtitle.Text := 'Manage Syncthing devices';
         ShowDevicesInfo;
       end;
   end;
@@ -830,6 +863,7 @@ const
 var
   TimeStr: string;
   Prefix: string;
+  Msg: string;
 begin
   TimeStr := FormatDateTime('hh:nn:ss', Now);
   
@@ -840,6 +874,8 @@ begin
   else
     Prefix := '•';
   end;
+  
+  Msg := Format('[%s] %s %s', [TimeStr, Prefix, AMessage]);
   
   // 限制日志行数防止内存溢出
   if MemoLog.Lines.Count >= MAX_LOG_LINES then
@@ -854,8 +890,21 @@ begin
     end;
   end;
   
-  MemoLog.Lines.Add(Format('[%s] %s %s', [TimeStr, Prefix, AMessage]));
+  MemoLog.Lines.Add(Msg);
   MemoLog.GoToTextEnd;
+  
+  // Forward logs to UniBase logger (if available)
+  try
+    case AType of
+      0: UBLogger.Info(AMessage, 'OmniSync.MainForm');
+      1: UBLogger.Warn(AMessage, 'OmniSync.MainForm');
+      2: UBLogger.Error(AMessage, 'OmniSync.MainForm');
+    else
+      UBLogger.Debug(AMessage, 'OmniSync.MainForm');
+    end;
+  except
+    // Logging must never break the UI
+  end;
 end;
 
 procedure TMainForm.UpdateStatusBar;
@@ -1118,7 +1167,7 @@ begin
   MemoLog.Lines.Add('═══════════════════════════════════════');
   MemoLog.Lines.Add('');
   MemoLog.Lines.Add('  📂 数据存储位置:');
-  MemoLog.Lines.Add('     ' + System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync'));
+  MemoLog.Lines.Add('     ' + GetDataRootPath);
   MemoLog.Lines.Add('');
   MemoLog.Lines.Add('  点击"编辑设置"打开设置对话框...');
   MemoLog.Lines.Add('');
@@ -1269,24 +1318,23 @@ begin
       procedure
       begin
         Sleep(500);
-        TThread.Synchronize(nil,
+        TThread.Queue(nil,
           procedure
           begin
             TDialogService.MessageDialog(
-              'Syncthing 未安装' + #13#10 + #13#10 +
-              '远程同步功能需要 Syncthing。' + #13#10 +
-              '局域网同步功能可正常使用。' + #13#10 + #13#10 +
-              '是否前往官网下载 Syncthing？' + #13#10 +
-              '(下载后请将 syncthing.exe 放入程序目录)',
+              'Syncthing not installed' + #13#10 + #13#10 +
+              'Remote sync requires Syncthing.' + #13#10 +
+              'LAN sync still works.' + #13#10 + #13#10 +
+              'Download Syncthing from official website?',
               TMsgDlgType.mtInformation,
               [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
-              TMsgDlgBtn.mbYes,
+              TMsgDlgBtn.mbNo,
               0,
               procedure(const AResult: TModalResult)
               begin
                 if AResult = mrYes then
                 begin
-                  ShellExecute(0, 'open', 'https://syncthing.net/downloads/', nil, nil, SW_SHOWNORMAL);
+                  Winapi.ShellAPI.ShellExecute(0, 'open', 'https://syncthing.net/downloads/', nil, nil, SW_SHOWNORMAL);
                 end;
               end);
           end);
@@ -1299,93 +1347,31 @@ begin
 end;
 
 procedure TMainForm.LoadWindowPosition;
-var
-  IniFile: TIniFile;
-  IniPath: string;
-  L, T, W, H: Integer;
-  CenterPoint: TPointF;
-  IsOnScreen: Boolean;
-  I: Integer;
 begin
-  IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
-  if not System.IOUtils.TDirectory.Exists(IniPath) then
-    System.IOUtils.TDirectory.CreateDirectory(IniPath);
-  IniPath := System.IOUtils.TPath.Combine(IniPath, 'window.ini');
-  
-  if not System.IOUtils.TFile.Exists(IniPath) then Exit;
-  
-  IniFile := TIniFile.Create(IniPath);
+  {$IFDEF MSWINDOWS}
+  // Restore window position using UniBase.FormState
   try
-    L := IniFile.ReadInteger('Window', 'Left', -1);
-    T := IniFile.ReadInteger('Window', 'Top', -1);
-    W := IniFile.ReadInteger('Window', 'Width', -1);
-    H := IniFile.ReadInteger('Window', 'Height', -1);
-    
-    // 验证窗口尺寸合法性
-    if (W < 200) or (H < 200) then Exit;
-    
-    // 计算窗口中心点
-    CenterPoint := PointF(L + W / 2, T + H / 2);
-    
-    // 检查中心点是否在任何有效屏幕内
-    IsOnScreen := False;
-    for I := 0 to Screen.DisplayCount - 1 do
-    begin
-      if Screen.Displays[I].Bounds.Contains(CenterPoint) then
-      begin
-        IsOnScreen := True;
-        Break;
-      end;
-    end;
-    
-    if IsOnScreen then
-    begin
-      // 位置有效，直接恢复
-      Self.Left := L;
-      Self.Top := T;
-      Self.Width := W;
-      Self.Height := H;
-    end
-    else
-    begin
-      // 位置无效（可能断开了显示器），重置到主屏幕中心
-      Self.Width := W;
-      Self.Height := H;
-      if Self.Width > Screen.Width then Self.Width := Round(Screen.Width * 0.8);
-      if Self.Height > Screen.Height then Self.Height := Round(Screen.Height * 0.8);
-      
-      Self.Left := Round((Screen.Width - Self.Width) / 2);
-      Self.Top := Round((Screen.Height - Self.Height) / 2);
-      
-      Log('检测到窗口位置在屏幕外，已重置到主屏幕', 1);
-    end;
-  finally
-    IniFile.Free;
+    if UBFormState.FormStateExists('MainForm') then
+      UBFormState.RestoreFormState(Self);
+  except
+    // Ignore form state errors to avoid blocking startup
   end;
+  {$ENDIF}
 end;
 
 procedure TMainForm.SaveWindowPosition;
-var
-  IniFile: TIniFile;
-  IniPath: string;
 begin
-  // 不保存最小化状态的位置
-  if Self.WindowState = TWindowState.wsMinimized then Exit;
-  
-  IniPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
-  if not System.IOUtils.TDirectory.Exists(IniPath) then
-    System.IOUtils.TDirectory.CreateDirectory(IniPath);
-  IniPath := System.IOUtils.TPath.Combine(IniPath, 'window.ini');
-  
-  IniFile := TIniFile.Create(IniPath);
+  {$IFDEF MSWINDOWS}
+  // Persist window position using UniBase.FormState
   try
-    IniFile.WriteInteger('Window', 'Left', Round(Self.Left));
-    IniFile.WriteInteger('Window', 'Top', Round(Self.Top));
-    IniFile.WriteInteger('Window', 'Width', Round(Self.Width));
-    IniFile.WriteInteger('Window', 'Height', Round(Self.Height));
-  finally
-    IniFile.Free;
+    // Do not save when minimized
+    if Self.WindowState = TWindowState.wsMinimized then
+      Exit;
+    UBFormState.SaveFormState(Self);
+  except
+    // Ignore persistence errors on shutdown
   end;
+  {$ENDIF}
 end;
 
 procedure TMainForm.UpdateEmptyState;
@@ -1407,17 +1393,17 @@ begin
     ScrollBoxCards.Visible := False;
     LayoutEmptyState.Visible := True;
     
-    // 根据当前过滤类型更新空状态文本
-    if FCurrentFilter = stLocal then
-    begin
-      LblEmptyTitle.Text := '还没有局域网同步任务';
-      LblEmptySubtitle.Text := '点击下方按钮创建您的第一个局域网同步任务';
-    end
-    else
-    begin
-      LblEmptyTitle.Text := '还没有远程同步任务';
-      LblEmptySubtitle.Text := '点击下方按钮创建您的第一个远程同步任务';
-    end;
+  // 根据当前过滤类型更新空状态文本
+  if FCurrentFilter = stLocal then
+  begin
+    LblEmptyTitle.Text := 'No local sync tasks yet';
+    LblEmptySubtitle.Text := 'Click the button below to create your first local sync task';
+  end
+  else
+  begin
+    LblEmptyTitle.Text := 'No remote sync tasks yet';
+    LblEmptySubtitle.Text := 'Click the button below to create your first remote sync task';
+  end;
   end
   else
   begin
@@ -1430,7 +1416,7 @@ procedure TMainForm.InitializeQuickShare;
 var
   DataPath: string;
 begin
-  DataPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  DataPath := GetDataRootPath;
   FQuickShareManager := TQuickShareManager.Create(DataPath);
   FQuickShareManager.OnLog := HandleQuickShareLog;
   

@@ -51,7 +51,7 @@
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
         <SanitizedProjectName>OmniSync</SanitizedProjectName>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
-        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\UniBase\Core;..\UniBase\FMX;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
         <DCC_Namespace>Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;Bde;$(DCC_Namespace)</DCC_Namespace>
@@ -90,6 +90,11 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
+        <DCCReference Include="src\core\uSingleInstance.pas"/>
+        <DCCReference Include="src\core\uAutoStart.pas"/>
+        <DCCReference Include="src\core\uTrayIcon.pas"/>
+        <DCCReference Include="src\core\uDialogUtils.pas"/>
+        <DCCReference Include="src\core\uAtomicWrite.pas"/>
         <DCCReference Include="src\forms\uMainForm.pas">
             <Form>MainForm</Form>
             <FormType>fmx</FormType>
@@ -121,6 +126,26 @@
         <DCCReference Include="src\forms\uSettingsForm.pas">
             <Form>SettingsForm</Form>
         </DCCReference>
+        <DCCReference Include="src\forms\uConflictResolveForm.pas"/>
+        <DCCReference Include="src\forms\uSyncHistoryForm.pas"/>
+        <DCCReference Include="src\forms\uFilterRulesForm.pas"/>
+        <DCCReference Include="src\core\uQuickShareManager.pas"/>
+        <DCCReference Include="src\forms\uQuickShareForm.pas">
+            <Form>QuickShareForm</Form>
+        </DCCReference>
+        <DCCReference Include="src\core\uScreenCapture.pas"/>
+        <DCCReference Include="src\core\uScreenShareServer.pas"/>
+        <DCCReference Include="src\core\uScreenShareClient.pas"/>
+        <DCCReference Include="src\core\uAudioCapture.pas"/>
+        <DCCReference Include="src\forms\uScreenShareForm.pas">
+            <Form>ScreenShareForm</Form>
+        </DCCReference>
+        <DCCReference Include="src\forms\uScreenViewerForm.pas">
+            <Form>ScreenViewerForm</Form>
+        </DCCReference>
+        <DCCReference Include="src\core\uSyncthingRelay.pas"/>
+        <DCCReference Include="src\core\uScreenShareProtocol.pas"/>
+        <DCCReference Include="src\core\uSyncScreenShare.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

@@ -1,7 +1,30 @@
 # OmniSync Bug修复记录
 
 **创建日期**: 2025-12-07
-**更新日期**: 2025-12-07
+**更新日期**: 2025-12-10
+
+---
+
+## 2025-12-10 UniBase 集成编译错误修复
+
+### 编译器错误修复
+
+| Bug | 描述 | 修复方案 |
+|-----|------|----------|
+| Unit Not Found | UniBase.Manager unit not found | 添加 UniBase 路径到 dproj 的 DCC_UnitSearchPath |
+| Unit Name Conflict | Delphi 将 `UniBase.xxx` 解析为单元引用而非对象方法 | 使用局部变量 `UB := UniBase.Manager.UniBase` 和快捷函数 `UBConfig`/`UBI18n` |
+| Type Not Found | LANGID type undeclared | 添加 `Winapi.Windows.` 前缀 |
+| MessageDialog Overload | 错误的参数签名 | 使用正确的 TDialogService.MessageDialog 签名 (5参数 + callback) |
+| Thread Synchronize | TThread.Synchronize 在异步上下文中不能使用 nil | 改用 TThread.Queue(nil, ...) |
+| Property vs Method | UBI18n.SetLanguage 不存在 | 使用属性赋值 `UB.I18n.CurrentLanguage := 'en-US'` |
+
+### 修改的文件
+
+- `OmniSync.dproj` - 添加 UniBase 单元搜索路径
+- `OmniSync.dpr` - 修复 UniBase 初始化调用语法
+- `uAppConfig.pas` - 修复 GetConfig/SetConfig 调用
+- `uTaskManager.pas` - 修复 GetConfig 调用和 RootPath 访问
+- `uMainForm.pas` - 修复 LANGID、MessageDialog、TThread.Synchronize、GetDataRootPath
 
 ---
 
