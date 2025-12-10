@@ -12,7 +12,9 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm
+  uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm,
+  uQuickShareForm, uQuickShareManager,
+  uScreenShareForm, uSyncthingRelay
   {$IFDEF MSWINDOWS}
   , uTrayIcon
   {$ENDIF};
@@ -67,6 +69,9 @@ type
     FShowAllTasks: Boolean;
     FTaskManager: TTaskManager;
     FDeviceManagerForm: TDeviceManagerForm;
+    FQuickShareManager: TQuickShareManager;
+    FQuickShareForm: TQuickShareForm;
+    FScreenShareForm: TScreenShareForm;
     FForceClose: Boolean;
     {$IFDEF MSWINDOWS}
     FTrayIcon: TTrayIcon;
@@ -103,6 +108,10 @@ type
     procedure ShowStatsInfo;
     procedure ShowSettingsInfo;
     procedure ShowDevicesInfo;
+    procedure ShowQuickShareInfo;
+    procedure ShowScreenShareInfo;
+    procedure InitializeQuickShare;
+    procedure HandleQuickShareLog(Sender: TObject; const Msg: string);
     procedure RefreshDeviceManagerList;
     procedure CheckSyncthingStatus;
     procedure LoadWindowPosition;
@@ -182,6 +191,9 @@ begin
   {$IFDEF MSWINDOWS}
   FreeAndNil(FTrayIcon);
   {$ENDIF}
+  FreeAndNil(FScreenShareForm);
+  FreeAndNil(FQuickShareForm);
+  FreeAndNil(FQuickShareManager);
   FreeAndNil(FTaskManager);
   FTaskCards.Free;
 end;
@@ -453,6 +465,14 @@ begin
   SearchBox.Visible := ShowTaskUI;
   ScrollBoxCards.Visible := ShowTaskUI;
   
+  // 隐藏快传界面（如果不在快传页）
+  if (NavItem <> navQuickShare) and Assigned(FQuickShareForm) then
+    FQuickShareForm.Visible := False;
+  
+  // 隐藏屏幕共享界面（如果不在屏幕共享页）
+  if (NavItem <> navScreenShare) and Assigned(FScreenShareForm) then
+    FScreenShareForm.Visible := False;
+  
   case NavItem of
     navLocalTasks:
       begin
@@ -468,6 +488,18 @@ begin
         LblBtnNewTask.Text := '+ 新建远程任务';
         FilterTasksByType(stRemote);
       end;
+    navQuickShare:
+      begin
+        LblPageTitle.Text := '⚡ 快传';
+        LblPageSubtitle.Text := '文件快传 / 文字快传';
+        ShowQuickShareInfo;
+      end;
+    navScreenShare:
+      begin
+        LblPageTitle.Text := '🖥 屏幕共享';
+        LblPageSubtitle.Text := '向其他设备广播屏幕画面';
+        ShowScreenShareInfo;
+      end;
     navStats:
       begin
         LblPageTitle.Text := '📊 统计信息';
@@ -478,7 +510,6 @@ begin
       begin
         LblPageTitle.Text := '📝 同步日志';
         LblPageSubtitle.Text := '查看详细的同步日志';
-        // 日志区域已在底部显示
       end;
     navSettings:
       begin
@@ -1393,6 +1424,90 @@ begin
     ScrollBoxCards.Visible := True;
     LayoutEmptyState.Visible := False;
   end;
+end;
+
+procedure TMainForm.InitializeQuickShare;
+var
+  DataPath: string;
+begin
+  DataPath := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetDocumentsPath, 'OmniSync');
+  FQuickShareManager := TQuickShareManager.Create(DataPath);
+  FQuickShareManager.OnLog := HandleQuickShareLog;
+  
+  FQuickShareForm := TQuickShareForm.Create(Self);
+  FQuickShareForm.Parent := LayoutContent;
+  FQuickShareForm.Visible := False;
+  FQuickShareForm.SetManager(FQuickShareManager);
+  FQuickShareForm.OnLog := HandleQuickShareLog;
+end;
+
+procedure TMainForm.ShowQuickShareInfo;
+begin
+  // 确保快传已初始化
+  if not Assigned(FQuickShareManager) then
+    InitializeQuickShare;
+  
+  // 显示快传界面
+  if Assigned(FQuickShareForm) then
+  begin
+    FQuickShareForm.Visible := True;
+    FQuickShareForm.BringToFront;
+  end;
+  
+  // 隐藏任务相关UI
+  ScrollBoxCards.Visible := False;
+  LayoutEmptyState.Visible := False;
+  
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               ⚡ 快传');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  📁 文件快传 - 快速发送文件到远程设备');
+  MemoLog.Lines.Add('  📝 文字快传 - 快速发送文字/剪贴板内容');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  快传目录: ' + FQuickShareManager.QuickSharePath);
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+end;
+
+procedure TMainForm.HandleQuickShareLog(Sender: TObject; const Msg: string);
+begin
+  Log('[快传] ' + Msg, 0);
+end;
+
+procedure TMainForm.ShowScreenShareInfo;
+begin
+  // 确保屏幕共享窗体已创建
+  if not Assigned(FScreenShareForm) then
+  begin
+    FScreenShareForm := TScreenShareForm.Create(Self);
+    FScreenShareForm.Parent := LayoutContent;
+  end;
+  
+  // 传递 Syncthing API 并刷新设备列表
+  FScreenShareForm.SetSyncthingAPI(FTaskManager.SyncthingAPI);
+  FScreenShareForm.RefreshDeviceList(FTaskManager.GetSyncthingDeviceList);
+  
+  // 显示界面
+  FScreenShareForm.Visible := True;
+  FScreenShareForm.BringToFront;
+  
+  // 隐藏任务相关UI
+  ScrollBoxCards.Visible := False;
+  LayoutEmptyState.Visible := False;
+  
+  MemoLog.Lines.Clear;
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('               🖥 屏幕共享');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  📺 广播屏幕 - 选择设备后开始共享');
+  MemoLog.Lines.Add('  👁 观看屏幕 - 输入 IP 连接观看');
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('  默认端口: ' + IntToStr(SCREEN_SHARE_PORT));
+  MemoLog.Lines.Add('');
+  MemoLog.Lines.Add('═══════════════════════════════════════');
 end;
 
 end.

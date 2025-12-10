@@ -1,0 +1,570 @@
+unit TestScreenShare;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
+interface
+
+uses
+  DUnitX.TestFramework, System.SysUtils, System.Classes, System.SyncObjs,
+  FMX.Graphics;
+
+type
+  [TestFixture]
+  TTestScreenShareProtocol = class
+  public
+    [Test]
+    procedure Test_PacketBuilder_BuildKeyFrame;
+    
+    [Test]
+    procedure Test_PacketBuilder_BuildAudioPacket;
+    
+    [Test]
+    procedure Test_PacketBuilder_BuildControlPacket;
+    
+    [Test]
+    procedure Test_PacketBuilder_BuildHeartbeat;
+    
+    [Test]
+    procedure Test_PacketParser_ParseKeyFrame;
+    
+    [Test]
+    procedure Test_PacketParser_ParseMultiplePackets;
+    
+    [Test]
+    procedure Test_PacketParser_HandleIncompleteData;
+    
+    [Test]
+    procedure Test_Packet_SerializeDeserialize;
+  end;
+
+  [TestFixture]
+  TTestScreenCapture = class
+  public
+    [Test]
+    procedure Test_CaptureFullScreen;
+    
+    [Test]
+    procedure Test_GetMonitors;
+    
+    [Test]
+    procedure Test_GetWindows;
+    
+    [Test]
+    procedure Test_CaptureToJPEG;
+    
+    [Test]
+    procedure Test_JPEGQuality;
+  end;
+
+  [TestFixture]
+  TTestSyncthingRelay = class
+  public
+    [Test]
+    procedure Test_ExtractIPPort_TCP;
+    
+    [Test]
+    procedure Test_ExtractIPPort_IPv6;
+    
+    [Test]
+    procedure Test_ExtractIPPort_Relay;
+    
+    [Test]
+    procedure Test_DirectConnection_Create;
+  end;
+
+  [TestFixture]
+  TTestSyncScreenShare = class
+  private
+    FLogMessages: TStringList;
+    FStateChanges: TList;
+    FFrameCount: Integer;
+    procedure HandleLog(Sender: TObject; const Msg: string);
+    procedure HandleState(Sender: TObject; Connected: Boolean);
+    procedure HandleFrame(Sender: TObject; ABitmap: TBitmap);
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+    
+    [Test]
+    procedure Test_CreateBroadcaster;
+    
+    [Test]
+    procedure Test_CreateViewer;
+    
+    [Test]
+    procedure Test_BroadcasterProperties;
+    
+    [Test]
+    procedure Test_ViewerProperties;
+  end;
+
+implementation
+
+uses
+  uScreenShareProtocol, uScreenCapture, uSyncthingRelay, uSyncScreenShare;
+
+{ TTestScreenShareProtocol }
+
+procedure TTestScreenShareProtocol.Test_PacketBuilder_BuildKeyFrame;
+var
+  Builder: TPacketBuilder;
+  JpegData, Packet: TBytes;
+begin
+  Builder := TPacketBuilder.Create;
+  try
+    SetLength(JpegData, 100);
+    FillChar(JpegData[0], 100, $FF);
+    
+    Packet := Builder.BuildKeyFrame(JpegData);
+    
+    Assert.IsTrue(Length(Packet) > 100, 'Packet should include header + data');
+    Assert.AreEqual(Word($4F53), PWord(@Packet[0])^, 'Magic should be OS');
+    Assert.AreEqual(Byte(Ord(ftKeyFrame)), Packet[3], 'FrameType should be KeyFrame');
+  finally
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketBuilder_BuildAudioPacket;
+var
+  Builder: TPacketBuilder;
+  AudioData, Packet: TBytes;
+begin
+  Builder := TPacketBuilder.Create;
+  try
+    SetLength(AudioData, 1024);
+    FillChar(AudioData[0], 1024, $AA);
+    
+    Packet := Builder.BuildAudioPacket(AudioData);
+    
+    Assert.IsTrue(Length(Packet) > 1024, 'Packet should include header + data');
+    Assert.AreEqual(Byte(Ord(ftAudio)), Packet[3], 'FrameType should be Audio');
+  finally
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketBuilder_BuildControlPacket;
+var
+  Builder: TPacketBuilder;
+  Packet: TBytes;
+begin
+  Builder := TPacketBuilder.Create;
+  try
+    Packet := Builder.BuildControlPacket(ccRequestKeyFrame, 0);
+    
+    Assert.IsTrue(Length(Packet) > 0, 'Packet should not be empty');
+    Assert.AreEqual(Byte(Ord(ftControl)), Packet[3], 'FrameType should be Control');
+  finally
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketBuilder_BuildHeartbeat;
+var
+  Builder: TPacketBuilder;
+  Packet: TBytes;
+begin
+  Builder := TPacketBuilder.Create;
+  try
+    Packet := Builder.BuildHeartbeat;
+    
+    Assert.IsTrue(Length(Packet) >= 20, 'Heartbeat should have minimal header');
+    Assert.AreEqual(Byte(Ord(ftHeartbeat)), Packet[3], 'FrameType should be Heartbeat');
+  finally
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_ParseKeyFrame;
+var
+  Builder: TPacketBuilder;
+  Parser: TPacketParser;
+  JpegData, Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+begin
+  Builder := TPacketBuilder.Create;
+  Parser := TPacketParser.Create;
+  try
+    SetLength(JpegData, 50);
+    FillChar(JpegData[0], 50, $AB);
+    
+    Packet := Builder.BuildKeyFrame(JpegData);
+    Parser.AddData(Packet);
+    
+    Assert.IsTrue(Parser.TryParsePacket(ParsedPacket), 'Should parse packet');
+    Assert.AreEqual(ftKeyFrame, ParsedPacket.FrameType, 'FrameType should be KeyFrame');
+    Assert.AreEqual(50, Integer(ParsedPacket.DataSize), 'DataSize should be 50');
+    Assert.AreEqual(Byte($AB), ParsedPacket.Data[0], 'Data content should match');
+  finally
+    Parser.Free;
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_ParseMultiplePackets;
+var
+  Builder: TPacketBuilder;
+  Parser: TPacketParser;
+  Data1, Data2, Packet1, Packet2: TBytes;
+  ParsedPacket: TScreenSharePacket;
+  Count: Integer;
+begin
+  Builder := TPacketBuilder.Create;
+  Parser := TPacketParser.Create;
+  try
+    SetLength(Data1, 30);
+    SetLength(Data2, 40);
+    FillChar(Data1[0], 30, $11);
+    FillChar(Data2[0], 40, $22);
+    
+    Packet1 := Builder.BuildKeyFrame(Data1);
+    Packet2 := Builder.BuildAudioPacket(Data2);
+    
+    // 一次性添加两个包的数据
+    Parser.AddData(Packet1);
+    Parser.AddData(Packet2);
+    
+    Count := 0;
+    while Parser.TryParsePacket(ParsedPacket) do
+      Inc(Count);
+    
+    Assert.AreEqual(2, Count, 'Should parse 2 packets');
+  finally
+    Parser.Free;
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_HandleIncompleteData;
+var
+  Builder: TPacketBuilder;
+  Parser: TPacketParser;
+  Data, Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+begin
+  Builder := TPacketBuilder.Create;
+  Parser := TPacketParser.Create;
+  try
+    SetLength(Data, 100);
+    Packet := Builder.BuildKeyFrame(Data);
+    
+    // 只添加一半数据
+    var HalfPacket: TBytes;
+    SetLength(HalfPacket, Length(Packet) div 2);
+    Move(Packet[0], HalfPacket[0], Length(HalfPacket));
+    
+    Parser.AddData(HalfPacket);
+    Assert.IsFalse(Parser.TryParsePacket(ParsedPacket), 'Should not parse incomplete data');
+    
+    // 添加剩余数据
+    var RestPacket: TBytes;
+    SetLength(RestPacket, Length(Packet) - Length(HalfPacket));
+    Move(Packet[Length(HalfPacket)], RestPacket[0], Length(RestPacket));
+    
+    Parser.AddData(RestPacket);
+    Assert.IsTrue(Parser.TryParsePacket(ParsedPacket), 'Should parse after complete data');
+  finally
+    Parser.Free;
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_Packet_SerializeDeserialize;
+var
+  Original, Parsed: TScreenSharePacket;
+  Serialized: TBytes;
+begin
+  Original.FrameType := ftKeyFrame;
+  Original.Timestamp := 12345678;
+  Original.SequenceNum := 99;
+  SetLength(Original.Data, 64);
+  FillChar(Original.Data[0], 64, $CD);
+  Original.DataSize := 64;
+  
+  Serialized := Original.Serialize;
+  
+  Assert.IsTrue(TScreenSharePacket.Deserialize(Serialized, Parsed), 'Should deserialize');
+  Assert.AreEqual(Original.FrameType, Parsed.FrameType, 'FrameType should match');
+  Assert.AreEqual(Original.Timestamp, Parsed.Timestamp, 'Timestamp should match');
+  Assert.AreEqual(Original.SequenceNum, Parsed.SequenceNum, 'SequenceNum should match');
+  Assert.AreEqual(Original.DataSize, Parsed.DataSize, 'DataSize should match');
+end;
+
+{ TTestScreenCapture }
+
+procedure TTestScreenCapture.Test_CaptureFullScreen;
+var
+  Capture: TScreenCapture;
+begin
+  Capture := TScreenCapture.Create;
+  try
+    Capture.SetCaptureFullScreen;
+    Assert.AreEqual(cstFullScreen, Capture.SourceType, 'SourceType should be FullScreen');
+  finally
+    Capture.Free;
+  end;
+end;
+
+procedure TTestScreenCapture.Test_GetMonitors;
+var
+  Capture: TScreenCapture;
+  Monitors: TArray<TMonitorInfo>;
+begin
+  Capture := TScreenCapture.Create;
+  try
+    Monitors := Capture.GetMonitors;
+    Assert.IsTrue(Length(Monitors) >= 1, 'Should have at least 1 monitor');
+    Assert.IsTrue(Monitors[0].Width > 0, 'Monitor width should be > 0');
+    Assert.IsTrue(Monitors[0].Height > 0, 'Monitor height should be > 0');
+  finally
+    Capture.Free;
+  end;
+end;
+
+procedure TTestScreenCapture.Test_GetWindows;
+var
+  Capture: TScreenCapture;
+  Windows: TArray<TWindowInfo>;
+begin
+  Capture := TScreenCapture.Create;
+  try
+    Windows := Capture.GetWindows;
+    // 可能没有可捕获的窗口，但调用不应崩溃
+    Assert.Pass('GetWindows completed without error');
+  finally
+    Capture.Free;
+  end;
+end;
+
+procedure TTestScreenCapture.Test_CaptureToJPEG;
+var
+  Capture: TScreenCapture;
+  Stream: TMemoryStream;
+begin
+  Capture := TScreenCapture.Create;
+  try
+    Capture.SetCaptureFullScreen;
+    Capture.JPEGQuality := 50;
+    
+    Stream := Capture.CaptureToJPEG;
+    try
+      Assert.IsNotNull(Stream, 'Stream should not be nil');
+      Assert.IsTrue(Stream.Size > 0, 'Stream should have data');
+      
+      // 检查 JPEG 魔数
+      Stream.Position := 0;
+      var Magic: Word;
+      Stream.ReadBuffer(Magic, 2);
+      Assert.AreEqual(Word($D8FF), Magic, 'Should be valid JPEG (FFD8)');
+    finally
+      Stream.Free;
+    end;
+  finally
+    Capture.Free;
+  end;
+end;
+
+procedure TTestScreenCapture.Test_JPEGQuality;
+var
+  Capture: TScreenCapture;
+  StreamLow, StreamHigh: TMemoryStream;
+begin
+  Capture := TScreenCapture.Create;
+  try
+    Capture.SetCaptureFullScreen;
+    
+    // 低质量
+    Capture.JPEGQuality := 20;
+    StreamLow := Capture.CaptureToJPEG;
+    
+    // 高质量
+    Capture.JPEGQuality := 90;
+    StreamHigh := Capture.CaptureToJPEG;
+    
+    try
+      Assert.IsTrue(StreamHigh.Size > StreamLow.Size, 
+        'High quality should produce larger file');
+    finally
+      StreamLow.Free;
+      StreamHigh.Free;
+    end;
+  finally
+    Capture.Free;
+  end;
+end;
+
+{ TTestSyncthingRelay }
+
+procedure TTestSyncthingRelay.Test_ExtractIPPort_TCP;
+var
+  Locator: TSyncthingDeviceLocator;
+  IP: string;
+  Port: Word;
+begin
+  Locator := TSyncthingDeviceLocator.Create(nil);
+  try
+    Assert.IsTrue(Locator.ExtractIPPort('tcp://192.168.1.100:22000', IP, Port),
+      'Should extract TCP address');
+    Assert.AreEqual('192.168.1.100', IP, 'IP should match');
+    Assert.AreEqual(Word(22000), Port, 'Port should match');
+  finally
+    Locator.Free;
+  end;
+end;
+
+procedure TTestSyncthingRelay.Test_ExtractIPPort_IPv6;
+var
+  Locator: TSyncthingDeviceLocator;
+  IP: string;
+  Port: Word;
+begin
+  Locator := TSyncthingDeviceLocator.Create(nil);
+  try
+    Assert.IsTrue(Locator.ExtractIPPort('tcp://[::1]:22000', IP, Port),
+      'Should extract IPv6 address');
+    Assert.AreEqual('::1', IP, 'IP should match');
+    Assert.AreEqual(Word(22000), Port, 'Port should match');
+  finally
+    Locator.Free;
+  end;
+end;
+
+procedure TTestSyncthingRelay.Test_ExtractIPPort_Relay;
+var
+  Locator: TSyncthingDeviceLocator;
+  IP: string;
+  Port: Word;
+begin
+  Locator := TSyncthingDeviceLocator.Create(nil);
+  try
+    Assert.IsFalse(Locator.ExtractIPPort('relay://relay.syncthing.net:443', IP, Port),
+      'Should not extract Relay address (not supported for direct connection)');
+  finally
+    Locator.Free;
+  end;
+end;
+
+procedure TTestSyncthingRelay.Test_DirectConnection_Create;
+var
+  Conn: TDirectConnection;
+begin
+  Conn := TDirectConnection.Create;
+  try
+    Assert.IsFalse(Conn.Connected, 'Should not be connected initially');
+    Assert.AreEqual('', Conn.RemoteIP, 'RemoteIP should be empty');
+    Assert.AreEqual(Word(0), Conn.RemotePort, 'RemotePort should be 0');
+  finally
+    Conn.Free;
+  end;
+end;
+
+{ TTestSyncScreenShare }
+
+procedure TTestSyncScreenShare.Setup;
+begin
+  FLogMessages := TStringList.Create;
+  FStateChanges := TList.Create;
+  FFrameCount := 0;
+end;
+
+procedure TTestSyncScreenShare.TearDown;
+begin
+  FreeAndNil(FStateChanges);
+  FreeAndNil(FLogMessages);
+end;
+
+procedure TTestSyncScreenShare.HandleLog(Sender: TObject; const Msg: string);
+begin
+  FLogMessages.Add(Msg);
+end;
+
+procedure TTestSyncScreenShare.HandleState(Sender: TObject; Connected: Boolean);
+begin
+  FStateChanges.Add(Pointer(NativeInt(Ord(Connected))));
+end;
+
+procedure TTestSyncScreenShare.HandleFrame(Sender: TObject; ABitmap: TBitmap);
+begin
+  Inc(FFrameCount);
+end;
+
+procedure TTestSyncScreenShare.Test_CreateBroadcaster;
+var
+  Share: TSyncScreenShare;
+begin
+  Share := TSyncScreenShare.Create(nil, ssmBroadcaster);
+  try
+    Assert.AreEqual(ssmBroadcaster, Share.Mode, 'Mode should be Broadcaster');
+    Assert.IsFalse(Share.Running, 'Should not be running initially');
+    Assert.IsFalse(Share.Connected, 'Should not be connected initially');
+  finally
+    Share.Free;
+  end;
+end;
+
+procedure TTestSyncScreenShare.Test_CreateViewer;
+var
+  Share: TSyncScreenShare;
+begin
+  Share := TSyncScreenShare.Create(nil, ssmViewer);
+  try
+    Assert.AreEqual(ssmViewer, Share.Mode, 'Mode should be Viewer');
+    Assert.IsFalse(Share.Running, 'Should not be running initially');
+    Assert.IsFalse(Share.Connected, 'Should not be connected initially');
+  finally
+    Share.Free;
+  end;
+end;
+
+procedure TTestSyncScreenShare.Test_BroadcasterProperties;
+var
+  Share: TSyncScreenShare;
+begin
+  Share := TSyncScreenShare.Create(nil, ssmBroadcaster);
+  try
+    // 测试默认值
+    Assert.AreEqual(15, Share.FrameRate, 'Default FrameRate should be 15');
+    Assert.AreEqual(60, Share.JPEGQuality, 'Default JPEGQuality should be 60');
+    Assert.IsFalse(Share.AudioEnabled, 'AudioEnabled should be false by default');
+    
+    // 测试设置
+    Share.FrameRate := 30;
+    Share.JPEGQuality := 80;
+    Share.AudioEnabled := True;
+    
+    Assert.AreEqual(30, Share.FrameRate, 'FrameRate should be 30');
+    Assert.AreEqual(80, Share.JPEGQuality, 'JPEGQuality should be 80');
+    Assert.IsTrue(Share.AudioEnabled, 'AudioEnabled should be true');
+  finally
+    Share.Free;
+  end;
+end;
+
+procedure TTestSyncScreenShare.Test_ViewerProperties;
+var
+  Share: TSyncScreenShare;
+begin
+  Share := TSyncScreenShare.Create(nil, ssmViewer);
+  try
+    Share.OnLog := HandleLog;
+    Share.OnState := HandleState;
+    Share.OnFrame := HandleFrame;
+    
+    // 验证事件可以设置
+    Assert.Pass('Events can be assigned');
+  finally
+    Share.Free;
+  end;
+end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TTestScreenShareProtocol);
+  TDUnitX.RegisterTestFixture(TTestScreenCapture);
+  TDUnitX.RegisterTestFixture(TTestSyncthingRelay);
+  TDUnitX.RegisterTestFixture(TTestSyncScreenShare);
+
+end.

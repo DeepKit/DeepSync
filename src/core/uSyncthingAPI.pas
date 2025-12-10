@@ -39,7 +39,6 @@ type
     
     function DoRequest(const AMethod, APath: string; const ABody: string = ''): string;
     function DoRequestWithRetry(const AMethod, APath: string; const ABody: string = ''): string;
-    function DoGet(const APath: string): string;
     function DoPost(const APath: string; const ABody: string = ''): string;
     function DoPut(const APath: string; const ABody: string): string;
     function DoDelete(const APath: string): string;
@@ -47,6 +46,7 @@ type
     procedure StopEventListener;
     procedure ProcessEvents(const AEventsJson: string);
   public
+    function DoGet(const APath: string): string;
     constructor Create(const ABaseURL: string = 'http://127.0.0.1:8384'; const AApiKey: string = '');
     destructor Destroy; override;
     

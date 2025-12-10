@@ -1,0 +1,446 @@
+object QuickShareForm: TQuickShareForm
+  Left = 0
+  Top = 0
+  Caption = #24555#20256
+  ClientHeight = 600
+  ClientWidth = 800
+  Position = MainScreenCenter
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+  object RectBackground: TRectangle
+    Align = Client
+    Fill.Color = xF8FAFC
+    Stroke.Kind = None
+    Size.Width = 800.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    object LayoutContent: TLayout
+      Align = Client
+      Padding.Left = 20.000000000000000000
+      Padding.Top = 20.000000000000000000
+      Padding.Right = 20.000000000000000000
+      Padding.Bottom = 20.000000000000000000
+      Size.Width = 800.000000000000000000
+      Size.Height = 600.000000000000000000
+      Size.PlatformDefault = False
+      object TabControl: TTabControl
+        Align = Client
+        Size.Width = 760.000000000000000000
+        Size.Height = 560.000000000000000000
+        Size.PlatformDefault = False
+        TabIndex = 0
+        TabPosition = Top
+        object TabFile: TTabItem
+          CustomIcon = <
+            item
+            end>
+          IsSelected = True
+          Size.Width = 97.000000000000000000
+          Size.Height = 32.000000000000000000
+          Size.PlatformDefault = False
+          StyleLookup = ''
+          TabOrder = 0
+          Text = #128206' '#25991#20214#24555#20256
+          ExplicitSize.cx = 50.000000000000000000
+          ExplicitSize.cy = 50.000000000000000000
+          object LayoutFileTab: TLayout
+            Align = Client
+            Size.Width = 760.000000000000000000
+            Size.Height = 528.000000000000000000
+            Size.PlatformDefault = False
+            object RectDropZone: TRectangle
+              Align = Top
+              DragMode = dmAutomatic
+              Fill.Color = claWhite
+              Margins.Bottom = 15.000000000000000000
+              Size.Width = 760.000000000000000000
+              Size.Height = 180.000000000000000000
+              Size.PlatformDefault = False
+              Stroke.Color = xE2E8F0
+              Stroke.Dash = Dash
+              XRadius = 12.000000000000000000
+              YRadius = 12.000000000000000000
+              OnDragOver = RectDropZoneDragOver
+              OnDragDrop = RectDropZoneDragDrop
+              object DropShadow: TShadowEffect
+                Direction = 45.000000000000000000
+                Distance = 2.000000000000000000
+                Opacity = 0.100000001490116100
+                Softness = 0.200000002980232200
+              end
+              object LblDropIcon: TLabel
+                Align = Top
+                Margins.Top = 30.000000000000000000
+                StyledSettings = []
+                TextSettings.Font.Size = 48.000000000000000000
+                TextSettings.FontColor = xFF0EA5E9
+                TextSettings.HorzAlign = Center
+                Text = #128193
+                Size.Width = 760.000000000000000000
+                Size.Height = 60.000000000000000000
+                Size.PlatformDefault = False
+              end
+              object LblDropHint: TLabel
+                Align = Top
+                Position.Y = 90.000000000000000000
+                StyledSettings = []
+                TextSettings.Font.Size = 14.000000000000000000
+                TextSettings.FontColor = xFF64748B
+                TextSettings.HorzAlign = Center
+                Text = #25302#25341#25991#20214#21040#27492#22788#65292#25110#28857#20987#19979#26041#25353#38062#36873#25321
+                Size.Width = 760.000000000000000000
+                Size.Height = 25.000000000000000000
+                Size.PlatformDefault = False
+              end
+              object BtnSelectFiles: TRectangle
+                Align = Top
+                Cursor = crHandPoint
+                Fill.Color = xFF0EA5E9
+                HitTest = True
+                Margins.Left = 280.000000000000000000
+                Margins.Top = 10.000000000000000000
+                Margins.Right = 280.000000000000000000
+                Position.X = 280.000000000000000000
+                Position.Y = 125.000000000000000000
+                Size.Width = 200.000000000000000000
+                Size.Height = 36.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnSelectFilesClick
+                object LblBtnSelectFiles: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = claWhite
+                  TextSettings.HorzAlign = Center
+                  Text = #36873#25321#25991#20214
+                  Size.Width = 200.000000000000000000
+                  Size.Height = 36.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+            end
+            object LayoutFileList: TLayout
+              Align = Client
+              Size.Width = 760.000000000000000000
+              Size.Height = 283.000000000000000000
+              Size.PlatformDefault = False
+              object LblFileListTitle: TLabel
+                Align = Top
+                StyledSettings = []
+                TextSettings.Font.Size = 14.000000000000000000
+                TextSettings.Font.StyleExt = {00070000000000000004000000}
+                TextSettings.FontColor = xFF0F172A
+                Text = #24453#21457#36865#25991#20214' (0)'
+                Size.Width = 760.000000000000000000
+                Size.Height = 22.000000000000000000
+                Size.PlatformDefault = False
+              end
+              object ListFiles: TListBox
+                Align = Client
+                Margins.Top = 10.000000000000000000
+                Size.Width = 760.000000000000000000
+                Size.Height = 251.000000000000000000
+                Size.PlatformDefault = False
+                DefaultItemStyles.ItemStyle = ''
+                DefaultItemStyles.GroupHeaderStyle = ''
+                DefaultItemStyles.GroupFooterStyle = ''
+              end
+            end
+            object LayoutFileButtons: TLayout
+              Align = Bottom
+              Position.Y = 483.000000000000000000
+              Size.Width = 760.000000000000000000
+              Size.Height = 45.000000000000000000
+              Size.PlatformDefault = False
+              object BtnSendFiles: TRectangle
+                Align = Right
+                Cursor = crHandPoint
+                Fill.Color = xFF0EA5E9
+                HitTest = True
+                Position.X = 640.000000000000000000
+                Size.Width = 120.000000000000000000
+                Size.Height = 45.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnSendFilesClick
+                object LblBtnSendFiles: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = claWhite
+                  TextSettings.HorzAlign = Center
+                  Text = #21457#36865#25991#20214
+                  Size.Width = 120.000000000000000000
+                  Size.Height = 45.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+              object BtnClearFiles: TRectangle
+                Align = Right
+                Cursor = crHandPoint
+                Fill.Color = xF1F5F9
+                HitTest = True
+                Margins.Right = 10.000000000000000000
+                Position.X = 510.000000000000000000
+                Size.Width = 120.000000000000000000
+                Size.Height = 45.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnClearFilesClick
+                object LblBtnClearFiles: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = xFF64748B
+                  TextSettings.HorzAlign = Center
+                  Text = #28165#31354#21015#34920
+                  Size.Width = 120.000000000000000000
+                  Size.Height = 45.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+            end
+          end
+        end
+        object TabText: TTabItem
+          CustomIcon = <
+            item
+            end>
+          IsSelected = False
+          Size.Width = 97.000000000000000000
+          Size.Height = 32.000000000000000000
+          Size.PlatformDefault = False
+          StyleLookup = ''
+          TabOrder = 0
+          Text = #128221' '#25991#23383#24555#20256
+          ExplicitSize.cx = 50.000000000000000000
+          ExplicitSize.cy = 50.000000000000000000
+          object LayoutTextTab: TLayout
+            Align = Client
+            Size.Width = 760.000000000000000000
+            Size.Height = 528.000000000000000000
+            Size.PlatformDefault = False
+            object RectTextInput: TRectangle
+              Align = Client
+              Fill.Color = claWhite
+              Margins.Bottom = 60.000000000000000000
+              Size.Width = 760.000000000000000000
+              Size.Height = 468.000000000000000000
+              Size.PlatformDefault = False
+              Stroke.Color = xE2E8F0
+              XRadius = 12.000000000000000000
+              YRadius = 12.000000000000000000
+              object TextShadow: TShadowEffect
+                Direction = 45.000000000000000000
+                Distance = 2.000000000000000000
+                Opacity = 0.100000001490116100
+                Softness = 0.200000002980232200
+              end
+              object MemoText: TMemo
+                Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+                Align = Client
+                Margins.Left = 15.000000000000000000
+                Margins.Top = 15.000000000000000000
+                Margins.Right = 15.000000000000000000
+                Margins.Bottom = 40.000000000000000000
+                Size.Width = 730.000000000000000000
+                Size.Height = 413.000000000000000000
+                Size.PlatformDefault = False
+                StyledSettings = []
+                TextSettings.Font.Size = 14.000000000000000000
+                TextSettings.FontColor = xFF0F172A
+                Viewport.Width = 726.000000000000000000
+                Viewport.Height = 409.000000000000000000
+              end
+              object LblTextHint: TLabel
+                Align = Bottom
+                Position.Y = 448.000000000000000000
+                StyledSettings = []
+                TextSettings.Font.Size = 12.000000000000000000
+                TextSettings.FontColor = xFF94A3B8
+                TextSettings.HorzAlign = Center
+                Text = #36755#20837#25991#23383#20869#23481#65292#28857#20987#21457#36865#21040#36828#31243#35774#22791
+                Size.Width = 760.000000000000000000
+                Size.Height = 20.000000000000000000
+                Size.PlatformDefault = False
+              end
+            end
+            object LayoutTextButtons: TLayout
+              Align = Bottom
+              Position.Y = 483.000000000000000000
+              Size.Width = 760.000000000000000000
+              Size.Height = 45.000000000000000000
+              Size.PlatformDefault = False
+              object BtnSendText: TRectangle
+                Align = Right
+                Cursor = crHandPoint
+                Fill.Color = xFF0EA5E9
+                HitTest = True
+                Position.X = 640.000000000000000000
+                Size.Width = 120.000000000000000000
+                Size.Height = 45.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnSendTextClick
+                object LblBtnSendText: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = claWhite
+                  TextSettings.HorzAlign = Center
+                  Text = #21457#36865#25991#23383
+                  Size.Width = 120.000000000000000000
+                  Size.Height = 45.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+              object BtnClearText: TRectangle
+                Align = Right
+                Cursor = crHandPoint
+                Fill.Color = xF1F5F9
+                HitTest = True
+                Margins.Right = 10.000000000000000000
+                Position.X = 510.000000000000000000
+                Size.Width = 120.000000000000000000
+                Size.Height = 45.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnClearTextClick
+                object LblBtnClearText: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = xFF64748B
+                  TextSettings.HorzAlign = Center
+                  Text = #28165#31354
+                  Size.Width = 120.000000000000000000
+                  Size.Height = 45.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+              object BtnPasteText: TRectangle
+                Align = Right
+                Cursor = crHandPoint
+                Fill.Color = xF1F5F9
+                HitTest = True
+                Margins.Right = 10.000000000000000000
+                Position.X = 380.000000000000000000
+                Size.Width = 120.000000000000000000
+                Size.Height = 45.000000000000000000
+                Size.PlatformDefault = False
+                Stroke.Kind = None
+                XRadius = 8.000000000000000000
+                YRadius = 8.000000000000000000
+                OnClick = BtnPasteTextClick
+                object LblBtnPasteText: TLabel
+                  Align = Client
+                  HitTest = False
+                  StyledSettings = []
+                  TextSettings.Font.Size = 14.000000000000000000
+                  TextSettings.FontColor = xFF64748B
+                  TextSettings.HorzAlign = Center
+                  Text = #31896#36148
+                  Size.Width = 120.000000000000000000
+                  Size.Height = 45.000000000000000000
+                  Size.PlatformDefault = False
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  object LayoutHistory: TLayout
+    Align = Right
+    Position.X = 560.000000000000000000
+    Size.Width = 240.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    Visible = False
+    object LblHistoryTitle: TLabel
+      Align = Top
+      Margins.Left = 10.000000000000000000
+      Margins.Top = 20.000000000000000000
+      Margins.Right = 10.000000000000000000
+      StyledSettings = []
+      TextSettings.Font.Size = 14.000000000000000000
+      TextSettings.Font.StyleExt = {00070000000000000004000000}
+      TextSettings.FontColor = xFF0F172A
+      Text = #21382#21490#35760#24405
+      Size.Width = 220.000000000000000000
+      Size.Height = 22.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object ListHistory: TListBox
+      Align = Client
+      Margins.Left = 10.000000000000000000
+      Margins.Top = 10.000000000000000000
+      Margins.Right = 10.000000000000000000
+      Margins.Bottom = 50.000000000000000000
+      Size.Width = 220.000000000000000000
+      Size.Height = 498.000000000000000000
+      Size.PlatformDefault = False
+      DefaultItemStyles.ItemStyle = ''
+      DefaultItemStyles.GroupHeaderStyle = ''
+      DefaultItemStyles.GroupFooterStyle = ''
+      OnItemClick = ListHistoryItemClick
+    end
+    object BtnClearHistory: TRectangle
+      Align = Bottom
+      Cursor = crHandPoint
+      Fill.Color = xF1F5F9
+      HitTest = True
+      Margins.Left = 10.000000000000000000
+      Margins.Right = 10.000000000000000000
+      Margins.Bottom = 10.000000000000000000
+      Position.X = 10.000000000000000000
+      Position.Y = 558.000000000000000000
+      Size.Width = 220.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      Stroke.Kind = None
+      XRadius = 6.000000000000000000
+      YRadius = 6.000000000000000000
+      OnClick = BtnClearHistoryClick
+      object LblBtnClearHistory: TLabel
+        Align = Client
+        HitTest = False
+        StyledSettings = []
+        TextSettings.Font.Size = 12.000000000000000000
+        TextSettings.FontColor = xFF64748B
+        TextSettings.HorzAlign = Center
+        Text = #28165#31354#21382#21490
+        Size.Width = 220.000000000000000000
+        Size.Height = 32.000000000000000000
+        Size.PlatformDefault = False
+      end
+    end
+  end
+  object OpenDialog: TOpenDialog
+    Filter = #25152#26377#25991#20214' (*.*)|*.*'
+    Options = [ofAllowMultiSelect, ofFileMustExist, ofEnableSizing]
+    Left = 40
+    Top = 552
+  end
+end

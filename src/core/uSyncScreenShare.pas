@@ -1,0 +1,536 @@
+unit uSyncScreenShare;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.SyncObjs, System.Generics.Collections,
+  FMX.Graphics,
+  uSyncthingAPI, uSyncthingRelay, uScreenShareProtocol, uScreenCapture, uAudioCapture;
+
+type
+  TSyncScreenShareMode = (ssmBroadcaster, ssmViewer);
+  
+  TOnScreenShareFrame = procedure(Sender: TObject; ABitmap: TBitmap) of object;
+  TOnScreenShareAudio = procedure(Sender: TObject; Data: Pointer; Size: Integer) of object;
+  TOnScreenShareLog = procedure(Sender: TObject; const Msg: string) of object;
+  TOnScreenShareState = procedure(Sender: TObject; Connected: Boolean) of object;
+  TOnScreenShareStats = procedure(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer) of object;
+
+  { TSyncScreenShare - 基于 Syncthing 的屏幕共享服务 }
+  TSyncScreenShare = class
+  private
+    FMode: TSyncScreenShareMode;
+    FSyncthingAPI: TSyncthingAPI;
+    FBridge: TSyncthingScreenShareBridge;
+    
+    // 广播端
+    FScreenCapture: TScreenCapture;
+    FAudioCapture: TAudioCapture;
+    FPacketBuilder: TPacketBuilder;
+    FDeltaEncoder: TDeltaEncoder;
+    FCaptureThread: TThread;
+    
+    // 观看端
+    FPacketParser: TPacketParser;
+    FAudioPlayer: TAudioPlayer;
+    FDisplayBitmap: TBitmap;
+    
+    // 设置
+    FFrameRate: Integer;
+    FJPEGQuality: Integer;
+    FAudioEnabled: Boolean;
+    FUseDeltaEncoding: Boolean;
+    FKeyFrameInterval: Integer;  // 关键帧间隔（帧数）
+    
+    // 状态
+    FRunning: Boolean;
+    FFrameCount: Integer;
+    FBytesSent: Int64;
+    FBytesReceived: Int64;
+    FLastStatsTime: UInt64;
+    FCurrentFPS: Single;
+    FCurrentBitrate: Integer;
+    
+    // 事件
+    FOnFrame: TOnScreenShareFrame;
+    FOnAudio: TOnScreenShareAudio;
+    FOnLog: TOnScreenShareLog;
+    FOnState: TOnScreenShareState;
+    FOnStats: TOnScreenShareStats;
+    
+    procedure DoLog(const Msg: string);
+    procedure DoStateChanged(AConnected: Boolean);
+    procedure HandleBridgeData(Sender: TObject; Data: TBytes);
+    procedure HandleBridgeState(Sender: TObject; Connected: Boolean);
+    procedure HandleAudioData(Sender: TObject; Data: Pointer; Size: Integer);
+    
+    procedure CaptureLoop;
+    procedure ProcessPacket(const APacket: TScreenSharePacket);
+    procedure UpdateStats;
+    function GetConnected: Boolean;
+  public
+    constructor Create(AAPI: TSyncthingAPI; AMode: TSyncScreenShareMode);
+    destructor Destroy; override;
+    
+    // 广播端接口
+    function StartBroadcast(APort: Word = 9528): Boolean;
+    procedure SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: Integer = 0);
+    function GetMonitors: TArray<TMonitorInfo>;
+    function GetWindows: TArray<uScreenCapture.TWindowInfo>;
+    
+    // 观看端接口
+    function ConnectToDevice(const ADeviceID: string; APort: Word = 9528): Boolean;
+    procedure RequestKeyFrame;
+    
+    // 通用接口
+    procedure Stop;
+    function GetAvailableDevices: TArray<TDeviceConnectionInfo>;
+    
+    // 属性
+    property Mode: TSyncScreenShareMode read FMode;
+    property Running: Boolean read FRunning;
+    property Connected: Boolean read GetConnected;
+    
+    property FrameRate: Integer read FFrameRate write FFrameRate;
+    property JPEGQuality: Integer read FJPEGQuality write FJPEGQuality;
+    property AudioEnabled: Boolean read FAudioEnabled write FAudioEnabled;
+    property UseDeltaEncoding: Boolean read FUseDeltaEncoding write FUseDeltaEncoding;
+    property KeyFrameInterval: Integer read FKeyFrameInterval write FKeyFrameInterval;
+    
+    property CurrentFPS: Single read FCurrentFPS;
+    property CurrentBitrate: Integer read FCurrentBitrate;
+    
+    // 事件
+    property OnFrame: TOnScreenShareFrame read FOnFrame write FOnFrame;
+    property OnAudio: TOnScreenShareAudio read FOnAudio write FOnAudio;
+    property OnLog: TOnScreenShareLog read FOnLog write FOnLog;
+    property OnState: TOnScreenShareState read FOnState write FOnState;
+    property OnStats: TOnScreenShareStats read FOnStats write FOnStats;
+  end;
+
+implementation
+
+uses
+  Winapi.Windows;
+
+{ TSyncScreenShare }
+
+constructor TSyncScreenShare.Create(AAPI: TSyncthingAPI; AMode: TSyncScreenShareMode);
+begin
+  inherited Create;
+  FMode := AMode;
+  FSyncthingAPI := AAPI;
+  FRunning := False;
+  
+  // 默认设置
+  FFrameRate := 15;
+  FJPEGQuality := 60;
+  FAudioEnabled := False;
+  FUseDeltaEncoding := True;
+  FKeyFrameInterval := 30;  // 每 30 帧一个关键帧
+  
+  // 创建桥接
+  FBridge := TSyncthingScreenShareBridge.Create(AAPI);
+  FBridge.OnDataReceived := HandleBridgeData;
+  FBridge.OnStateChanged := HandleBridgeState;
+  
+  // 创建通用组件
+  FPacketBuilder := TPacketBuilder.Create;
+  
+  // 根据模式创建组件
+  if AMode = ssmBroadcaster then
+  begin
+    FScreenCapture := TScreenCapture.Create;
+    FAudioCapture := TAudioCapture.Create;
+    FAudioCapture.OnAudioData := HandleAudioData;
+    FDeltaEncoder := TDeltaEncoder.Create;
+  end
+  else
+  begin
+    FPacketParser := TPacketParser.Create;
+    FAudioPlayer := TAudioPlayer.Create;
+    FDisplayBitmap := FMX.Graphics.TBitmap.Create;
+  end;
+end;
+
+destructor TSyncScreenShare.Destroy;
+begin
+  Stop;
+  
+  FreeAndNil(FDisplayBitmap);
+  FreeAndNil(FAudioPlayer);
+  FreeAndNil(FPacketParser);
+  FreeAndNil(FDeltaEncoder);
+  FreeAndNil(FPacketBuilder);
+  FreeAndNil(FAudioCapture);
+  FreeAndNil(FScreenCapture);
+  FreeAndNil(FBridge);
+  
+  inherited;
+end;
+
+procedure TSyncScreenShare.DoLog(const Msg: string);
+begin
+  if Assigned(FOnLog) then
+    FOnLog(Self, Msg);
+end;
+
+procedure TSyncScreenShare.DoStateChanged(AConnected: Boolean);
+begin
+  if Assigned(FOnState) then
+    FOnState(Self, AConnected);
+end;
+
+function TSyncScreenShare.GetConnected: Boolean;
+begin
+  Result := Assigned(FBridge) and FBridge.Connected;
+end;
+
+procedure TSyncScreenShare.HandleBridgeData(Sender: TObject; Data: TBytes);
+var
+  Packet: TScreenSharePacket;
+begin
+  if FMode = ssmViewer then
+  begin
+    FBytesReceived := FBytesReceived + Length(Data);
+    FPacketParser.AddData(Data);
+    
+    while FPacketParser.TryParsePacket(Packet) do
+      ProcessPacket(Packet);
+  end;
+end;
+
+procedure TSyncScreenShare.HandleBridgeState(Sender: TObject; Connected: Boolean);
+begin
+  DoStateChanged(Connected);
+  
+  if Connected then
+  begin
+    DoLog('连接已建立');
+    
+    if FMode = ssmViewer then
+    begin
+      // 观看端：开始播放音频
+      if FAudioEnabled and Assigned(FAudioPlayer) then
+        FAudioPlayer.Open;
+        
+      // 请求关键帧
+      RequestKeyFrame;
+    end;
+  end
+  else
+  begin
+    DoLog('连接已断开');
+    
+    if FMode = ssmViewer then
+    begin
+      if Assigned(FAudioPlayer) then
+        FAudioPlayer.Close;
+    end;
+  end;
+end;
+
+procedure TSyncScreenShare.HandleAudioData(Sender: TObject; Data: Pointer; Size: Integer);
+var
+  AudioPacket: TBytes;
+  AudioData: TBytes;
+begin
+  if not FRunning or not FAudioEnabled then Exit;
+  if not FBridge.Connected then Exit;
+  
+  SetLength(AudioData, Size);
+  Move(Data^, AudioData[0], Size);
+  
+  AudioPacket := FPacketBuilder.BuildAudioPacket(AudioData);
+  FBridge.Send(AudioPacket);
+  FBytesSent := FBytesSent + Length(AudioPacket);
+end;
+
+function TSyncScreenShare.StartBroadcast(APort: Word): Boolean;
+begin
+  Result := False;
+  if FMode <> ssmBroadcaster then Exit;
+  if FRunning then Exit;
+  
+  FBridge.OnLog := FOnLog;
+  
+  DoLog(Format('启动屏幕广播，端口: %d', [APort]));
+  
+  if not FBridge.StartServer(APort) then
+  begin
+    DoLog('启动失败');
+    Exit;
+  end;
+  
+  FRunning := True;
+  FFrameCount := 0;
+  FBytesSent := 0;
+  FLastStatsTime := GetTickCount64;
+  
+  // 启动捕获线程
+  FCaptureThread := TThread.CreateAnonymousThread(CaptureLoop);
+  FCaptureThread.FreeOnTerminate := False;
+  FCaptureThread.Start;
+  
+  // 启动音频捕获
+  if FAudioEnabled and Assigned(FAudioCapture) then
+    FAudioCapture.Start;
+  
+  DoLog('屏幕广播已启动，等待观看者连接...');
+  Result := True;
+end;
+
+function TSyncScreenShare.ConnectToDevice(const ADeviceID: string; APort: Word): Boolean;
+begin
+  Result := False;
+  if FMode <> ssmViewer then Exit;
+  if FRunning then Exit;
+  
+  FBridge.OnLog := FOnLog;
+  
+  DoLog('正在连接到设备: ' + ADeviceID);
+  
+  FRunning := True;
+  FBytesReceived := 0;
+  FLastStatsTime := GetTickCount64;
+  
+  Result := FBridge.ConnectToDevice(ADeviceID, APort);
+  
+  if not Result then
+  begin
+    FRunning := False;
+    DoLog('连接失败');
+  end;
+end;
+
+procedure TSyncScreenShare.Stop;
+begin
+  FRunning := False;
+  
+  // 停止捕获线程
+  if Assigned(FCaptureThread) then
+  begin
+    FCaptureThread.Terminate;
+    FCaptureThread.WaitFor;
+    FreeAndNil(FCaptureThread);
+  end;
+  
+  // 停止音频
+  if Assigned(FAudioCapture) and FAudioCapture.Running then
+    FAudioCapture.Stop;
+    
+  if Assigned(FAudioPlayer) then
+    FAudioPlayer.Close;
+  
+  // 停止连接
+  FBridge.Stop;
+  
+  // 重置差分编码器
+  if Assigned(FDeltaEncoder) then
+    FDeltaEncoder.Reset;
+    
+  if Assigned(FPacketParser) then
+    FPacketParser.Clear;
+  
+  DoLog('已停止');
+end;
+
+procedure TSyncScreenShare.CaptureLoop;
+var
+  Stream: TMemoryStream;
+  Packet: TBytes;
+  FrameInterval: Integer;
+  IsKeyFrame: Boolean;
+begin
+  FrameInterval := 1000 div FFrameRate;
+  FScreenCapture.JPEGQuality := FJPEGQuality;
+  
+  while FRunning do
+  begin
+    try
+      // 检查是否有连接
+      if not FBridge.Connected then
+      begin
+        Sleep(100);
+        Continue;
+      end;
+      
+      // 捕获屏幕
+      Stream := FScreenCapture.CaptureToJPEG;
+      if Stream = nil then
+      begin
+        Sleep(FrameInterval);
+        Continue;
+      end;
+      
+      try
+        Inc(FFrameCount);
+        
+        // 决定是否发送关键帧
+        IsKeyFrame := (FFrameCount mod FKeyFrameInterval = 0) or not FUseDeltaEncoding;
+        
+        // 构建数据包
+        Stream.Position := 0;
+        var JpegData: TBytes;
+        SetLength(JpegData, Stream.Size);
+        Stream.ReadBuffer(JpegData[0], Stream.Size);
+        
+        if IsKeyFrame then
+          Packet := FPacketBuilder.BuildKeyFrame(JpegData)
+        else
+          Packet := FPacketBuilder.BuildKeyFrame(JpegData); // TODO: 实现差分编码
+        
+        // 发送
+        if FBridge.Send(Packet) then
+          FBytesSent := FBytesSent + Length(Packet);
+        
+        // 更新统计
+        UpdateStats;
+      finally
+        Stream.Free;
+      end;
+      
+      Sleep(FrameInterval);
+    except
+      on E: Exception do
+        DoLog('捕获错误: ' + E.Message);
+    end;
+  end;
+end;
+
+procedure TSyncScreenShare.ProcessPacket(const APacket: TScreenSharePacket);
+var
+  Stream: TMemoryStream;
+begin
+  case APacket.FrameType of
+    ftKeyFrame, ftDeltaFrame:
+    begin
+      // 解码视频帧
+      Stream := TMemoryStream.Create;
+      try
+        Stream.WriteBuffer(APacket.Data[0], Length(APacket.Data));
+        Stream.Position := 0;
+        
+        FDisplayBitmap.LoadFromStream(Stream);
+        
+        if Assigned(FOnFrame) then
+          FOnFrame(Self, FDisplayBitmap);
+          
+        Inc(FFrameCount);
+        UpdateStats;
+      finally
+        Stream.Free;
+      end;
+    end;
+    
+    ftAudio:
+    begin
+      // 播放音频
+      if FAudioEnabled and Assigned(FAudioPlayer) and (Length(APacket.Data) > 0) then
+        FAudioPlayer.PlayData(@APacket.Data[0], Length(APacket.Data));
+        
+      if Assigned(FOnAudio) and (Length(APacket.Data) > 0) then
+        FOnAudio(Self, @APacket.Data[0], Length(APacket.Data));
+    end;
+    
+    ftControl:
+    begin
+      // 处理控制命令
+      if Length(APacket.Data) >= 1 then
+      begin
+        case TControlCommand(APacket.Data[0]) of
+          ccRequestKeyFrame:
+            DoLog('收到关键帧请求');
+          ccDisconnect:
+          begin
+            DoLog('收到断开请求');
+            Stop;
+          end;
+        end;
+      end;
+    end;
+    
+    ftHeartbeat:
+    begin
+      // 心跳，不处理
+    end;
+  end;
+end;
+
+procedure TSyncScreenShare.UpdateStats;
+var
+  Now: UInt64;
+  Elapsed: UInt64;
+  Bytes: Int64;
+begin
+  Now := GetTickCount64;
+  Elapsed := Now - FLastStatsTime;
+  
+  if Elapsed >= 1000 then
+  begin
+    // 计算 FPS
+    FCurrentFPS := FFrameCount * 1000 / Elapsed;
+    
+    // 计算比特率
+    if FMode = ssmBroadcaster then
+      Bytes := FBytesSent
+    else
+      Bytes := FBytesReceived;
+      
+    FCurrentBitrate := Round(Bytes * 8 / Elapsed); // kbps
+    
+    // 触发统计事件
+    if Assigned(FOnStats) then
+      FOnStats(Self, FCurrentFPS, FCurrentBitrate, 0);
+    
+    // 重置计数器
+    FFrameCount := 0;
+    FBytesSent := 0;
+    FBytesReceived := 0;
+    FLastStatsTime := Now;
+  end;
+end;
+
+procedure TSyncScreenShare.SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: Integer);
+begin
+  if not Assigned(FScreenCapture) then Exit;
+  
+  case ASourceType of
+    cstFullScreen: FScreenCapture.SetCaptureFullScreen;
+    cstMonitor: FScreenCapture.SetCaptureMonitor(AIndex);
+    cstWindow: ; // 需要窗口句柄
+  end;
+end;
+
+function TSyncScreenShare.GetMonitors: TArray<TMonitorInfo>;
+begin
+  if Assigned(FScreenCapture) then
+    Result := FScreenCapture.GetMonitors
+  else
+    SetLength(Result, 0);
+end;
+
+function TSyncScreenShare.GetWindows: TArray<uScreenCapture.TWindowInfo>;
+begin
+  if Assigned(FScreenCapture) then
+    Result := FScreenCapture.GetWindows
+  else
+    SetLength(Result, 0);
+end;
+
+procedure TSyncScreenShare.RequestKeyFrame;
+var
+  Packet: TBytes;
+begin
+  if not FBridge.Connected then Exit;
+  
+  Packet := FPacketBuilder.BuildControlPacket(ccRequestKeyFrame);
+  FBridge.Send(Packet);
+end;
+
+function TSyncScreenShare.GetAvailableDevices: TArray<TDeviceConnectionInfo>;
+begin
+  Result := FBridge.GetAvailableDevices;
+end;
+
+end.

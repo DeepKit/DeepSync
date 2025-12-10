@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OmniSync WebRTC</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div id="app">
+        <!-- 模式选择 -->
+        <div id="mode-select" class="panel">
+            <h2>🖥 屏幕共享</h2>
+            <div class="mode-buttons">
+                <button id="btn-broadcast" class="btn btn-primary">
+                    📺 广播我的屏幕
+                </button>
+                <button id="btn-view" class="btn btn-secondary">
+                    👁 观看他人屏幕
+                </button>
+            </div>
+            <div class="settings">
+                <label>信令服务器:</label>
+                <input type="text" id="signaling-server" placeholder="ws://localhost:8080" value="">
+                <label>我的ID:</label>
+                <input type="text" id="local-id" placeholder="自动生成" readonly>
+            </div>
+        </div>
+
+        <!-- 广播模式 -->
+        <div id="broadcast-panel" class="panel hidden">
+            <h2>📺 广播屏幕</h2>
+            <div class="video-container">
+                <video id="local-video" autoplay muted playsinline></video>
+                <div class="video-overlay">
+                    <span id="broadcast-status">未开始</span>
+                </div>
+            </div>
+            <div class="controls">
+                <button id="btn-start-capture" class="btn btn-success">
+                    🎬 选择屏幕/窗口
+                </button>
+                <button id="btn-stop-broadcast" class="btn btn-danger hidden">
+                    ⏹ 停止广播
+                </button>
+            </div>
+            <div class="options">
+                <label>
+                    <input type="checkbox" id="share-audio" checked>
+                    同时共享系统声音
+                </label>
+            </div>
+            <div class="viewers-list">
+                <h3>观看者 (<span id="viewer-count">0</span>)</h3>
+                <ul id="viewers"></ul>
+            </div>
+            <button id="btn-back-broadcast" class="btn btn-link">← 返回</button>
+        </div>
+
+        <!-- 观看模式 -->
+        <div id="view-panel" class="panel hidden">
+            <h2>👁 观看屏幕</h2>
+            <div class="connect-form">
+                <label>输入广播者ID:</label>
+                <input type="text" id="remote-id" placeholder="输入对方的ID">
+                <button id="btn-connect" class="btn btn-primary">连接</button>
+            </div>
+            <div class="video-container hidden" id="remote-video-container">
+                <video id="remote-video" autoplay playsinline></video>
+                <div class="video-controls">
+                    <button id="btn-fullscreen" class="btn-icon" title="全屏">⛶</button>
+                    <button id="btn-pip" class="btn-icon" title="画中画">🖼</button>
+                    <span id="connection-stats"></span>
+                </div>
+            </div>
+            <div id="view-status" class="status"></div>
+            <button id="btn-disconnect" class="btn btn-danger hidden">断开连接</button>
+            <button id="btn-back-view" class="btn btn-link">← 返回</button>
+        </div>
+
+        <!-- 状态栏 -->
+        <div id="status-bar">
+            <span id="connection-state">未连接</span>
+            <span id="network-stats"></span>
+        </div>
+    </div>
+
+    <script src="js/signaling.js"></script>
+    <script src="js/webrtc.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

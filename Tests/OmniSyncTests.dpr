@@ -18,7 +18,8 @@ uses
   TestTaskManager in 'TestTaskManager.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',
-  TestUIForms in 'TestUIForms.pas';
+  TestUIForms in 'TestUIForms.pas',
+  TestScreenShare in 'TestScreenShare.pas';
 
 {$IFNDEF TESTINSIGHT}
 var

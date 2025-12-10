@@ -26,7 +26,21 @@ uses
   uSettingsForm in 'src\forms\uSettingsForm.pas' {SettingsForm},
   uConflictResolveForm in 'src\forms\uConflictResolveForm.pas',
   uSyncHistoryForm in 'src\forms\uSyncHistoryForm.pas',
-  uFilterRulesForm in 'src\forms\uFilterRulesForm.pas';
+  uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
+  // 快传模块
+  uQuickShareManager in 'src\core\uQuickShareManager.pas',
+  uQuickShareForm in 'src\forms\uQuickShareForm.pas' {QuickShareForm},
+  // 屏幕共享模块
+  uScreenCapture in 'src\core\uScreenCapture.pas',
+  uScreenShareServer in 'src\core\uScreenShareServer.pas',
+  uScreenShareClient in 'src\core\uScreenShareClient.pas',
+  uAudioCapture in 'src\core\uAudioCapture.pas',
+  uScreenShareForm in 'src\forms\uScreenShareForm.pas' {ScreenShareForm},
+  uScreenViewerForm in 'src\forms\uScreenViewerForm.pas' {ScreenViewerForm},
+  // Syncthing 屏幕共享
+  uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
+  uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
+  uSyncScreenShare in 'src\core\uSyncScreenShare.pas';
 
 {$R *.res}
 

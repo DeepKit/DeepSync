@@ -1,0 +1,291 @@
+object ScreenShareForm: TScreenShareForm
+  Left = 0
+  Top = 0
+  Caption = #23631#24149#20849#20139
+  ClientHeight = 600
+  ClientWidth = 500
+  Position = ScreenCenter
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+  object RectBackground: TRectangle
+    Align = Client
+    Size.Width = 500.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    Stroke.Kind = None
+  end
+  object LayoutContent: TLayout
+    Align = Client
+    Padding.Left = 20.000000000000000000
+    Padding.Top = 20.000000000000000000
+    Padding.Right = 20.000000000000000000
+    Padding.Bottom = 20.000000000000000000
+    Size.Width = 500.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    object LblTitle: TLabel
+      Align = Top
+      StyledSettings = []
+      Size.Width = 460.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TextSettings.Font.Size = 20.000000000000000000
+      TextSettings.Font.StyleExt = {00070000000000000004000000}
+      Text = #128421' '#23631#24149#20849#20139
+    end
+    object LayoutStatus: TLayout
+      Align = Top
+      Position.Y = 36.000000000000000000
+      Size.Width = 460.000000000000000000
+      Size.Height = 50.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      object LblStatus: TLabel
+        Align = Left
+        StyledSettings = []
+        Size.Width = 200.000000000000000000
+        Size.Height = 50.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.Font.Size = 14.000000000000000000
+        TextSettings.VertAlign = Center
+        Text = #26410#20849#20139
+      end
+      object BtnStartStop: TRectangle
+        Align = Right
+        Position.X = 340.000000000000000000
+        Size.Width = 120.000000000000000000
+        Size.Height = 50.000000000000000000
+        Size.PlatformDefault = False
+        OnClick = BtnStartStopClick
+        object LblBtnStartStop: TLabel
+          Align = Client
+          StyledSettings = []
+          Size.Width = 120.000000000000000000
+          Size.Height = 50.000000000000000000
+          Size.PlatformDefault = False
+          TextSettings.Font.Size = 14.000000000000000000
+          TextSettings.HorzAlign = Center
+          Text = #24320#22987#20849#20139
+        end
+      end
+    end
+    object LayoutSettings: TLayout
+      Align = Top
+      Position.Y = 86.000000000000000000
+      Size.Width = 460.000000000000000000
+      Size.Height = 110.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 2
+      object LblCaptureSource: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 5.000000000000000000
+        Size.Width = 80.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        Text = #25429#33719#28304':'
+        TextSettings.VertAlign = Center
+      end
+      object ComboSource: TComboBox
+        Position.X = 80.000000000000000000
+        Position.Y = 3.000000000000000000
+        Size.Width = 280.000000000000000000
+        Size.Height = 28.000000000000000000
+        Size.PlatformDefault = False
+        OnChange = ComboSourceChange
+      end
+      object BtnRefreshSource: TRectangle
+        Position.X = 370.000000000000000000
+        Position.Y = 3.000000000000000000
+        Size.Width = 80.000000000000000000
+        Size.Height = 28.000000000000000000
+        Size.PlatformDefault = False
+        OnClick = BtnRefreshSourceClick
+        object LblBtnRefresh: TLabel
+          Align = Client
+          StyledSettings = []
+          Size.Width = 80.000000000000000000
+          Size.Height = 28.000000000000000000
+          Size.PlatformDefault = False
+          TextSettings.HorzAlign = Center
+          Text = #21047#26032
+        end
+      end
+      object LblFrameRate: TLabel
+        Position.X = 0.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 80.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        Text = #24103#29575':'
+        TextSettings.VertAlign = Center
+      end
+      object TrackFrameRate: TTrackBar
+        Position.X = 80.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 140.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        Max = 30.000000000000000000
+        Min = 5.000000000000000000
+        Value = 15.000000000000000000
+        OnChange = TrackFrameRateChange
+      end
+      object LblFrameRateValue: TLabel
+        Position.X = 225.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 50.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        Text = '15 FPS'
+        TextSettings.VertAlign = Center
+      end
+      object LblQuality: TLabel
+        Position.X = 280.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 50.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        Text = #30011#36136':'
+        TextSettings.VertAlign = Center
+      end
+      object TrackQuality: TTrackBar
+        Position.X = 330.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 90.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        Max = 90.000000000000000000
+        Min = 30.000000000000000000
+        Value = 60.000000000000000000
+        OnChange = TrackQualityChange
+      end
+      object LblQualityValue: TLabel
+        Position.X = 425.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 35.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        Text = '60%'
+        TextSettings.VertAlign = Center
+      end
+      object ChkAudio: TCheckBox
+        Position.X = 0.000000000000000000
+        Position.Y = 75.000000000000000000
+        Size.Width = 160.000000000000000000
+        Size.Height = 22.000000000000000000
+        Size.PlatformDefault = False
+        Text = #21516#27493#20256#36755#22768#38899
+        IsChecked = False
+      end
+    end
+    object LblDeviceListTitle: TLabel
+      Align = Top
+      Position.Y = 196.000000000000000000
+      Size.Width = 460.000000000000000000
+      Size.Height = 30.000000000000000000
+      Size.PlatformDefault = False
+      StyledSettings = []
+      TextSettings.Font.Size = 14.000000000000000000
+      TextSettings.Font.StyleExt = {00070000000000000004000000}
+      TextSettings.VertAlign = Center
+      Text = #36873#25321#20801#35768#35266#30475#30340#35774#22791#65306
+    end
+    object ListDevices: TListBox
+      Align = Top
+      Position.Y = 196.000000000000000000
+      Size.Width = 460.000000000000000000
+      Size.Height = 200.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 4
+    end
+    object LayoutViewSection: TLayout
+      Align = Top
+      Position.Y = 396.000000000000000000
+      Size.Width = 460.000000000000000000
+      Size.Height = 100.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 5
+      object LblViewTitle: TLabel
+        Align = Top
+        Size.Width = 460.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        TextSettings.Font.Size = 14.000000000000000000
+        TextSettings.Font.StyleExt = {00070000000000000004000000}
+        TextSettings.VertAlign = Center
+        Text = #35266#30475#20182#20154#23631#24149#65306
+      end
+      object LayoutViewControls: TLayout
+        Align = Client
+        Size.Width = 460.000000000000000000
+        Size.Height = 70.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 0
+        object EditHostIP: TEdit
+          Position.X = 0.000000000000000000
+          Position.Y = 10.000000000000000000
+          Size.Width = 200.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          TabOrder = 0
+          TextPrompt = #36755#20837#23545#26041' IP '#22320#22336
+        end
+        object BtnConnect: TRectangle
+          Position.X = 220.000000000000000000
+          Position.Y = 10.000000000000000000
+          Size.Width = 100.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          OnClick = BtnConnectClick
+          object LblBtnConnect: TLabel
+            Align = Client
+            StyledSettings = []
+            Size.Width = 100.000000000000000000
+            Size.Height = 36.000000000000000000
+            Size.PlatformDefault = False
+            TextSettings.HorzAlign = Center
+            Text = #36830#25509#35266#30475
+          end
+        end
+      end
+    end
+    object LayoutLog: TLayout
+      Align = Client
+      Size.Width = 460.000000000000000000
+      Size.Height = 104.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 6
+      object LblLogTitle: TLabel
+        Align = Top
+        Size.Width = 460.000000000000000000
+        Size.Height = 24.000000000000000000
+        Size.PlatformDefault = False
+        StyledSettings = []
+        TextSettings.Font.Size = 12.000000000000000000
+        Text = #26085#24535':'
+      end
+      object MemoLog: TMemo
+        Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+        Align = Client
+        Size.Width = 460.000000000000000000
+        Size.Height = 80.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 0
+        ReadOnly = True
+        Viewport.Width = 456.000000000000000000
+        Viewport.Height = 76.000000000000000000
+      end
+    end
+  end
+end

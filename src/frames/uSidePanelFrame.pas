@@ -9,7 +9,7 @@ uses
   uAppTheme;
 
 type
-  TNavItemType = (navLocalTasks, navRemoteTasks, navStats, navLogs, navSettings, navDevices);
+  TNavItemType = (navLocalTasks, navRemoteTasks, navQuickShare, navScreenShare, navStats, navLogs, navSettings, navDevices);
   TNavItemClickEvent = procedure(Sender: TObject; NavItem: TNavItemType) of object;
 
   TSidePanelFrame = class(TFrame)
@@ -23,10 +23,12 @@ type
     NavIndicator: TRectangle;
     LblNavLocalTasks: TLabel;
     LblNavRemoteTasks: TLabel;
+    LblNavQuickShare: TLabel;
     LblNavStats: TLabel;
     LblNavLogs: TLabel;
     LblNavSettings: TLabel;
     LblNavDevices: TLabel;
+    LblNavScreenShare: TLabel;
     LayoutStatus: TLayout;
     LblStatusTitle: TLabel;
     StatusPanel: TRectangle;
@@ -105,6 +107,10 @@ begin
   LblNavRemoteTasks.TextSettings.Font.Size := TAppTheme.FontSizeNormal;
   LblNavRemoteTasks.TextSettings.FontColor := TAppTheme.TextSecondary;
   
+  LblNavQuickShare.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblNavQuickShare.TextSettings.Font.Size := TAppTheme.FontSizeNormal;
+  LblNavQuickShare.TextSettings.FontColor := TAppTheme.TextSecondary;
+  
   LblNavStats.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblNavStats.TextSettings.Font.Size := TAppTheme.FontSizeNormal;
   LblNavStats.TextSettings.FontColor := TAppTheme.TextSecondary;
@@ -120,6 +126,10 @@ begin
   LblNavDevices.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblNavDevices.TextSettings.Font.Size := TAppTheme.FontSizeNormal;
   LblNavDevices.TextSettings.FontColor := TAppTheme.TextSecondary;
+  
+  LblNavScreenShare.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblNavScreenShare.TextSettings.Font.Size := TAppTheme.FontSizeNormal;
+  LblNavScreenShare.TextSettings.FontColor := TAppTheme.TextSecondary;
   
   // 选中指示器
   NavIndicator.Fill.Color := TAppTheme.Primary;
@@ -245,6 +255,8 @@ procedure TSidePanelFrame.UpdateNavAppearance;
     LblNavLocalTasks.TextSettings.Font.Style := [];
     LblNavRemoteTasks.TextSettings.FontColor := TAppTheme.TextSecondary;
     LblNavRemoteTasks.TextSettings.Font.Style := [];
+    LblNavQuickShare.TextSettings.FontColor := TAppTheme.TextSecondary;
+    LblNavQuickShare.TextSettings.Font.Style := [];
     LblNavStats.TextSettings.FontColor := TAppTheme.TextSecondary;
     LblNavStats.TextSettings.Font.Style := [];
     LblNavLogs.TextSettings.FontColor := TAppTheme.TextSecondary;
@@ -253,6 +265,8 @@ procedure TSidePanelFrame.UpdateNavAppearance;
     LblNavSettings.TextSettings.Font.Style := [];
     LblNavDevices.TextSettings.FontColor := TAppTheme.TextSecondary;
     LblNavDevices.TextSettings.Font.Style := [];
+    LblNavScreenShare.TextSettings.FontColor := TAppTheme.TextSecondary;
+    LblNavScreenShare.TextSettings.Font.Style := [];
   end;
   
   procedure SelectItem(ALabel: TLabel);
@@ -267,12 +281,14 @@ begin
   ResetAllNavItems;
   
   case FSelectedNav of
-    navLocalTasks:  SelectItem(LblNavLocalTasks);
-    navRemoteTasks: SelectItem(LblNavRemoteTasks);
-    navStats:       SelectItem(LblNavStats);
-    navLogs:        SelectItem(LblNavLogs);
-    navSettings:    SelectItem(LblNavSettings);
-    navDevices:     SelectItem(LblNavDevices);
+    navLocalTasks:   SelectItem(LblNavLocalTasks);
+    navRemoteTasks:  SelectItem(LblNavRemoteTasks);
+    navQuickShare:   SelectItem(LblNavQuickShare);
+    navScreenShare:  SelectItem(LblNavScreenShare);
+    navStats:        SelectItem(LblNavStats);
+    navLogs:         SelectItem(LblNavLogs);
+    navSettings:     SelectItem(LblNavSettings);
+    navDevices:      SelectItem(LblNavDevices);
   end;
 end;
 
@@ -282,6 +298,8 @@ var
 begin
   if Sender = LblNavLocalTasks then NavType := navLocalTasks
   else if Sender = LblNavRemoteTasks then NavType := navRemoteTasks
+  else if Sender = LblNavQuickShare then NavType := navQuickShare
+  else if Sender = LblNavScreenShare then NavType := navScreenShare
   else if Sender = LblNavStats then NavType := navStats
   else if Sender = LblNavLogs then NavType := navLogs
   else if Sender = LblNavSettings then NavType := navSettings

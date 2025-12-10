@@ -1,0 +1,41 @@
+{
+  "general": {
+    "language": "zh-CN",
+    "checkOnStartup": true,
+    "minimizeToTray": true,
+    "startWithWindows": false,
+    "showNotifications": true
+  },
+  
+  "download": {
+    "path": "",
+    "maxConcurrent": 2,
+    "autoRetry": true,
+    "maxRetries": 3,
+    "timeout": 30000,
+    "bufferSize": 65536
+  },
+  
+  "update": {
+    "autoDownload": false,
+    "autoInstall": false,
+    "checkInterval": 86400,
+    "includePrerelease": false,
+    "backupBeforeUpdate": true
+  },
+  
+  "proxy": {
+    "enabled": false,
+    "type": "http",
+    "host": "",
+    "port": 0,
+    "username": "",
+    "password": ""
+  },
+  
+  "ui": {
+    "theme": "light",
+    "windowWidth": 600,
+    "windowHeight": 500
+  }
+}

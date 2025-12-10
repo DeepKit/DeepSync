@@ -2,90 +2,174 @@
 
 This file provides guidance to WARP (warp.dev) when working with code in this repository.
 
-## Project Overview
+## Project overview
 
-**syncLocal** is a Delphi (Object Pascal) Windows application for real-time and manual local file synchronization. It uses FireDAC with SQLite for persistence and VCL for the GUI.
+OmniSync is a Windows-focused, Delphi-based file synchronization suite built on top of the mature `syncLocal` engine and expanded with a cross-platform FMX UI and optional P2P screen-sharing.
 
-## Build Commands
+Key pieces:
+- **FMX desktop app (`OmniSync.dpr` at repo root)** – Main GUI application (`src/forms/uMainForm.pas`, `src/frames/*`, `src/core/*`) that manages sync tasks, integrates with Syncthing, exposes quick file sharing, and screen sharing.
+- **Core sync engine (`uSync*`, `uFile*`, `uWebDAV*`, etc.)** – VCL-style units at repo root implementing scanning, comparison, copying, delayed delete/recycle, WebDAV sync, path security, credential storage, logging, performance monitoring, and exception handling. These are consumed by both the legacy `syncLocal` app and the FMX OmniSync frontend via `uTaskManager`.
+- **Syncthing integration (`src/core/uSyncthing*.pas`)** – Wraps the Syncthing process and REST API to provide device and folder management and remote-sync capabilities.
+- **QuickShare & screen sharing (`src/core/uQuickShare*`, `src/core/uScreenShare*`, `src/forms/uQuickShareForm.pas`, `uScreenShareForm.pas`, `uScreenViewerForm.pas`)** – Local quick-send flows and screen-sharing features that reuse the sync engine for data transfer and can also leverage a WebRTC path.
+- **WebRTC layer (`webrtc/js/*.js`, `scripts/signaling_server.py`)** – Browser-based WebRTC frontend (embedded via WebView2) plus a small Python signaling server, used for P2P screen broadcasting and viewing.
+- **Tests (`tests/*.pas`, `tests/OmniSyncTests.dpr`)** – DUnitX test runner plus focused unit tests around logging, atomic writes, TaskManager behavior, UI-related DTOs, and screen sharing. NUnit XML output is written to `tests/dunitx-results.xml`.
+- **FMX prototype under `OmniSync/`** – Earlier cross-platform OmniSync project with its own `OmniSync.dpr` and `src/` tree. It mirrors the main app’s structure and is useful as reference, but the primary shipping app and build script target the root-level `OmniSync.dpr`.
+- **Documentation (`docs/*.md`)** – `docs/history.md` and `docs/tasks.md` describe the phased development, list major subsystems (sync engine, WebDAV, logging, exception framework, WebDAV resume, secure strings, i18n, performance monitor, etc.), and are the best entry point to understand past decisions and completed work.
 
-```powershell
-# Compile main application (64-bit)
-& "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\dcc64.exe" -B "D:\_Progs\02Business\syncLocal\syncLocal.dpr"
+High-level architecture:
+- **Sync engine layer (root `u*` units)**
+  - `uSyncEngine`, `uSyncTask*`, `uSyncFilter`, `uSyncPresets`, `uSyncDatabase`, `uSyncTaskExecutor`, `uSyncTaskMonitor`, `uSyncTaskRepository` implement task modeling, scheduling, persistence, and execution.
+  - `uFileScanner`, `uFastFileEnumerator`, `uFileSyncComparer*` handle filesystem traversal and change detection.
+  - `uFileCopyUtils` handles high-performance, resumable file copying with chunking and parallelism.
+  - `uDelayedDelete`, `uRecycleManager*`, and the `recycle_items` table manage recycle-bin-style delayed deletes.
+  - `uWebDAVClient` and `uWebDAVSyncProvider` implement WebDAV as an alternative remote backend, including resumable transfers.
+  - Cross-cutting concerns: `uLogger` (async structured logging), `uPerformanceMonitor`, `uExceptionHandler` (centralized exception taxonomy and handling), `uAppConfig` (JSON configuration), `uI18N` (multi-language support), `uPathSecurity` and `uAntiTamperPackage` (safety checks), `uSecureString` and `uCredentialManager` (secure credential storage and in-memory protection), `uNetworkRecovery` (network reconnect logic).
+- **Legacy Windows UI (`syncLocal.dpr` and related forms)**
+  - Classic Win32/VCL UI (e.g. `uSyncLocalMain.pas`, `uSyncSettings*`, `uSyncTaskEdit*`, `uSyncHistory*`, WebDAV dialogs) built directly on the sync engine. Still provides many dialogs and flows referenced in documentation and tests.
+- **FMX OmniSync UI layer (`OmniSync.dpr` + `src/*` at root)**
+  - Entry point `OmniSync.dpr` starts an FMX app and, on Windows, wires in `uSingleInstance`, `uAutoStart`, `uTrayIcon`, `uDialogUtils`, and `uAtomicWrite` for single-instance behavior, auto-start, system tray, dialogs, and atomic file operations.
+  - `uMainForm` is the primary shell: it owns the side panel (`uSidePanelFrame`), task cards (`uTaskCardFrame`), log panel, status bar, empty state, tray icon (Windows), quick share entry points, and screen share entry points.
+  - `uTaskManager` bridges the UI to the sync engine and Syncthing:
+    - Holds in-memory representations of local and remote tasks and persists them via `TSyncDatabase`.
+    - Owns a `TSyncEngine` instance and drives it asynchronously (using anonymous threads and cancellation tokens) while synchronizing progress back to the UI via `TThread.Synchronize`.
+    - Manages a `TSyncthingProcess` and `TSyncthingAPI` to start/stop Syncthing, track devices/folders, and react to Syncthing events.
+  - Forms such as `uNewLocalTaskForm`, `uNewRemoteTaskForm`, `uDeviceManagerForm`, `uSettingsForm`, `uConflictResolveForm`, `uSyncHistoryForm`, and `uFilterRulesForm` encapsulate discrete workflows and dialogs.
+  - The FMX project is explicitly structured to be cross-platform, but many integrations (tray icon, auto-start, single-instance) are `{$IFDEF MSWINDOWS}` and only active on Windows.
+- **QuickShare and screen sharing**
+  - `uQuickShareManager` and `uQuickShareForm` provide a simplified “send this quickly” flow on top of existing sync capabilities.
+  - Screen sharing is split across core units (`uScreenCapture`, `uScreenShareServer`, `uScreenShareClient`, `uAudioCapture`, `uScreenShareProtocol`, `uSyncScreenShare`, `uSyncthingRelay`) and forms (`uScreenShareForm`, `uScreenViewerForm`).
+  - The browser-based WebRTC frontend in `webrtc/js` uses:
+    - `WebRTCManager` for getting a display capture stream and managing `RTCPeerConnection` instances.
+    - `SignalingClient` for WebSocket/HTTP signaling.
+    - `App` (`app.js`) to drive broadcast/view modes, UI state, and integration with Delphi via `window.chrome.webview.postMessage` and message listeners.
+  - `scripts/signaling_server.py` is a minimal Flask-based signaling hub for exchanging SDP and ICE candidates, with in-memory user and message storage and simple `/register`, `/users`, `/signal`, `/poll`, `/offer`, `/answer`, `/candidate`, and `/health` endpoints.
 
-# Compile test project
-& "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\dcc64.exe" -B "D:\_Progs\02Business\syncLocal\Tests\syncLocalTests.dpr"
-```
+The `docs/history.md` file documents each development phase in detail and is the best reference for understanding which units own which responsibilities, how they evolved, and what technical debt has already been addressed.
 
-## Running Tests
+## Common commands and workflows
 
-Tests use **DUnitX** framework.
+All shell examples assume Windows + PowerShell (`pwsh`) from the repo root `D:\_Progs\02Business\OmniSync`.
 
-```powershell
-# Run all tests
-.\Tests\syncLocalTests.exe
+### Build OmniSync (FMX app)
 
-# Quiet mode (CI-friendly)
-.\Tests\syncLocalTests.exe -console:quiet
+The main build is driven by `scripts/build.ps1`, which compiles the root `OmniSync.dpr` with the 64-bit Delphi compiler and optionally packages a distributable ZIP.
 
-# Generate XML report
-.\Tests\syncLocalTests.exe -xml:test-results.xml
-```
+- **Debug build (no clean, no packaging):**
+  - `pwsh -File .\scripts\build.ps1`
+- **Release build:**
+  - `pwsh -File .\scripts\build.ps1 -Release`
+- **Clean and rebuild release:**
+  - `pwsh -File .\scripts\build.ps1 -Clean -Release`
+- **Release build and create ZIP package under `dist/`:**
+  - `pwsh -File .\scripts\build.ps1 -Release -Package`
 
-## Command-Line Parameters
+Notes:
+- The script assumes a Delphi installation at `d:\Program Files (x86)\Embarcadero\Studio\23.0` and uses `bin\dcc64.exe`. If your Delphi is installed elsewhere, update `$DelphiPath` in `scripts/build.ps1`.
+- Output binaries are written to `bin\OmniSync.exe` if `bin/` exists, otherwise next to `OmniSync.dpr`. Packaged releases land under `dist/OmniSync-<version>-win64/` and `dist/OmniSync-<version>-win64.zip`.
 
-- `/silent` - Start minimized to system tray (for autostart)
-- `/config` - Open settings dialog on launch
-- `/sync` - Run one-off sync for all enabled tasks and exit (headless mode)
+### Run the built app
 
-## Runtime Requirements
+After a successful build (via the script or IDE), run the main app from PowerShell:
+- If `bin\OmniSync.exe` exists:
+  - `.& .\bin\OmniSync.exe`
+- If built next to the project file:
+  - `.& .\OmniSync.exe`
 
-The application requires a `root.txt` file in the same directory as the executable. This file must contain the path to the project root directory where `<ExeName>.db` (SQLite database) is located. If either is missing, the application exits immediately (fail-closed).
+Command-line options used by the app:
+- `--minimized` or `-m` – Start minimized to the system tray (see `uMainForm.FormCreate`).
 
-## Architecture
+### Running tests (DUnitX)
 
-### Core Components
+Tests are written using DUnitX and wired together in `tests/OmniSyncTests.dpr`:
+- Open `tests/OmniSyncTests.dpr` in the Delphi IDE, build a 64-bit console executable (commonly `tests\OmniSyncTests.exe`).
+- From the repo root, run the tests executable in PowerShell:
+  - `.& .\tests\OmniSyncTests.exe`
+- Test results are emitted both to the console and as an NUnit-style XML report at the path configured by `TDUnitX.Options.XMLOutputFile` (by default, `tests\dunitx-results.xml` already exists as an example).
 
-| Module | Responsibility |
-|--------|----------------|
-| `syncLocal.dpr` | Application entry point, single-instance mutex, database bootstrap |
-| `uSyncEngine.pas` | Core sync engine: `TSyncTask` (individual task) and `TSyncEngine` (task manager). Handles manual/realtime sync, debouncing, file stability detection, retry logic |
-| `uSyncDatabase.pas` | SQLite data access layer via FireDAC. Thread-safe with `TCriticalSection`. Manages tasks, presets, history, and file states |
-| `uSyncLocalMain.pas` | Main VCL form, tray icon, timers for periodic full rescan (60min) and recycle bin cleanup (6hr) |
-| `uFileSystemWatcher.pas` + `uNativeFileWatcher.pas` | File system monitoring (native API with polling fallback) |
-| `uRealtimeSyncManager.pas` | Alternative realtime scheduler with debounce configuration |
+DUnitX supports command-line filters via `TDUnitX.CheckCommandLine`. To focus on a subset of tests, you can pass options such as:
+- `.& .\tests\OmniSyncTests.exe --run=TestTaskManager.TTestTaskManager.Test_AddLocalTask`
 
-### Supporting Modules
+Refer to the DUnitX documentation for the full set of command-line options.
 
-- `uDatabaseConfig.pas` - Reads `root.txt` and resolves database path
-- `uDelayedDelete.pas` - Soft-delete with `.syncLocal_recycle/` directory
-- `uSyncPresets.pas` - File type filter presets (images, videos, documents, etc.)
-- `uConflictResolver.pas` - Bidirectional sync conflict resolution
-- `uNetworkPathManager.pas` / `uNetworkRecovery.pas` - UNC path handling and reconnection
-- `uLogger.pas` - Structured logging to file/debug output
-- `uPathSecurity.pas` - Path traversal and symlink protection
-- `uFileHasher.pas` - SHA-256 hashing (full, sample, quick modes)
-- `uFileScanner.pas` - Iterative directory scanning
-- `uFailedFileRetry.pas` - Failed file queue with exponential backoff
+### WebRTC signaling server
 
-### Sync Flow
+The WebRTC screen-sharing prototype expects a signaling server defined in `scripts/signaling_server.py`.
 
-1. **Manual mode**: User triggers sync via UI or `/sync` CLI
-2. **Realtime mode**: Native file watcher → debounce (2s default) → incremental sync
-3. **Fallback**: If native watch fails, falls back to 500ms polling
-4. **Large files**: Stability check (10s quiet, 2min timeout) → shared-read test → copy with 3 retries (10s/30s/60s)
-5. **Full rescan**: Every 60 minutes as a consistency safety net
+Local development workflow:
+1. Install dependencies (once):
+   - `pip install flask flask-cors`
+2. Start the signaling server:
+   - `python .\scripts\signaling_server.py`
+3. By default the server listens on `http://<host>:8080` and exposes:
+   - `/register`, `/users`, `/signal`, `/poll`, `/offer`, `/answer`, `/candidate`, `/health`, and a simple HTML status page at `/`.
+4. In the WebRTC web UI, set the signaling server URL to match (e.g. `ws://localhost:8080` or `http://localhost:8080` for HTTP polling).
 
-### Key Types (uSyncDatabase.pas)
+For production-like deployment, the script’s header comments outline a minimal approach using `gunicorn` behind an HTTP(S) proxy; follow those notes if you need a hardened deployment.
 
-- `TSyncMode`: `smManual`, `smRealtime`
-- `TSyncDirection`: `sdSourceToTarget`, `sdTargetToSource`, `sdBidirectional`
-- `TSyncStatus`: `ssIdle`, `ssRunning`, `ssPaused`, `ssError`, `ssCompleted`
-- `TConflictStrategy`: `csSourcePriority`, `csTargetPriority`, `csNewerPriority`, `csAskUser`
+### WebRTC browser client
 
-## Conventions
+The front-end code in `webrtc/js` is plain JavaScript and does not require a build step.
 
-- Unit names follow `u<ModuleName>.pas` pattern
-- Form units include both `.pas` and `.dfm` files
-- Test units follow `u<ModuleName>Tests.pas` pattern in `Tests/` directory
-- Logs written to `logs/syncLocal.log` relative to executable
-- Registry key for settings: `HKCU\Software\syncLocal`
+Typical development steps:
+- Serve the `webrtc` directory (e.g., using a static file server or embedding it in the Delphi app via WebView2).
+- Start the signaling server as described above.
+- Use the web UI to:
+  - Start a broadcast session (screen capture via `WebRTCManager.captureScreen`) and share screen/audio.
+  - Connect from a viewer using the broadcaster’s ID and observe remote video playback, stats, and optional full-screen/PiP controls.
+- The JS `App` object communicates with Delphi through `window.chrome.webview.postMessage` and a matching message listener to synchronize state and invoke app actions from the Delphi side.
+
+## Quick transfer and screen sharing architecture (Phase 9)
+
+### Quick transfer system
+- **Fast file/text/image transfer** between connected devices
+- **Floating dock window** that can be docked to main window or floating independently
+- **Transfer modes**: Auto-select (local TCP for LAN, WebRTC for remote)
+- **History tracking**: JSON-based history (10 free / 1000 unlocked)
+- **File size limits**: <100MB free, unlimited with unlock
+- **Implementation**: `UtilsQuickshare.pas` (mixed TCP + Syncthing transfer)
+
+### Screen sharing with multi-cursor collaboration
+- **Dual implementation**:
+  - Delphi TCP: GDI + JPEG for LAN (primary, simple)
+  - WebRTC: Browser-based for remote (secondary, advanced)
+- **Multi-cursor system**: Up to 1+1 (free) or 1+3 (unlocked) remote cursors
+  - Auto-colored cursors with device names
+  - Fade-out animation after idle
+  - Broadcaster controls which viewers can show cursors
+- **Floating toolbar**: Semi-transparent, draggable, 2-row layout showing viewer list and cursor toggles
+- **Implementation**: `UtilsScreenShare.pas`, `HelperMultiCursor.pas`
+
+### Syncthing integration
+- **Auto-initialization**: Bundled `syncthing.exe` auto-extracted to `syncthing/` on first run
+- **Silent operation**: No user prompts, runs in background
+- **Device discovery**: All quick transfer and screen sharing features use Syncthing device list
+- **P2P tunneling**: Automatic NAT traversal via Syncthing relay
+
+### UniBase framework integration
+- **Config**: `UniBase.Config` for all settings (not INI/JSON files)
+- **i18n**: `T()` / `TFmt()` for all user-facing text
+- **Logging**: `Logger()` for all logging
+- **FormState**: `UniBase.FormState` for window positions
+- **MRU**: History records stored in DataDB (separate from ConfigDB)
+- **Database separation**: ConfigDB (UniBase 23 tables) + DataDB (OmniSync business tables)
+
+## Working effectively in this codebase
+
+### Where to start for new features
+
+- **For core sync behavior changes** (e.g., new filtering rules, new remote backends, performance or safety tweaks):
+  - Start from `docs/history.md` and locate the relevant module (e.g., `uSyncEngine`, `uSyncTaskExecutor`, `uFileCopyUtils`, `uWebDAVClient`, `uPathSecurity`, `uExceptionHandler`).
+  - Trace into the corresponding unit(s) from the `uses` clauses in `OmniSync.dpr`, `syncLocal.dpr`, `uTaskManager`, or test units under `tests/`.
+- **For UI flows in the FMX app**:
+  - Begin with `src/forms/uMainForm.pas` for navigation, side panel, logging, and task card orchestration.
+  - Use `uTaskManager` to find how a given UI action ultimately drives the sync engine or Syncthing.
+  - Dialogs for conflicts, history, filter rules, settings, and device management each live in their own `u*.pas` unit under `src/forms`.
+- **For screen sharing and WebRTC**:
+  - Delphi side: `uScreenCapture`, `uScreenShareServer`, `uScreenShareClient`, `uAudioCapture`, `uScreenShareProtocol`, `uSyncScreenShare`, `uSyncthingRelay`, and associated forms.
+  - JS side: `webrtc/js/app.js`, `webrtc/js/webrtc.js`, `webrtc/js/signaling.js`, plus `scripts/signaling_server.py`.
+
+### Testing and verification strategy
+
+- Use the DUnitX tests in `tests/` as a guide to expected behavior for key subsystems such as logging (`uLogger`), atomic writes (`uAtomicWrite`), TaskManager behavior, UI DTOs, and parts of the screen-sharing stack.
+- When modifying or extending those units, add or adjust tests under `tests/*.pas` and re-run `OmniSyncTests.exe` to keep the NUnit XML output passing.
+- For changes in WebDAV, credential management, secure strings, and exception handling, consult the sections in `docs/history.md` that describe the existing guarantees, since many edge cases (e.g., resume behavior, TLS minimum versions, secure memory clearing) are already carefully defined.

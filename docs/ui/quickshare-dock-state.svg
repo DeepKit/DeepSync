@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 150" style="font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;">
+  <!-- 背景 -->
+  <rect width="900" height="150" fill="#f5f5f5"/>
+  
+  <!-- 主窗体顶部快传区（Dock状态） -->
+  <rect x="50" y="30" width="800" height="90" fill="#ffffff" stroke="#d0d0d0" stroke-width="1" rx="8"/>
+  
+  <!-- 标题 -->
+  <text x="70" y="55" font-size="14" font-weight="bold" fill="#333">快传区（Dock 到主窗体）</text>
+  
+  <!-- 发送按钮（下拉菜单） -->
+  <rect x="70" y="70" width="120" height="35" fill="#4CAF50" rx="4"/>
+  <text x="95" y="92" font-size="13" fill="#ffffff" font-weight="bold">发送 ▼</text>
+  
+  <!-- 接收按钮（显示未读数） -->
+  <rect x="200" y="70" width="130" height="35" fill="#2196F3" rx="4"/>
+  <text x="220" y="92" font-size="13" fill="#ffffff" font-weight="bold">接收 (3)</text>
+  <circle cx="315" cy="73" r="8" fill="#FF5722"/>
+  <text x="311" y="78" font-size="10" fill="#ffffff" font-weight="bold">3</text>
+  
+  <!-- 弹出按钮 -->
+  <rect x="340" y="70" width="90" height="35" fill="#9E9E9E" rx="4"/>
+  <text x="355" y="92" font-size="13" fill="#ffffff">↗ 弹出</text>
+  
+  <!-- 说明文字 -->
+  <text x="450" y="92" font-size="12" fill="#666">点击 [发送▼] 展开发送区 | 点击 [接收(3)] 展开接收区</text>
+  
+  <!-- 箭头指示 -->
+  <path d="M 130 115 L 130 135" stroke="#999" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+  <text x="90" y="145" font-size="11" fill="#666">展开发送选项</text>
+  
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="10" refX="5" refY="5" orient="auto">
+      <polygon points="0 0, 10 5, 0 10" fill="#999"/>
+    </marker>
+  </defs>
+</svg>

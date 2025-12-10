@@ -1,0 +1,289 @@
+unit uScreenViewerForm;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
+interface
+
+uses
+  System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
+  FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
+  FMX.Objects, FMX.Layouts, FMX.Controls.Presentation,
+  uAppTheme, uSyncthingAPI, uSyncScreenShare;
+
+type
+  TScreenViewerForm = class(TForm)
+    RectBackground: TRectangle;
+    ImageScreen: TImage;
+    LayoutStatusBar: TLayout;
+    RectStatusBg: TRectangle;
+    LblConnectionStatus: TLabel;
+    LblFPS: TLabel;
+    BtnDisconnect: TRectangle;
+    LblBtnDisconnect: TLabel;
+    BtnFullscreen: TRectangle;
+    LblBtnFullscreen: TLabel;
+    BtnTopMost: TRectangle;
+    LblBtnTopMost: TLabel;
+    TimerFPS: TTimer;
+    procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
+    procedure FormClose(Sender: TObject; var Action: TCloseAction);
+    procedure BtnDisconnectClick(Sender: TObject);
+    procedure BtnFullscreenClick(Sender: TObject);
+    procedure BtnTopMostClick(Sender: TObject);
+    procedure TimerFPSTimer(Sender: TObject);
+  private
+    FSyncthingAPI: TSyncthingAPI;
+    FScreenShare: TSyncScreenShare;
+    FDeviceID: string;
+    FIsFullscreen: Boolean;
+    FIsTopMost: Boolean;
+    FSavedBounds: TRectF;
+    FSavedWindowState: TWindowState;
+    procedure ApplyTheme;
+    procedure HandleFrameReceived(Sender: TObject; ABitmap: FMX.Graphics.TBitmap);
+    procedure HandleLog(Sender: TObject; const Msg: string);
+    procedure HandleStateChanged(Sender: TObject; Connected: Boolean);
+    procedure HandleStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
+    procedure UpdateConnectionStatus(Connected: Boolean);
+    procedure ToggleFullscreen;
+    procedure ToggleTopMost;
+  public
+    procedure SetSyncthingAPI(AAPI: TSyncthingAPI);
+    procedure ConnectToDevice(const ADeviceID: string; APort: Word);
+    procedure Disconnect;
+    property DeviceID: string read FDeviceID;
+  end;
+
+var
+  ScreenViewerForm: TScreenViewerForm;
+
+implementation
+
+{$R *.fmx}
+
+{$IFDEF MSWINDOWS}
+uses
+  Winapi.Windows, FMX.Platform.Win;
+{$ENDIF}
+
+procedure TScreenViewerForm.FormCreate(Sender: TObject);
+begin
+  FSyncthingAPI := nil;
+  FScreenShare := nil;
+  FIsFullscreen := False;
+  FIsTopMost := False;
+  
+  ApplyTheme;
+  UpdateConnectionStatus(False);
+end;
+
+procedure TScreenViewerForm.FormDestroy(Sender: TObject);
+begin
+  if Assigned(FScreenShare) then
+  begin
+    FScreenShare.Stop;
+    FreeAndNil(FScreenShare);
+  end;
+end;
+
+procedure TScreenViewerForm.FormClose(Sender: TObject; var Action: TCloseAction);
+begin
+  if Assigned(FScreenShare) then
+    FScreenShare.Stop;
+  Action := TCloseAction.caFree;
+end;
+
+procedure TScreenViewerForm.SetSyncthingAPI(AAPI: TSyncthingAPI);
+begin
+  FSyncthingAPI := AAPI;
+end;
+
+procedure TScreenViewerForm.ApplyTheme;
+begin
+  RectBackground.Fill.Color := $FF1A1A1A;
+  RectStatusBg.Fill.Color := $FF2D2D2D;
+  
+  LblConnectionStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
+  LblConnectionStatus.TextSettings.Font.Size := 12;
+  
+  LblFPS.TextSettings.FontColor := TAppTheme.TextMuted;
+  LblFPS.TextSettings.Font.Size := 12;
+  
+  BtnDisconnect.Fill.Color := $FFF44336;
+  BtnDisconnect.XRadius := 4;
+  BtnDisconnect.YRadius := 4;
+  LblBtnDisconnect.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  LblBtnDisconnect.TextSettings.Font.Size := 12;
+  
+  BtnFullscreen.Fill.Color := TAppTheme.Primary;
+  BtnFullscreen.XRadius := 4;
+  BtnFullscreen.YRadius := 4;
+  LblBtnFullscreen.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  LblBtnFullscreen.TextSettings.Font.Size := 12;
+  
+  BtnTopMost.Fill.Color := TAppTheme.BgInput;
+  BtnTopMost.Stroke.Color := TAppTheme.Border;
+  BtnTopMost.XRadius := 4;
+  BtnTopMost.YRadius := 4;
+  LblBtnTopMost.TextSettings.FontColor := TAppTheme.TextSecondary;
+  LblBtnTopMost.TextSettings.Font.Size := 12;
+end;
+
+procedure TScreenViewerForm.UpdateConnectionStatus(Connected: Boolean);
+begin
+  if Connected then
+  begin
+    LblConnectionStatus.Text := '已连接: ' + FDeviceID;
+    LblConnectionStatus.TextSettings.FontColor := TAppTheme.Success;
+    BtnDisconnect.Visible := True;
+    Caption := '屏幕观看 - ' + FDeviceID;
+  end
+  else
+  begin
+    LblConnectionStatus.Text := '未连接';
+    LblConnectionStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
+    BtnDisconnect.Visible := False;
+    LblFPS.Text := '0 FPS';
+    Caption := '屏幕观看';
+  end;
+end;
+
+procedure TScreenViewerForm.HandleFrameReceived(Sender: TObject; ABitmap: FMX.Graphics.TBitmap);
+begin
+  ImageScreen.Bitmap.Assign(ABitmap);
+end;
+
+procedure TScreenViewerForm.HandleLog(Sender: TObject; const Msg: string);
+begin
+  // 可以在这里显示日志
+end;
+
+procedure TScreenViewerForm.HandleStateChanged(Sender: TObject; Connected: Boolean);
+begin
+  UpdateConnectionStatus(Connected);
+  
+  if not Connected and (FDeviceID <> '') then
+  begin
+    // 连接断开
+    ImageScreen.Bitmap.SetSize(0, 0);
+  end;
+end;
+
+procedure TScreenViewerForm.HandleStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
+begin
+  LblFPS.Text := Format('%.1f FPS | %d kbps', [FPS, Bitrate]);
+end;
+
+procedure TScreenViewerForm.ConnectToDevice(const ADeviceID: string; APort: Word);
+begin
+  if not Assigned(FSyncthingAPI) then
+  begin
+    LblConnectionStatus.Text := 'Syncthing API 未初始化';
+    LblConnectionStatus.TextSettings.FontColor := $FFF44336;
+    Exit;
+  end;
+  
+  FDeviceID := ADeviceID;
+  LblConnectionStatus.Text := '正在连接...';
+  LblConnectionStatus.TextSettings.FontColor := TAppTheme.Warning;
+  
+  // 创建观看端
+  if Assigned(FScreenShare) then
+    FreeAndNil(FScreenShare);
+    
+  FScreenShare := TSyncScreenShare.Create(FSyncthingAPI, ssmViewer);
+  FScreenShare.OnFrame := HandleFrameReceived;
+  FScreenShare.OnLog := HandleLog;
+  FScreenShare.OnState := HandleStateChanged;
+  FScreenShare.OnStats := HandleStats;
+  
+  if not FScreenShare.ConnectToDevice(ADeviceID, APort) then
+  begin
+    LblConnectionStatus.Text := '连接失败';
+    LblConnectionStatus.TextSettings.FontColor := $FFF44336;
+  end;
+end;
+
+procedure TScreenViewerForm.Disconnect;
+begin
+  if Assigned(FScreenShare) then
+    FScreenShare.Stop;
+end;
+
+procedure TScreenViewerForm.BtnDisconnectClick(Sender: TObject);
+begin
+  Disconnect;
+end;
+
+procedure TScreenViewerForm.BtnFullscreenClick(Sender: TObject);
+begin
+  ToggleFullscreen;
+end;
+
+procedure TScreenViewerForm.BtnTopMostClick(Sender: TObject);
+begin
+  ToggleTopMost;
+end;
+
+procedure TScreenViewerForm.ToggleFullscreen;
+begin
+  FIsFullscreen := not FIsFullscreen;
+  
+  if FIsFullscreen then
+  begin
+    // 保存当前窗口状态
+    FSavedBounds := BoundsF;
+    FSavedWindowState := WindowState;
+    
+    // 进入全屏
+    LayoutStatusBar.Visible := False;
+    BorderStyle := TFmxFormBorderStyle.None;
+    WindowState := TWindowState.wsMaximized;
+    LblBtnFullscreen.Text := '退出全屏';
+  end
+  else
+  begin
+    // 退出全屏
+    WindowState := TWindowState.wsNormal;
+    BorderStyle := TFmxFormBorderStyle.Sizeable;
+    LayoutStatusBar.Visible := True;
+    SetBoundsF(FSavedBounds);
+    LblBtnFullscreen.Text := '全屏';
+  end;
+end;
+
+procedure TScreenViewerForm.ToggleTopMost;
+{$IFDEF MSWINDOWS}
+var
+  Wnd: HWND;
+{$ENDIF}
+begin
+  FIsTopMost := not FIsTopMost;
+  
+  {$IFDEF MSWINDOWS}
+  Wnd := WindowHandleToPlatform(Self.Handle).Wnd;
+  if FIsTopMost then
+  begin
+    SetWindowPos(Wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE);
+    BtnTopMost.Fill.Color := TAppTheme.Primary;
+    LblBtnTopMost.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+    LblBtnTopMost.Text := '取消置顶';
+  end
+  else
+  begin
+    SetWindowPos(Wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE);
+    BtnTopMost.Fill.Color := TAppTheme.BgInput;
+    LblBtnTopMost.TextSettings.FontColor := TAppTheme.TextSecondary;
+    LblBtnTopMost.Text := '置顶';
+  end;
+  {$ENDIF}
+end;
+
+procedure TScreenViewerForm.TimerFPSTimer(Sender: TObject);
+begin
+  // FPS 现在通过 HandleStats 事件更新
+end;
+
+end.

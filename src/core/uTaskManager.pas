@@ -113,6 +113,7 @@ type
     property OnTaskUpdated: TTaskChangeEvent read FOnTaskUpdated write FOnTaskUpdated;
     property OnTaskProgress: TTaskProgressEvent read FOnTaskProgress write FOnTaskProgress;
     property OnLog: TLogEvent read FOnLog write FOnLog;
+    property SyncthingAPI: TSyncthingAPI read FSyncthingAPI;
   end;
 
 implementation

@@ -1,0 +1,339 @@
+unit uAudioCapture;
+
+{$WARN IMPLICIT_STRING_CAST OFF}
+{$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.SyncObjs,
+  Winapi.Windows, Winapi.MMSystem, Winapi.ActiveX;
+
+type
+  TAudioFormat = record
+    SampleRate: Integer;
+    BitsPerSample: Integer;
+    Channels: Integer;
+  end;
+
+  TOnAudioData = procedure(Sender: TObject; Data: Pointer; Size: Integer) of object;
+  TOnAudioError = procedure(Sender: TObject; const ErrorMsg: string) of object;
+
+  TAudioCapture = class
+  private
+    FWaveIn: HWAVEIN;
+    FBuffers: array[0..1] of PWaveHdr;
+    FBufferData: array[0..1] of PByte;
+    FCaptureThread: TThread;
+    FRunning: Boolean;
+    FFormat: TAudioFormat;
+    FBufferSize: Integer;
+    FLock: TCriticalSection;
+    FOnAudioData: TOnAudioData;
+    FOnError: TOnAudioError;
+    procedure AllocateBuffers;
+    procedure FreeBuffers;
+    procedure ProcessBuffer(Buffer: PWaveHdr);
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    function Start: Boolean;
+    procedure Stop;
+
+    property Format: TAudioFormat read FFormat write FFormat;
+    property BufferSize: Integer read FBufferSize write FBufferSize;
+    property Running: Boolean read FRunning;
+    property OnAudioData: TOnAudioData read FOnAudioData write FOnAudioData;
+    property OnError: TOnAudioError read FOnError write FOnError;
+  end;
+
+  TAudioPlayer = class
+  private
+    FWaveOut: HWAVEOUT;
+    FFormat: TAudioFormat;
+    FLock: TCriticalSection;
+    FPlaying: Boolean;
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    function Open: Boolean;
+    procedure Close;
+    procedure PlayData(Data: Pointer; Size: Integer);
+
+    property Format: TAudioFormat read FFormat write FFormat;
+    property Playing: Boolean read FPlaying;
+  end;
+
+const
+  DEFAULT_SAMPLE_RATE = 44100;
+  DEFAULT_BITS_PER_SAMPLE = 16;
+  DEFAULT_CHANNELS = 2;
+  DEFAULT_BUFFER_SIZE = 8820;  // ~100ms at 44100Hz stereo 16bit
+
+implementation
+
+{ TAudioCapture }
+
+constructor TAudioCapture.Create;
+begin
+  inherited Create;
+  FLock := TCriticalSection.Create;
+  FWaveIn := 0;
+  FRunning := False;
+
+  // 默认格式: 44.1kHz, 16bit, 立体声
+  FFormat.SampleRate := DEFAULT_SAMPLE_RATE;
+  FFormat.BitsPerSample := DEFAULT_BITS_PER_SAMPLE;
+  FFormat.Channels := DEFAULT_CHANNELS;
+  FBufferSize := DEFAULT_BUFFER_SIZE;
+end;
+
+destructor TAudioCapture.Destroy;
+begin
+  Stop;
+  FreeAndNil(FLock);
+  inherited;
+end;
+
+procedure TAudioCapture.AllocateBuffers;
+var
+  I: Integer;
+begin
+  for I := 0 to 1 do
+  begin
+    GetMem(FBufferData[I], FBufferSize);
+    New(FBuffers[I]);
+    FillChar(FBuffers[I]^, SizeOf(TWaveHdr), 0);
+    FBuffers[I]^.lpData := PAnsiChar(FBufferData[I]);
+    FBuffers[I]^.dwBufferLength := FBufferSize;
+  end;
+end;
+
+procedure TAudioCapture.FreeBuffers;
+var
+  I: Integer;
+begin
+  for I := 0 to 1 do
+  begin
+    if FBuffers[I] <> nil then
+    begin
+      Dispose(FBuffers[I]);
+      FBuffers[I] := nil;
+    end;
+    if FBufferData[I] <> nil then
+    begin
+      FreeMem(FBufferData[I]);
+      FBufferData[I] := nil;
+    end;
+  end;
+end;
+
+function TAudioCapture.Start: Boolean;
+var
+  WaveFormat: TWaveFormatEx;
+  Res: MMRESULT;
+  I: Integer;
+begin
+  Result := False;
+  if FRunning then Exit(True);
+
+  // 设置音频格式
+  FillChar(WaveFormat, SizeOf(WaveFormat), 0);
+  WaveFormat.wFormatTag := WAVE_FORMAT_PCM;
+  WaveFormat.nChannels := FFormat.Channels;
+  WaveFormat.nSamplesPerSec := FFormat.SampleRate;
+  WaveFormat.wBitsPerSample := FFormat.BitsPerSample;
+  WaveFormat.nBlockAlign := (WaveFormat.wBitsPerSample * WaveFormat.nChannels) div 8;
+  WaveFormat.nAvgBytesPerSec := WaveFormat.nSamplesPerSec * WaveFormat.nBlockAlign;
+
+  // 打开音频输入设备
+  Res := waveInOpen(@FWaveIn, WAVE_MAPPER, @WaveFormat, 0, 0, CALLBACK_NULL);
+  if Res <> MMSYSERR_NOERROR then
+  begin
+    if Assigned(FOnError) then
+      FOnError(Self, '无法打开音频输入设备');
+    Exit;
+  end;
+
+  // 分配缓冲区
+  AllocateBuffers;
+
+  // 准备缓冲区
+  for I := 0 to 1 do
+  begin
+    Res := waveInPrepareHeader(FWaveIn, FBuffers[I], SizeOf(TWaveHdr));
+    if Res <> MMSYSERR_NOERROR then
+    begin
+      if Assigned(FOnError) then
+        FOnError(Self, '无法准备音频缓冲区');
+      waveInClose(FWaveIn);
+      FreeBuffers;
+      Exit;
+    end;
+    waveInAddBuffer(FWaveIn, FBuffers[I], SizeOf(TWaveHdr));
+  end;
+
+  // 开始录音
+  FRunning := True;
+  waveInStart(FWaveIn);
+
+  // 启动处理线程
+  FCaptureThread := TThread.CreateAnonymousThread(
+    procedure
+    var
+      Buffer: PWaveHdr;
+      I: Integer;
+    begin
+      while FRunning do
+      begin
+        for I := 0 to 1 do
+        begin
+          Buffer := FBuffers[I];
+          if (Buffer^.dwFlags and WHDR_DONE) <> 0 then
+          begin
+            ProcessBuffer(Buffer);
+            Buffer^.dwFlags := Buffer^.dwFlags and (not WHDR_DONE);
+            waveInAddBuffer(FWaveIn, Buffer, SizeOf(TWaveHdr));
+          end;
+        end;
+        Sleep(10);
+      end;
+    end);
+  FCaptureThread.FreeOnTerminate := False;
+  FCaptureThread.Start;
+
+  Result := True;
+end;
+
+procedure TAudioCapture.Stop;
+var
+  I: Integer;
+begin
+  if not FRunning then Exit;
+
+  FRunning := False;
+
+  if Assigned(FCaptureThread) then
+  begin
+    FCaptureThread.Terminate;
+    FCaptureThread.WaitFor;
+    FreeAndNil(FCaptureThread);
+  end;
+
+  if FWaveIn <> 0 then
+  begin
+    waveInStop(FWaveIn);
+    waveInReset(FWaveIn);
+
+    for I := 0 to 1 do
+      if FBuffers[I] <> nil then
+        waveInUnprepareHeader(FWaveIn, FBuffers[I], SizeOf(TWaveHdr));
+
+    waveInClose(FWaveIn);
+    FWaveIn := 0;
+  end;
+
+  FreeBuffers;
+end;
+
+procedure TAudioCapture.ProcessBuffer(Buffer: PWaveHdr);
+begin
+  if Assigned(FOnAudioData) then
+  begin
+    FLock.Enter;
+    try
+      FOnAudioData(Self, Buffer^.lpData, Buffer^.dwBytesRecorded);
+    finally
+      FLock.Leave;
+    end;
+  end;
+end;
+
+{ TAudioPlayer }
+
+constructor TAudioPlayer.Create;
+begin
+  inherited Create;
+  FLock := TCriticalSection.Create;
+  FWaveOut := 0;
+  FPlaying := False;
+
+  FFormat.SampleRate := DEFAULT_SAMPLE_RATE;
+  FFormat.BitsPerSample := DEFAULT_BITS_PER_SAMPLE;
+  FFormat.Channels := DEFAULT_CHANNELS;
+end;
+
+destructor TAudioPlayer.Destroy;
+begin
+  Close;
+  FreeAndNil(FLock);
+  inherited;
+end;
+
+function TAudioPlayer.Open: Boolean;
+var
+  WaveFormat: TWaveFormatEx;
+  Res: MMRESULT;
+begin
+  Result := False;
+  if FPlaying then Exit(True);
+
+  FillChar(WaveFormat, SizeOf(WaveFormat), 0);
+  WaveFormat.wFormatTag := WAVE_FORMAT_PCM;
+  WaveFormat.nChannels := FFormat.Channels;
+  WaveFormat.nSamplesPerSec := FFormat.SampleRate;
+  WaveFormat.wBitsPerSample := FFormat.BitsPerSample;
+  WaveFormat.nBlockAlign := (WaveFormat.wBitsPerSample * WaveFormat.nChannels) div 8;
+  WaveFormat.nAvgBytesPerSec := WaveFormat.nSamplesPerSec * WaveFormat.nBlockAlign;
+
+  Res := waveOutOpen(@FWaveOut, WAVE_MAPPER, @WaveFormat, 0, 0, CALLBACK_NULL);
+  if Res <> MMSYSERR_NOERROR then
+    Exit;
+
+  FPlaying := True;
+  Result := True;
+end;
+
+procedure TAudioPlayer.Close;
+begin
+  if not FPlaying then Exit;
+
+  FPlaying := False;
+
+  if FWaveOut <> 0 then
+  begin
+    waveOutReset(FWaveOut);
+    waveOutClose(FWaveOut);
+    FWaveOut := 0;
+  end;
+end;
+
+procedure TAudioPlayer.PlayData(Data: Pointer; Size: Integer);
+var
+  Header: PWaveHdr;
+  DataCopy: PByte;
+begin
+  if not FPlaying or (FWaveOut = 0) then Exit;
+
+  // 分配内存（waveOut 会异步使用，需要拷贝）
+  GetMem(DataCopy, Size);
+  Move(Data^, DataCopy^, Size);
+
+  New(Header);
+  FillChar(Header^, SizeOf(TWaveHdr), 0);
+  Header^.lpData := PAnsiChar(DataCopy);
+  Header^.dwBufferLength := Size;
+  Header^.dwUser := DWORD_PTR(DataCopy);  // 保存指针以便释放
+
+  FLock.Enter;
+  try
+    waveOutPrepareHeader(FWaveOut, Header, SizeOf(TWaveHdr));
+    waveOutWrite(FWaveOut, Header, SizeOf(TWaveHdr));
+  finally
+    FLock.Leave;
+  end;
+end;
+
+end.

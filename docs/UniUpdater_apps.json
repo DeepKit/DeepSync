@@ -1,0 +1,53 @@
+{
+  "apps": [
+    {
+      "id": "omnisync",
+      "name": "OmniSync 同步助手",
+      "description": "基于 Syncthing 的文件同步工具",
+      "exe": "OmniSync.exe",
+      "filePattern": "OmniSync-{version}-win64.zip",
+      "sources": [
+        {
+          "type": "gitee",
+          "owner": "yourname",
+          "repo": "OmniSync",
+          "priority": 20,
+          "comment": "国内优先使用 Gitee"
+        },
+        {
+          "type": "github",
+          "owner": "yourname",
+          "repo": "OmniSync",
+          "priority": 10
+        }
+      ]
+    },
+    {
+      "id": "syncthing",
+      "name": "Syncthing",
+      "description": "分布式文件同步工具",
+      "exe": "syncthing.exe",
+      "filePattern": "syncthing-windows-amd64-v{version}.zip",
+      "extractPath": "syncthing-windows-amd64-v{version}",
+      "sources": [
+        {
+          "type": "github",
+          "owner": "syncthing",
+          "repo": "syncthing",
+          "priority": 10
+        }
+      ]
+    }
+  ],
+  
+  "urlTemplates": {
+    "github": {
+      "api": "https://api.github.com/repos/{owner}/{repo}/releases/latest",
+      "download": "https://github.com/{owner}/{repo}/releases/download/v{version}/{file}"
+    },
+    "gitee": {
+      "api": "https://gitee.com/api/v5/repos/{owner}/{repo}/releases/latest",
+      "download": "https://gitee.com/{owner}/{repo}/releases/download/v{version}/{file}"
+    }
+  }
+}
