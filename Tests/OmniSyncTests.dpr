@@ -24,7 +24,9 @@ uses
   TestTCPTransfer in 'TestTCPTransfer.pas',
   TestThumbnailGenerator in 'TestThumbnailGenerator.pas',
   TestScreenCapture in 'TestScreenCapture.pas',
-  TestParallelTransfer in 'TestParallelTransfer.pas';
+  TestParallelTransfer in 'TestParallelTransfer.pas',
+  TestStress in 'TestStress.pas',
+  TestCompatibility in 'TestCompatibility.pas';
 
 {$IFNDEF TESTINSIGHT}
 var
