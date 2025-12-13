@@ -46,6 +46,23 @@ High-level architecture:
 
 The `docs/history.md` file documents each development phase in detail and is the best reference for understanding which units own which responsibilities, how they evolved, and what technical debt has already been addressed.
 
+## Version and branching
+
+- **v1.0.0** (tag on master): First stable release with LAN sync, Syncthing remote sync, QuickShare, screen sharing, WebDAV support, and comprehensive tests (231 tests).
+- **master branch**: Stable release branch. Only merge verified features.
+- **dev branch**: Active development for Phase 11 (cloud storage integration).
+
+### Phase 11 focus: Cloud storage integration
+Planned cloud storage backends:
+- **S3-compatible**: AWS S3, Alibaba OSS, Tencent COS, MinIO, Huawei OBS
+- **Chinese cloud drives**: Baidu Pan, Aliyun Drive (via OAuth2 + REST API)
+- **International**: OneDrive (Microsoft Graph API), Google Drive (optional)
+
+Existing cloud/NAS support in v1.0.0:
+- WebDAV (Synology, QNAP, Jianguoyun, NextCloud)
+- SMB/CIFS network shares
+- Syncthing P2P
+
 ## Common commands and workflows
 
 All shell examples assume Windows + PowerShell (`pwsh`) from the repo root `D:\_Progs\02Business\OmniSync`.
