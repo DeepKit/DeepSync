@@ -58,6 +58,7 @@ type
   TS3Client = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
   private
     FConfig: TS3Config;
+    FOwnsConfig: Boolean;  // 是否拥有 Config 的所有权
     FHttpClient: THTTPClient;
     FOnProgress: TCloudProgressEvent;
     FCancelled: Boolean;
@@ -93,7 +94,7 @@ type
     // DateTime helpers
     function ParseISO8601(const ADateStr: string): TDateTime;
   public
-    constructor Create(AConfig: TS3Config);
+    constructor Create(AConfig: TS3Config; AOwnsConfig: Boolean = False);
     destructor Destroy; override;
     
     // ICloudStorage
@@ -244,10 +245,11 @@ end;
 
 { TS3Client }
 
-constructor TS3Client.Create(AConfig: TS3Config);
+constructor TS3Client.Create(AConfig: TS3Config; AOwnsConfig: Boolean = False);
 begin
   inherited Create;
   FConfig := AConfig;
+  FOwnsConfig := AOwnsConfig;
   FCancelled := False;
   
   FHttpClient := THTTPClient.Create;
@@ -259,7 +261,8 @@ end;
 destructor TS3Client.Destroy;
 begin
   FHttpClient.Free;
-  // 注意: FConfig 由外部管理，不在此处释放
+  if FOwnsConfig then
+    FConfig.Free;
   inherited;
 end;
 
@@ -480,7 +483,11 @@ begin
   
   // 计算 payload hash
   if Assigned(ARequestBody) and (ARequestBody.Size > 0) then
-    PayloadHash := SHA256HashStream(ARequestBody)
+  begin
+    PayloadHash := SHA256HashStream(ARequestBody);
+    // SHA256HashStream 会读取 Stream，需要重置 Position
+    ARequestBody.Position := 0;
+  end
   else
     PayloadHash := EMPTY_PAYLOAD_HASH;
   
@@ -545,6 +552,7 @@ begin
   PrefixList := TList<string>.Create;
   try
     Doc := TXMLDocument.Create(nil);
+    Doc.Active := True;
     Doc.LoadFromXML(AXml);
     Root := Doc.DocumentElement;
     
@@ -614,6 +622,7 @@ begin
   BucketList := TList<string>.Create;
   try
     Doc := TXMLDocument.Create(nil);
+    Doc.Active := True;
     Doc.LoadFromXML(AXml);
     Root := Doc.DocumentElement;
     
@@ -661,6 +670,7 @@ begin
   
   try
     Doc := TXMLDocument.Create(nil);
+    Doc.Active := True;
     Doc.LoadFromXML(AXml);
     Root := Doc.DocumentElement;
     
@@ -691,6 +701,7 @@ var
 begin
   Result := '';
   Doc := TXMLDocument.Create(nil);
+  Doc.Active := True;
   Doc.LoadFromXML(AXml);
   Root := Doc.DocumentElement;
   
@@ -715,6 +726,7 @@ begin
   AETag := '';
   
   Doc := TXMLDocument.Create(nil);
+  Doc.Active := True;
   Doc.LoadFromXML(AXml);
   Root := Doc.DocumentElement;
   

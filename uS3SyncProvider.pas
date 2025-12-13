@@ -608,8 +608,10 @@ var
   ETag: string;
   Parts: TList<TPair<Integer, string>>;
   UploadResult: TCloudUploadResult;
+  UploadAborted: Boolean;
 begin
   Result := False;
+  UploadAborted := False;
   UploadId := FClient.InitiateMultipartUpload(FBucket, ARemoteKey);
   if UploadId = '' then
     Exit;
@@ -618,34 +620,48 @@ begin
   FileStream := TFileStream.Create(ALocalPath, fmOpenRead or fmShareDenyWrite);
   PartStream := TMemoryStream.Create;
   try
-    PartNumber := 1;
-    Offset := 0;
-    SetLength(Buffer, FConfig.PartSize);
-    
-    while Offset < AFileSize do
-    begin
-      if FCancelled then
+    try
+      PartNumber := 1;
+      Offset := 0;
+      SetLength(Buffer, FConfig.PartSize);
+      
+      while Offset < AFileSize do
       begin
-        FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
-        Exit;
+        if FCancelled then
+        begin
+          FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
+          UploadAborted := True;
+          Exit;
+        end;
+        
+        BytesToRead := Min(FConfig.PartSize, AFileSize - Offset);
+        FileStream.Position := Offset;
+        
+        PartStream.Clear;
+        PartStream.CopyFrom(FileStream, BytesToRead);
+        PartStream.Position := 0;
+        
+        ETag := FClient.UploadPart(FBucket, ARemoteKey, UploadId, PartNumber, PartStream);
+        Parts.Add(TPair<Integer, string>.Create(PartNumber, ETag));
+        
+        Inc(PartNumber);
+        Inc(Offset, BytesToRead);
       end;
       
-      BytesToRead := Min(FConfig.PartSize, AFileSize - Offset);
-      FileStream.Position := Offset;
-      
-      PartStream.Clear;
-      PartStream.CopyFrom(FileStream, BytesToRead);
-      PartStream.Position := 0;
-      
-      ETag := FClient.UploadPart(FBucket, ARemoteKey, UploadId, PartNumber, PartStream);
-      Parts.Add(TPair<Integer, string>.Create(PartNumber, ETag));
-      
-      Inc(PartNumber);
-      Inc(Offset, BytesToRead);
+      UploadResult := FClient.CompleteMultipartUpload(FBucket, ARemoteKey, UploadId, Parts.ToArray);
+      Result := UploadResult.Success;
+    except
+      // 异常时清理未完成的分片上传，避免孤兒分片占用存储
+      if not UploadAborted then
+      begin
+        try
+          FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
+        except
+          // 忽略 Abort 失败
+        end;
+      end;
+      raise;
     end;
-    
-    UploadResult := FClient.CompleteMultipartUpload(FBucket, ARemoteKey, UploadId, Parts.ToArray);
-    Result := UploadResult.Success;
   finally
     Parts.Free;
     FileStream.Free;
