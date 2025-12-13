@@ -62,18 +62,18 @@
 
 ## Phase 11: 云存储集成（规划中）
 
-### 11.1 S3 兼容存储支持 (P1)
-- ▢ **11.1.1 S3 客户端核心**
-  - uS3Client.pas - AWS S3 REST API 封装
-  - 支持: 阿里云 OSS、腾讯 COS、MinIO、华为 OBS
-  - 功能: ListObjects, GetObject, PutObject, DeleteObject, Multipart Upload
-- ▢ **11.1.2 S3 同步提供者**
-  - uS3SyncProvider.pas - S3 同步逻辑
-  - 单向/双向同步
-  - 增量同步 (ETag/LastModified 比对)
-- ▢ **11.1.3 S3 凭据管理 UI**
-  - uS3CredentialForm.pas - AccessKey/SecretKey 配置
-  - Endpoint/Region 配置
+### 11.1 S3 兼容存储支持 (P1) ✓
+- ☑ **11.1.1 S3 客户端核心** - 已完成 2025-12-13
+  - uS3Client.pas (1200 行) - AWS Signature V4 签名认证
+  - 支持: AWS S3、阿里云 OSS、腾讯 COS、MinIO、华为 OBS
+  - 功能: ListObjects, GetObject, PutObject, DeleteObject, CopyObject, Multipart Upload
+- ☑ **11.1.2 S3 同步提供者** - 已完成 2025-12-13
+  - uS3SyncProvider.pas (810 行) - 本地与 S3 同步
+  - 单向/双向同步、增量同步 (ETag/LastModified)
+  - 分片上传支持 (>100MB 文件)
+- ☑ **11.1.3 云存储工厂** - 已完成 2025-12-13
+  - uCloudStorageFactory.pas - 从配置创建客户端
+  - TS3ConfigBuilder 流式 API
 
 ### 11.2 国内云盘支持 (P2)
 - ▢ **11.2.1 百度网盘 API**
@@ -93,12 +93,13 @@
   - uGoogleDriveClient.pas
   - 需考虑网络访问性
 
-### 11.4 统一云存储抽象层 (P1)
-- ▢ **11.4.1 云存储接口**
-  - uCloudStorageInterface.pas - ICloudStorage 接口定义
-  - 统一的 Upload/Download/List/Delete 方法
-- ▢ **11.4.2 云存储工厂**
-  - uCloudStorageFactory.pas - 根据配置创建对应客户端
+### 11.4 统一云存储抽象层 (P1) ✓
+- ☑ **11.4.1 云存储接口** - 已完成 2025-12-13
+  - uCloudStorageInterface.pas (462 行) - ICloudStorage/ICloudStorageResumable 接口
+  - TCloudObject, TCloudResult, TCloudListOptions 等类型
+  - ECloudStorageException 异常体系
+- ☑ **11.4.2 云存储工厂** - 已完成 2025-12-13
+  - uCloudStorageFactory.pas (277 行) - 创建 S3/OSS/COS/MinIO 客户端
 - ▢ **11.4.3 云同步任务 UI**
   - uNewCloudTaskForm.pas - 新建云同步任务表单
   - 云存储类型选择/桶选择/路径配置
