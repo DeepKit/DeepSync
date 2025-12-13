@@ -8,8 +8,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, System.RegularExpressions, System.DateUtils,
-  System.Win.Registry, System.Threading,
-  Winapi.Windows, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
+  System.Threading,
+  Winapi.Windows, UniBase.Config, UniBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
   uFileHasher, uFileCopyUtils;
 
@@ -43,6 +43,7 @@ type
     FPresetID: Integer;
     // Realtime
     FWatcher: TFileSystemWatcher;
+    FWatcher2: TFileSystemWatcher;  // 用于双向同步时监控第二个目录
     FDebounceLock: TCriticalSection;
     FPendingChange: Boolean;
     FDebounceThread: TThread;
@@ -212,6 +213,7 @@ begin
     StopRealtime;
   except end;
   FreeAndNil(FWatcher);
+  FreeAndNil(FWatcher2);
   FreeAndNil(FDebounceLock);
   FreeAndNil(FChangeBuffer);
   FreeAndNil(FIgnoreRegexList);
@@ -393,11 +395,11 @@ begin
     // 阶段2：执行文件复制
     if Cancelled or IsCancelled then
     begin
-      Logger.LogInfo('SyncTask', '任务已取消，跳过文件复制');
+      Logger.LogInfo('SyncTask', T('SyncEngine.CopySkippedCancelled'));
     end
     else if FilesToCopy.Count > 0 then
     begin
-      Logger.LogInfo('SyncTask', Format('开始复制 %d 个文件...', [Integer(FilesToCopy.Count)]));
+      Logger.LogInfo('SyncTask', TFmt('SyncEngine.StartCopyFilesFmt', [Integer(FilesToCopy.Count)]));
       
       if FUseParallelCopy and (FilesToCopy.Count > 1) then
       begin
@@ -415,7 +417,7 @@ begin
           if BatchResult.FailedCount > 0 then
           begin
             LocalSuccess := False;
-            LocalErrMsg := Format('%d 个文件复制失败', [Integer(BatchResult.FailedCount)]);
+            LocalErrMsg := TFmt('SyncEngine.CopyFailedCountFmt', [Integer(BatchResult.FailedCount)]);
             
             // 记录失败的文件
             for I := 0 to High(BatchResult.FailedFiles) do
@@ -438,7 +440,7 @@ begin
             end;
           end;
           
-          Logger.LogInfo('SyncTask', Format('批量复制完成: %d 成功, %d 失败, 耗时 %d ms',
+          Logger.LogInfo('SyncTask', TFmt('SyncEngine.CopyBatchCompletedFmt',
             [BatchResult.SuccessCount, BatchResult.FailedCount, BatchResult.ElapsedMs]));
         finally
           Copier.Free;
@@ -452,7 +454,7 @@ begin
           // 检查取消
           if IsCancelled then
           begin
-            Logger.LogInfo('SyncTask', '任务已取消，停止复制');
+            Logger.LogInfo('SyncTask', T('SyncEngine.CopyStoppedCancelled'));
             Break;
           end;
           try
@@ -527,10 +529,11 @@ begin
   if ValidationResult <> pvrValid then
   begin
     Success := False;
-    ErrMsg := '源路径安全检查失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
+    ErrMsg := TFmt('SyncEngine.SourcePathSecurityCheckFailedFmt',
+      [TPathSecurity.GetValidationErrorMessage(ValidationResult)]);
     if Assigned(FOnComplete) then
       FOnComplete(False, ErrMsg);
-    OutputDebugString(PChar('Execute: ' + ErrMsg));
+    Logger.LogError('SyncTask', 'Execute: ' + ErrMsg);
     Exit;
   end;
   
@@ -538,10 +541,11 @@ begin
   if ValidationResult <> pvrValid then
   begin
     Success := False;
-    ErrMsg := '目标路径安全检查失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult);
+    ErrMsg := TFmt('SyncEngine.TargetPathSecurityCheckFailedFmt',
+      [TPathSecurity.GetValidationErrorMessage(ValidationResult)]);
     if Assigned(FOnComplete) then
       FOnComplete(False, ErrMsg);
-    OutputDebugString(PChar('Execute: ' + ErrMsg));
+    Logger.LogError('SyncTask', 'Execute: ' + ErrMsg);
     Exit;
   end;
   
@@ -552,7 +556,7 @@ begin
     if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FSourcePath).CheckAndWaitIfNeeded then
     begin
       Success := False;
-      ErrMsg := '源路径网络不可达，已尝试自动恢复但失败: ' + FSourcePath;
+      ErrMsg := TFmt('SyncEngine.SourceNetworkPathUnreachableFmt', [FSourcePath]);
       if Assigned(FOnComplete) then
         FOnComplete(False, ErrMsg);
       Logger.LogError('SyncTask', ErrMsg);
@@ -566,7 +570,7 @@ begin
     if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FTargetPath).CheckAndWaitIfNeeded then
     begin
       Success := False;
-      ErrMsg := '目标路径网络不可达，已尝试自动恢复但失败: ' + FTargetPath;
+      ErrMsg := TFmt('SyncEngine.TargetNetworkPathUnreachableFmt', [FTargetPath]);
       if Assigned(FOnComplete) then
         FOnComplete(False, ErrMsg);
       Logger.LogError('SyncTask', ErrMsg);
@@ -586,14 +590,14 @@ begin
         on E: Exception do
         begin
           Success := False;
-          ErrMsg := 'Source path not found: ' + FSourcePath;
+          ErrMsg := TFmt('SyncEngine.CreateSourcePathFailedFmt', [FSourcePath, E.Message]);
         end;
       end;
     end
     else
     begin
       Success := False;
-      ErrMsg := 'Source path not found: ' + FSourcePath;
+      ErrMsg := TFmt('SyncEngine.SourcePathNotFoundFmt', [FSourcePath]);
     end;
   end;
   
@@ -606,14 +610,15 @@ begin
       on E: Exception do
       begin
         Success := False;
-        ErrMsg := 'Failed to create target path: ' + E.Message;
+        ErrMsg := TFmt('SyncEngine.CreateTargetPathFailedFmt', [FTargetPath, E.Message]);
       end;
     end;
   end;
 
   if not Success then
   begin
-    if Assigned(FOnComplete) then FOnComplete(False, '任务[' + FName + '] 同步失败：' + ErrMsg);
+    if Assigned(FOnComplete) then
+      FOnComplete(False, TFmt('SyncEngine.TaskSyncFailedFmt', [FName, ErrMsg]));
     Exit;
   end;
 
@@ -623,7 +628,7 @@ begin
   
   // 使用迭代式扫描，不预先计算总文件数（节省内存）
   TotalFiles := 0;
-  Logger.LogInfo('SyncTask', 'Starting sync task: ' + FName);
+  Logger.LogInfo('SyncTask', TFmt('SyncEngine.StartingTaskFmt', [FName]));
   
   // 根据同步方向执行同步
   case FSyncDirection of
@@ -861,12 +866,12 @@ var
 begin
   if not Assigned(FDatabase) then 
   begin
-    OutputDebugString('SaveToDatabase: Database not assigned');
+    Logger.LogWarning('SyncTask', 'SaveToDatabase: Database not assigned');
     Exit;
   end;
   
   try
-    OutputDebugString(PChar('SaveToDatabase: Preparing task data: ' + FName));
+    Logger.LogDebug('SyncTask', 'SaveToDatabase: Preparing task data: ' + FName);
     
     DBTask.TaskID := FTaskID;
     DBTask.Name := FName;
@@ -884,38 +889,38 @@ begin
     DBTask.UseHashComparison := FUseHashComparison;
     DBTask.HashOption := Integer(FHashOption);
     
-    OutputDebugString(PChar('SaveToDatabase: Task data prepared, TaskID: ' + IntToStr(FTaskID)));
+    Logger.LogDebug('SyncTask', 'SaveToDatabase: Task data prepared, TaskID: ' + IntToStr(FTaskID));
     
     if FTaskID > 0 then
     begin
-      OutputDebugString(PChar('SaveToDatabase: Updating task ' + IntToStr(FTaskID)));
+      Logger.LogDebug('SyncTask', 'SaveToDatabase: Updating task ' + IntToStr(FTaskID));
       if not FDatabase.UpdateSyncTask(DBTask) then
       begin
-        OutputDebugString('SaveToDatabase: Update failed');
+        Logger.LogError('SyncTask', 'SaveToDatabase: Update failed');
         Exit;
       end;
-      OutputDebugString(PChar('SaveToDatabase: Task updated successfully'));
+      Logger.LogDebug('SyncTask', 'SaveToDatabase: Task updated successfully');
     end
     else
     begin
-      OutputDebugString(PChar('SaveToDatabase: Creating new task: ' + FName));
+      Logger.LogDebug('SyncTask', 'SaveToDatabase: Creating new task: ' + FName);
       NewID := FDatabase.CreateSyncTask(DBTask);
-      OutputDebugString(PChar('SaveToDatabase: CreateSyncTask returned: ' + IntToStr(NewID)));
+      Logger.LogDebug('SyncTask', 'SaveToDatabase: CreateSyncTask returned: ' + IntToStr(NewID));
       
       if NewID > 0 then
       begin
         FTaskID := NewID;
-        OutputDebugString(PChar('SaveToDatabase: Task created with ID ' + IntToStr(NewID)));
+        Logger.LogDebug('SyncTask', 'SaveToDatabase: Task created with ID ' + IntToStr(NewID));
       end
       else
       begin
-        OutputDebugString('SaveToDatabase: Failed to create task - returned -1');
+        Logger.LogError('SyncTask', 'SaveToDatabase: Failed to create task - returned -1');
       end;
     end;
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('SaveToDatabase: Exception: ' + E.Message));
+      Logger.LogError('SyncTask', 'SaveToDatabase: Exception: ' + E.Message);
     end;
   end;
 end;
@@ -1013,81 +1018,187 @@ begin
 end;
 
 procedure TSyncTask.StartRealtime;
+var
+  WatchPath1, WatchPath2: string;
 begin
   if Assigned(FWatcher) and FWatcher.Active then Exit;
-  if not TDirectory.Exists(FSourcePath) then Exit;
-  if not Assigned(FWatcher) then
-  begin
-    FWatcher := TFileSystemWatcher.Create(nil);
+  
+  // 根据同步方向确定要监控的目录
+  case FSyncDirection of
+    uSyncDatabase.sdSourceToTarget:
+      begin
+        WatchPath1 := FSourcePath;
+        WatchPath2 := '';
+      end;
+    uSyncDatabase.sdTargetToSource:
+      begin
+        WatchPath1 := FTargetPath;
+        WatchPath2 := '';
+      end;
+    uSyncDatabase.sdBidirectional:
+      begin
+        WatchPath1 := FSourcePath;
+        WatchPath2 := FTargetPath;
+      end;
+  else
+    WatchPath1 := FSourcePath;
+    WatchPath2 := '';
   end;
-  FWatcher.Path := FSourcePath;
-  FWatcher.Recursive := FRealtimeRecursive;
-  FWatcher.IntervalMs := FRealtimeIntervalMs;
-  FWatcher.Mode := FWatchMode;
-  FWatcher.OnChangeEvent := HandleFsChangesEvent;
-  FWatcher.Start;
+  
+  // 监控第一个目录
+  if (WatchPath1 <> '') and TDirectory.Exists(WatchPath1) then
+  begin
+    if not Assigned(FWatcher) then
+      FWatcher := TFileSystemWatcher.Create(nil);
+    FWatcher.Path := WatchPath1;
+    FWatcher.Recursive := FRealtimeRecursive;
+    FWatcher.IntervalMs := FRealtimeIntervalMs;
+    FWatcher.Mode := FWatchMode;
+    FWatcher.OnChangeEvent := HandleFsChangesEvent;
+    FWatcher.Start;
+  end;
+  
+  // 双向同步时监控第二个目录
+  if (WatchPath2 <> '') and TDirectory.Exists(WatchPath2) then
+  begin
+    if not Assigned(FWatcher2) then
+      FWatcher2 := TFileSystemWatcher.Create(nil);
+    FWatcher2.Path := WatchPath2;
+    FWatcher2.Recursive := FRealtimeRecursive;
+    FWatcher2.IntervalMs := FRealtimeIntervalMs;
+    FWatcher2.Mode := FWatchMode;
+    FWatcher2.OnChangeEvent := HandleFsChangesEvent;
+    FWatcher2.Start;
+  end;
+  
   FStatus := uSyncDatabase.ssRunning;
 end;
 
 procedure TSyncTask.StopRealtime;
-var
-  T: TThread;
 begin
+  // 停止第一个监控器
   if Assigned(FWatcher) and FWatcher.Active then
     FWatcher.Stop;
+  // 停止第二个监控器（双向同步时使用）
+  if Assigned(FWatcher2) and FWatcher2.Active then
+    FWatcher2.Stop;
+    
   FStatus := uSyncDatabase.ssIdle;
-  // 若仍有防抖线程在等待，直接让其退出（不会再触发 Execute）
+  
+  // 若仍有防抖线程在等待，设置标志让其尽快退出
+  // 注意：FDebounceThread 是 FreeOnTerminate=True，不能调用 WaitFor
+  // 否则可能导致访问已释放内存
   FDebounceLock.Enter;
   try
-    T := FDebounceThread;
-    FDebounceThread := nil;
+    FPendingChange := False;  // 促使线程尽快退出
+    FChangeBuffer.Clear;      // 清空缓冲区
   finally
     FDebounceLock.Leave;
-  end;
-  if Assigned(T) then
-  begin
-    // 无直接终止API，等待自然结束；缩短等待：重置Pending以促使其尽快退出而不执行
-    FPendingChange := False;
-    T.WaitFor;
   end;
 end;
 
 procedure TSyncTask.ExecuteIncremental(const Changes: TArray<TFileChange>);
 var
-  SrcLower, SrcRootLower, Rel, Src, Dst, Dir: string;
+  PathLower, WatchRootLower, Rel, SrcPath, DstPath, Dir: string;
   C: TFileChange;
+  WatchPath, SyncToPath: string;
 begin
   if (FSourcePath = '') or (FTargetPath = '') then Exit;
-  SrcRootLower := FSourcePath.ToLower;
   ParseIgnoreRules;
+  
+  // 根据同步方向确定监控路径和同步目标路径
+  case FSyncDirection of
+    uSyncDatabase.sdSourceToTarget:
+      begin
+        WatchPath := FSourcePath;
+        SyncToPath := FTargetPath;
+      end;
+    uSyncDatabase.sdTargetToSource:
+      begin
+        WatchPath := FTargetPath;
+        SyncToPath := FSourcePath;
+      end;
+    uSyncDatabase.sdBidirectional:
+      begin
+        // 双向同步：需要判断变化来自哪个目录
+        // 如果变化来自源目录，同步到目标目录
+        // 如果变化来自目标目录，同步到源目录
+        WatchPath := '';
+        SyncToPath := '';
+      end;
+  else
+    WatchPath := FSourcePath;
+    SyncToPath := FTargetPath;
+  end;
+  
   for C in Changes do
   begin
-    SrcLower := C.Path.ToLower;
-    // 计算相对路径（基于小写比较）
-    if SrcLower.StartsWith(SrcRootLower) then
+    // 跳过回收站中的文件
+    if TDelayedDeleteManager.IsInRecycleBin(C.Path) then
+      Continue;
+      
+    PathLower := C.Path.ToLower;
+    
+    // 双向同步：动态判断变化来自哪个目录
+    if FSyncDirection = uSyncDatabase.sdBidirectional then
     begin
-      Rel := Copy(SrcLower, Length(SrcRootLower) + 1, MaxInt);
+      if PathLower.StartsWith(FSourcePath.ToLower) then
+      begin
+        WatchPath := FSourcePath;
+        SyncToPath := FTargetPath;
+      end
+      else if PathLower.StartsWith(FTargetPath.ToLower) then
+      begin
+        WatchPath := FTargetPath;
+        SyncToPath := FSourcePath;
+      end
+      else
+        Continue;  // 路径不属于任何监控目录
+    end;
+    
+    WatchRootLower := WatchPath.ToLower;
+    
+    // 计算相对路径（保留原始大小写）
+    if PathLower.StartsWith(WatchRootLower) then
+    begin
+      // 使用原始路径计算相对路径，保留文件名大小写
+      Rel := Copy(C.Path, Length(WatchPath) + 1, MaxInt);
       while (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) do
         Rel := Copy(Rel, 2, MaxInt);
-      // 尽力还原实际大小写路径：用原始C.Path作为源，目标按相对路径组合
-      Src := C.Path; // 可能是小写，但文件系统不区分大小写
-      Dst := TPath.Combine(FTargetPath, Rel);
-      if (C.Action <> faDeleted) and ShouldIgnore(Src) then
+      
+      SrcPath := C.Path;
+      DstPath := TPath.Combine(SyncToPath, Rel);
+      
+      if (C.Action <> faDeleted) and ShouldIgnore(SrcPath) then
         Continue;
+        
       case C.Action of
         faAdded, faModified:
         begin
-          Dir := TPath.GetDirectoryName(Dst);
+          Dir := TPath.GetDirectoryName(DstPath);
           if (Dir <> '') and (not TDirectory.Exists(Dir)) then
             TDirectory.CreateDirectory(Dir);
-          if TFile.Exists(Src) then
-            SafeCopyWithRetry(Src, Dst);
+          if TFile.Exists(SrcPath) then
+          begin
+            // 双向同步时防止循环：如果目标文件存在且大小和时间戳完全相同则跳过
+            if (FSyncDirection = uSyncDatabase.sdBidirectional) and TFile.Exists(DstPath) then
+            begin
+              try
+                if (TFile.GetSize(SrcPath) = TFile.GetSize(DstPath)) and
+                   (Abs(TFile.GetLastWriteTime(SrcPath) - TFile.GetLastWriteTime(DstPath)) < (1 / 86400)) then
+                  Continue;  // 文件相同，跳过以防止循环同步
+              except
+              end;
+            end;
+            SafeCopyWithRetry(SrcPath, DstPath);
+          end;
         end;
         faDeleted:
         begin
           try
-            if TFile.Exists(Dst) then
-              TFile.Delete(Dst);
+            // 删除时移动到回收站而不是直接删除
+            if TFile.Exists(DstPath) then
+              TDelayedDeleteManager.MoveToRecycle(DstPath, SyncToPath, FTaskID, FDatabase.Connection);
           except
           end;
         end;
@@ -1097,7 +1208,8 @@ begin
     end;
   end;
   // 简化回调：增量完成后给一次完成事件
-  if Assigned(FOnComplete) then FOnComplete(True, '任务[' + FName + '] 增量同步完成');
+  if Assigned(FOnComplete) then
+    FOnComplete(True, TFmt('SyncEngine.TaskIncrementalCompleteFmt', [FName]));
 end;
 
 function TSyncTask.ShouldIgnore(const APath: string): Boolean;
@@ -1109,6 +1221,11 @@ var
   MT: TDateTime;
 begin
   Result := False;
+  
+  // 始终忽略回收站中的文件
+  if TDelayedDeleteManager.IsInRecycleBin(APath) then
+    Exit(True);
+    
   FileNameOnly := ExtractFileName(APath);
   // Check wildcard masks
   if Length(FIgnoreMasks) > 0 then
@@ -1152,25 +1269,73 @@ begin
   end;
 end;
 
+function TryReadLegacyRegistryString(const SubKey, ValueName: string; out Value: string): Boolean;
+var
+  Key: HKEY;
+  DataType: DWORD;
+  DataSize: DWORD;
+begin
+  Result := False;
+  Value := '';
+
+  if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(SubKey), 0, KEY_READ, Key) <> ERROR_SUCCESS then
+    Exit;
+  try
+    DataType := 0;
+    DataSize := 0;
+
+    if RegQueryValueEx(Key, PChar(ValueName), nil, @DataType, nil, @DataSize) <> ERROR_SUCCESS then
+      Exit;
+
+    if (DataType <> REG_SZ) and (DataType <> REG_EXPAND_SZ) then
+      Exit;
+
+    // DataSize includes null terminator (bytes)
+    if DataSize <= SizeOf(Char) then
+    begin
+      Value := '';
+      Result := True;
+      Exit;
+    end;
+
+    SetLength(Value, (DataSize div SizeOf(Char)) - 1);
+    Result := RegQueryValueEx(Key, PChar(ValueName), nil, @DataType, PByte(PChar(Value)), @DataSize) = ERROR_SUCCESS;
+    if not Result then
+      Value := '';
+  finally
+    RegCloseKey(Key);
+  end;
+end;
+
 function GetGlobalExcludeRules: string;
 const
-  RegPath = 'Software\MoveC\syncLocal';
-  RegValue = 'GlobalExcludeRules';
+  LegacyRegPath = 'Software\\MoveC\\syncLocal';
+  LegacyRegValue = 'GlobalExcludeRules';
+  MissingMarker = '__MISSING__';
 var
-  R: TRegistry;
+  Legacy: string;
 begin
-  Result := '';
-  R := TRegistry.Create;
+  // Prefer UniBase.Config
   try
-    R.RootKey := HKEY_CURRENT_USER;
-    if R.OpenKey(RegPath, False) then
-    begin
-      if R.ValueExists(RegValue) then
-        Result := R.ReadString(RegValue);
-      R.CloseKey;
+    Result := GetConfig('Sync.GlobalExcludeRules', MissingMarker);
+  except
+    Result := MissingMarker;
+  end;
+
+  // One-time migration from legacy registry (only if config not set)
+  if Result = MissingMarker then
+  begin
+    Legacy := '';
+    if TryReadLegacyRegistryString(LegacyRegPath, LegacyRegValue, Legacy) then
+      Result := Legacy
+    else
+      Result := '';
+
+    try
+      SetConfig('Sync.GlobalExcludeRules', Result);
+    except
+      // Ignore config write errors
     end;
-  finally
-    R.Free;
   end;
 end;
 
@@ -1369,17 +1534,17 @@ var
 begin
   if not Assigned(FDatabase) then 
   begin
-    OutputDebugString('LoadTasksFromDatabase: Database not assigned');
+    Logger.LogWarning('SyncEngine', 'LoadTasksFromDatabase: Database not assigned');
     Exit;
   end;
   
-  OutputDebugString('LoadTasksFromDatabase: Clearing existing tasks');
+  Logger.LogDebug('SyncEngine', 'LoadTasksFromDatabase: Clearing existing tasks');
   FTasks.Clear;
   
-  OutputDebugString('LoadTasksFromDatabase: Loading from database');
+  Logger.LogDebug('SyncEngine', 'LoadTasksFromDatabase: Loading from database');
   DBTasks := FDatabase.GetAllSyncTasks;
   
-  OutputDebugString(PChar('LoadTasksFromDatabase: Found ' + IntToStr(Length(DBTasks)) + ' tasks in database'));
+  Logger.LogDebug('SyncEngine', 'LoadTasksFromDatabase: Found ' + IntToStr(Length(DBTasks)) + ' tasks in database');
   
   for DBTask in DBTasks do
   begin
@@ -1387,10 +1552,10 @@ begin
     Task.FTaskID := DBTask.TaskID;
     Task.LoadFromDatabase;
     FTasks.Add(Task);
-    OutputDebugString(PChar('LoadTasksFromDatabase: Loaded task ' + IntToStr(DBTask.TaskID) + ': ' + Task.Name));
+    Logger.LogDebug('SyncEngine', 'LoadTasksFromDatabase: Loaded task ' + IntToStr(DBTask.TaskID) + ': ' + Task.Name);
   end;
   
-  OutputDebugString(PChar('LoadTasksFromDatabase: Total loaded tasks: ' + IntToStr(FTasks.Count)));
+  Logger.LogDebug('SyncEngine', 'LoadTasksFromDatabase: Total loaded tasks: ' + IntToStr(FTasks.Count));
 end;
 
 procedure TSyncEngine.SaveTasksToDatabase;
@@ -1419,98 +1584,93 @@ begin
 end;
 
 procedure TSyncEngine.StartRealtimeTasks;
+
+  procedure StartTaskInThread(ATask: TSyncTask; ATaskID: Integer; ATasks: TObjectList<TSyncTask>);
+  begin
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          ATask.Execute;
+        except
+        end;
+        TThread.Queue(nil,
+          procedure
+          var
+            FoundTask: TSyncTask;
+            Idx: Integer;
+          begin
+            FoundTask := nil;
+            for Idx := 0 to ATasks.Count - 1 do
+              if ATasks[Idx].TaskID = ATaskID then
+              begin
+                FoundTask := ATasks[Idx];
+                Break;
+              end;
+            if Assigned(FoundTask) then
+              FoundTask.Start;
+          end);
+      end).Start;
+  end;
+
 var
   Task: TSyncTask;
-  TaskID: Integer;
-  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled and (Task.Mode = uSyncDatabase.smRealtime) then
-    begin
-      TaskID := Task.TaskID;
-      TaskRef := Task;
-      TThread.CreateAnonymousThread(
-        procedure
-        var
-          LocalTask: TSyncTask;
-        begin
-          LocalTask := TaskRef;
-          try
-            LocalTask.Execute;
-          except
-          end;
-          TThread.Queue(nil,
-            procedure
-            var
-              FoundTask: TSyncTask;
-              Idx: Integer;
-            begin
-              FoundTask := nil;
-              for Idx := 0 to FTasks.Count - 1 do
-                if FTasks[Idx].TaskID = TaskID then
-                begin
-                  FoundTask := FTasks[Idx];
-                  Break;
-                end;
-              if Assigned(FoundTask) then
-                FoundTask.Start;
-            end);
-        end).Start;
-    end;
+      StartTaskInThread(Task, Task.TaskID, FTasks);
   end;
 end;
 
 procedure TSyncEngine.RunInitialSyncForEnabledTasks;
+
+  procedure RunTaskInThread(ATask: TSyncTask);
+  begin
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          ATask.Execute;
+        except
+        end;
+      end).Start;
+  end;
+
 var
   Task: TSyncTask;
-  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled and (Task.Mode = uSyncDatabase.smManual) then
-    begin
-      TaskRef := Task;
-      TThread.CreateAnonymousThread(
-        procedure
-        var
-          LocalTask: TSyncTask;
-        begin
-          LocalTask := TaskRef;
-          try
-            LocalTask.Execute;
-          except
-          end;
-        end).Start;
-    end;
+      RunTaskInThread(Task);
   end;
 end;
 
 procedure TSyncEngine.RunPeriodicFullRescan;
+
+  procedure RunTaskInThread(ATask: TSyncTask);
+  begin
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          ATask.Execute;
+        except
+        end;
+      end).Start;
+  end;
+
 var
   Task: TSyncTask;
-  TaskRef: TSyncTask;
 begin
   if FTasks.Count = 0 then Exit;
   for Task in FTasks do
   begin
     if Task.Enabled then
-    begin
-      TaskRef := Task;
-      TThread.CreateAnonymousThread(
-        procedure
-        var
-          LocalTask: TSyncTask;
-        begin
-          LocalTask := TaskRef;
-          try
-            LocalTask.Execute;
-          except
-          end;
-        end).Start;
-    end;
+      RunTaskInThread(Task);
   end;
 end;
 
@@ -1621,7 +1781,7 @@ begin
     if not Result then
     begin
       if Assigned(FOnComplete) then
-        FOnComplete(False, '文件拷贝失败 [' + ExtractFileName(Src) + ']: ' + CopyResult.ErrorMessage);
+        FOnComplete(False, TFmt('SyncEngine.CopyFileFailedFmt', [ExtractFileName(Src), CopyResult.ErrorMessage]));
     end;
   finally
     Copier.Free;

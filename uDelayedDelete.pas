@@ -4,7 +4,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
-  System.Generics.Collections, Winapi.Windows, System.Win.Registry,
+  System.Generics.Collections, Winapi.Windows,
   FireDAC.Comp.Client, uFastFileEnumerator, uExceptionHandler;
 
 const
@@ -73,6 +73,9 @@ procedure CleanupEmptyDirs(const RootPath: string); forward;
 
 implementation
 
+uses
+  UniBase.Config;
+
 { TDelayedDeleteManager }
 
 class function TDelayedDeleteManager.GetRecyclePath(const BasePath: string): string;
@@ -82,27 +85,65 @@ end;
 
 class function TDelayedDeleteManager.GetRetentionDays: Integer;
 const
-  RegPath = 'Software\MoveC\syncLocal';
+  LegacyRegPath = 'Software\\MoveC\\syncLocal';
+  LegacyRegValue = 'RecycleRetentionDays';
 var
-  Registry: TRegistry;
+  LDays: Integer;
+  Key: HKEY;
+  DataType: DWORD;
+  DataSize: DWORD;
+  Dw: DWORD;
 begin
-  Result := DEFAULT_RETENTION_DAYS;
-  Registry := TRegistry.Create(KEY_READ);
+  // 1) Prefer UniBase.Config
+  LDays := -1;
   try
-    Registry.RootKey := HKEY_CURRENT_USER;
-    if Registry.OpenKeyReadOnly(RegPath) then
-    begin
-      if Registry.ValueExists('RecycleRetentionDays') then
-        Result := Registry.ReadInteger('RecycleRetentionDays');
-      Registry.CloseKey;
-    end;
-  finally
-    Registry.Free;
+    LDays := GetConfigInt('Recycle.RetentionDays', -1);
+  except
+    LDays := -1;
   end;
-  
-  // 确保至少保留1天
-  if Result < 1 then
-    Result := 1;
+
+  var NeedsPersist := (LDays <= 0);
+
+  // 2) One-time migration from legacy registry (if config missing/invalid)
+  if NeedsPersist then
+  begin
+    LDays := 0;
+    if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(LegacyRegPath), 0, KEY_READ, Key) = ERROR_SUCCESS then
+    try
+      DataType := 0;
+      DataSize := SizeOf(Dw);
+      Dw := 0;
+      if RegQueryValueEx(Key, PChar(LegacyRegValue), nil, @DataType, PByte(@Dw), @DataSize) = ERROR_SUCCESS then
+      begin
+        if DataType = REG_DWORD then
+          LDays := Integer(Dw);
+      end;
+    finally
+      RegCloseKey(Key);
+    end;
+
+    if LDays <= 0 then
+      LDays := DEFAULT_RETENTION_DAYS;
+
+    // Ensure at least 1 day
+    if LDays < 1 then
+      LDays := 1;
+
+    // Persist to UniBase.Config so future reads don't hit registry/default
+    try
+      SetConfigInt('Recycle.RetentionDays', LDays);
+    except
+      // Ignore config write errors
+    end;
+  end
+  else
+  begin
+    // Ensure at least 1 day
+    if LDays < 1 then
+      LDays := 1;
+  end;
+
+  Result := LDays;
 end;
 
 class function TDelayedDeleteManager.GetRecycleDir(const BasePath: string): string;
@@ -348,27 +389,30 @@ begin
   
   Query := TFDQuery.Create(nil);
   try
-    Query.Connection := AConnection;
-    Query.SQL.Text := 
-      'INSERT INTO recycle_items (task_id, original_path, recycle_path, deleted_at, ' +
-      'scheduled_purge, file_hash, file_size, is_purged) ' +
-      'VALUES (:task_id, :original_path, :recycle_path, :deleted_at, ' +
-      ':scheduled_purge, :file_hash, :file_size, :is_purged)';
-    Query.ParamByName('task_id').AsInteger := Item.TaskID;
-    Query.ParamByName('original_path').AsString := Item.OriginalPath;
-    Query.ParamByName('recycle_path').AsString := Item.RecyclePath;
-    Query.ParamByName('deleted_at').AsDateTime := Item.DeletedAt;
-    Query.ParamByName('scheduled_purge').AsDateTime := Item.ScheduledPurge;
-    Query.ParamByName('file_hash').AsString := Item.FileHash;
-    Query.ParamByName('file_size').AsLargeInt := Item.FileSize;
-    Query.ParamByName('is_purged').AsBoolean := Item.IsPurged;
-    Query.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-      ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
+    try
+      Query.Connection := AConnection;
+      Query.SQL.Text := 
+        'INSERT INTO recycle_items (task_id, original_path, recycle_path, deleted_at, ' +
+        'scheduled_purge, file_hash, file_size, is_purged) ' +
+        'VALUES (:task_id, :original_path, :recycle_path, :deleted_at, ' +
+        ':scheduled_purge, :file_hash, :file_size, :is_purged)';
+      Query.ParamByName('task_id').AsInteger := Item.TaskID;
+      Query.ParamByName('original_path').AsString := Item.OriginalPath;
+      Query.ParamByName('recycle_path').AsString := Item.RecyclePath;
+      Query.ParamByName('deleted_at').AsDateTime := Item.DeletedAt;
+      Query.ParamByName('scheduled_purge').AsDateTime := Item.ScheduledPurge;
+      Query.ParamByName('file_hash').AsString := Item.FileHash;
+      Query.ParamByName('file_size').AsLargeInt := Item.FileSize;
+      Query.ParamByName('is_purged').AsBoolean := Item.IsPurged;
+      Query.ExecSQL;
+      Result := True;
+    except
+      on E: Exception do
+        ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
+    end;
+  finally
+    Query.Free;
   end;
-  Query.Free;
 end;
 
 class function TDelayedDeleteManager.MarkAsPurged(RecycleItemID: Integer; AConnection: TFDConnection): Boolean;
@@ -380,16 +424,19 @@ begin
   
   Query := TFDQuery.Create(nil);
   try
-    Query.Connection := AConnection;
-    Query.SQL.Text := 'UPDATE recycle_items SET is_purged = 1 WHERE id = :id';
-    Query.ParamByName('id').AsInteger := RecycleItemID;
-    Query.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-      ExceptionHandler.Handle(E, 'DelayedDelete.MarkAsPurged');
+    try
+      Query.Connection := AConnection;
+      Query.SQL.Text := 'UPDATE recycle_items SET is_purged = 1 WHERE id = :id';
+      Query.ParamByName('id').AsInteger := RecycleItemID;
+      Query.ExecSQL;
+      Result := True;
+    except
+      on E: Exception do
+        ExceptionHandler.Handle(E, 'DelayedDelete.MarkAsPurged');
+    end;
+  finally
+    Query.Free;
   end;
-  Query.Free;
 end;
 
 class function TDelayedDeleteManager.GetPendingRecycleItems(TaskID: Integer; AConnection: TFDConnection): TArray<TRecycleItem>;

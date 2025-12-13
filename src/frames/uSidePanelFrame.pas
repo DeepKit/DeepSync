@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Graphics, FMX.Controls, FMX.Forms, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.ListBox, FMX.Controls.Presentation,
-  uAppTheme;
+  uAppTheme, UniBase.i18n;
 
 type
   TNavItemType = (navLocalTasks, navRemoteTasks, navQuickShare, navScreenShare, navStats, navLogs, navSettings, navDevices);
@@ -197,13 +197,13 @@ end;
 procedure TSidePanelFrame.SetRunningCount(const Value: Integer);
 begin
   FRunningCount := Value;
-  LblRunningCount.Text := Format('运行中: %d', [Value]);
+  LblRunningCount.Text := TFmt('SidePanel.RunningCount', [Value]);
 end;
 
 procedure TSidePanelFrame.SetPausedCount(const Value: Integer);
 begin
   FPausedCount := Value;
-  LblPausedCount.Text := Format('暂停中: %d', [Value]);
+  LblPausedCount.Text := TFmt('SidePanel.PausedCount', [Value]);
 end;
 
 procedure TSidePanelFrame.SetStorageInfo(UsedBytes, TotalBytes: Int64; const DriveLetter: string);
@@ -242,7 +242,7 @@ begin
   end
   else
   begin
-    LblStorageInfo.Text := DrivePrefix + '未知';
+    LblStorageInfo.Text := DrivePrefix + T('SidePanel.StorageUnknown');
     StorageBarFill.Width := 0;
   end;
 end;

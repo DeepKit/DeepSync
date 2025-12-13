@@ -225,9 +225,16 @@ end;
 { TNetworkRecoveryManager }
 
 class function TNetworkRecoveryManager.Instance: TNetworkRecoveryManager;
+var
+  NewLock: TCriticalSection;
 begin
+  // 线程安全创建锁
   if not Assigned(FLock) then
-    FLock := TCriticalSection.Create;
+  begin
+    NewLock := TCriticalSection.Create;
+    if InterlockedCompareExchangePointer(Pointer(FLock), NewLock, nil) <> nil then
+      NewLock.Free; // 另一个线程已经创建了锁
+  end;
   
   FLock.Enter;
   try

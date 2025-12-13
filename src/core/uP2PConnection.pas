@@ -121,7 +121,7 @@ const
 implementation
 
 uses
-  System.Net.HttpClient, IdException;
+  System.Net.HttpClient, IdException, UniBase.i18n;
 
 { TP2PConnection }
 
@@ -198,7 +198,7 @@ begin
   Candidate.CandidateType := 'host';
   Candidate.Priority := 100;
   FLocalCandidates.Add(Candidate);
-  DoLog(Format('Host 候选: %s:%d', [Candidate.IP, Candidate.Port]));
+  DoLog(TFmt('P2P.HostCandidateFmt', [Candidate.IP, Candidate.Port]));
   
   // 2. Server Reflexive 候选（通过 STUN 获取公网地址）
   STUNResult := FSTUNClient.GetPublicAddress;
@@ -209,10 +209,10 @@ begin
     Candidate.CandidateType := 'srflx';
     Candidate.Priority := 50;
     FLocalCandidates.Add(Candidate);
-    DoLog(Format('SRFLX 候选: %s:%d', [Candidate.IP, Candidate.Port]));
+    DoLog(TFmt('P2P.SrflxCandidateFmt', [Candidate.IP, Candidate.Port]));
   end
   else
-    DoLog('STUN 查询失败: ' + STUNResult.ErrorMsg);
+    DoLog(TFmt('P2P.STUNQueryFailedFmt', [STUNResult.ErrorMsg]));
 end;
 
 function TP2PConnection.CreateOffer: string;
@@ -227,7 +227,7 @@ begin
   begin
     FUDPServer.DefaultPort := 0;  // 让系统分配端口
     FUDPServer.Active := True;
-    DoLog(Format('UDP 服务器启动，端口: %d', [FUDPServer.DefaultPort]));
+    DoLog(TFmt('P2P.UDPServerStartedFmt', [FUDPServer.DefaultPort]));
   end;
   
   // 收集候选
@@ -290,7 +290,7 @@ begin
         Candidate.CandidateType := CandObj.GetValue<string>('type', '');
         Candidate.Priority := CandObj.GetValue<Integer>('priority', 0);
         FRemoteCandidates.Add(Candidate);
-        DoLog(Format('远端候选: %s:%d (%s)', [Candidate.IP, Candidate.Port, Candidate.CandidateType]));
+        DoLog(TFmt('P2P.RemoteCandidateFmt', [Candidate.IP, Candidate.Port, Candidate.CandidateType]));
       end;
     end;
   finally
@@ -302,7 +302,7 @@ begin
   begin
     FUDPServer.DefaultPort := 0;
     FUDPServer.Active := True;
-    DoLog(Format('UDP 服务器启动，端口: %d', [FUDPServer.DefaultPort]));
+    DoLog(TFmt('P2P.UDPServerStartedFmt', [FUDPServer.DefaultPort]));
   end;
   
   // 收集本地候选
@@ -364,7 +364,7 @@ begin
         Candidate.CandidateType := CandObj.GetValue<string>('type', '');
         Candidate.Priority := CandObj.GetValue<Integer>('priority', 0);
         FRemoteCandidates.Add(Candidate);
-        DoLog(Format('远端候选: %s:%d (%s)', [Candidate.IP, Candidate.Port, Candidate.CandidateType]));
+        DoLog(TFmt('P2P.RemoteCandidateFmt', [Candidate.IP, Candidate.Port, Candidate.CandidateType]));
       end;
     end;
   finally
@@ -397,7 +397,7 @@ begin
       FLock.Leave;
     end;
     
-    DoLog(Format('添加远端候选: %s:%d', [Candidate.IP, Candidate.Port]));
+    DoLog(TFmt('P2P.AddRemoteCandidateFmt', [Candidate.IP, Candidate.Port]));
   finally
     JSON.Free;
   end;
@@ -439,7 +439,7 @@ begin
       PunchData: TIdBytes;
       I: Integer;
     begin
-      DoLog('开始 UDP 打洞...');
+      DoLog(T('P2P.HolePunchingStarted'));
       StartTime := Now;
       
       // 构建打洞包
@@ -478,7 +478,7 @@ begin
       
       if not FConnected then
       begin
-        DoLog('UDP 打洞超时');
+        DoLog(T('P2P.HolePunchingTimeout'));
         TThread.Queue(nil, procedure
         begin
           SetState(p2pFailed);
@@ -521,7 +521,7 @@ begin
   case Cmd of
     P2P_CMD_PUNCH:
     begin
-      DoLog(Format('收到打洞包: %s:%d', [ABinding.PeerIP, ABinding.PeerPort]));
+      DoLog(TFmt('P2P.ReceivedHolePunchPacketFmt', [ABinding.PeerIP, ABinding.PeerPort]));
       
       // 回复 ACK
       SetLength(AckData, 8);
@@ -536,28 +536,38 @@ begin
       
       FUDPServer.SendBuffer(ABinding.PeerIP, ABinding.PeerPort, AckData);
       
-      // 记录成功的候选
-      if not FConnected then
-      begin
-        FSelectedCandidate.IP := ABinding.PeerIP;
-        FSelectedCandidate.Port := ABinding.PeerPort;
-        FConnected := True;
-        FLastRecvTime := Now;
-        DoLog(Format('P2P 连接建立: %s:%d', [ABinding.PeerIP, ABinding.PeerPort]));
-        SetState(p2pConnected);
+      // 记录成功的候选（加锁保护）
+      FLock.Enter;
+      try
+        if not FConnected then
+        begin
+          FSelectedCandidate.IP := ABinding.PeerIP;
+          FSelectedCandidate.Port := ABinding.PeerPort;
+          FConnected := True;
+          FLastRecvTime := Now;
+          DoLog(TFmt('P2P.ConnectionEstablishedPeerFmt', [ABinding.PeerIP, ABinding.PeerPort]));
+          SetState(p2pConnected);
+        end;
+      finally
+        FLock.Leave;
       end;
     end;
     
     P2P_CMD_ACK:
     begin
-      if not FConnected then
-      begin
-        FSelectedCandidate.IP := ABinding.PeerIP;
-        FSelectedCandidate.Port := ABinding.PeerPort;
-        FConnected := True;
-        FLastRecvTime := Now;
-        DoLog(Format('P2P 连接建立 (ACK): %s:%d', [ABinding.PeerIP, ABinding.PeerPort]));
-        SetState(p2pConnected);
+      FLock.Enter;
+      try
+        if not FConnected then
+        begin
+          FSelectedCandidate.IP := ABinding.PeerIP;
+          FSelectedCandidate.Port := ABinding.PeerPort;
+          FConnected := True;
+          FLastRecvTime := Now;
+          DoLog(TFmt('P2P.ConnectionEstablishedAckPeerFmt', [ABinding.PeerIP, ABinding.PeerPort]));
+          SetState(p2pConnected);
+        end;
+      finally
+        FLock.Leave;
       end;
     end;
     
@@ -652,9 +662,45 @@ begin
 end;
 
 function TP2PConnection.TryConnect(const IP: string; Port: Word): Boolean;
+var
+  PunchData: TIdBytes;
+  StartTime: TDateTime;
 begin
   Result := False;
-  // 实现单个候选的连接尝试
+  if (IP = '') or (Port = 0) then Exit;
+  
+  // 构建打洞包
+  SetLength(PunchData, 8);
+  PunchData[0] := (P2P_MAGIC shr 24) and $FF;
+  PunchData[1] := (P2P_MAGIC shr 16) and $FF;
+  PunchData[2] := (P2P_MAGIC shr 8) and $FF;
+  PunchData[3] := P2P_MAGIC and $FF;
+  PunchData[4] := P2P_CMD_PUNCH;
+  PunchData[5] := 0;
+  PunchData[6] := 0;
+  PunchData[7] := 0;
+  
+  StartTime := Now;
+  
+  // 尝试连接，最多等待 2 秒
+  while not FConnected and (MilliSecondsBetween(Now, StartTime) < 2000) do
+  begin
+    try
+      FUDPClient.Host := IP;
+      FUDPClient.Port := Port;
+      FUDPClient.SendBuffer(PunchData);
+    except
+      // 忽略发送错误
+    end;
+    Sleep(100);
+  end;
+  
+  FLock.Enter;
+  try
+    Result := FConnected;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 { TSignalingClient }

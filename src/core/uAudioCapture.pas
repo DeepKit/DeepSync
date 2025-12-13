@@ -74,6 +74,9 @@ const
 
 implementation
 
+uses
+  UniBase.i18n;
+
 { TAudioCapture }
 
 constructor TAudioCapture.Create;
@@ -153,7 +156,7 @@ begin
   if Res <> MMSYSERR_NOERROR then
   begin
     if Assigned(FOnError) then
-      FOnError(Self, '无法打开音频输入设备');
+      FOnError(Self, T('ScreenShare.AudioInputOpenFailed'));
     Exit;
   end;
 
@@ -167,7 +170,7 @@ begin
     if Res <> MMSYSERR_NOERROR then
     begin
       if Assigned(FOnError) then
-        FOnError(Self, '无法准备音频缓冲区');
+        FOnError(Self, T('ScreenShare.AudioPrepareBufferFailed'));
       waveInClose(FWaveIn);
       FreeBuffers;
       Exit;
@@ -314,8 +317,11 @@ procedure TAudioPlayer.PlayData(Data: Pointer; Size: Integer);
 var
   Header: PWaveHdr;
   DataCopy: PByte;
+  Res: MMRESULT;
 begin
-  if not FPlaying or (FWaveOut = 0) then Exit;
+  // 基本防御：未打开或无数据时直接返回
+  if (not FPlaying) or (FWaveOut = 0) or (Size <= 0) or (Data = nil) then
+    Exit;
 
   // 分配内存（waveOut 会异步使用，需要拷贝）
   GetMem(DataCopy, Size);
@@ -325,15 +331,49 @@ begin
   FillChar(Header^, SizeOf(TWaveHdr), 0);
   Header^.lpData := PAnsiChar(DataCopy);
   Header^.dwBufferLength := Size;
-  Header^.dwUser := DWORD_PTR(DataCopy);  // 保存指针以便释放
 
+  // 准备并提交缓冲区
   FLock.Enter;
   try
-    waveOutPrepareHeader(FWaveOut, Header, SizeOf(TWaveHdr));
-    waveOutWrite(FWaveOut, Header, SizeOf(TWaveHdr));
+    Res := waveOutPrepareHeader(FWaveOut, Header, SizeOf(TWaveHdr));
+    if Res <> MMSYSERR_NOERROR then
+    begin
+      FreeMem(DataCopy);
+      Dispose(Header);
+      Exit;
+    end;
+
+    Res := waveOutWrite(FWaveOut, Header, SizeOf(TWaveHdr));
+    if Res <> MMSYSERR_NOERROR then
+    begin
+      waveOutUnprepareHeader(FWaveOut, Header, SizeOf(TWaveHdr));
+      FreeMem(DataCopy);
+      Dispose(Header);
+      Exit;
+    end;
   finally
     FLock.Leave;
   end;
+
+  // 同步等待播放完成后再清理，避免无限制内存泄漏
+  // 此方法在播放线程中调用，不会阻塞 UI 线程
+  while (Header^.dwFlags and WHDR_DONE) = 0 do
+  begin
+    Sleep(10);
+    if not FPlaying then
+      Break;
+  end;
+
+  FLock.Enter;
+  try
+    if FWaveOut <> 0 then
+      waveOutUnprepareHeader(FWaveOut, Header, SizeOf(TWaveHdr));
+  finally
+    FLock.Leave;
+  end;
+
+  FreeMem(DataCopy);
+  Dispose(Header);
 end;
 
 end.

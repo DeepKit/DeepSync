@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Graphics, FMX.Controls, FMX.Forms, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Effects, FMX.Controls.Presentation,
-  uAppTheme;
+  uAppTheme, UniBase.i18n;
 
 type
   TTaskCardFrame = class(TFrame)
@@ -170,11 +170,11 @@ begin
   ProgressBar.Value := Value;
   
   if FStatus = ssRunning then
-    LblProgress.Text := Format('%.0f%% · 正在同步...', [Value])
+    LblProgress.Text := TFmt('TaskCard.ProgressSyncing', [Value])
   else if FStatus = ssComplete then
-    LblProgress.Text := '✓ 完成'
+    LblProgress.Text := T('TaskCard.ProgressComplete')
   else if FStatus = ssPaused then
-    LblProgress.Text := Format('%.0f%% · 已暂停', [Value])
+    LblProgress.Text := TFmt('TaskCard.ProgressPaused', [Value])
   else
     LblProgress.Text := '';
 end;
@@ -215,7 +215,7 @@ begin
         StatusBadge.Fill.Color := $FFE0F2FE;  // 浅蓝背景
         LblStatus.TextSettings.FontColor := $FF0284C7;
         BtnAction.Fill.Color := TAppTheme.BgInput;
-        LblBtnAction.Text := '重新';
+        LblBtnAction.Text := T('TaskCard.ActionRestart');
         LblBtnAction.TextSettings.FontColor := TAppTheme.TextSecondary;
         ProgressBar.Visible := False;
       end;
@@ -224,7 +224,7 @@ begin
         StatusBadge.Fill.Color := $FFFEE2E2;  // 浅红背景
         LblStatus.TextSettings.FontColor := $FFDC2626;
         BtnAction.Fill.Color := TAppTheme.Primary;
-        LblBtnAction.Text := '重试';
+        LblBtnAction.Text := T('TaskCard.ActionRetry');
         LblBtnAction.TextSettings.FontColor := TAppTheme.TextOnPrimary;
         ProgressBar.Visible := False;
       end;
@@ -233,7 +233,7 @@ begin
       StatusBadge.Fill.Color := TAppTheme.BgInput;
       LblStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
       BtnAction.Fill.Color := TAppTheme.Primary;
-      LblBtnAction.Text := '启动';
+      LblBtnAction.Text := T('TaskCard.ActionStart');
       LblBtnAction.TextSettings.FontColor := TAppTheme.TextOnPrimary;
       ProgressBar.Visible := False;
     end;

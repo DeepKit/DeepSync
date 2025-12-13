@@ -61,8 +61,8 @@ type
     FontSizeTiny  = 11;
 
   public
-    class function GetStatusColor(AStatus: Integer): TAlphaColor; static;
-    class function GetStatusText(AStatus: Integer): string; static;
+    class function GetStatusColor(AStatus: Integer): TAlphaColor;
+    class function GetStatusText(AStatus: Integer): string;
   end;
 
   // 同步状态枚举
@@ -72,6 +72,9 @@ type
   TSyncType = (stLocal, stRemote);  // 局域网同步 / 远程同步(Syncthing)
 
 implementation
+
+uses
+  UniBase.i18n;
 
 class function TAppTheme.GetStatusColor(AStatus: Integer): TAlphaColor;
 begin
@@ -88,12 +91,12 @@ end;
 class function TAppTheme.GetStatusText(AStatus: Integer): string;
 begin
   case TSyncStatus(AStatus) of
-    ssRunning:  Result := '运行中';
-    ssPaused:   Result := '已暂停';
-    ssComplete: Result := '已完成';
-    ssError:    Result := '错误';
+    ssRunning:  Result := T('Common.StatusRunning');
+    ssPaused:   Result := T('Common.StatusPaused');
+    ssComplete: Result := T('Common.StatusComplete');
+    ssError:    Result := T('Common.Error');
   else
-    Result := '待机';
+    Result := T('Common.StatusIdle');
   end;
 end;
 

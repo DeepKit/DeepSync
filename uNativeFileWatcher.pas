@@ -232,7 +232,7 @@ begin
         end;
       end;
     end);
-  
+  FWatchThread.FreeOnTerminate := False;  // 手动管理线程生命周期
   FWatchThread.Start;
   FActive := True;
   Result := True;

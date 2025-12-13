@@ -30,6 +30,7 @@ type
     FFrameCount: Int64;
     FLastFPSTime: TDateTime;
     FCurrentFPS: Integer;
+    FFrameQueued: Integer;
     
     FOnFrameReceived: TOnFrameReceived;
     FOnLog: TOnClientLog;
@@ -71,7 +72,7 @@ const
 implementation
 
 uses
-  System.DateUtils, FMX.Types;
+  System.DateUtils, FMX.Types, UniBase.i18n;
 
 constructor TScreenShareClientViewer.Create;
 begin
@@ -85,6 +86,7 @@ begin
   FConnected := False;
   FFrameCount := 0;
   FCurrentFPS := 0;
+  FFrameQueued := 0;
   FLastFPSTime := Now;
 end;
 
@@ -108,11 +110,45 @@ end;
 
 procedure TScreenShareClientViewer.DoFrameReceived(ABitmap: TBitmap);
 begin
-  if Assigned(FOnFrameReceived) then
-    TThread.Synchronize(nil, procedure
-    begin
-      FOnFrameReceived(Self, ABitmap);
-    end);
+  if not Assigned(FOnFrameReceived) then
+    Exit;
+
+  // Snapshot latest frame into shared buffer
+  FLock.Enter;
+  try
+    FLastFrameBitmap.Assign(ABitmap);
+  finally
+    FLock.Leave;
+  end;
+
+  // Throttle: only one queued UI update at a time (drops intermediate frames)
+  if TInterlocked.CompareExchange(FFrameQueued, 1, 0) = 0 then
+    TThread.Queue(nil,
+      procedure
+      var
+        LCopy: TBitmap;
+      begin
+        try
+          if Assigned(FOnFrameReceived) then
+          begin
+            LCopy := TBitmap.Create;
+            try
+              FLock.Enter;
+              try
+                LCopy.Assign(FLastFrameBitmap);
+              finally
+                FLock.Leave;
+              end;
+
+              FOnFrameReceived(Self, LCopy);
+            finally
+              LCopy.Free;
+            end;
+          end;
+        finally
+          TInterlocked.Exchange(FFrameQueued, 0);
+        end;
+      end);
 end;
 
 procedure TScreenShareClientViewer.DoConnectionStateChanged(AConnected: Boolean);
@@ -146,10 +182,10 @@ begin
     Result := (Response = CMD_AUTH_OK);
     
     if not Result then
-      DoLog('认证失败: 未被授权观看');
+      DoLog(T('ScreenShare.AuthFailedUnauthorizedViewer'));
   except
     on E: Exception do
-      DoLog('认证错误: ' + E.Message);
+      DoLog(TFmt('ScreenShare.AuthErrorFmt', [E.Message]));
   end;
 end;
 
@@ -184,13 +220,13 @@ begin
     FReceiveThread.FreeOnTerminate := False;
     FReceiveThread.Start;
     
-    DoLog(Format('已连接到 %s:%d', [AHost, APort]));
+    DoLog(TFmt('ScreenShare.ClientConnectedFmt', [AHost, APort]));
     DoConnectionStateChanged(True);
     Result := True;
   except
     on E: Exception do
     begin
-      DoLog('连接失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.ConnectFailedFmt', [E.Message]));
       FConnected := False;
     end;
   end;
@@ -218,7 +254,7 @@ begin
   if FConnected then
   begin
     FConnected := False;
-    DoLog('已断开连接');
+    DoLog(T('ScreenShare.ConnectionDisconnected'));
     DoConnectionStateChanged(False);
   end;
 end;
@@ -270,7 +306,7 @@ begin
         begin
           if FRunning then
           begin
-            DoLog('接收错误: ' + E.Message);
+            DoLog(TFmt('ScreenShare.ReceiveErrorFmt', [E.Message]));
             Break;
           end;
         end;

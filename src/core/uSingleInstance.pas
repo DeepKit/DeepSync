@@ -30,6 +30,26 @@ implementation
 
 {$IFDEF MSWINDOWS}
 
+var
+  GFoundMainWindow: HWND = 0;
+
+function EnumFindMainWindowProc(Wnd: HWND; lParam: LPARAM): BOOL; stdcall;
+var
+  ClassName: array[0..255] of Char;
+begin
+  Result := True;
+
+  if GetClassName(Wnd, ClassName, Length(ClassName)) > 0 then
+  begin
+    // FMX window ClassName typically includes the form class name, so match by it
+    if Pos(OMNISYNC_WINDOW_CLASS, string(ClassName)) > 0 then
+    begin
+      GFoundMainWindow := Wnd;
+      Result := False; // stop enumeration
+    end;
+  end;
+end;
+
 class function TSingleInstance.TryLock: Boolean;
 begin
   FMutexHandle := CreateMutex(nil, True, MUTEX_NAME);
@@ -53,25 +73,11 @@ begin
 end;
 
 class function TSingleInstance.FindMainWindow: HWND;
-var
-  Wnd: HWND;
-  ClassName: array[0..255] of Char;
 begin
-  Result := 0;
-  Wnd := FindWindow(nil, 'OmniSync');
-  while Wnd <> 0 do
-  begin
-    // 验证窗口类名确保是我们的主窗口
-    if GetClassName(Wnd, ClassName, Length(ClassName)) > 0 then
-    begin
-      if Pos('TMainForm', string(ClassName)) > 0 then
-      begin
-        Result := Wnd;
-        Break;
-      end;
-    end;
-    Wnd := FindWindowEx(0, Wnd, nil, 'OmniSync');
-  end;
+  // Do not rely on window caption (it can be localized). Enumerate windows by class name.
+  GFoundMainWindow := 0;
+  EnumWindows(@EnumFindMainWindowProc, 0);
+  Result := GFoundMainWindow;
 end;
 
 class procedure TSingleInstance.BroadcastShowMessage;

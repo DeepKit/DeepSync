@@ -8,7 +8,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
   System.Generics.Collections, System.Threading, Winapi.Windows,
-  uLogger, uAppConfig, uExceptionHandler;
+  uLogger, uAppConfig, uExceptionHandler,
+  UniBase.i18n;
 
 type
   // 复制进度回调
@@ -185,7 +186,7 @@ begin
   // 检查源文件
   if not System.IOUtils.TFile.Exists(Src) then
   begin
-    Result.ErrorMessage := '源文件不存在';
+    Result.ErrorMessage := T('FileCopy.SourceNotExist');
     Exit;
   end;
   
@@ -208,7 +209,7 @@ begin
   // 检查是否覆盖
   if System.IOUtils.TFile.Exists(Dst) and not FOptions.OverwriteExisting then
   begin
-    Result.ErrorMessage := '目标文件已存在';
+    Result.ErrorMessage := T('FileCopy.DestExists');
     Exit;
   end;
   
@@ -232,7 +233,15 @@ begin
           // 检查取消
           if IsCancelled then
           begin
-            Result.ErrorMessage := '用户取消';
+            Result.ErrorMessage := T('FileCopy.Cancelled');
+            // 清理部分写入的目标文件
+            DstStream.Free;
+            DstStream := nil;
+            try
+              if System.IOUtils.TFile.Exists(Dst) then
+                System.IOUtils.TFile.Delete(Dst);
+            except
+            end;
             Exit;
           end;
           
@@ -250,7 +259,15 @@ begin
               FOnProgress(Src, BytesCopied, TotalBytes, Cancel);
               if Cancel then
               begin
-                Result.ErrorMessage := '用户取消';
+                Result.ErrorMessage := T('FileCopy.Cancelled');
+                // 清理部分写入的目标文件
+                DstStream.Free;
+                DstStream := nil;
+                try
+                  if System.IOUtils.TFile.Exists(Dst) then
+                    System.IOUtils.TFile.Delete(Dst);
+                except
+                end;
                 Exit;
               end;
             end;
@@ -305,14 +322,13 @@ begin
     // 最后一次不等待
     if I < FOptions.RetryCount - 1 then
     begin
-      Logger.LogWarning('FileCopy', Format('Copy failed [%s], retry in %d sec (%d/%d): %s',
+      Logger.LogWarning('FileCopy', TFmt('FileCopy.RetryWarnFmt',
         [ExtractFileName(Src), FOptions.RetryDelayMs div 1000, I + 1, FOptions.RetryCount, Result.ErrorMessage]));
       TThread.Sleep(FOptions.RetryDelayMs);
     end;
   end;
   
-  Logger.LogError('FileCopy', Format('Copy failed, all retries exhausted [%s]: %s',
-    [Src, Result.ErrorMessage]));
+  Logger.LogError('FileCopy', TFmt('FileCopy.RetryExhaustedFmt', [Src, Result.ErrorMessage]));
 end;
 
 function TFileCopier.CopyFile(const Src, Dst: string): TFileCopyResult;
@@ -320,7 +336,7 @@ begin
   Result := CopyWithRetry(Src, Dst);
   
   if Result.Success then
-    Logger.LogDebug('FileCopy', Format('Copy success [%s] -> [%s], %d bytes, %d ms',
+    Logger.LogDebug('FileCopy', TFmt('FileCopy.CopySuccessFmt',
       [ExtractFileName(Src), ExtractFileName(Dst), Result.BytesCopied, Result.ElapsedMs]));
 end;
 
@@ -421,7 +437,7 @@ begin
   
   Result.ElapsedMs := GetTickCount64 - StartTick;
   
-  Logger.LogInfo('FileCopy', Format('Batch copy done: %d success, %d failed, %d bytes, %d ms',
+  Logger.LogInfo('FileCopy', TFmt('FileCopy.BatchCopyDoneFmt',
     [Result.SuccessCount, Result.FailedCount, Result.TotalBytes, Result.ElapsedMs]));
 end;
 

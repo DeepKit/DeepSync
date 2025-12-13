@@ -4,7 +4,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.Hash, System.NetEncoding, System.IOUtils,
-  System.AnsiStrings, System.DateUtils, System.Math;
+  System.AnsiStrings, System.DateUtils, System.Math, UniBase.i18n;
 
 const
   // Windows Crypto API 常量
@@ -101,12 +101,12 @@ begin
   if CryptAcquireContext(hProv, nil, nil, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT) then
   try
     if not CryptGenRandom(hProv, 16, @Result[0]) then
-      raise Exception.Create('生成随机IV失败');
+      raise Exception.Create(T('Security.RandomIVGenerateFailed'));
   finally
     CryptReleaseContext(hProv, 0);
   end
   else
-    raise Exception.Create('获取加密上下文失败');
+    raise Exception.Create(T('Security.CryptoContextAcquireFailed'));
 end;
 
 // 数据填充（PKCS7）
@@ -144,7 +144,7 @@ begin
   for I := Length(AData) - PadLength to High(AData) do
   begin
     if AData[I] <> PadLength then
-      raise Exception.Create('无效的数据填充');
+      raise Exception.Create(T('Security.InvalidPadding'));
   end;
   
   SetLength(Result, Length(AData) - PadLength);
@@ -175,31 +175,31 @@ begin
   
   // 获取AES加密上下文
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
-    raise Exception.Create('获取AES加密上下文失败');
+    raise Exception.Create(T('Security.AesEncryptContextAcquireFailed'));
   
   try
     // 创建哈希对象用于密钥派生
     if not CryptCreateHash(hProv, CALG_SHA_256, 0, 0, hHash) then
-      raise Exception.Create('创建哈希对象失败');
+      raise Exception.Create(T('Security.HashObjectCreateFailed'));
     
     try
       // 添加密钥数据到哈希
       if not CryptHashData(hHash, @KeyBytes[0], Length(KeyBytes), 0) then
-        raise Exception.Create('哈希密钥数据失败');
+        raise Exception.Create(T('Security.HashKeyDataFailed'));
       
       // 从哈希派生AES-256密钥
       if not CryptDeriveKey(hProv, CALG_AES_256, hHash, CRYPT_EXPORTABLE, hKey) then
-        raise Exception.Create('派生AES密钥失败');
+        raise Exception.Create(T('Security.AesKeyDeriveFailed'));
       
       try
         // 设置CBC模式
         var Mode: DWORD := CRYPT_MODE_CBC;
         if not CryptSetKeyParam(hKey, KP_MODE, @Mode, 0) then
-          raise Exception.Create('设置CBC模式失败');
+          raise Exception.Create(T('Security.CbcModeSetFailed'));
         
         // 设置IV
         if not CryptSetKeyParam(hKey, KP_IV, @IV[0], 0) then
-          raise Exception.Create('设置IV失败');
+          raise Exception.Create(T('Security.IvSetFailed'));
         
         // 手动填充数据
         PaddedData := PadData(DataBytes, 16);
@@ -211,7 +211,7 @@ begin
         
         // 执行AES-256-CBC加密
         if not CryptEncrypt(hKey, 0, True, 0, @EncryptedData[0], DataLen, Length(EncryptedData)) then
-          raise Exception.Create('AES加密失败');
+          raise Exception.Create(T('Security.AesEncryptFailed'));
         
         // 调整加密数据长度
         SetLength(EncryptedData, DataLen);
@@ -249,7 +249,7 @@ begin
   // 分离IV和加密数据
   Parts := AEncryptedData.Split(['|']);
   if Length(Parts) <> 2 then
-    raise Exception.Create('加密数据格式错误');
+    raise Exception.Create(T('Security.EncryptedDataFormatInvalid'));
   
   IV := HexToBytes(Parts[0]);
   EncryptedBytes := HexToBytes(Parts[1]);
@@ -258,31 +258,31 @@ begin
   
   // 获取AES解密上下文
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
-    raise Exception.Create('获取AES解密上下文失败');
+    raise Exception.Create(T('Security.AesDecryptContextAcquireFailed'));
   
   try
     // 创建哈希对象用于密钥派生
     if not CryptCreateHash(hProv, CALG_SHA_256, 0, 0, hHash) then
-      raise Exception.Create('创建哈希对象失败');
+      raise Exception.Create(T('Security.HashObjectCreateFailed'));
     
     try
       // 添加密钥数据到哈希
       if not CryptHashData(hHash, @KeyBytes[0], Length(KeyBytes), 0) then
-        raise Exception.Create('哈希密钥数据失败');
+        raise Exception.Create(T('Security.HashKeyDataFailed'));
       
       // 从哈希派生AES-256密钥
       if not CryptDeriveKey(hProv, CALG_AES_256, hHash, CRYPT_EXPORTABLE, hKey) then
-        raise Exception.Create('派生AES密钥失败');
+        raise Exception.Create(T('Security.AesKeyDeriveFailed'));
       
       try
         // 设置CBC模式
         var Mode: DWORD := CRYPT_MODE_CBC;
         if not CryptSetKeyParam(hKey, KP_MODE, @Mode, 0) then
-          raise Exception.Create('设置CBC模式失败');
+          raise Exception.Create(T('Security.CbcModeSetFailed'));
         
         // 设置IV
         if not CryptSetKeyParam(hKey, KP_IV, @IV[0], 0) then
-          raise Exception.Create('设置IV失败');
+          raise Exception.Create(T('Security.IvSetFailed'));
         
         // 准备解密数据
         DecryptedData := Copy(EncryptedBytes);
@@ -290,7 +290,7 @@ begin
         
         // 执行AES-256-CBC解密
         if not CryptDecrypt(hKey, 0, True, 0, @DecryptedData[0], DataLen) then
-          raise Exception.Create('AES解密失败');
+          raise Exception.Create(T('Security.AesDecryptFailed'));
         
         // 调整解密数据长度并移除填充
         SetLength(DecryptedData, DataLen);
@@ -328,26 +328,26 @@ begin
   IV := GenerateRandomIV;
   
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
-    raise Exception.Create('获取AES加密上下文失败');
+    raise Exception.Create(T('Security.AesEncryptContextAcquireFailed'));
   
   try
     if not CryptCreateHash(hProv, CALG_SHA_256, 0, 0, hHash) then
-      raise Exception.Create('创建哈希对象失败');
+      raise Exception.Create(T('Security.HashObjectCreateFailed'));
     
     try
       if not CryptHashData(hHash, @KeyBytes[0], Length(KeyBytes), 0) then
-        raise Exception.Create('哈希密钥数据失败');
+        raise Exception.Create(T('Security.HashKeyDataFailed'));
       
       if not CryptDeriveKey(hProv, CALG_AES_256, hHash, CRYPT_EXPORTABLE, hKey) then
-        raise Exception.Create('派生AES密钥失败');
+        raise Exception.Create(T('Security.AesKeyDeriveFailed'));
       
       try
         var Mode: DWORD := CRYPT_MODE_CBC;
         if not CryptSetKeyParam(hKey, KP_MODE, @Mode, 0) then
-          raise Exception.Create('设置CBC模式失败');
+          raise Exception.Create(T('Security.CbcModeSetFailed'));
         
         if not CryptSetKeyParam(hKey, KP_IV, @IV[0], 0) then
-          raise Exception.Create('设置IV失败');
+          raise Exception.Create(T('Security.IvSetFailed'));
         
         // 手动填充数据
         PaddedData := PadData(AData, 16);
@@ -358,7 +358,7 @@ begin
         Move(PaddedData[0], EncryptedData[0], DataLen);
         
         if not CryptEncrypt(hKey, 0, True, 0, @EncryptedData[0], DataLen, Length(EncryptedData)) then
-          raise Exception.Create('AES加密失败');
+          raise Exception.Create(T('Security.AesEncryptFailed'));
         
         SetLength(EncryptedData, DataLen);
         
@@ -401,27 +401,27 @@ begin
   // 尝试新方法（固定口令 + salt + PBKDF2）
   KeyBytes := TEncoding.UTF8.GetBytes(APassword); // 先尝试旧方法派生密钥
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
-    raise Exception.Create('Failed to acquire AES decryption context');
+    raise Exception.Create(T('Security.AesDecryptContextAcquireFailed'));
 
   try
     if not CryptCreateHash(hProv, CALG_SHA_256, 0, 0, hHash) then
-      raise Exception.Create('Failed to create hash object');
+      raise Exception.Create(T('Security.HashObjectCreateFailed'));
     try
       if not CryptHashData(hHash, @KeyBytes[0], Length(KeyBytes), 0) then
-        raise Exception.Create('Failed to hash key data');
+        raise Exception.Create(T('Security.HashKeyDataFailed'));
       if not CryptDeriveKey(hProv, CALG_AES_256, hHash, CRYPT_EXPORTABLE, hKey) then
-        raise Exception.Create('Failed to derive AES key');
+        raise Exception.Create(T('Security.AesKeyDeriveFailed'));
       try
         Mode := CRYPT_MODE_CBC;
         if not CryptSetKeyParam(hKey, KP_MODE, @Mode, 0) then
-          raise Exception.Create('Failed to set CBC mode');
+          raise Exception.Create(T('Security.CbcModeSetFailed'));
         if not CryptSetKeyParam(hKey, KP_IV, @IV[0], 0) then
-          raise Exception.Create('Failed to set IV');
+          raise Exception.Create(T('Security.IvSetFailed'));
 
         DecryptedData := Copy(EncryptedBytes);
         DataLen := Length(DecryptedData);
         if not CryptDecrypt(hKey, 0, True, 0, @DecryptedData[0], DataLen) then
-          raise Exception.Create('AES decryption failed');
+          raise Exception.Create(T('Security.AesDecryptFailed'));
 
         SetLength(DecryptedData, DataLen);
         Result := UnpadData(DecryptedData);
@@ -444,15 +444,15 @@ var
   HashBytes: TBytes;
 begin
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
-    raise Exception.Create('获取SHA256哈希上下文失败');
+    raise Exception.Create(T('Security.Sha256ContextAcquireFailed'));
   try
     if not CryptCreateHash(hProv, CALG_SHA_256, 0, 0, hHash) then
-      raise Exception.Create('创建SHA256哈希对象失败');
+      raise Exception.Create(T('Security.Sha256HashObjectCreateFailed'));
     try
       if not CryptHashData(hHash, @AKey[0], Length(AKey), 0) then
-        raise Exception.Create('哈希密钥数据失败');
+        raise Exception.Create(T('Security.HashKeyDataFailed'));
       if not CryptHashData(hHash, @AData[0], Length(AData), 0) then
-        raise Exception.Create('哈希数据失败');
+        raise Exception.Create(T('Security.HashDataFailed'));
       HashBytes := GetHashBytes(hHash);
       Result := HashBytes;
     finally
@@ -475,7 +475,7 @@ var
   FileStream: TFileStream;
 begin
   if not TFile.Exists(AFileName) then
-    raise Exception.Create('文件不存在: ' + AFileName);
+    raise Exception.Create(TFmt('Security.FileNotFoundFmt', [AFileName]));
 
   FileStream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
   try
@@ -523,7 +523,7 @@ begin
   Len := HashLen;
   SetLength(Result, HashLen);
   if not CryptGetHashParam(hHash, HP_HASHVAL, @Result[0], Len, 0) then
-    raise Exception.Create('Failed to get hash value');
+    raise Exception.Create(T('Security.HashValueGetFailed'));
 end;
 
 // 计算HMAC字符串

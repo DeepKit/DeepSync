@@ -1,0 +1,43 @@
+﻿{
+  "FileCopy": {
+    "BufferSize": 1048576,
+    "MaxParallel": 4,
+    "RetryCount": 3,
+    "RetryDelayMs": 1000,
+    "LargeFileThreshold": 104857600
+  },
+  "NetworkRecovery": {
+    "CheckIntervalSec": 30,
+    "MaxRetries": 5,
+    "RetryDelays": [
+      5,
+      10,
+      20,
+      30,
+      60
+    ]
+  },
+  "SyncTaskDefaults": {
+    "UseParallelCopy": true,
+    "ParallelCopyThreads": 4,
+    "RealtimeIntervalMs": 500,
+    "DebounceIntervalMs": 2000,
+    "UseHashComparison": false,
+    "UseAsyncCopy": false,
+    "CallbackOnMainThread": true
+  },
+  "Log": {
+    "MaxFileSizeMB": 10,
+    "MaxFileCount": 5,
+    "EnableDebugOutput": true,
+    "EnableFileLogging": true
+  },
+  "RecycleBin": {
+    "DefaultRetentionDays": 30,
+    "CleanupIntervalHours": 24
+  },
+  "FileScan": {
+    "BatchSize": 500,
+    "ProgressIntervalMs": 100
+  }
+}

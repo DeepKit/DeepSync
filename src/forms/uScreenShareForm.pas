@@ -12,7 +12,7 @@ uses
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Memo, FMX.Memo.Types, FMX.ScrollBox,
   uAppTheme, uScreenCapture, uSyncthingModels, uSyncthingAPI,
-  uSyncScreenShare, uSyncthingRelay;
+  uSyncScreenShare, uSyncthingRelay, uScreenShareToolbarForm;
 
 type
   TScreenShareForm = class(TForm)
@@ -61,6 +61,7 @@ type
     FConnectedDevices: TArray<TDeviceConnectionInfo>;
     FIsSharing: Boolean;
     FCaptureSources: TList<TPair<string, NativeInt>>;  // Name -> Handle/Index
+    FToolbar: TScreenShareToolbarForm;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure RefreshCaptureSources;
@@ -75,6 +76,9 @@ type
     procedure HandleScreenShareFrame(Sender: TObject; ABitmap: TBitmap);
     procedure OnDeviceCheckChange(Sender: TObject);
     function GetSelectedDeviceID: string;
+    procedure EnsureToolbar;
+    procedure HandleToolbarStopRequested(Sender: TObject);
+    procedure HandleToolbarCursorChanged(Sender: TObject; Enabled: Boolean);
   public
     procedure SetSyncthingAPI(AAPI: TSyncthingAPI);
     procedure RefreshDeviceList(ADevices: TObjectList<TSTDevice>);
@@ -89,7 +93,7 @@ implementation
 {$R *.fmx}
 
 uses
-  uScreenViewerForm;
+  uScreenViewerForm, UniBase.i18n;
 
 procedure TScreenShareForm.FormCreate(Sender: TObject);
 begin
@@ -97,6 +101,7 @@ begin
   FCaptureSources := TList<TPair<string, NativeInt>>.Create;
   FSyncthingAPI := nil;
   FScreenShare := nil;
+  FToolbar := nil;
   FIsSharing := False;
   
   ApplyTheme;
@@ -111,6 +116,8 @@ begin
     FScreenShare.Stop;
     FreeAndNil(FScreenShare);
   end;
+  if Assigned(FToolbar) then
+    FreeAndNil(FToolbar);
   FreeAndNil(FCaptureSources);
   FreeAndNil(FDeviceCheckBoxes);
 end;
@@ -131,7 +138,7 @@ begin
   try
     FConnectedDevices := Locator.GetConnectedDevices;
     LoadConnectedDevices;
-    AddLog(Format('已刷新 Syncthing 设备列表 (%d 台在线)', [Length(FConnectedDevices)]));
+    AddLog(TFmt('ScreenShare.DevicesRefreshed', [Length(FConnectedDevices)]));
   finally
     Locator.Free;
   end;
@@ -167,15 +174,15 @@ begin
     CheckBox.TextSettings.FontColor := TAppTheme.TextPrimary;
     
     if Info.IsRelay then
-      CheckBox.Text := Format('🔄 %s (中继)', [Info.DeviceName])
+      CheckBox.Text := TFmt('ScreenShare.DeviceRelay', [Info.DeviceName])
     else
-      CheckBox.Text := Format('🟢 %s (直连)', [Info.DeviceName]);
+      CheckBox.Text := TFmt('ScreenShare.DeviceDirect', [Info.DeviceName]);
     
     FDeviceCheckBoxes.Add(Info.DeviceID, CheckBox);
   end;
   
   if Length(FConnectedDevices) = 0 then
-    AddLog('没有发现在线的 Syncthing 设备');
+    AddLog(T('ScreenShare.NoOnlineDevices'));
 end;
 
 procedure TScreenShareForm.ApplyTheme;
@@ -215,12 +222,12 @@ end;
 
 procedure TScreenShareForm.InitializeUI;
 begin
-  LblBtnStartStop.Text := '开始共享';
-  LblStatus.Text := '未共享';
+  LblBtnStartStop.Text := T('ScreenShare.StartShare');
+  LblStatus.Text := T('ScreenShare.StatusIdle');
   TrackFrameRate.Value := 15;
   TrackQuality.Value := 60;
-  LblFrameRateValue.Text := '15 FPS';
-  LblQualityValue.Text := '60%';
+  LblFrameRateValue.Text := TFmt('ScreenShare.FrameRateValueFmt', [Round(TrackFrameRate.Value)]);
+  LblQualityValue.Text := TFmt('ScreenShare.QualityValueFmt', [Round(TrackQuality.Value)]);
   EditHostIP.Text := '';
   
   // 刷新按钮样式
@@ -250,7 +257,7 @@ begin
   Capture := TScreenCapture.Create;
   try
     // 添加全屏选项
-    ComboSource.Items.Add('🖥 全部屏幕');
+    ComboSource.Items.Add(T('ScreenShare.AllScreens'));
     FCaptureSources.Add(TPair<string, NativeInt>.Create('fullscreen', 0));
     
     // 添加显示器
@@ -275,19 +282,32 @@ begin
   if ComboSource.Items.Count > 0 then
     ComboSource.ItemIndex := 0;
     
-  AddLog(Format('已刷新捕获源列表 (显示器: %d, 窗口: %d)', [Length(Monitors), Length(Windows)]));
+  AddLog(TFmt('ScreenShare.SourcesRefreshed', [Length(Monitors), Length(Windows)]));
 end;
 
 procedure TScreenShareForm.ComboSourceChange(Sender: TObject);
 var
   Idx: Integer;
   SourceType: string;
+  SourceVal: NativeInt;
 begin
   Idx := ComboSource.ItemIndex;
   if (Idx < 0) or (Idx >= FCaptureSources.Count) then Exit;
   
   SourceType := FCaptureSources[Idx].Key;
-  AddLog('捕获源已切换: ' + ComboSource.Items[Idx]);
+  SourceVal := FCaptureSources[Idx].Value;
+  AddLog(T('ScreenShare.SourceSwitched') + ': ' + ComboSource.Items[Idx]);
+
+  // Apply capture source immediately when broadcasting
+  if FIsSharing and Assigned(FScreenShare) then
+  begin
+    if SourceType = 'fullscreen' then
+      FScreenShare.SetCaptureSource(cstFullScreen, 0)
+    else if SourceType = 'monitor' then
+      FScreenShare.SetCaptureSource(cstMonitor, SourceVal)
+    else if SourceType = 'window' then
+      FScreenShare.SetCaptureSource(cstWindow, SourceVal);
+  end;
 end;
 
 procedure TScreenShareForm.BtnRefreshSourceClick(Sender: TObject);
@@ -299,17 +319,26 @@ procedure TScreenShareForm.UpdateStatus;
 begin
   if FIsSharing then
   begin
-    LblStatus.Text := '正在共享 (端口: 9528)';
+    LblStatus.Text := TFmt('ScreenShare.StatusSharingPortFmt', [9528]);
     LblStatus.TextSettings.FontColor := TAppTheme.Success;
-    LblBtnStartStop.Text := '停止共享';
+    LblBtnStartStop.Text := T('ScreenShare.StopShare');
     BtnStartStop.Fill.Color := $FFF44336;
+    if Assigned(FToolbar) then
+    begin
+      FToolbar.UpdateShareState(True);
+    end;
   end
   else
   begin
-    LblStatus.Text := '未共享';
+    LblStatus.Text := T('ScreenShare.StatusIdle');
     LblStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
-    LblBtnStartStop.Text := '开始共享';
+    LblBtnStartStop.Text := T('ScreenShare.StartShare');
     BtnStartStop.Fill.Color := TAppTheme.Primary;
+    if Assigned(FToolbar) then
+    begin
+      FToolbar.UpdateShareState(False);
+      FToolbar.Hide;
+    end;
   end;
 end;
 
@@ -327,18 +356,22 @@ end;
 procedure TScreenShareForm.HandleScreenShareState(Sender: TObject; Connected: Boolean);
 begin
   if Connected then
-    AddLog('连接已建立')
+    AddLog(T('ScreenShare.StatusConnected'))
   else
-    AddLog('连接已断开');
+    AddLog(T('ScreenShare.StatusDisconnected'));
   UpdateStatus;
 end;
 
 procedure TScreenShareForm.HandleScreenShareStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
 begin
   if FIsSharing then
-    LblStatus.Text := Format('正在共享 | %.1f FPS | %d kbps', [FPS, Bitrate])
+  begin
+    LblStatus.Text := TFmt('ScreenShare.StatusSharingFmt', [FPS, Bitrate]);
+    if Assigned(FToolbar) then
+      FToolbar.UpdateStats(FPS, Bitrate);
+  end
   else
-    LblStatus.Text := Format('正在观看 | %.1f FPS | %d kbps', [FPS, Bitrate]);
+    LblStatus.Text := TFmt('ScreenShare.StatusViewingFmt', [FPS, Bitrate]);
 end;
 
 procedure TScreenShareForm.HandleScreenShareFrame(Sender: TObject; ABitmap: TBitmap);
@@ -414,7 +447,7 @@ procedure TScreenShareForm.BtnStartStopClick(Sender: TObject);
 begin
   if not Assigned(FSyncthingAPI) then
   begin
-    AddLog('Syncthing API 未初始化');
+    AddLog(T('ScreenShare.APINotInitialized'));
     Exit;
   end;
   
@@ -431,16 +464,42 @@ begin
     FScreenShare.OnLog := HandleScreenShareLog;
     FScreenShare.OnState := HandleScreenShareState;
     FScreenShare.OnStats := HandleScreenShareStats;
+
+    // Apply selected capture source before starting broadcast
+    var Idx := ComboSource.ItemIndex;
+    if (Idx >= 0) and (Idx < FCaptureSources.Count) then
+    begin
+      var SourceType := FCaptureSources[Idx].Key;
+      var SourceVal := FCaptureSources[Idx].Value;
+      if SourceType = 'fullscreen' then
+        FScreenShare.SetCaptureSource(cstFullScreen, 0)
+      else if SourceType = 'monitor' then
+        FScreenShare.SetCaptureSource(cstMonitor, SourceVal)
+      else if SourceType = 'window' then
+        FScreenShare.SetCaptureSource(cstWindow, SourceVal);
+    end;
+    
+    // 根据工具栏设置光标广播权限
+    EnsureToolbar;
+    if Assigned(FToolbar) then
+      FScreenShare.CursorEnabled := FToolbar.CursorEnabled
+    else
+      FScreenShare.CursorEnabled := True;
     
     // 启动广播
     if FScreenShare.StartBroadcast(9528) then
     begin
       FIsSharing := True;
       UpdateStatus;
-      AddLog('屏幕广播已启动，等待其他设备连接...');
+      if Assigned(FToolbar) then
+      begin
+        FToolbar.UpdateUnlockInfo;
+        FToolbar.Show;
+      end;
+      AddLog(T('ScreenShare.BroadcastStarted'));
     end
     else
-      AddLog('启动广播失败');
+      AddLog(T('ScreenShare.BroadcastFailed'));
   end
   else
   begin
@@ -452,7 +511,7 @@ begin
     end;
     FIsSharing := False;
     UpdateStatus;
-    AddLog('屏幕广播已停止');
+    AddLog(T('ScreenShare.BroadcastStopped'));
   end;
 end;
 
@@ -463,7 +522,7 @@ var
 begin
   if not Assigned(FSyncthingAPI) then
   begin
-    AddLog('Syncthing API 未初始化');
+    AddLog(T('ScreenShare.APINotInitialized'));
     Exit;
   end;
   
@@ -471,11 +530,11 @@ begin
   DeviceID := GetSelectedDeviceID;
   if DeviceID = '' then
   begin
-    AddLog('请先选择要观看的设备');
+    AddLog(T('ScreenShare.SelectDeviceFirst'));
     Exit;
   end;
   
-  AddLog('正在连接到设备: ' + DeviceID);
+  AddLog(TFmt('ScreenShare.ConnectingTo', [DeviceID]));
   
   // 创建观看窗口
   ViewerForm := TScreenViewerForm.Create(Application);
@@ -486,16 +545,43 @@ end;
 
 procedure TScreenShareForm.TrackFrameRateChange(Sender: TObject);
 begin
-  LblFrameRateValue.Text := Format('%d FPS', [Round(TrackFrameRate.Value)]);
+  LblFrameRateValue.Text := TFmt('ScreenShare.FrameRateValueFmt', [Round(TrackFrameRate.Value)]);
   if FIsSharing and Assigned(FScreenShare) then
     FScreenShare.FrameRate := Round(TrackFrameRate.Value);
 end;
 
 procedure TScreenShareForm.TrackQualityChange(Sender: TObject);
 begin
-  LblQualityValue.Text := Format('%d%%', [Round(TrackQuality.Value)]);
+  LblQualityValue.Text := TFmt('ScreenShare.QualityValueFmt', [Round(TrackQuality.Value)]);
   if FIsSharing and Assigned(FScreenShare) then
     FScreenShare.JPEGQuality := Round(TrackQuality.Value);
+end;
+
+procedure TScreenShareForm.EnsureToolbar;
+begin
+  if not Assigned(FToolbar) then
+  begin
+    FToolbar := TScreenShareToolbarForm.Create(Self);
+    FToolbar.OnStopRequested := HandleToolbarStopRequested;
+    FToolbar.OnCursorEnabledChanged := HandleToolbarCursorChanged;
+    FToolbar.CursorEnabled := True;
+    FToolbar.UpdateUnlockInfo;
+    // 初始位置：主窗体上方偏右，可由用户拖动（如果未来加入拖拽）
+    FToolbar.Left := Self.Left + 60;
+    FToolbar.Top := Self.Top + 40;
+  end;
+end;
+
+procedure TScreenShareForm.HandleToolbarStopRequested(Sender: TObject);
+begin
+  // 工具栏点击停止时，复用同一套 Start/Stop 逻辑
+  BtnStartStopClick(Sender);
+end;
+
+procedure TScreenShareForm.HandleToolbarCursorChanged(Sender: TObject; Enabled: Boolean);
+begin
+  if Assigned(FScreenShare) then
+    FScreenShare.CursorEnabled := Enabled;
 end;
 
 end.

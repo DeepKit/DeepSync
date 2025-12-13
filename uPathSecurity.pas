@@ -6,7 +6,8 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils, Winapi.Windows;
+  System.SysUtils, System.IOUtils, Winapi.Windows,
+  UniBase.i18n;
 
 type
   TPathValidationResult = (
@@ -131,14 +132,14 @@ end;
 class function TPathSecurity.GetValidationErrorMessage(AResult: TPathValidationResult): string;
 begin
   case AResult of
-    pvrValid: Result := '路径有效';
-    pvrContainsTraversal: Result := '路径包含非法的目录遍历序列（../)';
-    pvrAbsolutePathOutsideRoot: Result := '路径超出根目录范围';
-    pvrContainsInvalidChars: Result := '路径包含非法字符';
-    pvrSymlinkDetected: Result := '检测到符号链接或重解析点';
-    pvrEmpty: Result := '路径为空';
+    pvrValid: Result := T('PathSecurity.Valid');
+    pvrContainsTraversal: Result := T('PathSecurity.ContainsTraversal');
+    pvrAbsolutePathOutsideRoot: Result := T('PathSecurity.OutsideRoot');
+    pvrContainsInvalidChars: Result := T('PathSecurity.InvalidChars');
+    pvrSymlinkDetected: Result := T('PathSecurity.SymlinkDetected');
+    pvrEmpty: Result := T('PathSecurity.Empty');
   else
-    Result := '未知错误';
+    Result := T('PathSecurity.UnknownError');
   end;
 end;
 

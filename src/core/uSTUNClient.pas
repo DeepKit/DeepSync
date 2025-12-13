@@ -71,7 +71,7 @@ const
 implementation
 
 uses
-  IdStack;
+  IdStack, UniBase.i18n;
 
 constructor TSTUNClient.Create;
 begin
@@ -214,7 +214,7 @@ end;
 function TSTUNClient.GetPublicAddress: TSTUNResult;
 var
   Request, Response: TIdBytes;
-  I: Integer;
+  I, BytesReceived: Integer;
 begin
   Result.Success := False;
   Result.PublicIP := '';
@@ -241,10 +241,12 @@ begin
         FUDPClient.SendBuffer(Request);
         SetLength(Response, 1024);
         
-        FUDPClient.ReceiveBuffer(Response, FTimeout);
+        BytesReceived := FUDPClient.ReceiveBuffer(Response, FTimeout);
         
-        if Length(Response) > 0 then
+        if BytesReceived > 0 then
         begin
+          // 截断到实际接收的字节数
+          SetLength(Response, BytesReceived);
           if ParseSTUNResponse(Response, Result.PublicIP, Result.PublicPort) then
           begin
             Result.Success := True;
@@ -269,7 +271,7 @@ begin
     end;
     
     if not Result.Success then
-      Result.ErrorMsg := 'STUN 服务器无响应';
+      Result.ErrorMsg := T('P2P.STUNNoResponse');
   except
     on E: Exception do
     begin

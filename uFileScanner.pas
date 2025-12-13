@@ -278,7 +278,10 @@ begin
   FCurrentIndex := -1;
   SetLength(FCurrentBatch, 0);
   FHasMore := True;
-  FScanner.RootPath := FScanner.RootPath; // 重置扫描器
+  // 重置扫描器缓存状态
+  FScanner.FCacheIndex := 0;
+  FScanner.FCacheInitialized := False;
+  SetLength(FScanner.FAllFilesCache, 0);
   LoadNextBatch;
 end;
 

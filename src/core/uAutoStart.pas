@@ -7,7 +7,7 @@ interface
 
 {$IFDEF MSWINDOWS}
 uses
-  System.SysUtils, System.Win.Registry, Winapi.Windows;
+  System.SysUtils, Winapi.Windows;
 
 type
   TAutoStart = class
@@ -42,57 +42,54 @@ end;
 
 class function TAutoStart.IsEnabled: Boolean;
 var
-  Reg: TRegistry;
+  Key: HKEY;
+  DataType: DWORD;
+  DataSize: DWORD;
 begin
   Result := False;
-  Reg := TRegistry.Create(KEY_READ);
+
+  if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(REGISTRY_RUN_KEY), 0, KEY_READ, Key) <> ERROR_SUCCESS then
+    Exit;
   try
-    Reg.RootKey := HKEY_CURRENT_USER;
-    if Reg.OpenKeyReadOnly(REGISTRY_RUN_KEY) then
-    begin
-      Result := Reg.ValueExists(GetRegistryKey);
-      Reg.CloseKey;
-    end;
+    DataType := 0;
+    DataSize := 0;
+    Result := RegQueryValueEx(Key, PChar(GetRegistryKey), nil, @DataType, nil, @DataSize) = ERROR_SUCCESS;
   finally
-    Reg.Free;
+    RegCloseKey(Key);
   end;
 end;
 
 class procedure TAutoStart.Enable;
 var
-  Reg: TRegistry;
+  Key: HKEY;
+  Disposition: DWORD;
   AppPath: string;
+  Value: string;
+  DataSize: DWORD;
 begin
   AppPath := GetAppPath;
-  Reg := TRegistry.Create(KEY_WRITE);
+  Value := '"' + AppPath + '" --minimized';
+
+  if RegCreateKeyEx(HKEY_CURRENT_USER, PChar(REGISTRY_RUN_KEY), 0, nil, 0, KEY_SET_VALUE, nil, Key, @Disposition) <> ERROR_SUCCESS then
+    Exit;
   try
-    Reg.RootKey := HKEY_CURRENT_USER;
-    if Reg.OpenKey(REGISTRY_RUN_KEY, True) then
-    begin
-      // Add --minimized flag to start minimized to tray
-      Reg.WriteString(GetRegistryKey, '"' + AppPath + '" --minimized');
-      Reg.CloseKey;
-    end;
+    DataSize := (Length(Value) + 1) * SizeOf(Char);
+    RegSetValueEx(Key, PChar(GetRegistryKey), 0, REG_SZ, PByte(PChar(Value)), DataSize);
   finally
-    Reg.Free;
+    RegCloseKey(Key);
   end;
 end;
 
 class procedure TAutoStart.Disable;
 var
-  Reg: TRegistry;
+  Key: HKEY;
 begin
-  Reg := TRegistry.Create(KEY_WRITE);
+  if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(REGISTRY_RUN_KEY), 0, KEY_SET_VALUE, Key) <> ERROR_SUCCESS then
+    Exit;
   try
-    Reg.RootKey := HKEY_CURRENT_USER;
-    if Reg.OpenKey(REGISTRY_RUN_KEY, False) then
-    begin
-      if Reg.ValueExists(GetRegistryKey) then
-        Reg.DeleteValue(GetRegistryKey);
-      Reg.CloseKey;
-    end;
+    RegDeleteValue(Key, PChar(GetRegistryKey));
   finally
-    Reg.Free;
+    RegCloseKey(Key);
   end;
 end;
 

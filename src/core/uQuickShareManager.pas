@@ -8,12 +8,20 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.DateUtils, System.SyncObjs, System.Types, System.StrUtils,
-  uSyncthingAPI, uSyncthingModels;
+  UniBase.i18n,
+  uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock;
+
+const
+  QUICKTEXT_EXT = '.quicktext';
+  QUICKSHARE_FOLDER = 'QuickShare';
 
 type
   TQuickShareType = (qstFile, qstText);
   TQuickSharePriority = (qspNormal, qspHigh, qspUrgent);  // 优先级: 普通/高/紧急
   TQuickShareStatus = (qssQueued, qssTransferring, qssCompleted, qssFailed);
+
+  // 传输模式预留：当前仅 Syncthing 模式，未来可扩展为 TCP 直传
+  TQuickShareTransferMode = (qtmSyncthing, qtmDirect);
   
   TQuickShareItem = class
   private
@@ -67,6 +75,7 @@ type
     FOnError: TOnQuickShareError;
     FOnLog: TOnQuickShareLog;
     FLastScanFiles: TDictionary<string, TDateTime>;
+    FTransferMode: TQuickShareTransferMode;
     
     procedure DoLog(const Msg: string);
     procedure DoError(const Msg: string);
@@ -86,7 +95,7 @@ type
     function DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
     function DoSendText(const Text, Title: string; Priority: TQuickSharePriority): TQuickShareItem;
   public
-    constructor Create(const ABasePath: string);
+    constructor Create(const ABasePath: string; const AEnableBackgroundThreads: Boolean = True);
     destructor Destroy; override;
     
     // 普通发送（加入队列）
@@ -102,11 +111,18 @@ type
     function GetSentItems: TArray<TQuickShareItem>;
     function GetQueuedItems: TArray<TQuickShareItem>;
     function GetQueueCount: Integer;
+    
+    /// <summary>删除指定 ID 的历史记录（仅针对本地接收的记录）。</summary>
+    function DeleteHistoryItem(const AID: string): Boolean;
+    /// <summary>重新发送指定 ID 的历史记录（文件或文字）。</summary>
+    function ResendHistoryItem(const AID: string): Boolean;
+    
     procedure ClearHistory;
     procedure ClearQueue;
     procedure SaveItemToPath(Item: TQuickShareItem; const DestPath: string);
     
     property QuickSharePath: string read FQuickSharePath;
+    property TransferMode: TQuickShareTransferMode read FTransferMode write FTransferMode;
     property OnReceived: TOnQuickShareReceived read FOnReceived write FOnReceived;
     property OnProgress: TOnQuickShareProgress read FOnProgress write FOnProgress;
     property OnError: TOnQuickShareError read FOnError write FOnError;
@@ -115,11 +131,7 @@ type
 
 implementation
 
-const
-  QUICKTEXT_EXT = '.quicktext';
-  QUICKSHARE_FOLDER = 'QuickShare';
-
-constructor TQuickShareManager.Create(const ABasePath: string);
+constructor TQuickShareManager.Create(const ABasePath: string; const AEnableBackgroundThreads: Boolean);
 begin
   inherited Create;
   FLock := TCriticalSection.Create;
@@ -131,19 +143,25 @@ begin
   FLastScanFiles := TDictionary<string, TDateTime>.Create;
   FStopWatch := False;
   FStopQueue := False;
+  FTransferMode := qtmSyncthing; // 默认使用 Syncthing 传输模式
   
   FQuickSharePath := TPath.Combine(ABasePath, QUICKSHARE_FOLDER);
   if not TDirectory.Exists(FQuickSharePath) then
     TDirectory.CreateDirectory(FQuickSharePath);
     
-  StartWatching;
-  StartQueueProcessor;
-  DoLog('快传管理器已初始化 (优先级队列模式): ' + FQuickSharePath);
+  if AEnableBackgroundThreads then
+  begin
+    StartWatching;
+    StartQueueProcessor;
+  end;
+
+  DoLog(TFmt('QuickShare.ManagerInit', [FQuickSharePath]));
 end;
 
 destructor TQuickShareManager.Destroy;
 begin
   StopQueueProcessor;
+  ClearQueue; // 防止退出时队列残留导致内存泄漏
   StopWatching;
   FreeAndNil(FLastScanFiles);
   FreeAndNil(FPriorityQueue);
@@ -209,8 +227,24 @@ begin
   Result := nil;
   if not TFile.Exists(FilePath) then
   begin
-    DoError('文件不存在: ' + FilePath);
+    DoError(TFmt('QuickShare.FileNotExist', [FilePath]));
     Exit;
+  end;
+  
+  // 文件大小检测：根据解锁状态判断是否超限
+  try
+    var Size := TFile.GetSize(FilePath);
+    if OmniSyncUnlock.IsFileSizeExceeded(Size) then
+    begin
+      DoError(TFmt('QuickShare.FileTooLarge', [Size / (1024 * 1024)]));
+      Exit;
+    end;
+  except
+    on E: Exception do
+    begin
+      DoError(TFmt('QuickShare.CannotGetFileSize', [E.Message]));
+      Exit;
+    end;
   end;
   
   try
@@ -233,9 +267,22 @@ begin
         TPath.GetExtension(FilePath));
     end;
     
-    DoProgress(TPath.GetFileName(FilePath), 0);
-    TFile.Copy(FilePath, DestPath);
-    DoProgress(TPath.GetFileName(FilePath), 100);
+    // 根据传输模式预留 TCP 直传扩展点（当前仍通过 Syncthing 目录拷贝）
+    case FTransferMode of
+      qtmSyncthing:
+        begin
+          DoProgress(TPath.GetFileName(FilePath), 0);
+          TFile.Copy(FilePath, DestPath);
+          DoProgress(TPath.GetFileName(FilePath), 100);
+        end;
+      qtmDirect:
+        begin
+          DoLog(T('QuickShare.DirectNotImplemented'));
+          DoProgress(TPath.GetFileName(FilePath), 0);
+          TFile.Copy(FilePath, DestPath);
+          DoProgress(TPath.GetFileName(FilePath), 100);
+        end;
+    end;
     
     Item := TQuickShareItem.Create;
     Item.ID := GenerateID;
@@ -256,15 +303,15 @@ begin
     end;
     
     case Priority of
-      qspUrgent: DoLog('[紧急] 文件已发送: ' + Item.FileName);
-      qspHigh:   DoLog('[优先] 文件已发送: ' + Item.FileName);
+      qspUrgent: DoLog(TFmt('QuickShare.FileSentUrgent', [Item.FileName]));
+      qspHigh:   DoLog(TFmt('QuickShare.FileSentHigh', [Item.FileName]));
     else
-      DoLog('文件已发送: ' + Item.FileName);
+      DoLog(TFmt('QuickShare.FileSent', [Item.FileName]));
     end;
     Result := Item;
   except
     on E: Exception do
-      DoError('发送文件失败: ' + E.Message);
+      DoError(TFmt('QuickShare.SendFileFailed', [E.Message]));
   end;
 end;
 
@@ -279,7 +326,7 @@ begin
   Result := nil;
   if Text.Trim.IsEmpty then
   begin
-    DoError('文字内容不能为空');
+    DoError(T('QuickShare.TextEmpty'));
     Exit;
   end;
   
@@ -327,16 +374,17 @@ begin
       FLock.Leave;
     end;
     
+    var PreviewText := Copy(Text, 1, 50) + IfThen(Length(Text) > 50, '...', '');
     case Priority of
-      qspUrgent: DoLog('[紧急] 文字已发送: ' + Copy(Text, 1, 30) + IfThen(Length(Text) > 30, '...', ''));
-      qspHigh:   DoLog('[优先] 文字已发送: ' + Copy(Text, 1, 30) + IfThen(Length(Text) > 30, '...', ''));
+      qspUrgent: DoLog(TFmt('QuickShare.TextSentUrgent', [PreviewText]));
+      qspHigh:   DoLog(TFmt('QuickShare.TextSentHigh', [PreviewText]));
     else
-      DoLog('文字已发送: ' + Copy(Text, 1, 50) + IfThen(Length(Text) > 50, '...', ''));
+      DoLog(TFmt('QuickShare.TextSentFmt', [PreviewText]));
     end;
     Result := Item;
   except
     on E: Exception do
-      DoError('发送文字失败: ' + E.Message);
+      DoError(TFmt('QuickShare.SendTextFailed', [E.Message]));
   end;
 end;
 
@@ -439,16 +487,21 @@ begin
       if Item <> nil then
       begin
         try
-          if Item.ShareType = qstFile then
-            DoSendFile(Item.FilePath, Item.Priority)
-          else
-            DoSendText(Item.TextContent, '', Item.Priority);
-        except
-          on E: Exception do
-          begin
-            Item.Status := qssFailed;
-            DoError('队列处理失败: ' + E.Message);
+          try
+            if Item.ShareType = qstFile then
+              DoSendFile(Item.FilePath, Item.Priority)
+            else
+              DoSendText(Item.TextContent, '', Item.Priority);
+          except
+            on E: Exception do
+            begin
+              Item.Status := qssFailed;
+              DoError(TFmt('QuickShare.QueueProcessFailed', [E.Message]));
+            end;
           end;
+        finally
+          // 释放从队列中取出的 Item 对象，避免内存泄漏
+          Item.Free;
         end;
       end;
     until (Item = nil) or FStopQueue;
@@ -472,7 +525,7 @@ begin
     Item.Priority := Priority;
     Item.Timestamp := Now;
     EnqueueItem(Item);
-    DoLog(Format('文件已加入队列 (位置: %d): %s', [Item.QueuePosition + 1, Item.FileName]));
+    DoLog(TFmt('QuickShare.FileQueued', [Item.QueuePosition + 1, Item.FileName]));
     Result := True;
   end;
 end;
@@ -489,7 +542,7 @@ begin
       Inc(SuccessCount);
   end;
   Result := SuccessCount = Length(FilePaths);
-  DoLog(Format('批量发送完成: %d/%d (优先级: %d)', [SuccessCount, Length(FilePaths), Integer(Priority)]));
+  DoLog(TFmt('QuickShare.BatchComplete', [SuccessCount, Length(FilePaths), Integer(Priority)]));
 end;
 
 function TQuickShareManager.SendText(const Text: string; const Title: string; Priority: TQuickSharePriority): Boolean;
@@ -508,7 +561,7 @@ begin
     Item.Priority := Priority;
     Item.Timestamp := Now;
     EnqueueItem(Item);
-    DoLog(Format('文字已加入队列 (位置: %d)', [Item.QueuePosition + 1]));
+    DoLog(TFmt('QuickShare.TextQueued', [Item.QueuePosition + 1]));
     Result := True;
   end;
 end;
@@ -516,13 +569,13 @@ end;
 // 紧急发送：插队到最前面，立即处理
 function TQuickShareManager.SendFileUrgent(const FilePath: string): Boolean;
 begin
-  DoLog('[插队] 紧急文件传输: ' + TPath.GetFileName(FilePath));
+  DoLog(TFmt('QuickShare.UrgentFileTransfer', [TPath.GetFileName(FilePath)]));
   Result := DoSendFile(FilePath, qspUrgent) <> nil;
 end;
 
 function TQuickShareManager.SendTextUrgent(const Text: string; const Title: string): Boolean;
 begin
-  DoLog('[插队] 紧急文字传输');
+  DoLog(T('QuickShare.UrgentTextTransfer'));
   Result := DoSendText(Text, Title, qspUrgent) <> nil;
 end;
 
@@ -551,14 +604,19 @@ begin
 end;
 
 procedure TQuickShareManager.ClearQueue;
+var
+  I: Integer;
 begin
   FQueueLock.Enter;
   try
+    // FPriorityQueue 不拥有对象，需手动释放，避免退出时泄漏
+    for I := FPriorityQueue.Count - 1 downto 0 do
+      FPriorityQueue[I].Free;
     FPriorityQueue.Clear;
   finally
     FQueueLock.Leave;
   end;
-  DoLog('传输队列已清空');
+  DoLog(T('QuickShare.QueueCleared'));
 end;
 
 function TQuickShareManager.ParseQuickTextFile(const FilePath: string): TQuickShareItem;
@@ -686,7 +744,7 @@ begin
     end;
   except
     on E: Exception do
-      DoError('扫描文件夹出错: ' + E.Message);
+      DoError(TFmt('QuickShare.ScanFolderError', [E.Message]));
   end;
 end;
 
@@ -706,22 +764,29 @@ begin
       if HoursBetween(Now, FileTime) > MaxAgeHours then
         TFile.Delete(FilePath);
     end;
-    DoLog(Format('已清理超过%d小时的文件', [MaxAgeHours]));
+    DoLog(TFmt('QuickShare.CleanupComplete', [MaxAgeHours]));
   except
     on E: Exception do
-      DoError('清理文件出错: ' + E.Message);
+      DoError(TFmt('QuickShare.CleanupError', [E.Message]));
   end;
 end;
 
 function TQuickShareManager.GetReceivedItems: TArray<TQuickShareItem>;
 var
-  I: Integer;
+  I, Limit, Count: Integer;
 begin
   FLock.Enter;
   try
-    SetLength(Result, FReceivedItems.Count);
-    for I := 0 to FReceivedItems.Count - 1 do
-      Result[I] := FReceivedItems[I];
+    // 根据解锁状态限制返回的历史记录数量
+    Limit := OmniSyncUnlock.GetHistoryLimit;
+    Count := FReceivedItems.Count;
+    if Count > Limit then
+      Count := Limit;
+    
+    SetLength(Result, Count);
+    // 返回最新的记录（从末尾开始取）
+    for I := 0 to Count - 1 do
+      Result[I] := FReceivedItems[FReceivedItems.Count - Count + I];
   finally
     FLock.Leave;
   end;
@@ -741,6 +806,98 @@ begin
   end;
 end;
 
+function TQuickShareManager.DeleteHistoryItem(const AID: string): Boolean;
+var
+  I: Integer;
+  FilePath, FileName: string;
+begin
+  Result := False;
+  if AID = '' then
+    Exit;
+
+  FilePath := '';
+  FileName := '';
+
+  FLock.Enter;
+  try
+    for I := FReceivedItems.Count - 1 downto 0 do
+    begin
+      if SameText(FReceivedItems[I].ID, AID) then
+      begin
+        FilePath := FReceivedItems[I].FilePath;
+        FileName := ExtractFileName(FilePath);
+        FReceivedItems.Delete(I);
+        Result := True;
+        Break;
+      end;
+    end;
+
+    if Result and (FileName <> '') then
+      FLastScanFiles.Remove(FileName);
+  finally
+    FLock.Leave;
+  end;
+
+  if Result and (FilePath <> '') and TFile.Exists(FilePath) then
+  begin
+    try
+      TFile.Delete(FilePath);
+    except
+      // 忽略删除失败
+    end;
+  end;
+end;
+
+function TQuickShareManager.ResendHistoryItem(const AID: string): Boolean;
+var
+  I: Integer;
+  ShareType: TQuickShareType;
+  FilePath, TextContent: string;
+begin
+  Result := False;
+  if AID = '' then
+    Exit;
+
+  ShareType := qstFile;
+  FilePath := '';
+  TextContent := '';
+
+  // 复制必要字段后再调用发送，避免长时间持有锁
+  FLock.Enter;
+  try
+    for I := 0 to FReceivedItems.Count - 1 do
+    begin
+      if SameText(FReceivedItems[I].ID, AID) then
+      begin
+        ShareType := FReceivedItems[I].ShareType;
+        FilePath := FReceivedItems[I].FilePath;
+        TextContent := FReceivedItems[I].TextContent;
+        Break;
+      end;
+    end;
+  finally
+    FLock.Leave;
+  end;
+
+  case ShareType of
+    qstFile:
+      if FilePath <> '' then
+        Result := SendFile(FilePath)
+      else
+        Result := False;
+    qstText:
+      if TextContent <> '' then
+        Result := SendText(TextContent)
+      else
+        Result := False;
+  else
+    Result := False;
+  end;
+
+  if Result then
+    DoLog(T('QuickShare.HistoryResent'));
+end;
+
 procedure TQuickShareManager.ClearHistory;
 begin
   FLock.Enter;
@@ -751,7 +908,7 @@ begin
   finally
     FLock.Leave;
   end;
-  DoLog('历史记录已清空');
+  DoLog(T('QuickShare.HistoryCleared'));
 end;
 
 procedure TQuickShareManager.SaveItemToPath(Item: TQuickShareItem; const DestPath: string);
@@ -766,17 +923,17 @@ begin
       DestFile := TPath.Combine(DestPath, Item.FileName);
       if TFile.Exists(Item.FilePath) then
         TFile.Copy(Item.FilePath, DestFile, True);
-      DoLog('文件已保存到: ' + DestFile);
+      DoLog(TFmt('QuickShare.FileSavedTo', [DestFile]));
     end
     else
     begin
       DestFile := TPath.Combine(DestPath, 'quicktext_' + Item.ID + '.txt');
       TFile.WriteAllText(DestFile, Item.TextContent, TEncoding.UTF8);
-      DoLog('文字已保存到: ' + DestFile);
+      DoLog(TFmt('QuickShare.TextSavedTo', [DestFile]));
     end;
   except
     on E: Exception do
-      DoError('保存失败: ' + E.Message);
+      DoError(TFmt('QuickShare.SaveFailed', [E.Message]));
   end;
 end;
 

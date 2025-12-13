@@ -1,7 +1,7 @@
 ﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</ProjectGuid>
-        <ProjectVersion>19.5</ProjectVersion>
+        <ProjectVersion>20.2</ProjectVersion>
         <FrameworkType>FMX</FrameworkType>
         <MainSource>OmniSync.dpr</MainSource>
         <Base>True</Base>
@@ -129,6 +129,7 @@
         <DCCReference Include="src\forms\uConflictResolveForm.pas"/>
         <DCCReference Include="src\forms\uSyncHistoryForm.pas"/>
         <DCCReference Include="src\forms\uFilterRulesForm.pas"/>
+        <DCCReference Include="src\core\uOmniSyncUnlock.pas"/>
         <DCCReference Include="src\core\uQuickShareManager.pas"/>
         <DCCReference Include="src\forms\uQuickShareForm.pas">
             <Form>QuickShareForm</Form>

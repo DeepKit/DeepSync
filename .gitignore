@@ -1,0 +1,60 @@
+# Delphi Build Artifacts
+*.dcu
+*.bak
+*.~*
+*.exe
+*.dll
+*.ocx
+*.lib
+*.so
+*.a
+*.o
+*.obj
+
+# Delphi IDE
+__history/
+__recovery/
+*.local
+*.identcache
+*.otares
+
+# Output directories
+bin/
+dist/
+build/
+out/
+
+# Logs
+*.log
+logs/
+Win64/Debug/logs/
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+
+# IDE
+.idea/
+.vscode/
+*.vs/
+*.sln.iml
+
+# OS
+.DS_Store
+Thumbs.db
+.directory
+
+# Language files (avoid uncommitted changes)
+# Uncomment if you manage langs folder separately
+# langs/
+
+# Test results
+dunitx-results.xml

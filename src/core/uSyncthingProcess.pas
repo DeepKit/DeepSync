@@ -384,7 +384,7 @@ var
   DestDir, ExeDir: string;
   Zip: TZipFile;
   I: Integer;
-  EntryName, FileName, TargetPath: string;
+  EntryName, FileName, ExtractedPath: string;
 begin
   Result := False;
   
@@ -406,8 +406,20 @@ begin
         FileName := TPath.GetFileName(EntryName);
         if SameText(FileName, 'syncthing.exe') then
         begin
-          TargetPath := TPath.Combine(DestDir, FileName);
-          Zip.Extract(I, TargetPath);
+          // 先解压到临时目录，然后移动到目标位置
+          Zip.Extract(I, DestDir, False);  // 第二参数是目录，第三参数不创建子目录
+          // 如果解压后文件在子目录中，需要移动
+          ExtractedPath := TPath.Combine(DestDir, EntryName);
+          if TFile.Exists(ExtractedPath) and (ExtractedPath <> TPath.Combine(DestDir, FileName)) then
+          begin
+            TFile.Move(ExtractedPath, TPath.Combine(DestDir, FileName));
+            // 清理可能创建的空子目录
+            try
+              TDirectory.Delete(TPath.GetDirectoryName(ExtractedPath));
+            except
+            end;
+          end;
+          Break;
         end;
       end;
     finally

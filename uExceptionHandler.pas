@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, Winapi.Windows;
+  System.SysUtils, System.Classes, Winapi.Windows, UniBase.i18n;
 
 type
   /// <summary>异常类别</summary>
@@ -119,7 +119,8 @@ type
   
   ECancelledException = class(ESyncLocalException)
   public
-    constructor Create(const AMessage: string = '操作已取消');
+    // Default parameter must be a constant; use empty string and fill from i18n at runtime.
+    constructor Create(const AMessage: string = '');
   end;
 
 type
@@ -182,7 +183,7 @@ function SafeExecute(const AProc: TProc; const AContext: string = ''): Boolean;
 implementation
 
 uses
-  System.Math, uLogger;
+  System.Math, System.SyncObjs, uLogger;
 
 const
   CategoryNames: array[TExceptionCategory] of string = (
@@ -308,8 +309,14 @@ end;
 { ECancelledException }
 
 constructor ECancelledException.Create(const AMessage: string);
+var
+  Msg: string;
 begin
-  inherited Create(AMessage, ecCancelled, esInfo);
+  Msg := AMessage;
+  if Msg = '' then
+    Msg := T('Exception.Cancelled');
+
+  inherited Create(Msg, ecCancelled, esInfo);
 end;
 
 { TExceptionHandler }
@@ -325,9 +332,16 @@ begin
 end;
 
 class function TExceptionHandler.Instance: TExceptionHandler;
+var
+  NewInstance: TExceptionHandler;
 begin
+  // 使用原子操作确保线程安全
   if not Assigned(FInstance) then
-    FInstance := TExceptionHandler.Create;
+  begin
+    NewInstance := TExceptionHandler.Create;
+    if TInterlocked.CompareExchange(Pointer(FInstance), Pointer(NewInstance), nil) <> nil then
+      NewInstance.Free;  // 另一个线程已创建实例，释放我们创建的
+  end;
   Result := FInstance;
 end;
 

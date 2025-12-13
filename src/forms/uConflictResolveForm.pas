@@ -84,7 +84,7 @@ function ShowConflictResolveDialog(const AInfo: TConflictInfo;
 implementation
 
 uses
-  System.IOUtils;
+  System.IOUtils, UniBase.i18n;
 
 function ShowConflictResolveDialog(const AInfo: TConflictInfo;
   out AResolution: TConflictResolution; out AApplyToAll: Boolean): Boolean;
@@ -110,7 +110,7 @@ constructor TConflictResolveForm.Create(AOwner: TComponent);
 begin
   inherited CreateNew(AOwner);
   
-  Self.Caption := '文件冲突';
+  Self.Caption := T('ConflictResolve.Caption');
   Self.ClientWidth := 550;
   Self.ClientHeight := 450;
   Self.Position := TFormPosition.ScreenCenter;
@@ -160,7 +160,7 @@ begin
   LblTitle.Position.Y := 20;
   LblTitle.Width := 450;
   LblTitle.Height := 30;
-  LblTitle.Text := '⚠️ 文件冲突';
+  LblTitle.Text := T('ConflictResolve.Title');
   LblTitle.StyledSettings := [];
   
   // 描述
@@ -170,7 +170,7 @@ begin
   LblDescription.Position.Y := 50;
   LblDescription.Width := 450;
   LblDescription.Height := 20;
-  LblDescription.Text := '检测到文件已存在且内容不同，请选择如何处理：';
+  LblDescription.Text := T('ConflictResolve.Description');
   LblDescription.StyledSettings := [];
   
   // 文件名
@@ -197,7 +197,7 @@ begin
   LblSourceTitle.Position.Y := 10;
   LblSourceTitle.Width := 190;
   LblSourceTitle.Height := 22;
-  LblSourceTitle.Text := '📁 源文件';
+  LblSourceTitle.Text := T('ConflictResolve.SourceTitle');
   LblSourceTitle.StyledSettings := [];
   
   LblSourcePath := TLabel.Create(Self);
@@ -237,7 +237,7 @@ begin
   LblBtnKeepSource := TLabel.Create(Self);
   LblBtnKeepSource.Parent := BtnKeepSource;
   LblBtnKeepSource.Align := TAlignLayout.Client;
-  LblBtnKeepSource.Text := '使用源文件';
+  LblBtnKeepSource.Text := T('ConflictResolve.KeepSource');
   LblBtnKeepSource.StyledSettings := [];
   LblBtnKeepSource.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnKeepSource.HitTest := False;
@@ -257,7 +257,7 @@ begin
   LblTargetTitle.Position.Y := 10;
   LblTargetTitle.Width := 190;
   LblTargetTitle.Height := 22;
-  LblTargetTitle.Text := '📁 目标文件';
+  LblTargetTitle.Text := T('ConflictResolve.TargetTitle');
   LblTargetTitle.StyledSettings := [];
   
   LblTargetPath := TLabel.Create(Self);
@@ -297,7 +297,7 @@ begin
   LblBtnKeepTarget := TLabel.Create(Self);
   LblBtnKeepTarget.Parent := BtnKeepTarget;
   LblBtnKeepTarget.Align := TAlignLayout.Client;
-  LblBtnKeepTarget.Text := '保留目标文件';
+  LblBtnKeepTarget.Text := T('ConflictResolve.KeepTarget');
   LblBtnKeepTarget.StyledSettings := [];
   LblBtnKeepTarget.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnKeepTarget.HitTest := False;
@@ -322,7 +322,7 @@ begin
   LblBtnKeepBoth := TLabel.Create(Self);
   LblBtnKeepBoth.Parent := BtnKeepBoth;
   LblBtnKeepBoth.Align := TAlignLayout.Client;
-  LblBtnKeepBoth.Text := '保留两个文件';
+  LblBtnKeepBoth.Text := T('ConflictResolve.KeepBoth');
   LblBtnKeepBoth.StyledSettings := [];
   LblBtnKeepBoth.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnKeepBoth.HitTest := False;
@@ -339,7 +339,7 @@ begin
   LblBtnSkip := TLabel.Create(Self);
   LblBtnSkip.Parent := BtnSkip;
   LblBtnSkip.Align := TAlignLayout.Client;
-  LblBtnSkip.Text := '跳过';
+  LblBtnSkip.Text := T('ConflictResolve.Skip');
   LblBtnSkip.StyledSettings := [];
   LblBtnSkip.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnSkip.HitTest := False;
@@ -358,7 +358,7 @@ begin
   ChkApplyToAll.Position.Y := 0;
   ChkApplyToAll.Width := 250;
   ChkApplyToAll.Height := 24;
-  ChkApplyToAll.Text := '对后续所有冲突应用此选择';
+  ChkApplyToAll.Text := T('ConflictResolve.ApplyToAll');
   ChkApplyToAll.IsChecked := False;
 end;
 
@@ -468,21 +468,21 @@ end;
 
 procedure TConflictResolveForm.UpdateInfo;
 begin
-  LblFileName.Text := '文件: ' + TPath.GetFileName(FConflictInfo.SourcePath);
+  LblFileName.Text := TFmt('ConflictResolve.FileNameFmt', [TPath.GetFileName(FConflictInfo.SourcePath)]);
   
   LblSourcePath.Text := FConflictInfo.SourcePath;
-  LblSourceSize.Text := '大小: ' + FormatFileSize(FConflictInfo.SourceSize);
-  LblSourceTime.Text := '修改: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', FConflictInfo.SourceTime);
+  LblSourceSize.Text := TFmt('ConflictResolve.SizeFmt', [FormatFileSize(FConflictInfo.SourceSize)]);
+  LblSourceTime.Text := TFmt('ConflictResolve.ModifiedFmt', [FormatDateTime('yyyy-mm-dd hh:nn:ss', FConflictInfo.SourceTime)]);
   
   LblTargetPath.Text := FConflictInfo.TargetPath;
-  LblTargetSize.Text := '大小: ' + FormatFileSize(FConflictInfo.TargetSize);
-  LblTargetTime.Text := '修改: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', FConflictInfo.TargetTime);
+  LblTargetSize.Text := TFmt('ConflictResolve.SizeFmt', [FormatFileSize(FConflictInfo.TargetSize)]);
+  LblTargetTime.Text := TFmt('ConflictResolve.ModifiedFmt', [FormatDateTime('yyyy-mm-dd hh:nn:ss', FConflictInfo.TargetTime)]);
   
   // 高亮较新的文件
   if FConflictInfo.SourceTime > FConflictInfo.TargetTime then
-    LblSourceTime.Text := LblSourceTime.Text + ' (较新)'
+    LblSourceTime.Text := LblSourceTime.Text + T('ConflictResolve.NewerSuffix')
   else if FConflictInfo.TargetTime > FConflictInfo.SourceTime then
-    LblTargetTime.Text := LblTargetTime.Text + ' (较新)';
+    LblTargetTime.Text := LblTargetTime.Text + T('ConflictResolve.NewerSuffix');
 end;
 
 function TConflictResolveForm.FormatFileSize(Size: Int64): string;

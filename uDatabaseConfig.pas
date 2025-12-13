@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils;
+  System.SysUtils, System.IOUtils, UniBase.i18n;
 
 type
   TDatabaseConfig = class
@@ -64,17 +64,17 @@ begin
   RootFile := TPath.Combine(ExeDir, 'root.txt');
 
   if not TFile.Exists(RootFile) then
-    raise Exception.Create('root.txt 不存在。');
+    raise Exception.Create(TFmt('DatabaseConfig.RootFileNotFoundFmt', [RootFile]));
 
   RootDir := TFile.ReadAllText(RootFile).Trim;
   if RootDir = '' then
-    raise Exception.Create('root.txt 内容为空。');
+    raise Exception.Create(TFmt('DatabaseConfig.RootFileEmptyFmt', [RootFile]));
 
   if not TPath.IsPathRooted(RootDir) then
     RootDir := TPath.GetFullPath(TPath.Combine(ExeDir, RootDir));
 
   if not TDirectory.Exists(RootDir) then
-    raise Exception.Create('root.txt 指定的目录不存在: ' + RootDir);
+    raise Exception.Create(TFmt('DatabaseConfig.RootDirNotFoundFmt', [RootDir]));
 
   Result := TPath.Combine(RootDir, DbName);
 end;

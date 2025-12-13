@@ -12,8 +12,8 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf, FireDAC.VCLUI.Wait, FireDAC.Comp.UI,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
-  uExceptionHandler, uWebDAVClient;
+  FireDAC.Stan.Param, System.Hash, UniBase.i18n, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  uExceptionHandler;
 
 type
   // 同步模式枚举
@@ -112,6 +112,7 @@ type
     procedure InitializeDatabase;
     procedure CreateTables;
     procedure CreateDefaultPresets;
+    procedure LogDebug(const AMessage: string);
     procedure LogError(const AMessage: string);
     procedure LogInfo(const AMessage: string);
     
@@ -218,7 +219,7 @@ begin
     FConnected := True;
     Result := True;
     
-    LogInfo('数据库连接成功');
+    LogInfo(T('Database.Connected'));
   except
     on E: Exception do
     begin
@@ -234,7 +235,7 @@ begin
   begin
     FConnection.Connected := False;
     FConnected := False;
-    LogInfo('数据库已断开连接');
+    LogInfo(T('Database.Disconnected'));
   end;
 end;
 
@@ -282,10 +283,10 @@ end;
 procedure TSyncDatabase.CreateTables;
 begin
   try
-    OutputDebugString('CreateTables: Creating database tables...');
+    LogDebug('CreateTables: Creating database tables...');
     
     // 创建同步任务表
-    OutputDebugString('CreateTables: Creating sync_tasks table...');
+    LogDebug('CreateTables: Creating sync_tasks table...');
     FQuery.SQL.Text := 
       'CREATE TABLE IF NOT EXISTS sync_tasks (' +
       '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -303,13 +304,13 @@ begin
       '  FOREIGN KEY (preset_id) REFERENCES sync_presets(id)' +
       ')';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: sync_tasks table created successfully');
+    LogDebug('CreateTables: sync_tasks table created successfully');
     
     // 检查并添加 file_type 字段（用于升级旧数据库）
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN file_type INTEGER NOT NULL DEFAULT 0';
       FQuery.ExecSQL;
-      OutputDebugString('CreateTables: file_type column added to sync_tasks');
+      LogDebug('CreateTables: file_type column added to sync_tasks');
     except
       // 字段已存在，忽略错误
     end;
@@ -319,7 +320,7 @@ begin
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN sync_direction INTEGER NOT NULL DEFAULT 0';
       FQuery.ExecSQL;
-      OutputDebugString('CreateTables: sync_direction column added to sync_tasks');
+      LogDebug('CreateTables: sync_direction column added to sync_tasks');
     except
       // 字段已存在，忽略错误
     end;
@@ -328,7 +329,7 @@ begin
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN use_hash_comparison BOOLEAN NOT NULL DEFAULT 0';
       FQuery.ExecSQL;
-      OutputDebugString('CreateTables: use_hash_comparison column added to sync_tasks');
+      LogDebug('CreateTables: use_hash_comparison column added to sync_tasks');
     except
       // 字段已存在，忽略错误
     end;
@@ -337,13 +338,13 @@ begin
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN hash_option INTEGER NOT NULL DEFAULT 1';
       FQuery.ExecSQL;
-      OutputDebugString('CreateTables: hash_option column added to sync_tasks');
+      LogDebug('CreateTables: hash_option column added to sync_tasks');
     except
       // 字段已存在，忽略错误
     end;
     
     // 创建预设模板表
-    OutputDebugString('CreateTables: Creating sync_presets table...');
+    LogDebug('CreateTables: Creating sync_presets table...');
     FQuery.SQL.Text := 
       'CREATE TABLE IF NOT EXISTS sync_presets (' +
       '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -355,10 +356,10 @@ begin
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
       ')';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: sync_presets table created successfully');
+    LogDebug('CreateTables: sync_presets table created successfully');
     
     // 创建同步历史表
-    OutputDebugString('CreateTables: Creating sync_history table...');
+    LogDebug('CreateTables: Creating sync_history table...');
     FQuery.SQL.Text := 
       'CREATE TABLE IF NOT EXISTS sync_history (' +
       '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -378,10 +379,10 @@ begin
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: sync_history table created successfully');
+    LogDebug('CreateTables: sync_history table created successfully');
     
     // 创建文件状态表
-    OutputDebugString('CreateTables: Creating file_states table...');
+    LogDebug('CreateTables: Creating file_states table...');
     FQuery.SQL.Text := 
       'CREATE TABLE IF NOT EXISTS file_states (' +
       '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -399,25 +400,11 @@ begin
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: file_states table created successfully');
+    LogDebug('CreateTables: file_states table created successfully');
     
-    // 创建应用设置表
-    OutputDebugString('CreateTables: Creating app_settings table...');
-    FQuery.SQL.Text := 
-      'CREATE TABLE IF NOT EXISTS app_settings (' +
-      '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
-      '  key_name TEXT NOT NULL UNIQUE,' +
-      '  value TEXT,' +
-      '  setting_type TEXT NOT NULL DEFAULT ''string'',' + // 'string', 'integer', 'boolean', 'json'
-      '  description TEXT,' +
-      '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
-      '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
-      ')';
-    FQuery.ExecSQL;
-    OutputDebugString('CreateTables: app_settings table created successfully');
-    
+    // NOTE: DB2 不再创建 app_settings（配置统一使用 UniBase.Config / UniBase.Settings）
     // 创建回收站记录表
-    OutputDebugString('CreateTables: Creating recycle_items table...');
+    LogDebug('CreateTables: Creating recycle_items table...');
     FQuery.SQL.Text := 
       'CREATE TABLE IF NOT EXISTS recycle_items (' +
       '  id INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -433,10 +420,10 @@ begin
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: recycle_items table created successfully');
+    LogDebug('CreateTables: recycle_items table created successfully');
     
     // 创建索引
-    OutputDebugString('CreateTables: Creating indexes...');
+    LogDebug('CreateTables: Creating indexes...');
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_name ON sync_tasks(name)';
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_enabled ON sync_tasks(is_enabled)';
@@ -447,39 +434,42 @@ begin
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_file_states_path ON file_states(task_id, file_path)';
     FQuery.ExecSQL;
-    FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_app_settings_key ON app_settings(key_name)';
-    FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_task_id ON recycle_items(task_id)';
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_purged ON recycle_items(is_purged, scheduled_purge)';
     FQuery.ExecSQL;
-    OutputDebugString('CreateTables: Indexes created successfully');
+    LogDebug('CreateTables: Indexes created successfully');
     
     // 验证表是否创建成功
-    OutputDebugString('CreateTables: Verifying table creation...');
+    LogDebug('CreateTables: Verifying table creation...');
     FQuery.SQL.Text := 'SELECT name FROM sqlite_master WHERE type="table" AND name="sync_tasks"';
     FQuery.Open;
     if FQuery.RecordCount > 0 then
     begin
-      OutputDebugString('CreateTables: sync_tasks table exists');
+      LogDebug('CreateTables: sync_tasks table exists');
     end
     else
     begin
-      OutputDebugString('CreateTables: sync_tasks table NOT found');
+      LogDebug('CreateTables: sync_tasks table NOT found');
     end;
     FQuery.Close;
     
     // 创建默认预设模板
     CreateDefaultPresets;
-    OutputDebugString('CreateTables: Database tables creation completed');
+    LogDebug('CreateTables: Database tables creation completed');
     
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('CreateTables: Exception: ' + E.Message));
-      LogError('创建数据库表失败: ' + E.Message);
+      LogDebug('CreateTables: Exception: ' + E.Message);
+      LogError(TFmt('Database.CreateTablesFailedFmt', [E.Message]));
     end;
   end;
+end;
+
+procedure TSyncDatabase.LogDebug(const AMessage: string);
+begin
+  Logger.LogDebug('Database', AMessage);
 end;
 
 procedure TSyncDatabase.LogError(const AMessage: string);
@@ -503,35 +493,37 @@ begin
     try
       if not Assigned(FConnection) then
       begin
-        LogError('数据库连接未建立');
+        LogError(T('Database.ConnectionNotInitialized'));
         Exit;
       end;
       
       if not FConnection.Connected then
       begin
-        LogError('数据库连接已断开');
+        LogError(T('Database.ConnectionDisconnected'));
         Exit;
       end;
       
       ValidationResult := TPathSecurity.ValidatePath(ATask.SourcePath);
       if ValidationResult <> pvrValid then
       begin
-        LogError('源路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-        raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
+        LogError(TFmt('Database.SourcePathValidationFailedFmt', [ValidationMsg]));
+        raise Exception.Create(TFmt('Database.SourcePathUnsafeFmt', [ValidationMsg]));
       end;
       
       // WebDAV URL 跳过本地路径验证
-      if not IsWebDAVPath(ATask.TargetPath) then
+      if not ((Copy(ATask.TargetPath, 1, 7) = 'http://') or (Copy(ATask.TargetPath, 1, 8) = 'https://')) then
       begin
         ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
         if ValidationResult <> pvrValid then
         begin
-          LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-          raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+          var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
+          LogError(TFmt('Database.TargetPathValidationFailedFmt', [ValidationMsg]));
+          raise Exception.Create(TFmt('Database.TargetPathUnsafeFmt', [ValidationMsg]));
         end;
       end;
       
-      OutputDebugString('CreateSyncTask: Preparing SQL statement');
+      LogDebug('CreateSyncTask: Preparing SQL statement');
       FQuery.Params.Clear;
       if ATask.PresetID > 0 then
         FQuery.SQL.Text :=
@@ -546,7 +538,7 @@ begin
           'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
           ':conflict_strategy, :is_enabled, :filter_rules, NULL, :file_type, :use_hash_comparison, :hash_option)';
       
-      OutputDebugString(PChar('CreateSyncTask: Setting parameters for task: ' + ATask.Name));
+      LogDebug('CreateSyncTask: Setting parameters for task: ' + ATask.Name);
       FQuery.ParamByName('name').AsString := ATask.Name;
       FQuery.ParamByName('source_path').AsString := ATask.SourcePath;
       FQuery.ParamByName('target_path').AsString := ATask.TargetPath;
@@ -566,17 +558,17 @@ begin
       FQuery.ParamByName('use_hash_comparison').AsBoolean := ATask.UseHashComparison;
       FQuery.ParamByName('hash_option').AsInteger := ATask.HashOption;
       
-      OutputDebugString('CreateSyncTask: Executing SQL');
+      LogDebug('CreateSyncTask: Executing SQL');
       FQuery.ExecSQL;
       
-      OutputDebugString('CreateSyncTask: Getting generated ID');
+      LogDebug('CreateSyncTask: Getting generated ID');
       Result := FConnection.GetLastAutoGenValue('sync_tasks');
-      OutputDebugString(PChar('CreateSyncTask: Generated ID: ' + IntToStr(Result)));
+      LogDebug('CreateSyncTask: Generated ID: ' + IntToStr(Result));
     except
       on E: Exception do
       begin
-        LogError('创建同步任务失败: ' + E.Message);
-        OutputDebugString(PChar('CreateSyncTask: Exception: ' + E.Message));
+        LogError(TFmt('Database.CreateSyncTaskFailedFmt', [E.Message]));
+        LogDebug('CreateSyncTask: Exception: ' + E.Message);
         raise;
       end;
     end;
@@ -595,18 +587,20 @@ begin
       ValidationResult := TPathSecurity.ValidatePath(ATask.SourcePath);
       if ValidationResult <> pvrValid then
       begin
-        LogError('源路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-        raise Exception.Create('源路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+        var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
+        LogError(TFmt('Database.SourcePathValidationFailedFmt', [ValidationMsg]));
+        raise Exception.Create(TFmt('Database.SourcePathUnsafeFmt', [ValidationMsg]));
       end;
       
       // WebDAV URL 跳过本地路径验证
-      if not IsWebDAVPath(ATask.TargetPath) then
+      if not ((Copy(ATask.TargetPath, 1, 7) = 'http://') or (Copy(ATask.TargetPath, 1, 8) = 'https://')) then
       begin
         ValidationResult := TPathSecurity.ValidatePath(ATask.TargetPath);
         if ValidationResult <> pvrValid then
         begin
-          LogError('目标路径安全验证失败: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
-          raise Exception.Create('目标路径不安全: ' + TPathSecurity.GetValidationErrorMessage(ValidationResult));
+          var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
+          LogError(TFmt('Database.TargetPathValidationFailedFmt', [ValidationMsg]));
+          raise Exception.Create(TFmt('Database.TargetPathUnsafeFmt', [ValidationMsg]));
         end;
       end;
       
@@ -650,7 +644,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError('更新同步任务失败: ' + E.Message);
+        LogError(TFmt('Database.UpdateSyncTaskFailedFmt', [E.Message]));
         raise;
       end;
     end;
@@ -667,31 +661,31 @@ begin
     try
       if not Assigned(FConnection) then
     begin
-      LogError('删除任务失败: 数据库连接未建立');
+      LogError(T('Database.DeleteTaskFailedNoConnection'));
       Exit;
     end;
     
     if not FConnection.Connected then
     begin
-      LogError('删除任务失败: 数据库连接已断开');
+      LogError(T('Database.DeleteTaskFailedDisconnected'));
       Exit;
     end;
     
-    OutputDebugString(PChar('DeleteSyncTask: Deleting task ID: ' + IntToStr(ATaskID)));
+    LogDebug('DeleteSyncTask: Deleting task ID: ' + IntToStr(ATaskID));
     
     FQuery.SQL.Text := 'DELETE FROM sync_tasks WHERE id = :id';
     FQuery.ParamByName('id').AsInteger := ATaskID;
     
-    OutputDebugString('DeleteSyncTask: Executing DELETE SQL');
+    LogDebug('DeleteSyncTask: Executing DELETE SQL');
     FQuery.ExecSQL;
     
-      OutputDebugString(PChar('DeleteSyncTask: Task deleted successfully, ID: ' + IntToStr(ATaskID)));
+      LogDebug('DeleteSyncTask: Task deleted successfully, ID: ' + IntToStr(ATaskID));
       Result := True;
     except
       on E: Exception do
       begin
-        LogError('删除同步任务失败: ' + E.Message);
-        OutputDebugString(PChar('DeleteSyncTask: Exception: ' + E.Message));
+        LogError(TFmt('Database.DeleteSyncTaskFailedFmt', [E.Message]));
+        LogDebug('DeleteSyncTask: Exception: ' + E.Message);
         Result := False;
       end;
     end;
@@ -707,89 +701,99 @@ begin
   Result.SyncDirection := sdSourceToTarget;
   Result.UseHashComparison := False;
   Result.HashOption := 1;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-      'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id';
-    
-    FQuery.ParamByName('id').AsInteger := ATaskID;
-    FQuery.Open;
-    
-    if not FQuery.Eof then
-    begin
-      Result.TaskID := FQuery.FieldByName('id').AsInteger;
-      Result.Name := FQuery.FieldByName('name').AsString;
-      Result.SourcePath := FQuery.FieldByName('source_path').AsString;
-      Result.TargetPath := FQuery.FieldByName('target_path').AsString;
-      Result.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-      Result.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-      Result.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Result.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-      Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Result.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-      Result.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-      if not FQuery.FieldByName('use_hash_comparison').IsNull then
-        Result.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean;
-      if not FQuery.FieldByName('hash_option').IsNull then
-        Result.HashOption := FQuery.FieldByName('hash_option').AsInteger;
-      Result.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-      Result.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+    try
+      FQuery.SQL.Text := 
+        'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
+        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id';
+      
+      FQuery.ParamByName('id').AsInteger := ATaskID;
+      FQuery.Open;
+      
+      if not FQuery.Eof then
+      begin
+        Result.TaskID := FQuery.FieldByName('id').AsInteger;
+        Result.Name := FQuery.FieldByName('name').AsString;
+        Result.SourcePath := FQuery.FieldByName('source_path').AsString;
+        Result.TargetPath := FQuery.FieldByName('target_path').AsString;
+        Result.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
+        Result.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
+        Result.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
+        Result.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
+        Result.PresetID := FQuery.FieldByName('preset_id').AsInteger;
+        Result.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+        if not FQuery.FieldByName('use_hash_comparison').IsNull then
+          Result.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean;
+        if not FQuery.FieldByName('hash_option').IsNull then
+          Result.HashOption := FQuery.FieldByName('hash_option').AsInteger;
+        Result.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
+        Result.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+      end;
+      
+      FQuery.Close;
+    except
+      on E: Exception do
+        LogError(TFmt('Database.GetSyncTaskFailedFmt', [E.Message]));
     end;
-    
-    FQuery.Close;
-  except
-    on E: Exception do
-    begin
-      LogError('获取同步任务失败: ' + E.Message);
-    end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 function TSyncDatabase.GetAllSyncTasks: TArray<TSyncTask>;
 var
   List: TList<TSyncTask>;
+  Task: TSyncTask;
 begin
   List := TList<TSyncTask>.Create;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-      'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name';
-    
-    FQuery.Open;
-    while not FQuery.Eof do
-    begin
-      var Task: TSyncTask;
-      Task.TaskID := FQuery.FieldByName('id').AsInteger;
-      Task.Name := FQuery.FieldByName('name').AsString;
-      Task.SourcePath := FQuery.FieldByName('source_path').AsString;
-      Task.TargetPath := FQuery.FieldByName('target_path').AsString;
-      Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-      Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-      Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-      Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-      Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-      if not FQuery.FieldByName('use_hash_comparison').IsNull then
-        Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
-      else
-        Task.UseHashComparison := False;
-      if not FQuery.FieldByName('hash_option').IsNull then
-        Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
-      else
-        Task.HashOption := 1;
-      Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-      Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+    try
+      FQuery.SQL.Text := 
+        'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
+        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name';
       
-      List.Add(Task);
-      FQuery.Next;
+      FQuery.Open;
+      while not FQuery.Eof do
+      begin
+        Task.TaskID := FQuery.FieldByName('id').AsInteger;
+        Task.Name := FQuery.FieldByName('name').AsString;
+        Task.SourcePath := FQuery.FieldByName('source_path').AsString;
+        Task.TargetPath := FQuery.FieldByName('target_path').AsString;
+        Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
+        Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
+        Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
+        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
+        Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
+        Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+        if not FQuery.FieldByName('use_hash_comparison').IsNull then
+          Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
+        else
+          Task.UseHashComparison := False;
+        if not FQuery.FieldByName('hash_option').IsNull then
+          Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
+        else
+          Task.HashOption := 1;
+        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
+        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+        
+        List.Add(Task);
+        FQuery.Next;
+      end;
+      FQuery.Close;
+      
+      Result := List.ToArray;
+    except
+      on E: Exception do
+        LogError(TFmt('Database.GetAllSyncTasksFailedFmt', [E.Message]));
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
     List.Free;
   end;
 end;
@@ -797,47 +801,54 @@ end;
 function TSyncDatabase.GetEnabledSyncTasks: TArray<TSyncTask>;
 var
   List: TList<TSyncTask>;
+  Task: TSyncTask;
 begin
   List := TList<TSyncTask>.Create;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-      'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
-      'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
-    
-    FQuery.Open;
-    while not FQuery.Eof do
-    begin
-      var Task: TSyncTask;
-      Task.TaskID := FQuery.FieldByName('id').AsInteger;
-      Task.Name := FQuery.FieldByName('name').AsString;
-      Task.SourcePath := FQuery.FieldByName('source_path').AsString;
-      Task.TargetPath := FQuery.FieldByName('target_path').AsString;
-      Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-      Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-      Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-      Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-      Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-      if not FQuery.FieldByName('use_hash_comparison').IsNull then
-        Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
-      else
-        Task.UseHashComparison := False;
-      if not FQuery.FieldByName('hash_option').IsNull then
-        Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
-      else
-        Task.HashOption := 1;
-      Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-      Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+    try
+      FQuery.SQL.Text := 
+        'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
+        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
       
-      List.Add(Task);
-      FQuery.Next;
+      FQuery.Open;
+      while not FQuery.Eof do
+      begin
+        Task.TaskID := FQuery.FieldByName('id').AsInteger;
+        Task.Name := FQuery.FieldByName('name').AsString;
+        Task.SourcePath := FQuery.FieldByName('source_path').AsString;
+        Task.TargetPath := FQuery.FieldByName('target_path').AsString;
+        Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
+        Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
+        Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
+        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
+        Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
+        Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
+        if not FQuery.FieldByName('use_hash_comparison').IsNull then
+          Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
+        else
+          Task.UseHashComparison := False;
+        if not FQuery.FieldByName('hash_option').IsNull then
+          Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
+        else
+          Task.HashOption := 1;
+        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
+        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+        
+        List.Add(Task);
+        FQuery.Next;
+      end;
+      FQuery.Close;
+      
+      Result := List.ToArray;
+    except
+      on E: Exception do
+        LogError(TFmt('Database.GetEnabledSyncTasksFailedFmt', [E.Message]));
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
     List.Free;
   end;
 end;
@@ -862,7 +873,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('创建预设模板失败: ' + E.Message);
+      LogError(TFmt('Database.CreatePresetFailedFmt', [E.Message]));
       Result := -1;
     end;
   end;
@@ -887,7 +898,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('更新预设模板失败: ' + E.Message);
+      LogError(TFmt('Database.UpdatePresetFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -903,7 +914,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('删除预设模板失败: ' + E.Message);
+      LogError(TFmt('Database.DeletePresetFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -935,7 +946,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('获取预设模板失败: ' + E.Message);
+      LogError(TFmt('Database.GetPresetFailedFmt', [E.Message]));
     end;
   end;
 end;
@@ -1036,7 +1047,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('创建同步历史失败: ' + E.Message);
+      LogError(TFmt('Database.CreateSyncHistoryFailedFmt', [E.Message]));
       Result := -1;
     end;
   end;
@@ -1097,7 +1108,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('删除同步历史失败: ' + E.Message);
+      LogError(TFmt('Database.DeleteSyncHistoryFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -1132,7 +1143,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError('更新文件状态失败: ' + E.Message);
+        LogError(TFmt('Database.UpdateFileStateFailedFmt', [E.Message]));
         Result := False;
       end;
     end;
@@ -1191,7 +1202,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError('删除文件状态失败: ' + E.Message);
+      LogError(TFmt('Database.DeleteFileStatesFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -1292,62 +1303,62 @@ var
   Preset: TSyncPreset;
 begin
   try
-    OutputDebugString('CreateDefaultPresets: Creating default presets...');
+    LogDebug('CreateDefaultPresets: Creating default presets...');
     
     // 检查是否已有预设
     FQuery.SQL.Text := 'SELECT COUNT(*) FROM sync_presets WHERE is_system = 1';
     FQuery.Open;
     if FQuery.Fields[0].AsInteger > 0 then
     begin
-      OutputDebugString('CreateDefaultPresets: System presets already exist');
+      LogDebug('CreateDefaultPresets: System presets already exist');
       FQuery.Close;
       Exit;
     end;
     FQuery.Close;
     
     // 创建基础同步预设
-    Preset.Name := '基础文件同步';
-    Preset.Description := '基本的文件同步设置，适用于大多数场景';
+    Preset.Name := T('Presets.BasicSyncName');
+    Preset.Description := T('Presets.BasicSyncDesc');
     Preset.FilterRules := '{"include":["*"],"exclude":[]}';
     Preset.ConflictStrategy := csSourcePriority;
     Preset.IsSystem := True;
     
     if CreatePreset(Preset) > 0 then
     begin
-      OutputDebugString('CreateDefaultPresets: Created basic sync preset');
+      LogDebug('CreateDefaultPresets: Created basic sync preset');
     end;
     
     // 创建图片同步预设
-    Preset.Name := '图片同步';
-    Preset.Description := '专门用于图片文件同步的设置';
+    Preset.Name := T('Presets.ImageSyncName');
+    Preset.Description := T('Presets.ImageSyncDesc');
     Preset.FilterRules := '{"include":["*.jpg","*.jpeg","*.png","*.gif","*.bmp","*.tiff"],"exclude":[]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
     
     if CreatePreset(Preset) > 0 then
     begin
-      OutputDebugString('CreateDefaultPresets: Created image sync preset');
+      LogDebug('CreateDefaultPresets: Created image sync preset');
     end;
     
     // 创建文档同步预设
-    Preset.Name := '文档同步';
-    Preset.Description := '文档文件同步设置，排除临时文件';
+    Preset.Name := T('Presets.DocumentSyncName');
+    Preset.Description := T('Presets.DocumentSyncDesc');
     Preset.FilterRules := '{"include":["*.doc","*.docx","*.pdf","*.txt","*.rtf"],"exclude":["*.tmp","*.temp","~$*"]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
     
     if CreatePreset(Preset) > 0 then
     begin
-      OutputDebugString('CreateDefaultPresets: Created document sync preset');
+      LogDebug('CreateDefaultPresets: Created document sync preset');
     end;
     
-    OutputDebugString('CreateDefaultPresets: Default presets creation completed');
+    LogDebug('CreateDefaultPresets: Default presets creation completed');
     
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('CreateDefaultPresets: Exception: ' + E.Message));
-      LogError('创建默认预设失败: ' + E.Message);
+      LogDebug('CreateDefaultPresets: Exception: ' + E.Message);
+      LogError(TFmt('Database.CreateDefaultPresetsFailedFmt', [E.Message]));
     end;
   end;
 end;
@@ -1357,7 +1368,7 @@ begin
   FDatabaseLock.Enter;
   try
     if not Assigned(FConnection) or not FConnection.Connected then
-      raise Exception.Create('数据库未连接');
+      raise Exception.Create(T('Database.NotConnected'));
     
     if not FConnection.InTransaction then
       FConnection.StartTransaction;

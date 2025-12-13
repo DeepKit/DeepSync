@@ -97,7 +97,7 @@ uses
   {$IFDEF MSWINDOWS}
   , uAutoStart
   {$ENDIF}
-  , FMX.Platform, System.Rtti;
+  , FMX.Platform, System.Rtti, UniBase.i18n;
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
@@ -125,7 +125,7 @@ begin
   FLblRemoteTitle.Parent := FLayoutRemote;
   FLblRemoteTitle.Align := TAlignLayout.Top;
   FLblRemoteTitle.Height := 30;
-  FLblRemoteTitle.Text := '🌐 远程同步';
+  FLblRemoteTitle.Text := '🌐 ' + T('Settings.RemoteSection');
   FLblRemoteTitle.StyledSettings := [];
   FLblRemoteTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblRemoteTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
@@ -136,7 +136,7 @@ begin
   FLblMyDeviceID.Position.X := 10;
   FLblMyDeviceID.Position.Y := 35;
   FLblMyDeviceID.Width := 100;
-  FLblMyDeviceID.Text := '本机设备 ID';
+  FLblMyDeviceID.Text := T('Settings.MyDeviceID');
   FLblMyDeviceID.StyledSettings := [];
   FLblMyDeviceID.TextSettings.FontColor := TAppTheme.TextPrimary;
   
@@ -148,7 +148,7 @@ begin
   FEditMyDeviceID.Width := 350;
   FEditMyDeviceID.Height := 28;
   FEditMyDeviceID.ReadOnly := True;
-  FEditMyDeviceID.TextPrompt := '正在获取...';
+  FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDLoading');
   
   // 复制按钮
   FBtnCopyID := TRectangle.Create(Self);
@@ -166,7 +166,7 @@ begin
   FLblBtnCopyID := TLabel.Create(Self);
   FLblBtnCopyID.Parent := FBtnCopyID;
   FLblBtnCopyID.Align := TAlignLayout.Client;
-  FLblBtnCopyID.Text := '📋 复制';
+  FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
   FLblBtnCopyID.StyledSettings := [];
   FLblBtnCopyID.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   FLblBtnCopyID.TextSettings.HorzAlign := TTextAlign.Center;
@@ -183,8 +183,7 @@ begin
   FLblRemoteHint.StyledSettings := [];
   FLblRemoteHint.TextSettings.Font.Size := 11;
   FLblRemoteHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblRemoteHint.Text := '将此 ID 分享给其他设备，对方在"设备管理"中添加后即可建立连接。' + sLineBreak +
-                         '双方都需要添加对方的设备 ID 才能同步。';
+  FLblRemoteHint.Text := T('Settings.RemoteHint');
 end;
 
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
@@ -196,7 +195,7 @@ begin
   if TPlatformServices.Current.SupportsPlatformService(IFMXClipboardService, ClipboardService) then
   begin
     ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
-    FLblBtnCopyID.Text := '✓ 已复制';
+    FLblBtnCopyID.Text := '✓ ' + T('Settings.CopyIDSucceeded');
     // 2秒后恢复
     TThread.CreateAnonymousThread(procedure
     begin
@@ -204,7 +203,7 @@ begin
       TThread.Queue(nil, procedure
       begin
         if Assigned(FLblBtnCopyID) then
-          FLblBtnCopyID.Text := '📋 复制';
+          FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
       end);
     end).Start;
   end;
@@ -243,7 +242,7 @@ begin
         if MyID <> '' then
           Form.FEditMyDeviceID.Text := MyID
         else
-          Form.FEditMyDeviceID.TextPrompt := 'Syncthing 未运行';
+          Form.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
       end;
     end);
   end).Start;
@@ -264,7 +263,7 @@ begin
   FLblStartupTitle.Parent := FLayoutStartup;
   FLblStartupTitle.Align := TAlignLayout.Top;
   FLblStartupTitle.Height := 30;
-  FLblStartupTitle.Text := '🚀 启动设置';
+  FLblStartupTitle.Text := '🚀 ' + T('Settings.StartupSection');
   FLblStartupTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblStartupTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   
@@ -274,7 +273,7 @@ begin
   FLblAutoStart.Position.X := 10;
   FLblAutoStart.Position.Y := 35;
   FLblAutoStart.Width := 200;
-  FLblAutoStart.Text := '开机自动启动';
+  FLblAutoStart.Text := T('Settings.AutoStart');
   FLblAutoStart.TextSettings.FontColor := TAppTheme.TextPrimary;
   
   // 开机自启动开关
@@ -348,34 +347,34 @@ end;
 
 procedure TSettingsForm.InitializeUI;
 begin
-  // 初始界面使用英文，避免在翻译前出现乱码
-  LblTitle.Text := '⚙️ Settings';
+  // 标题
+  LblTitle.Text := '⚙️ ' + T('Settings.Title');
   
   // 同步设置
-  LblSyncTitle.Text := '🔄 Sync settings';
-  LblParallelCopy.Text := 'Enable parallel copy';
-  LblParallelThreads.Text := 'Parallel threads';
-  LblHashCompare.Text := 'Enable hash comparison';
+  LblSyncTitle.Text := '🔄 ' + T('Settings.SyncSection');
+  LblParallelCopy.Text := T('Settings.ParallelCopy');
+  LblParallelThreads.Text := T('Settings.ParallelThreads');
+  LblHashCompare.Text := T('Settings.HashCompare');
   
   // 文件复制设置
-  LblFileCopyTitle.Text := '📁 File copy';
-  LblBufferSize.Text := 'Buffer size (MB)';
-  LblRetryCount.Text := 'Retry count';
+  LblFileCopyTitle.Text := '📁 ' + T('Settings.FileCopySection');
+  LblBufferSize.Text := T('Settings.BufferSize');
+  LblRetryCount.Text := T('Settings.RetryCount');
   
   // 回收站设置
-  LblRecycleTitle.Text := '🗑️ Recycle bin';
-  LblRetentionDays.Text := 'Retention days';
-  LblCleanupInterval.Text := 'Cleanup interval (hours)';
+  LblRecycleTitle.Text := '🗑️ ' + T('Settings.RecycleSection');
+  LblRetentionDays.Text := T('Settings.RetentionDays');
+  LblCleanupInterval.Text := T('Settings.CleanupInterval');
   
   // 日志设置
-  LblLogTitle.Text := '📝 Logs';
-  LblDebugOutput.Text := 'Debug output';
-  LblFileLogging.Text := 'File logging';
+  LblLogTitle.Text := '📝 ' + T('Settings.LogSection');
+  LblDebugOutput.Text := T('Settings.DebugOutput');
+  LblFileLogging.Text := T('Settings.FileLogging');
   
   // 按钮
-  LblBtnSave.Text := '💾 Save';
-  LblBtnReset.Text := '🔄 Reset defaults';
-  LblBtnCancel.Text := 'Cancel';
+  LblBtnSave.Text := '💾 ' + T('Common.Save');
+  LblBtnReset.Text := '🔄 ' + T('Settings.ResetDefaults');
+  LblBtnCancel.Text := T('Common.Cancel');
   
   // SpinBox 范围
   SpinParallelThreads.Min := 1;

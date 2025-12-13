@@ -10,7 +10,7 @@ uses
   System.Generics.Collections, System.IOUtils,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.Objects,
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
-  FMX.Effects, FMX.Memo.Types,
+  FMX.Effects, FMX.Memo.Types, FMX.TabControl,
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
   uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm,
   uQuickShareForm, uQuickShareManager,
@@ -71,6 +71,8 @@ type
     FDeviceManagerForm: TDeviceManagerForm;
     FQuickShareManager: TQuickShareManager;
     FQuickShareForm: TQuickShareForm;
+    FQuickShareFloatingForm: TQuickShareForm;
+    FQuickShareDockMode: TQuickShareDockMode;
     FScreenShareForm: TScreenShareForm;
     FForceClose: Boolean;
     {$IFDEF MSWINDOWS}
@@ -112,11 +114,13 @@ type
     procedure ShowScreenShareInfo;
     procedure InitializeQuickShare;
     procedure HandleQuickShareLog(Sender: TObject; const Msg: string);
+    procedure HandleQuickShareDockModeChanged(Sender: TObject; NewMode: TQuickShareDockMode);
     procedure RefreshDeviceManagerList;
     procedure CheckSyncthingStatus;
     procedure LoadWindowPosition;
     procedure SaveWindowPosition;
     procedure UpdateEmptyState;
+    procedure AutoStartRealtimeTasks;
   public
     procedure UpdateStatusBar;
   end;
@@ -132,7 +136,7 @@ uses
   System.DateUtils, uSyncthingModels, uAtomicWrite,
   FMX.DialogService, UniBase.FormState, UniBase.i18n, UniBase.Manager
   {$IFDEF MSWINDOWS}
-  , Winapi.Windows, Winapi.ShellAPI
+  , Winapi.Windows, Winapi.ShellAPI, FMX.Platform.Win
   {$ENDIF};
 
 function GetDataRootPath: string;
@@ -172,6 +176,9 @@ begin
   FCurrentFilter := stLocal;
   FShowAllTasks := False;
   FForceClose := False;
+  FQuickShareForm := nil;
+  FQuickShareFloatingForm := nil;
+  FQuickShareDockMode := qsdDocked;
   
   // 清理残留的临时文件
   TAtomicWrite.CleanupAppTempFiles;
@@ -199,21 +206,25 @@ begin
   FilterTasksByType(stLocal);  // 默认显示局域网任务
   UpdateStatusBar;
   
-  Log('OmniSync started', 0);
-  Log('Version 1.0.0 - FMX cross-platform edition', 0);
-  
-  // TODO: Re-enable UniBase i18n after fixing compilation
-  // UniBase.Manager.UniBase.WhenReady(
-  //   procedure ... );
+  Log(T('App.Started'), 0);
+  Log(T('App.StartedFMX'), 0);
   
   // 检测 Syncthing 安装状态
   CheckSyncthingStatus;
   
+  // 程序启动时自动启动所有启用的实时同步任务
+  AutoStartRealtimeTasks;
+  
   // 如果是最小化启动，隐藏窗口
   if StartMinimized then
   begin
+    {$IFDEF MSWINDOWS}
+    // 使用 Windows API 确保窗口完全隐藏
+    ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_HIDE);
+    {$ELSE}
     Self.Hide;
-    Log('已以最小化模式启动', 0);
+    {$ENDIF}
+    Log(T('App.StartedMinimized'), 0);
   end;
 end;
 
@@ -224,6 +235,7 @@ begin
   FreeAndNil(FTrayIcon);
   {$ENDIF}
   FreeAndNil(FScreenShareForm);
+  FreeAndNil(FQuickShareFloatingForm);
   FreeAndNil(FQuickShareForm);
   FreeAndNil(FQuickShareManager);
   FreeAndNil(FTaskManager);
@@ -231,17 +243,26 @@ begin
 end;
 
 procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);
+{$IFDEF MSWINDOWS}
+var
+  Wnd: HWND;
+{$ENDIF}
 begin
   if not FForceClose then
   begin
     // 最小化到托盘而不是关闭
     Action := TCloseAction.caNone;
-    Self.Hide;
     {$IFDEF MSWINDOWS}
+    // 使用 Windows API 确保窗口完全隐藏
+    Wnd := FMX.Platform.Win.FormToHWND(Self);
+    if Wnd <> 0 then
+      ShowWindow(Wnd, SW_HIDE);
     if Assigned(FTrayIcon) then
-      FTrayIcon.ShowBalloon('OmniSync', '程序已最小化到托盘，双击图标打开主窗口');
+      FTrayIcon.ShowBalloon(T('App.Name'), T('App.MinimizedBalloon'));
+    {$ELSE}
+    Self.Hide;
     {$ENDIF}
-    Log('已最小化到系统托盘', 0);
+    Log(T('App.Minimized'), 0);
   end
   else
     Action := TCloseAction.caFree;
@@ -257,7 +278,7 @@ begin
   FTrayIcon.OnExitClick := HandleTrayExitClick;
   FTrayIcon.OnStartAllClick := HandleTrayStartAllClick;
   FTrayIcon.OnPauseAllClick := HandleTrayPauseAllClick;
-  FTrayIcon.UpdateTooltip('OmniSync 全能同步');
+  FTrayIcon.UpdateTooltip(T('App.Name'));
   FTrayIcon.Show;
 end;
 
@@ -296,7 +317,7 @@ begin
   begin
     // 显示确认对话框
     TDialogService.MessageDialog(
-      Format('当前有 %d 个任务正在运行中，确定要退出吗？', [RunningCount]),
+      TFmt('App.ExitConfirm', [RunningCount]),
       TMsgDlgType.mtConfirmation,
       [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
       TMsgDlgBtn.mbNo,
@@ -306,7 +327,7 @@ begin
         if AResult = mrYes then
         begin
           FForceClose := True;
-          Log('用户退出程序', 0);
+          Log(T('App.UserExit'), 0);
           Application.Terminate;
         end;
       end);
@@ -314,7 +335,7 @@ begin
   else
   begin
     FForceClose := True;
-    Log('用户退出程序', 0);
+    Log(T('App.UserExit'), 0);
     Application.Terminate;
   end;
 end;
@@ -332,9 +353,9 @@ begin
     else
       FTaskManager.StartRemoteTask(Task.ID);
   end;
-  Log('已启动所有任务', 0);
+  Log(T('App.AllTasksStarted'), 0);
   if Assigned(FTrayIcon) then
-    FTrayIcon.ShowBalloon('OmniSync', '已启动所有同步任务');
+    FTrayIcon.ShowBalloon(T('App.Name'), T('App.AllTasksStarted'));
 end;
 
 procedure TMainForm.HandleTrayPauseAllClick(Sender: TObject);
@@ -350,9 +371,9 @@ begin
     else
       FTaskManager.StopRemoteTask(Task.ID);
   end;
-  Log('已暂停所有任务', 0);
+  Log(T('App.AllTasksPaused'), 0);
   if Assigned(FTrayIcon) then
-    FTrayIcon.ShowBalloon('OmniSync', '已暂停所有同步任务');
+    FTrayIcon.ShowBalloon(T('App.Name'), T('App.AllTasksPaused'));
 end;
 {$ENDIF}
 
@@ -476,15 +497,15 @@ end;
 
 procedure TMainForm.InitializeUI;
 begin
-  // 使用英文作为初始界面语言，防止在翻译前出现乱码
-  Caption := 'OmniSync - Universal Sync';
-  LblPageTitle.Text := '🏠 Local Sync';
-  LblPageSubtitle.Text := 'Local folder sync tasks';
-  LblSearchPlaceholder.Text := '🔍 Search tasks...';
-  LblBtnNewTask.Text := '+ New local task';
-  LblLogTitle.Text := '📝 Live log';
-  LblBtnClearLog.Text := 'Clear';
-  LblBtnExportLog.Text := 'Export';
+  // UI 文本通过 i18n 设置
+  Caption := TFmt('Main.WindowCaptionFmt', [T('App.Name')]);
+  LblPageTitle.Text := T('Nav.LocalTasks');
+  LblPageSubtitle.Text := T('Nav.LocalTasksDesc');
+  LblSearchPlaceholder.Text := '🔍 ' + T('Common.Search') + '...';
+  LblBtnNewTask.Text := T('Buttons.NewLocalTask');
+  LblLogTitle.Text := '📝 ' + T('Nav.Logs');
+  LblBtnClearLog.Text := T('Common.Clear');
+  LblBtnExportLog.Text := T('Common.Export');
 end;
 
 procedure TMainForm.HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
@@ -509,51 +530,51 @@ begin
   case NavItem of
     navLocalTasks:
       begin
-        LblPageTitle.Text := '🏠 Local Sync';
-        LblPageSubtitle.Text := 'Local folder sync tasks';
-        LblBtnNewTask.Text := '+ New local task';
+        LblPageTitle.Text := T('Nav.LocalTasks');
+        LblPageSubtitle.Text := T('Nav.LocalTasksDesc');
+        LblBtnNewTask.Text := T('Buttons.NewLocalTask');
         FilterTasksByType(stLocal);
       end;
     navRemoteTasks:
       begin
-        LblPageTitle.Text := '🌐 Remote Sync';
-        LblPageSubtitle.Text := 'Syncthing multi-device sync tasks';
-        LblBtnNewTask.Text := '+ New remote task';
+        LblPageTitle.Text := T('Nav.RemoteTasks');
+        LblPageSubtitle.Text := T('Nav.RemoteTasksDesc');
+        LblBtnNewTask.Text := T('Buttons.NewRemoteTask');
         FilterTasksByType(stRemote);
       end;
     navQuickShare:
       begin
-        LblPageTitle.Text := '⚡ Quick Share';
-        LblPageSubtitle.Text := 'File & text quick transfer';
+        LblPageTitle.Text := T('Nav.QuickShare');
+        LblPageSubtitle.Text := T('Nav.QuickShareDesc');
         ShowQuickShareInfo;
       end;
     navScreenShare:
       begin
-        LblPageTitle.Text := '🖥 Screen Sharing';
-        LblPageSubtitle.Text := 'Broadcast your screen to other devices';
+        LblPageTitle.Text := T('Nav.ScreenShare');
+        LblPageSubtitle.Text := T('Nav.ScreenShareDesc');
         ShowScreenShareInfo;
       end;
     navStats:
       begin
-        LblPageTitle.Text := '📊 Statistics';
-        LblPageSubtitle.Text := 'View sync statistics';
+        LblPageTitle.Text := T('Nav.Stats');
+        LblPageSubtitle.Text := T('Nav.StatsDesc');
         ShowStatsInfo;
       end;
     navLogs:
       begin
-        LblPageTitle.Text := '📝 Sync logs';
-        LblPageSubtitle.Text := 'View detailed sync logs';
+        LblPageTitle.Text := T('Nav.Logs');
+        LblPageSubtitle.Text := T('Nav.LogsDesc');
       end;
     navSettings:
       begin
-        LblPageTitle.Text := '⚙️ Settings';
-        LblPageSubtitle.Text := 'Configure application options';
+        LblPageTitle.Text := T('Nav.Settings');
+        LblPageSubtitle.Text := T('Nav.SettingsDesc');
         ShowSettingsInfo;
       end;
     navDevices:
       begin
-        LblPageTitle.Text := '📱 Devices';
-        LblPageSubtitle.Text := 'Manage Syncthing devices';
+        LblPageTitle.Text := T('Nav.Devices');
+        LblPageSubtitle.Text := T('Nav.DevicesDesc');
         ShowDevicesInfo;
       end;
   end;
@@ -599,7 +620,7 @@ begin
   // 如果没有任务，显示示例
   if FTaskCards.Count = 0 then
   begin
-    Log('暂无同步任务，点击"新建任务"开始', 0);
+    Log(T('Main.Tasks.NoTasksHint'), 0);
   end;
 end;
 
@@ -700,7 +721,7 @@ begin
     
     // 二次确认删除
     TDialogService.MessageDialog(
-      Format('确定要删除任务 "%s" 吗？', [Card.TaskName]),
+      TFmt('Main.Tasks.DeleteConfirm', [Card.TaskName]),
       TMsgDlgType.mtConfirmation,
       [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
       TMsgDlgBtn.mbNo,
@@ -748,7 +769,7 @@ begin
         if LocalDlg.ShowModal = mrOk then
         begin
           FTaskManager.UpdateLocalTask(Task.ID, LocalDlg.TaskData);
-          Log(Format('任务已更新: %s', [LocalDlg.TaskData.TaskName]), 0);
+          Log(TFmt('Main.Tasks.TaskUpdated', [LocalDlg.TaskData.TaskName]), 0);
         end;
       finally
         LocalDlg.Free;
@@ -777,7 +798,7 @@ begin
         if RemoteDlg.ShowModal = mrOk then
         begin
           FTaskManager.UpdateRemoteTask(Task.ID, RemoteDlg.TaskData);
-          Log(Format('远程任务已更新: %s', [RemoteDlg.TaskData.FolderLabel]), 0);
+          Log(TFmt('Main.Tasks.RemoteTaskUpdated', [RemoteDlg.TaskData.FolderLabel]), 0);
         end;
       finally
         RemoteDlg.Free;
@@ -844,9 +865,16 @@ begin
   // 任务完成通知
   {$IFDEF MSWINDOWS}
   if (CardStatus = ssComplete) and (OldStatus = ssRunning) and Assigned(FTrayIcon) then
-    FTrayIcon.ShowBalloon('同步完成', Format('任务 "%s" 已完成', [Task.Name]));
+    FTrayIcon.ShowBalloon(
+      T('TaskManager.SyncComplete'),
+      TFmt('TaskManager.TaskCompletedFmt', [Task.Name])
+    );
   if (CardStatus = ssError) and (OldStatus = ssRunning) and Assigned(FTrayIcon) then
-    FTrayIcon.ShowBalloon('同步出错', Format('任务 "%s" 发生错误', [Task.Name]), NIIF_ERROR);
+    FTrayIcon.ShowBalloon(
+      T('TaskManager.SyncErrorTitle'),
+      TFmt('TaskManager.TaskErrorFmt', [Task.Name]),
+      NIIF_ERROR
+    );
   {$ENDIF}
   
   UpdateStatusBar;
@@ -910,7 +938,9 @@ end;
 procedure TMainForm.UpdateStatusBar;
 var
   RunningCount, PausedCount, ErrorCount: Integer;
+  OnlineDevices: Integer;
   Card: TTaskCardFrame;
+  Dev: TSTDevice;
   TrayStatus: string;
 begin
   RunningCount := 0;
@@ -929,23 +959,36 @@ begin
   FSidePanel.RunningCount := RunningCount;
   FSidePanel.PausedCount := PausedCount;
   
-  LblStatusInfo.Text := Format('🟢 运行中 | 总任务: %d | 运行中: %d | %d 设备在线',
-    [FTaskCards.Count, RunningCount, 1]);
+  OnlineDevices := 0;
+  try
+    if Assigned(FTaskManager) and Assigned(FTaskManager.SyncthingAPI) then
+    begin
+      for Dev in FTaskManager.SyncthingAPI.Devices do
+        if Dev.Connected then
+          Inc(OnlineDevices);
+    end;
+  except
+    OnlineDevices := 0;
+  end;
+
+  LblStatusInfo.Text := TFmt('Main.StatusBarFmt',
+    [FTaskCards.Count, RunningCount, OnlineDevices]);
   
   {$IFDEF MSWINDOWS}
   // 更新托盘图标状态提示
   if Assigned(FTrayIcon) then
   begin
+    var AppName := T('App.Name');
     if ErrorCount > 0 then
-      TrayStatus := Format('OmniSync - %d 个任务出错', [ErrorCount])
+      TrayStatus := TFmt('Main.TrayStatusErrorFmt', [AppName, ErrorCount])
     else if RunningCount > 0 then
-      TrayStatus := Format('OmniSync - 同步中 (%d)', [RunningCount])
+      TrayStatus := TFmt('Main.TrayStatusSyncingFmt', [AppName, RunningCount])
     else if PausedCount > 0 then
-      TrayStatus := Format('OmniSync - %d 个任务已暂停', [PausedCount])
+      TrayStatus := TFmt('Main.TrayStatusPausedFmt', [AppName, PausedCount])
     else if FTaskCards.Count > 0 then
-      TrayStatus := Format('OmniSync - %d 个任务就绪', [FTaskCards.Count])
+      TrayStatus := TFmt('Main.TrayStatusReadyFmt', [AppName, FTaskCards.Count])
     else
-      TrayStatus := 'OmniSync 全能同步';
+      TrayStatus := TFmt('Main.TrayStatusIdleFmt', [AppName]);
     FTrayIcon.UpdateTooltip(TrayStatus);
   end;
   {$ENDIF}
@@ -1006,7 +1049,7 @@ end;
 procedure TMainForm.BtnClearLogClick(Sender: TObject);
 begin
   MemoLog.Lines.Clear;
-  Log('日志已清空', 0);
+  Log(T('Common.LogCleared'), 0);
 end;
 
 procedure TMainForm.BtnExportLogClick(Sender: TObject);
@@ -1017,14 +1060,14 @@ var
 begin
   if MemoLog.Lines.Count = 0 then
   begin
-    Log('日志为空，无需导出', 1);
+    Log(T('Common.LogEmpty'), 1);
     Exit;
   end;
   
   SaveDlg := TSaveDialog.Create(Self);
   try
-    SaveDlg.Title := '导出日志';
-    SaveDlg.Filter := '文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*';
+    SaveDlg.Title := T('Common.ExportLog');
+    SaveDlg.Filter := T('Common.TextFile') + ' (*.txt)|*.txt|' + T('Common.AllFiles') + ' (*.*)|*.*';
     SaveDlg.DefaultExt := 'txt';
     SaveDlg.FileName := Format('OmniSync_Log_%s.txt', [FormatDateTime('yyyymmdd_hhnnss', Now)]);
     
@@ -1034,15 +1077,15 @@ begin
       LogContent := TStringList.Create;
       try
         // 添加头部信息
-        LogContent.Add('OmniSync 全能同步 - 日志导出');
-        LogContent.Add('导出时间: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
-        LogContent.Add('────────────────────────────────────────');
+        LogContent.Add(T('Main.Logs.ExportHeader'));
+        LogContent.Add(T('Main.Logs.ExportTime') + ' ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
+        LogContent.Add(T('Main.Logs.ExportSeparator'));
         LogContent.Add('');
         LogContent.AddStrings(MemoLog.Lines);
         if TAtomicWrite.SaveStringList(FileName, LogContent, TEncoding.UTF8) then
-          Log(Format('日志已导出: %s', [FileName]), 0)
+          Log(TFmt('Main.Logs.ExportSuccess', [FileName]), 0)
         else
-          Log('日志导出失败', 2);
+          Log(T('Main.Logs.ExportFailed'), 2);
       finally
         LogContent.Free;
       end;
@@ -1107,34 +1150,34 @@ begin
   
   // 在日志区域显示统计信息
   MemoLog.Lines.Clear;
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('               📊 同步统计信息');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
+  MemoLog.Lines.Add('               📊 ' + T('Main.Stats.Title'));
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(Format('  📁 总任务数:     %d', [TotalTasks]));
-  MemoLog.Lines.Add(Format('  🏠 局域网任务:   %d', [LocalCount]));
-  MemoLog.Lines.Add(Format('  🌐 远程任务:     %d', [RemoteCount]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.TotalTasks', [TotalTasks]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.LocalTasks', [LocalCount]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.RemoteTasks', [RemoteCount]));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  任务状态分布:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add(Format('  🟢 运行中:       %d', [RunningCount]));
-  MemoLog.Lines.Add(Format('  ✅ 已完成:       %d', [CompleteCount]));
-  MemoLog.Lines.Add(Format('  🟡 已暂停:       %d', [PausedCount]));
-  MemoLog.Lines.Add(Format('  ⚪ 空闲:         %d', [IdleCount]));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add('  ' + T('Main.Stats.TaskStatusHeader'));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add(TFmt('Main.Stats.StatusRunning', [RunningCount]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.StatusComplete', [CompleteCount]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.StatusPaused', [PausedCount]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.StatusIdle', [IdleCount]));
   if ErrorCount > 0 then
-    MemoLog.Lines.Add(Format('  ❌ 错误:         %d', [ErrorCount]));
+    MemoLog.Lines.Add(TFmt('Main.Stats.StatusError', [ErrorCount]));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  Syncthing 设备:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add(Format('  📱 总设备数:     %d', [Length(Devices)]));
-  MemoLog.Lines.Add(Format('  🟢 在线设备:     %d', [OnlineDevices]));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add('  ' + T('Main.Stats.SyncthingHeader'));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add(TFmt('Main.Stats.TotalDevices', [Length(Devices)]));
+  MemoLog.Lines.Add(TFmt('Main.Stats.OnlineDevices', [OnlineDevices]));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add('  同步进度:');
-  MemoLog.Lines.Add('───────────────────────────────────────');
-  MemoLog.Lines.Add(Format('  📊 平均进度:     %.1f%%', [AvgProgress]));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add('  ' + T('Main.Stats.ProgressHeader'));
+  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+  MemoLog.Lines.Add(TFmt('Main.Stats.AvgProgress', [AvgProgress]));
   MemoLog.Lines.Add('');
   
   {$IFDEF MSWINDOWS}
@@ -1143,17 +1186,17 @@ begin
   if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
   begin
     UsedPercent := ((TotalBytes - FreeBytes) / TotalBytes) * 100;
-    MemoLog.Lines.Add('───────────────────────────────────────');
-    MemoLog.Lines.Add(Format('  💾 磁盘空间 (%s:):', [DriveLetter]));
-    MemoLog.Lines.Add('───────────────────────────────────────');
-    MemoLog.Lines.Add(Format('  总容量:         %.1f GB', [TotalBytes / (1024*1024*1024)]));
-    MemoLog.Lines.Add(Format('  可用空间:       %.1f GB', [FreeBytes / (1024*1024*1024)]));
-    MemoLog.Lines.Add(Format('  使用率:         %.1f%%', [UsedPercent]));
+    MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+    MemoLog.Lines.Add(TFmt('Main.Stats.DiskSpaceHeader', [DriveLetter]));
+    MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
+    MemoLog.Lines.Add(TFmt('Main.Stats.TotalCapacity', [TotalBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(TFmt('Main.Stats.FreeSpace', [FreeBytes / (1024*1024*1024)]));
+    MemoLog.Lines.Add(TFmt('Main.Stats.UsagePercent', [UsedPercent]));
     MemoLog.Lines.Add('');
   end;
   {$ENDIF}
   
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
 end;
 
 procedure TMainForm.ShowSettingsInfo;
@@ -1162,24 +1205,24 @@ var
 begin
   // 显示设置摘要
   MemoLog.Lines.Clear;
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('               ⚙️ 应用设置');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
+  MemoLog.Lines.Add('               ' + T('Main.Settings.Title'));
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  📂 数据存储位置:');
+  MemoLog.Lines.Add('  ' + T('Main.Settings.DataPath'));
   MemoLog.Lines.Add('     ' + GetDataRootPath);
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  点击"编辑设置"打开设置对话框...');
+  MemoLog.Lines.Add('  ' + T('Main.Settings.EditSettingsHint'));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
   
   // 打开设置对话框
   Dlg := TSettingsForm.Create(Self);
   try
     if Dlg.ShowModal = mrOk then
-      Log('设置已保存', 0)
+      Log(T('Main.Logs.SettingsSaved'), 0)
     else
-      Log('设置未保存', 1);
+      Log(T('Main.Logs.SettingsCancelled'), 1);
   finally
     Dlg.Free;
   end;
@@ -1195,11 +1238,11 @@ begin
   try
     if FTaskManager.AddSyncthingDevice(NewDevice) then
     begin
-      Log(Format('添加设备成功: %s', [NewDevice.Name]), 0);
+      Log(TFmt('Main.Tasks.DeviceAddedSuccess', [NewDevice.Name]), 0);
       RefreshDeviceManagerList;
     end
     else
-      Log('添加设备失败', 2);
+      Log(T('Main.Tasks.DeviceAddFailed'), 2);
   finally
     NewDevice.Free;
   end;
@@ -1216,11 +1259,11 @@ begin
   begin
     if FTaskManager.RemoveSyncthingDevice(SelectedID) then
     begin
-      Log(Format('移除设备成功: %s...', [Copy(SelectedID, 1, 7)]), 0);
+      Log(TFmt('Main.Tasks.DeviceRemovedSuccess', [Copy(SelectedID, 1, 7)]), 0);
       RefreshDeviceManagerList;
     end
     else
-      Log('移除设备失败', 2);
+      Log(T('Main.Tasks.DeviceRemoveFailed'), 2);
   end;
 end;
 
@@ -1244,21 +1287,21 @@ begin
   // 先在日志区显示摘要
   DevicesArr := FTaskManager.GetSyncthingDevices;
   MemoLog.Lines.Clear;
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('               📱 设备管理');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
+  MemoLog.Lines.Add('               ' + T('Main.Devices.Title'));
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+  MemoLog.Lines.Add(TFmt('Main.Devices.DevicesFound', [Length(DevicesArr)]));
   MemoLog.Lines.Add('');
   for I := 0 to High(DevicesArr) do
   begin
     if DevicesArr[I].Connected then
-      MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+      MemoLog.Lines.Add(TFmt('Main.Devices.DeviceOnline', [DevicesArr[I].Name]))
     else
-      MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
+      MemoLog.Lines.Add(TFmt('Main.Devices.DeviceOffline', [DevicesArr[I].Name]));
   end;
   MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  MemoLog.Lines.Add(T('Main.Logs.Header'));
   
   // 打开设备管理对话框
   FDeviceManagerForm := TDeviceManagerForm.Create(Self);
@@ -1283,21 +1326,21 @@ begin
     // 更新日志区域显示最新状态
     DevicesArr := FTaskManager.GetSyncthingDevices;
     MemoLog.Lines.Clear;
-    MemoLog.Lines.Add('═══════════════════════════════════════');
-    MemoLog.Lines.Add('               📱 设备管理');
-    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add(T('Main.Logs.Header'));
+    MemoLog.Lines.Add('               ' + T('Main.Devices.Title'));
+    MemoLog.Lines.Add(T('Main.Logs.Header'));
     MemoLog.Lines.Add('');
-    MemoLog.Lines.Add(Format('  已发现 %d 个设备', [Length(DevicesArr)]));
+    MemoLog.Lines.Add(TFmt('Main.Devices.DevicesFound', [Length(DevicesArr)]));
     MemoLog.Lines.Add('');
     for I := 0 to High(DevicesArr) do
     begin
       if DevicesArr[I].Connected then
-        MemoLog.Lines.Add(Format('  🟢 %s', [DevicesArr[I].Name]))
+        MemoLog.Lines.Add(TFmt('Main.Devices.DeviceOnline', [DevicesArr[I].Name]))
       else
-        MemoLog.Lines.Add(Format('  ⚪ %s', [DevicesArr[I].Name]));
+        MemoLog.Lines.Add(TFmt('Main.Devices.DeviceOffline', [DevicesArr[I].Name]));
     end;
     MemoLog.Lines.Add('');
-    MemoLog.Lines.Add('═══════════════════════════════════════');
+    MemoLog.Lines.Add(T('Main.Logs.Header'));
   finally
     FDeviceManagerForm.Free;
     FDeviceManagerForm := nil;
@@ -1306,43 +1349,15 @@ end;
 
 procedure TMainForm.CheckSyncthingStatus;
 begin
-  // 检测 Syncthing 是否安装
+  // 静默检测 Syncthing：若未安装则尝试从内置压缩包自动解压
   if not FTaskManager.IsSyncthingInstalled then
   begin
-    Log('⚠ Syncthing 未安装 - 远程同步功能不可用', 1);
-    Log('提示: 局域网同步功能可正常使用', 0);
-    Log('下载 Syncthing: https://syncthing.net/downloads/', 0);
-    
-    // 延迟显示提示对话框
-    TThread.CreateAnonymousThread(
-      procedure
-      begin
-        Sleep(500);
-        TThread.Queue(nil,
-          procedure
-          begin
-            TDialogService.MessageDialog(
-              'Syncthing not installed' + #13#10 + #13#10 +
-              'Remote sync requires Syncthing.' + #13#10 +
-              'LAN sync still works.' + #13#10 + #13#10 +
-              'Download Syncthing from official website?',
-              TMsgDlgType.mtInformation,
-              [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
-              TMsgDlgBtn.mbNo,
-              0,
-              procedure(const AResult: TModalResult)
-              begin
-                if AResult = mrYes then
-                begin
-                  Winapi.ShellAPI.ShellExecute(0, 'open', 'https://syncthing.net/downloads/', nil, nil, SW_SHOWNORMAL);
-                end;
-              end);
-          end);
-      end).Start;
+    Log(T('Main.Tasks.SyncthingNotReady'), 1);
+    Log(T('Main.Tasks.SyncthingHint'), 0);
   end
   else
   begin
-    Log('✓ Syncthing 已安装: ' + FTaskManager.GetSyncthingPath, 0);
+    Log(T('Main.Tasks.SyncthingReady') + ' ' + FTaskManager.GetSyncthingPath, 0);
   end;
 end;
 
@@ -1393,17 +1408,17 @@ begin
     ScrollBoxCards.Visible := False;
     LayoutEmptyState.Visible := True;
     
-  // 根据当前过滤类型更新空状态文本
-  if FCurrentFilter = stLocal then
-  begin
-    LblEmptyTitle.Text := 'No local sync tasks yet';
-    LblEmptySubtitle.Text := 'Click the button below to create your first local sync task';
-  end
-  else
-  begin
-    LblEmptyTitle.Text := 'No remote sync tasks yet';
-    LblEmptySubtitle.Text := 'Click the button below to create your first remote sync task';
-  end;
+    // 根据当前过滤类型更新空状态文本（使用国际化）
+    if FCurrentFilter = stLocal then
+    begin
+      LblEmptyTitle.Text := T('Empty.LocalTitle');
+      LblEmptySubtitle.Text := T('Empty.LocalSubtitle');
+    end
+    else
+    begin
+      LblEmptyTitle.Text := T('Empty.RemoteTitle');
+      LblEmptySubtitle.Text := T('Empty.RemoteSubtitle');
+    end;
   end
   else
   begin
@@ -1421,10 +1436,14 @@ begin
   FQuickShareManager.OnLog := HandleQuickShareLog;
   
   FQuickShareForm := TQuickShareForm.Create(Self);
-  FQuickShareForm.Parent := LayoutContent;
+  FQuickShareForm.Parent := LayoutCards;  // 嵌入到卡片区域
+  // FMX中Form无法设置Align，改为动态设置大小
+  // FQuickShareForm.Align := TAlignLayout.Client;  // 填充整个区域
   FQuickShareForm.Visible := False;
   FQuickShareForm.SetManager(FQuickShareManager);
   FQuickShareForm.OnLog := HandleQuickShareLog;
+  FQuickShareForm.DockMode := qsdDocked;
+  FQuickShareForm.OnDockModeChanged := HandleQuickShareDockModeChanged;
 end;
 
 procedure TMainForm.ShowQuickShareInfo;
@@ -1433,33 +1452,104 @@ begin
   if not Assigned(FQuickShareManager) then
     InitializeQuickShare;
   
-  // 显示快传界面
-  if Assigned(FQuickShareForm) then
-  begin
-    FQuickShareForm.Visible := True;
-    FQuickShareForm.BringToFront;
-  end;
-  
   // 隐藏任务相关UI
   ScrollBoxCards.Visible := False;
   LayoutEmptyState.Visible := False;
   
-  MemoLog.Lines.Clear;
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('               ⚡ 快传');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  📁 文件快传 - 快速发送文件到远程设备');
-  MemoLog.Lines.Add('  📝 文字快传 - 快速发送文字/剪贴板内容');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  快传目录: ' + FQuickShareManager.QuickSharePath);
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  // 根据当前 Dock 模式显示快传界面
+  if FQuickShareDockMode = qsdDocked then
+  begin
+    if Assigned(FQuickShareForm) then
+    begin
+      FQuickShareForm.Parent := LayoutCards;
+      // FQuickShareForm.Align := TAlignLayout.Client;  // FMX Form不支持Align
+      FQuickShareForm.DockMode := qsdDocked;
+      FQuickShareForm.Visible := True;
+      FQuickShareForm.BringToFront;
+    end;
+    if Assigned(FQuickShareFloatingForm) then
+      FQuickShareFloatingForm.Visible := False;
+  end
+  else // 浮动模式
+  begin
+    if not Assigned(FQuickShareFloatingForm) then
+    begin
+      FQuickShareFloatingForm := TQuickShareForm.Create(Self);
+      FQuickShareFloatingForm.SetManager(FQuickShareManager);
+      FQuickShareFloatingForm.OnLog := HandleQuickShareLog;
+      FQuickShareFloatingForm.DockMode := qsdFloating;
+      FQuickShareFloatingForm.OnDockModeChanged := HandleQuickShareDockModeChanged;
+    end;
+    FQuickShareFloatingForm.Visible := True;
+    if Assigned(FQuickShareForm) then
+      FQuickShareForm.Visible := False;
+  end;
+  
+  Log(T('Nav.QuickShare') + ' - ' + T('Nav.QuickShareDesc'), 0);
+  Log(TFmt('Main.QuickSharePathFmt', [FQuickShareManager.QuickSharePath]), 0);
 end;
 
 procedure TMainForm.HandleQuickShareLog(Sender: TObject; const Msg: string);
 begin
-  Log('[快传] ' + Msg, 0);
+  Log(TFmt('Main.Tasks.QuickSharePrefix', [Msg]), 0);
+end;
+
+procedure TMainForm.HandleQuickShareDockModeChanged(Sender: TObject; NewMode: TQuickShareDockMode);
+begin
+  FQuickShareDockMode := NewMode;
+
+  case NewMode of
+    qsdDocked:
+      begin
+        if Assigned(FQuickShareFloatingForm) then
+          FQuickShareFloatingForm.Visible := False;
+        if Assigned(FQuickShareForm) then
+        begin
+          FQuickShareForm.DockMode := qsdDocked;
+          FQuickShareForm.Parent := LayoutCards;
+          // FQuickShareForm.Align := TAlignLayout.Client;  // FMX Form不支持Align
+          FQuickShareForm.Visible := True;
+          FQuickShareForm.BringToFront;
+        end;
+      end;
+    qsdFloating:
+      begin
+        if not Assigned(FQuickShareFloatingForm) then
+        begin
+          FQuickShareFloatingForm := TQuickShareForm.Create(Self);
+          FQuickShareFloatingForm.SetManager(FQuickShareManager);
+          FQuickShareFloatingForm.OnLog := HandleQuickShareLog;
+          FQuickShareFloatingForm.OnDockModeChanged := HandleQuickShareDockModeChanged;
+        end;
+        FQuickShareFloatingForm.DockMode := qsdFloating;
+        FQuickShareFloatingForm.Visible := True;
+        if Assigned(FQuickShareForm) then
+          FQuickShareForm.Visible := False;
+      end;
+  end;
+end;
+
+procedure TMainForm.AutoStartRealtimeTasks;
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+  RealtimeCount: Integer;
+begin
+  // 程序启动时自动启动所有启用的实时同步任务
+  RealtimeCount := 0;
+  Tasks := FTaskManager.GetLocalTasks;
+  for Task in Tasks do
+  begin
+    // 检查任务是否启用且是实时同步模式 (SyncMode = 1)
+    if Task.Enabled and (Task.LocalTaskData.SyncMode = 1) then
+    begin
+      FTaskManager.StartLocalTask(Task.ID);
+      Inc(RealtimeCount);
+    end;
+  end;
+  
+  if RealtimeCount > 0 then
+    Log(TFmt('Main.Tasks.AutoStartTasks', [RealtimeCount]), 0);
 end;
 
 procedure TMainForm.ShowScreenShareInfo;
@@ -1468,8 +1558,14 @@ begin
   if not Assigned(FScreenShareForm) then
   begin
     FScreenShareForm := TScreenShareForm.Create(Self);
-    FScreenShareForm.Parent := LayoutContent;
+    FScreenShareForm.Parent := LayoutCards;  // 嵌入到卡片区域
+    // FMX中Form无法设置Align，改为动态设置大小
+    // FScreenShareForm.Align := TAlignLayout.Client;  // 填充整个区域
   end;
+  
+  // 隐藏任务相关UI
+  ScrollBoxCards.Visible := False;
+  LayoutEmptyState.Visible := False;
   
   // 传递 Syncthing API 并刷新设备列表
   FScreenShareForm.SetSyncthingAPI(FTaskManager.SyncthingAPI);
@@ -1479,21 +1575,8 @@ begin
   FScreenShareForm.Visible := True;
   FScreenShareForm.BringToFront;
   
-  // 隐藏任务相关UI
-  ScrollBoxCards.Visible := False;
-  LayoutEmptyState.Visible := False;
-  
-  MemoLog.Lines.Clear;
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('               🖥 屏幕共享');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  📺 广播屏幕 - 选择设备后开始共享');
-  MemoLog.Lines.Add('  👁 观看屏幕 - 输入 IP 连接观看');
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('  默认端口: ' + IntToStr(SCREEN_SHARE_PORT));
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add('═══════════════════════════════════════');
+  Log(T('Nav.ScreenShare') + ' - ' + T('Nav.ScreenShareDesc'), 0);
+  Log(TFmt('Main.ScreenShareDefaultPortFmt', [SCREEN_SHARE_PORT]), 0);
 end;
 
 end.

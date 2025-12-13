@@ -32,7 +32,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Hash, System.NetEncoding, System.StrUtils,
   Vcl.Dialogs, Vcl.Graphics, Vcl.ExtCtrls, Winapi.ShellAPI, Winapi.Windows,
-  FireDAC.Comp.Client, FireDAC.Stan.Param, Data.DB, uBasicProtection;
+  FireDAC.Comp.Client, FireDAC.Stan.Param, Data.DB, UniBase.i18n, uBasicProtection;
 
 type
   // 加密算法类型
@@ -123,7 +123,7 @@ class procedure TAntiTamperPackage.Initialize(const AConfig: TAntiTamperConfig);
 begin
   FConfig := AConfig;
   FInitialized := True;
-  WriteLog('防篡改包初始化完成');
+  WriteLog(T('AntiTamper.InitCompleted'));
 end;
 
 class procedure TAntiTamperPackage.WriteLog(const AMessage: string);
@@ -252,7 +252,7 @@ end;
 class function TAntiTamperPackage.EncryptImageData(const ImageData: TBytes): TBytes;
 begin
   if not FInitialized then
-    raise Exception.Create('防篡改包未初始化');
+    raise Exception.Create(T('AntiTamper.NotInitialized'));
   
   // 根据配置选择加密算法
   case FConfig.EncryptionType of
@@ -261,19 +261,19 @@ begin
     etAES256:
       Result := TBasicProtection.EncryptBinaryData(ImageData, GetEffectiveKeyString);
   else
-    raise Exception.Create('未知的加密类型');
+    raise Exception.Create(T('AntiTamper.UnknownEncryptionType'));
   end;
   
   if FConfig.EncryptionType = etAES256 then
-    WriteLog(Format('使用AES-256加密，数据长度: %d bytes', [Length(Result)]))
+    WriteLog(TFmt('AntiTamper.UsingAesEncryptLenFmt', [Length(Result)]))
   else
-    WriteLog(Format('使用XOR加密，数据长度: %d bytes', [Length(Result)]));
+    WriteLog(TFmt('AntiTamper.UsingXorEncryptLenFmt', [Length(Result)]));
 end;
 
 class function TAntiTamperPackage.DecryptImageData(const EncryptedData: TBytes): TBytes;
 begin
   if not FInitialized then
-    raise Exception.Create('防篡改包未初始化');
+    raise Exception.Create(T('AntiTamper.NotInitialized'));
   
   // 根据配置选择解密算法
   case FConfig.EncryptionType of
@@ -282,13 +282,13 @@ begin
     etAES256:
       Result := TBasicProtection.DecryptBinaryData(EncryptedData, GetEffectiveKeyString);
   else
-    raise Exception.Create('未知的加密类型');
+    raise Exception.Create(T('AntiTamper.UnknownEncryptionType'));
   end;
   
   if FConfig.EncryptionType = etAES256 then
-    WriteLog(Format('使用AES-256解密，数据长度: %d bytes', [Length(Result)]))
+    WriteLog(TFmt('AntiTamper.UsingAesDecryptLenFmt', [Length(Result)]))
   else
-    WriteLog(Format('使用XOR解密，数据长度: %d bytes', [Length(Result)]));
+    WriteLog(TFmt('AntiTamper.UsingXorDecryptLenFmt', [Length(Result)]));
 end;
 
 class function TAntiTamperPackage.VerifyImageIntegrity(const DecryptedData: TBytes; const ExpectedHash: string): Boolean;
@@ -300,7 +300,7 @@ begin
   Result := SameText(ActualHash, ExpectedHash);
   
   if not Result then
-    WriteLog(Format('SHA-256校验失败: 期望=%s, 实际=%s', [ExpectedHash, ActualHash]));
+    WriteLog(TFmt('AntiTamper.Sha256VerifyFailedExpectedActualFmt', [ExpectedHash, ActualHash]));
 end;
 
 class function TAntiTamperPackage.SetupDatabase(AConnection: TFDConnection): Boolean;
@@ -336,15 +336,15 @@ begin
           '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
           ')';
         Query.ExecSQL;
-        WriteLog('防篡改数据表创建成功');
+        WriteLog(T('AntiTamper.TableCreated'));
       end
       else
       begin
         // 表已存在，升级表结构
-        WriteLog('防篡改数据表已存在，检查并升级字段');
+        WriteLog(T('AntiTamper.TableExistsUpgrading'));
         if not UpgradeDatabase(AConnection) then
         begin
-          WriteLog('升级数据表失败');
+          WriteLog(T('AntiTamper.UpgradeTableFailed'));
           Exit;
         end;
       end;
@@ -357,7 +357,7 @@ begin
   except
     on E: Exception do
     begin
-      WriteLog('设置防篡改数据表失败: ' + E.Message);
+      WriteLog(TFmt('AntiTamper.SetupTableFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -377,17 +377,17 @@ begin
       try
         Query.SQL.Text := 'ALTER TABLE ' + FConfig.TableName + ' ADD COLUMN sha256_hash TEXT';
         Query.ExecSQL;
-        WriteLog('sha256_hash字段添加成功');
+        WriteLog(T('AntiTamper.Sha256ColumnAdded'));
       except
-        WriteLog('sha256_hash字段可能已存在');
+        WriteLog(T('AntiTamper.Sha256ColumnMayExist'));
       end;
       // 为现有表添加hmac_sha256字段
       try
         Query.SQL.Text := 'ALTER TABLE ' + FConfig.TableName + ' ADD COLUMN hmac_sha256 TEXT';
         Query.ExecSQL;
-        WriteLog('hmac_sha256字段添加成功');
+        WriteLog(T('AntiTamper.HmacColumnAdded'));
       except
-        WriteLog('hmac_sha256字段可能已存在');
+        WriteLog(T('AntiTamper.HmacColumnMayExist'));
       end;
       
       Result := True;
@@ -398,7 +398,7 @@ begin
   except
     on E: Exception do
     begin
-      WriteLog('升级数据库失败: ' + E.Message);
+      WriteLog(TFmt('AntiTamper.UpgradeDatabaseFailedFmt', [E.Message]));
       Result := False;
     end;
   end;
@@ -416,13 +416,13 @@ begin
   try
     if Length(AImageData) = 0 then
     begin
-      WriteLog('图像数据为空: ' + AImageKey);
+      WriteLog(TFmt('AntiTamper.ImageDataEmptyFmt', [AImageKey]));
       Exit;
     end;
     
     // 计算原始图像数据的SHA-256
     Sha256Hex := CalculateSHA256(AImageData);
-    WriteLog(Format('图像 %s 的SHA-256: %s', [AImageKey, Sha256Hex]));
+    WriteLog(TFmt('AntiTamper.ImageSha256Fmt', [AImageKey, Sha256Hex]));
     
     // 加密图像数据
     EncryptedData := EncryptImageData(AImageData);
@@ -470,7 +470,7 @@ begin
       Query.ParamByName('md5').AsString := '';
       Query.ExecSQL;
       
-      WriteLog(Format('安全图像保存成功: %s', [AImageKey]));
+      WriteLog(TFmt('AntiTamper.SaveSecureImageSuccessFmt', [AImageKey]));
       Result := True;
       
     finally
@@ -479,7 +479,7 @@ begin
   except
     on E: Exception do
     begin
-      WriteLog(Format('保存安全图像失败: %s - %s', [AImageKey, E.Message]));
+      WriteLog(TFmt('AntiTamper.SaveSecureImageFailedFmt', [AImageKey, E.Message]));
       Result := False;
     end;
   end;
@@ -499,20 +499,20 @@ begin
   try
     if not Assigned(AImage) then
     begin
-      WriteLog('Image控件未分配: ' + AImageKey);
+      WriteLog(TFmt('AntiTamper.ImageControlNotAssignedFmt', [AImageKey]));
       Exit;
     end;
     
     if not ATable.Active then
     begin
-      WriteLog('数据表未激活: ' + AImageKey);
+      WriteLog(TFmt('AntiTamper.TableNotActiveFmt', [AImageKey]));
       Exit;
     end;
     
     // 查找记录
     if ATable.Locate('image_key', AImageKey, []) then
     begin
-      WriteLog('在数据库中找到记录: ' + AImageKey);
+      WriteLog(TFmt('AntiTamper.RecordFoundFmt', [AImageKey]));
       
       // 获取字段
       var ImageField := ATable.FieldByName('image_data');
@@ -532,29 +532,29 @@ begin
           SetLength(EncryptedData, MemoryStream.Size);
           MemoryStream.ReadBuffer(EncryptedData[0], MemoryStream.Size);
           
-          WriteLog(Format('加密数据长度: %d bytes - %s', [Length(EncryptedData), AImageKey]));
+          WriteLog(TFmt('AntiTamper.EncryptedDataLenFmt', [Length(EncryptedData), AImageKey]));
           
           // 解密数据
           DecryptedData := DecryptImageData(EncryptedData);
-          WriteLog(Format('解密数据长度: %d bytes - %s', [Length(DecryptedData), AImageKey]));
+          WriteLog(TFmt('AntiTamper.DecryptedDataLenFmt', [Length(DecryptedData), AImageKey]));
           
           // SHA-256完整性校验（严格：字段必须存在）
           if not Assigned(SHAField) or SHAField.IsNull then
           begin
-            HandleSecurityViolation(AImageKey, '缺少 sha256_hash 字段或为空');
+            HandleSecurityViolation(AImageKey, T('AntiTamper.MissingSha256Field'));
             Exit;
           end;
           ExpectedMD5 := SHAField.AsString;
           if not VerifyImageIntegrity(DecryptedData, ExpectedMD5) then
           begin
-            WriteLog(Format('SHA-256校验失败: %s', [AImageKey]));
-            HandleSecurityViolation(AImageKey, 'SHA-256校验失败，图像数据可能被篡改');
+            WriteLog(TFmt('AntiTamper.Sha256VerifyFailedKeyFmt', [AImageKey]));
+            HandleSecurityViolation(AImageKey, T('AntiTamper.ImageMayBeTamperedSha256'));
             Exit;
           end;
           // HMAC 校验（严格：字段必须存在且匹配）
           if not Assigned(HMACField) or HMACField.IsNull then
           begin
-            HandleSecurityViolation(AImageKey, '缺少 hmac_sha256 字段或为空');
+            HandleSecurityViolation(AImageKey, T('AntiTamper.MissingHmacField'));
             Exit;
           end;
           if FConfig.EnableHMAC then
@@ -563,13 +563,13 @@ begin
             var ActualHMAC := ComputeHMACSHA256(DecryptedData);
             if not SameText(ExpectedHMAC, ActualHMAC) then
             begin
-              WriteLog(Format('HMAC-SHA256校验失败: %s', [AImageKey]));
-              HandleSecurityViolation(AImageKey, 'HMAC-SHA256校验失败，图像数据可能被篡改');
+              WriteLog(TFmt('AntiTamper.HmacVerifyFailedKeyFmt', [AImageKey]));
+              HandleSecurityViolation(AImageKey, T('AntiTamper.ImageMayBeTamperedHmac'));
               Exit;
             end;
           end;
           
-          WriteLog(Format('SHA-256校验通过: %s', [AImageKey]));
+          WriteLog(TFmt('AntiTamper.Sha256VerifyOkFmt', [AImageKey]));
           
           // 从解密数据加载图像
           MemoryStream.Clear;
@@ -577,7 +577,7 @@ begin
           MemoryStream.Position := 0;
           
           AImage.Picture.LoadFromStream(MemoryStream);
-          WriteLog(Format('安全图像加载成功: %s, 尺寸: %dx%d', [AImageKey, AImage.Picture.Width, AImage.Picture.Height]));
+          WriteLog(TFmt('AntiTamper.SecureImageLoadedFmt', [AImageKey, AImage.Picture.Width, AImage.Picture.Height]));
           
           // 获取地址文本
           if not AddressField.IsNull then
@@ -591,18 +591,18 @@ begin
       end
       else
       begin
-        WriteLog('图像字段为空: ' + AImageKey);
+        WriteLog(TFmt('AntiTamper.ImageFieldNullFmt', [AImageKey]));
       end;
     end
     else
     begin
-      WriteLog('数据库中未找到记录: ' + AImageKey);
+      WriteLog(TFmt('AntiTamper.RecordNotFoundFmt', [AImageKey]));
     end;
     
   except
     on E: Exception do
     begin
-      WriteLog(Format('加载安全图像时出错: %s - %s', [AImageKey, E.Message]));
+      WriteLog(TFmt('AntiTamper.LoadSecureImageErrorFmt', [AImageKey, E.Message]));
       Result := False;
     end;
   end;
@@ -613,16 +613,18 @@ var
   ErrorMsg: string;
   Response: Integer;
 begin
-  WriteLog(Format('安全违规: %s - %s', [ImageKey, Reason]));
+  WriteLog(TFmt('AntiTamper.SecurityViolationFmt', [ImageKey, Reason]));
   
-  ErrorMsg := Format('安全检查失败！'#13#10#13#10 +
-    '图像: %s'#13#10 +
-    '原因: %s'#13#10#13#10 +
-    '检测到程序文件可能被篡改，为了您的安全，程序将退出。'#13#10 +
-    '请从官方网站下载最新版本。'#13#10#13#10 +
-    '是否现在访问官方下载页面？', [ImageKey, Reason]);
+  ErrorMsg :=
+    T('AntiTamper.SecurityDialogHeader') + sLineBreak + sLineBreak +
+    TFmt('AntiTamper.SecurityDialogImageFmt', [ImageKey]) + sLineBreak +
+    TFmt('AntiTamper.SecurityDialogReasonFmt', [Reason]) + sLineBreak + sLineBreak +
+    T('AntiTamper.SecurityDialogExitNotice') + sLineBreak +
+    T('AntiTamper.SecurityDialogDownloadNotice') + sLineBreak + sLineBreak +
+    T('AntiTamper.SecurityDialogAskOpen');
     
-  Response := MessageBox(0, PChar(ErrorMsg), '安全警告', MB_YESNO or MB_ICONERROR or MB_TOPMOST);
+  Response := MessageBox(0, PChar(ErrorMsg), PChar(T('AntiTamper.SecurityDialogTitle')),
+    MB_YESNO or MB_ICONERROR or MB_TOPMOST);
   
   if Response = IDYES then
   begin
@@ -631,7 +633,7 @@ begin
   end;
   
   // 强制退出程序
-  WriteLog('程序因安全违规退出');
+  WriteLog(T('AntiTamper.ExitDueToSecurityViolation'));
   ExitProcess(1);
 end;
 
@@ -646,7 +648,7 @@ begin
     Q.Connection := AConnection;
     Q.SQL.Text := 'DELETE FROM ' + FConfig.TableName;
     Q.ExecSQL;
-    WriteLog('已清空防篡改数据表');
+    WriteLog(T('AntiTamper.TableCleared'));
   finally
     Q.Free;
   end;
@@ -681,7 +683,7 @@ begin
     Q.ParamByName('sha').AsString := SHAHex;
     Q.ParamByName('hmac').AsString := HMACHex;
     Q.ExecSQL;
-    WriteLog('已播种最小合法记录 seed');
+    WriteLog(TFmt('AntiTamper.ReseededMinimalFmt', ['seed']));
   finally
     Q.Free;
   end;

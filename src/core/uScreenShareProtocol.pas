@@ -16,6 +16,7 @@ type
     ftKeyFrame,      // 关键帧 (完整 JPEG)
     ftDeltaFrame,    // 差分帧 (仅变化区域)
     ftAudio,         // 音频数据
+    ftCursor,        // 多光标数据 (归一化坐标 + 设备/昵称)
     ftControl,       // 控制消息
     ftHeartbeat      // 心跳
   );
@@ -57,6 +58,7 @@ type
     function BuildKeyFrame(const AJpegData: TBytes): TBytes;
     function BuildDeltaFrame(const AJpegData: TBytes; X, Y, W, H: Integer): TBytes;
     function BuildAudioPacket(const AAudioData: TBytes): TBytes;
+    function BuildCursorPacket(const ADeviceID, ANickname: string; AXNorm, AYNorm: Single): TBytes;
     function BuildControlPacket(ACommand: TControlCommand; AValue: Integer = 0): TBytes;
     function BuildHeartbeat: TBytes;
     
@@ -266,6 +268,81 @@ begin
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := Length(AAudioData);
   Packet.Data := AAudioData;
+  
+  Result := Packet.Serialize;
+end;
+
+function FloatToWordNorm(const AValue: Single): Word;
+var
+  V: Single;
+begin
+  // 将 0..1 归一化为 0..65535，超出范围的值进行裁剪
+  V := AValue;
+  if V < 0 then
+    V := 0
+  else if V > 1 then
+    V := 1;
+  Result := Round(V * 65535);
+end;
+
+function TPacketBuilder.BuildCursorPacket(const ADeviceID, ANickname: string;
+  AXNorm, AYNorm: Single): TBytes;
+var
+  Packet: TScreenSharePacket;
+  DevBytes, NameBytes: TBytes;
+  Data: TBytes;
+  Offset: Integer;
+  XWord, YWord: Word;
+begin
+  Inc(FSequenceNum);
+  
+  DevBytes := TEncoding.UTF8.GetBytes(ADeviceID);
+  NameBytes := TEncoding.UTF8.GetBytes(ANickname);
+  XWord := FloatToWordNorm(AXNorm);
+  YWord := FloatToWordNorm(AYNorm);
+  
+  // 数据格式:
+  // [2] XNorm (0..65535)
+  // [2] YNorm (0..65535)
+  // [1] DeviceIDLen (0..255)
+  // [N] DeviceID (UTF-8)
+  // [1] NickLen (0..255)
+  // [M] Nickname (UTF-8)
+  if Length(DevBytes) > 255 then
+    SetLength(DevBytes, 255);
+  if Length(NameBytes) > 255 then
+    SetLength(NameBytes, 255);
+  
+  SetLength(Data, 2 + 2 + 1 + Length(DevBytes) + 1 + Length(NameBytes));
+  
+  // 写入坐标
+  PUInt16(@Data[0])^ := XWord;
+  PUInt16(@Data[2])^ := YWord;
+  
+  // 写入 DeviceID
+  Offset := 4;
+  Data[Offset] := Byte(Length(DevBytes));
+  Inc(Offset);
+  if Length(DevBytes) > 0 then
+  begin
+    Move(DevBytes[0], Data[Offset], Length(DevBytes));
+    Inc(Offset, Length(DevBytes));
+  end;
+  
+  // 写入昵称
+  Data[Offset] := Byte(Length(NameBytes));
+  Inc(Offset);
+  if Length(NameBytes) > 0 then
+  begin
+    Move(NameBytes[0], Data[Offset], Length(NameBytes));
+    Inc(Offset, Length(NameBytes));
+  end;
+  
+  Packet.FrameType := ftCursor;
+  Packet.Timestamp := GetTickCount64;
+  Packet.SequenceNum := FSequenceNum;
+  Packet.DataSize := Length(Data);
+  Packet.Data := Data;
   
   Result := Packet.Serialize;
 end;

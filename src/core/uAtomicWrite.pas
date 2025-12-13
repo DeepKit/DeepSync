@@ -39,6 +39,7 @@ class function TAtomicWrite.WriteAllText(const FilePath, Content: string; Encodi
 var
   TempPath: string;
   UsedEncoding: TEncoding;
+  Dir: string;
 begin
   Result := False;
   TempPath := GetTempFilePath(FilePath);
@@ -49,8 +50,10 @@ begin
     UsedEncoding := Encoding;
   
   try
-    // 确保目录存在
-    TDirectory.CreateDirectory(TPath.GetDirectoryName(FilePath));
+    // 确保目录存在（忽略当前目录空路径）
+    Dir := TPath.GetDirectoryName(FilePath);
+    if (Dir <> '') and not TDirectory.Exists(Dir) then
+      TDirectory.CreateDirectory(Dir);
     
     // 写入临时文件
     TFile.WriteAllText(TempPath, Content, UsedEncoding);
@@ -91,12 +94,15 @@ end;
 class function TAtomicWrite.WriteAllBytes(const FilePath: string; const Content: TBytes): Boolean;
 var
   TempPath: string;
+  Dir: string;
 begin
   Result := False;
   TempPath := GetTempFilePath(FilePath);
   
   try
-    TDirectory.CreateDirectory(TPath.GetDirectoryName(FilePath));
+    Dir := TPath.GetDirectoryName(FilePath);
+    if (Dir <> '') and not TDirectory.Exists(Dir) then
+      TDirectory.CreateDirectory(Dir);
     TFile.WriteAllBytes(TempPath, Content);
     
     {$IFDEF MSWINDOWS}
@@ -134,6 +140,7 @@ class function TAtomicWrite.SaveStringList(const FilePath: string; List: TString
 var
   TempPath: string;
   UsedEncoding: TEncoding;
+  Dir: string;
 begin
   Result := False;
   TempPath := GetTempFilePath(FilePath);
@@ -144,7 +151,9 @@ begin
     UsedEncoding := Encoding;
   
   try
-    TDirectory.CreateDirectory(TPath.GetDirectoryName(FilePath));
+    Dir := TPath.GetDirectoryName(FilePath);
+    if (Dir <> '') and not TDirectory.Exists(Dir) then
+      TDirectory.CreateDirectory(Dir);
     List.SaveToFile(TempPath, UsedEncoding);
     
     {$IFDEF MSWINDOWS}

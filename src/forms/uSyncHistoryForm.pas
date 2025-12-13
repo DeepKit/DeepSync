@@ -77,7 +77,7 @@ function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer = -1):
 implementation
 
 uses
-  System.DateUtils, FMX.DialogService;
+  System.DateUtils, FMX.DialogService, UniBase.i18n;
 
 function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer): Boolean;
 var
@@ -102,7 +102,7 @@ constructor TSyncHistoryForm.Create(AOwner: TComponent);
 begin
   inherited CreateNew(AOwner);
   
-  Self.Caption := '同步历史';
+  Self.Caption := T('History.Title');
   Self.ClientWidth := 700;
   Self.ClientHeight := 550;
   Self.Position := TFormPosition.ScreenCenter;
@@ -153,7 +153,7 @@ begin
   LblTitle.Position.Y := 20;
   LblTitle.Width := 300;
   LblTitle.Height := 30;
-  LblTitle.Text := '📊 同步历史记录';
+  LblTitle.Text := '📊 ' + T('History.Header');
   LblTitle.StyledSettings := [];
   
   // 过滤区
@@ -170,7 +170,7 @@ begin
   LblFilter.Position.Y := 6;
   LblFilter.Width := 80;
   LblFilter.Height := 20;
-  LblFilter.Text := '显示记录：';
+  LblFilter.Text := T('History.FilterLabel');
   LblFilter.StyledSettings := [];
   
   ComboFilter := TComboBox.Create(Self);
@@ -182,17 +182,17 @@ begin
   ComboFilter.OnChange := ComboFilterChange;
   
   Item := TListBoxItem.Create(ComboFilter);
-  Item.Text := '全部';
+  Item.Text := T('History.FilterAll');
   Item.Tag := 0;
   ComboFilter.AddObject(Item);
   
   Item := TListBoxItem.Create(ComboFilter);
-  Item.Text := '最近 7 天';
+  Item.Text := T('History.FilterLast7');
   Item.Tag := 7;
   ComboFilter.AddObject(Item);
   
   Item := TListBoxItem.Create(ComboFilter);
-  Item.Text := '最近 30 天';
+  Item.Text := T('History.FilterLast30');
   Item.Tag := 30;
   ComboFilter.AddObject(Item);
   
@@ -228,7 +228,7 @@ begin
   LblDetailsTitle.Position.Y := 0;
   LblDetailsTitle.Width := 280;
   LblDetailsTitle.Height := 25;
-  LblDetailsTitle.Text := '详细信息';
+  LblDetailsTitle.Text := T('History.DetailsTitle');
   LblDetailsTitle.StyledSettings := [];
   
   LblStartTime := TLabel.Create(Self);
@@ -237,7 +237,7 @@ begin
   LblStartTime.Position.Y := 35;
   LblStartTime.Width := 280;
   LblStartTime.Height := 20;
-  LblStartTime.Text := '开始时间: -';
+  LblStartTime.Text := TFmt('History.StartTime', ['-']);
   LblStartTime.StyledSettings := [];
   
   LblEndTime := TLabel.Create(Self);
@@ -246,7 +246,7 @@ begin
   LblEndTime.Position.Y := 58;
   LblEndTime.Width := 280;
   LblEndTime.Height := 20;
-  LblEndTime.Text := '结束时间: -';
+  LblEndTime.Text := TFmt('History.EndTime', ['-']);
   LblEndTime.StyledSettings := [];
   
   LblDuration := TLabel.Create(Self);
@@ -255,7 +255,7 @@ begin
   LblDuration.Position.Y := 81;
   LblDuration.Width := 280;
   LblDuration.Height := 20;
-  LblDuration.Text := '耗时: -';
+  LblDuration.Text := TFmt('History.Duration', ['-']);
   LblDuration.StyledSettings := [];
   
   LblFilesScanned := TLabel.Create(Self);
@@ -264,7 +264,7 @@ begin
   LblFilesScanned.Position.Y := 115;
   LblFilesScanned.Width := 280;
   LblFilesScanned.Height := 20;
-  LblFilesScanned.Text := '扫描文件: -';
+  LblFilesScanned.Text := TFmt('History.FilesScanned', [0]);
   LblFilesScanned.StyledSettings := [];
   
   LblFilesCopied := TLabel.Create(Self);
@@ -273,7 +273,7 @@ begin
   LblFilesCopied.Position.Y := 138;
   LblFilesCopied.Width := 280;
   LblFilesCopied.Height := 20;
-  LblFilesCopied.Text := '复制文件: -';
+  LblFilesCopied.Text := TFmt('History.FilesCopied', [0]);
   LblFilesCopied.StyledSettings := [];
   
   LblFilesUpdated := TLabel.Create(Self);
@@ -282,7 +282,7 @@ begin
   LblFilesUpdated.Position.Y := 161;
   LblFilesUpdated.Width := 280;
   LblFilesUpdated.Height := 20;
-  LblFilesUpdated.Text := '更新文件: -';
+  LblFilesUpdated.Text := TFmt('History.FilesUpdated', [0]);
   LblFilesUpdated.StyledSettings := [];
   
   LblFilesDeleted := TLabel.Create(Self);
@@ -291,7 +291,7 @@ begin
   LblFilesDeleted.Position.Y := 184;
   LblFilesDeleted.Width := 280;
   LblFilesDeleted.Height := 20;
-  LblFilesDeleted.Text := '删除文件: -';
+  LblFilesDeleted.Text := TFmt('History.FilesDeleted', [0]);
   LblFilesDeleted.StyledSettings := [];
   
   LblFilesSkipped := TLabel.Create(Self);
@@ -300,7 +300,7 @@ begin
   LblFilesSkipped.Position.Y := 207;
   LblFilesSkipped.Width := 280;
   LblFilesSkipped.Height := 20;
-  LblFilesSkipped.Text := '跳过文件: -';
+  LblFilesSkipped.Text := TFmt('History.FilesSkipped', [0]);
   LblFilesSkipped.StyledSettings := [];
   
   LblBytesTransferred := TLabel.Create(Self);
@@ -309,7 +309,7 @@ begin
   LblBytesTransferred.Position.Y := 241;
   LblBytesTransferred.Width := 280;
   LblBytesTransferred.Height := 20;
-  LblBytesTransferred.Text := '传输大小: -';
+  LblBytesTransferred.Text := TFmt('History.BytesTransferred', ['-']);
   LblBytesTransferred.StyledSettings := [];
   
   LblStatus := TLabel.Create(Self);
@@ -318,7 +318,7 @@ begin
   LblStatus.Position.Y := 275;
   LblStatus.Width := 280;
   LblStatus.Height := 20;
-  LblStatus.Text := '状态: -';
+  LblStatus.Text := TFmt('History.StatusOther', ['-']);
   LblStatus.StyledSettings := [];
   
   LblErrorMsg := TLabel.Create(Self);
@@ -351,7 +351,7 @@ begin
   LblBtnClear := TLabel.Create(Self);
   LblBtnClear.Parent := BtnClear;
   LblBtnClear.Align := TAlignLayout.Client;
-  LblBtnClear.Text := '清空历史';
+  LblBtnClear.Text := T('History.ClearButton');
   LblBtnClear.StyledSettings := [];
   LblBtnClear.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnClear.HitTest := False;
@@ -368,7 +368,7 @@ begin
   LblBtnClose := TLabel.Create(Self);
   LblBtnClose.Parent := BtnClose;
   LblBtnClose.Align := TAlignLayout.Client;
-  LblBtnClose.Text := '关闭';
+  LblBtnClose.Text := T('History.CloseButton');
   LblBtnClose.StyledSettings := [];
   LblBtnClose.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnClose.HitTest := False;
@@ -489,14 +489,22 @@ begin
     Item.Text := FormatDateTime('yyyy-mm-dd hh:nn', History.StartTime);
     
     if History.Status = 'success' then
-      StatusText := '✓ 成功'
+      StatusText := T('History.StatusSuccess')
     else if History.Status = 'error' then
-      StatusText := '✗ 错误'
+      StatusText := T('History.StatusError')
     else
-      StatusText := '• ' + History.Status;
+      StatusText := TFmt('History.StatusOther', [History.Status]);
     
-    Item.Detail := Format('%s | 文件: %d | %s', 
-      [History.SyncType, History.FilesCopied + History.FilesUpdated, StatusText]);
+    var SyncTypeText: string;
+    if SameText(History.SyncType, 'manual') then
+      SyncTypeText := T('SyncMode.Manual')
+    else if SameText(History.SyncType, 'realtime') then
+      SyncTypeText := T('SyncMode.Realtime')
+    else
+      SyncTypeText := History.SyncType;
+
+    Item.Detail := TFmt('History.ListItemDetail',
+      [SyncTypeText, History.FilesCopied + History.FilesUpdated, StatusText]);
   end;
   
   if ListView.Items.Count > 0 then
@@ -507,37 +515,37 @@ procedure TSyncHistoryForm.UpdateDetails(const AHistory: TSyncHistory);
 var
   Duration: Integer;
 begin
-  LblStartTime.Text := '开始时间: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.StartTime);
-  LblEndTime.Text := '结束时间: ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.EndTime);
+  LblStartTime.Text := TFmt('History.StartTime', [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.StartTime)]);
+  LblEndTime.Text := TFmt('History.EndTime', [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.EndTime)]);
   
   Duration := SecondsBetween(AHistory.EndTime, AHistory.StartTime);
-  LblDuration.Text := '耗时: ' + FormatDuration(Duration);
+  LblDuration.Text := TFmt('History.Duration', [FormatDuration(Duration)]);
   
-  LblFilesScanned.Text := Format('扫描文件: %d', [AHistory.FilesScanned]);
-  LblFilesCopied.Text := Format('复制文件: %d', [AHistory.FilesCopied]);
-  LblFilesUpdated.Text := Format('更新文件: %d', [AHistory.FilesUpdated]);
-  LblFilesDeleted.Text := Format('删除文件: %d', [AHistory.FilesDeleted]);
-  LblFilesSkipped.Text := Format('跳过文件: %d', [AHistory.FilesSkipped]);
-  LblBytesTransferred.Text := '传输大小: ' + FormatFileSize(AHistory.BytesTransferred);
+  LblFilesScanned.Text := TFmt('History.FilesScanned', [AHistory.FilesScanned]);
+  LblFilesCopied.Text := TFmt('History.FilesCopied', [AHistory.FilesCopied]);
+  LblFilesUpdated.Text := TFmt('History.FilesUpdated', [AHistory.FilesUpdated]);
+  LblFilesDeleted.Text := TFmt('History.FilesDeleted', [AHistory.FilesDeleted]);
+  LblFilesSkipped.Text := TFmt('History.FilesSkipped', [AHistory.FilesSkipped]);
+  LblBytesTransferred.Text := TFmt('History.BytesTransferred', [FormatFileSize(AHistory.BytesTransferred)]);
   
   if AHistory.Status = 'success' then
   begin
-    LblStatus.Text := '状态: ✓ 成功';
+    LblStatus.Text := T('History.StatusSuccess');
     LblStatus.TextSettings.FontColor := TAppTheme.Success;
   end
   else if AHistory.Status = 'error' then
   begin
-    LblStatus.Text := '状态: ✗ 错误';
+    LblStatus.Text := T('History.StatusError');
     LblStatus.TextSettings.FontColor := TAppTheme.Error;
   end
   else
   begin
-    LblStatus.Text := '状态: ' + AHistory.Status;
+    LblStatus.Text := TFmt('History.StatusOther', [AHistory.Status]);
     LblStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
   end;
   
   if AHistory.ErrorMessage <> '' then
-    LblErrorMsg.Text := '错误信息: ' + AHistory.ErrorMessage
+    LblErrorMsg.Text := TFmt('History.ErrorMessage', [AHistory.ErrorMessage])
   else
     LblErrorMsg.Text := '';
 end;
@@ -562,7 +570,7 @@ end;
 procedure TSyncHistoryForm.BtnClearClick(Sender: TObject);
 begin
   TDialogService.MessageDialog(
-    '确定要清空所有同步历史记录吗？此操作不可恢复。',
+    T('History.ClearConfirm'),
     TMsgDlgType.mtConfirmation,
     [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
     TMsgDlgBtn.mbNo,
@@ -609,11 +617,11 @@ end;
 function TSyncHistoryForm.FormatDuration(Seconds: Integer): string;
 begin
   if Seconds < 60 then
-    Result := Format('%d 秒', [Seconds])
+    Result := TFmt('History.DurationSeconds', [Seconds])
   else if Seconds < 3600 then
-    Result := Format('%d 分 %d 秒', [Seconds div 60, Seconds mod 60])
+    Result := TFmt('History.DurationMinutes', [Seconds div 60, Seconds mod 60])
   else
-    Result := Format('%d 时 %d 分', [Seconds div 3600, (Seconds mod 3600) div 60]);
+    Result := TFmt('History.DurationHours', [Seconds div 3600, (Seconds mod 3600) div 60]);
 end;
 
 end.

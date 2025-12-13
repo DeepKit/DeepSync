@@ -85,7 +85,8 @@ function Logger: TLogger;
 implementation
 
 uses
-  System.IOUtils;
+  System.IOUtils,
+  UniBase.Manager;
 
 function Logger: TLogger;
 begin
@@ -95,9 +96,16 @@ end;
 { TLogger }
 
 class function TLogger.Instance: TLogger;
+var
+  NewLock: TCriticalSection;
 begin
+  // 使用双重检查锁定和原子操作确保线程安全
   if not Assigned(FClassLock) then
-    FClassLock := TCriticalSection.Create;
+  begin
+    NewLock := TCriticalSection.Create;
+    if TInterlocked.CompareExchange(Pointer(FClassLock), Pointer(NewLock), nil) <> nil then
+      NewLock.Free;  // 另一个线程已创建锁，释放我们创建的
+  end;
   
   FClassLock.Enter;
   try
@@ -271,7 +279,18 @@ end;
 
 procedure TLogger.WriteToDebugOutput(const AEntry: TLogEntry);
 begin
-  OutputDebugString(PChar(FormatLogEntry(AEntry)));
+  // Route to UniBase persistent logger (avoid direct OutputDebugString usage)
+  try
+    case AEntry.Level of
+      llDebug:   UBLogger.Debug(AEntry.Message, AEntry.Category);
+      llInfo:    UBLogger.Info(AEntry.Message, AEntry.Category);
+      llWarning: UBLogger.Warn(AEntry.Message, AEntry.Category);
+      llError:   UBLogger.Error(AEntry.Message, AEntry.Category);
+      llFatal:   UBLogger.Fatal(AEntry.Message, AEntry.Category);
+    end;
+  except
+    // Never raise from logging
+  end;
 end;
 
 procedure TLogger.WriteToFile(const AEntry: TLogEntry);
@@ -402,7 +421,11 @@ begin
       on E: Exception do
       begin
         FLogFileOpen := False;
-        OutputDebugString(PChar('Logger: Failed to open log file: ' + E.Message));
+        try
+          UBLogger.Error('Logger: Failed to open log file: ' + E.Message, 'OmniSync.Logger');
+        except
+          // Never raise from logging
+        end;
       end;
     end;
   finally

@@ -89,6 +89,7 @@ type
     FLocator: TSyncthingDeviceLocator;
     FConnection: TDirectConnection;
     FServerMode: Boolean;
+    FServerRunning: Boolean;  // 用于控制后台线程退出
     FListenPort: Word;
     FTargetDeviceID: string;
     
@@ -128,6 +129,9 @@ const
   SCREEN_SHARE_PORT = 9528;
 
 implementation
+
+uses
+  UniBase.i18n;
 
 { TSyncthingDeviceLocator }
 
@@ -203,7 +207,7 @@ begin
             // 只添加已连接的设备
             if Info.Connected then
             begin
-              DoLog(Format('发现设备: %s (%s) @ %s', [Info.DeviceName, Info.DeviceID, Info.Address]));
+              DoLog(TFmt('ScreenShare.DeviceFoundFmt', [Info.DeviceName, Info.DeviceID, Info.Address]));
               List.Add(Info);
             end;
           end;
@@ -213,7 +217,7 @@ begin
       end;
     except
       on E: Exception do
-        DoLog('获取设备列表失败: ' + E.Message);
+        DoLog(TFmt('ScreenShare.GetDeviceListFailedFmt', [E.Message]));
     end;
     
     Result := List.ToArray;
@@ -258,7 +262,7 @@ begin
           
           Result := AInfo.Connected and (AInfo.Address <> '');
           
-          DoLog(Format('设备 %s 地址: %s (Relay: %s)', 
+          DoLog(TFmt('ScreenShare.DeviceAddressFmt',
             [ADeviceID, AInfo.Address, BoolToStr(AInfo.IsRelay, True)]));
         end;
       end;
@@ -267,7 +271,7 @@ begin
     end;
   except
     on E: Exception do
-      DoLog('获取设备地址失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.GetDeviceAddressFailedFmt', [E.Message]));
   end;
 end;
 
@@ -299,7 +303,7 @@ begin
   else if Pos('relay://', LowerCase(Addr)) = 1 then
   begin
     // Relay 地址需要特殊处理
-    DoLog('Relay 地址暂不支持直连: ' + AAddress);
+    DoLog(TFmt('ScreenShare.RelayAddressNotSupportedFmt', [AAddress]));
     Exit;
   end;
   
@@ -327,7 +331,7 @@ begin
   end;
   
   if Result then
-    DoLog(Format('解析地址: %s -> %s:%d', [AAddress, AIP, APort]));
+    DoLog(TFmt('ScreenShare.ParseAddressFmt', [AAddress, AIP, APort]));
 end;
 
 { TDirectConnection }
@@ -420,7 +424,7 @@ begin
     FSocket := Winapi.Winsock2.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if FSocket = INVALID_SOCKET then
     begin
-      DoLog('创建 socket 失败');
+      DoLog(T('ScreenShare.SocketCreateFailed'));
       Exit;
     end;
     
@@ -434,7 +438,7 @@ begin
       
       if bind(FSocket, TSockAddr(LocalAddr), SizeOf(LocalAddr)) <> 0 then
       begin
-        DoLog(Format('绑定本地端口 %d 失败', [ALocalPort]));
+        DoLog(TFmt('ScreenShare.BindLocalPortFailedFmt', [ALocalPort]));
         closesocket(FSocket);
         FSocket := INVALID_SOCKET;
         Exit;
@@ -450,7 +454,7 @@ begin
     
     if Winapi.Winsock2.connect(FSocket, TSockAddr(Addr), SizeOf(Addr)) <> 0 then
     begin
-      DoLog(Format('连接 %s:%d 失败: %d', [AIP, APort, WSAGetLastError]));
+      DoLog(TFmt('ScreenShare.ConnectToHostFailedFmt', [AIP, APort, WSAGetLastError]));
       closesocket(FSocket);
       FSocket := INVALID_SOCKET;
       Exit;
@@ -461,7 +465,7 @@ begin
     FConnected := True;
     FIsServer := False;
     
-    DoLog(Format('已连接到 %s:%d', [AIP, APort]));
+    DoLog(TFmt('ScreenShare.ClientConnectedFmt', [AIP, APort]));
     DoStateChanged(True);
     
     // 启动接收线程
@@ -474,7 +478,7 @@ begin
   except
     on E: Exception do
     begin
-      DoLog('连接失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.ConnectFailedFmt', [E.Message]));
       FConnected := False;
     end;
   end;
@@ -492,7 +496,7 @@ begin
     FSocket := Winapi.Winsock2.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if FSocket = INVALID_SOCKET then
     begin
-      DoLog('创建 socket 失败');
+      DoLog(T('ScreenShare.SocketCreateFailed'));
       Exit;
     end;
     
@@ -503,7 +507,7 @@ begin
     
     if bind(FSocket, TSockAddr(Addr), SizeOf(Addr)) <> 0 then
     begin
-      DoLog(Format('绑定端口 %d 失败', [APort]));
+      DoLog(TFmt('ScreenShare.BindPortFailedFmt', [APort]));
       closesocket(FSocket);
       FSocket := INVALID_SOCKET;
       Exit;
@@ -511,7 +515,7 @@ begin
     
     if Winapi.Winsock2.listen(FSocket, 5) <> 0 then
     begin
-      DoLog('监听失败');
+      DoLog(T('ScreenShare.ListenFailed'));
       closesocket(FSocket);
       FSocket := INVALID_SOCKET;
       Exit;
@@ -519,12 +523,12 @@ begin
     
     FLocalPort := APort;
     FIsServer := True;
-    DoLog(Format('正在监听端口 %d', [APort]));
+    DoLog(TFmt('ScreenShare.ListeningPortFmt', [APort]));
     
     Result := True;
   except
     on E: Exception do
-      DoLog('监听失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.ListenFailedFmt', [E.Message]));
   end;
 end;
 
@@ -563,7 +567,7 @@ begin
       FConnected := True;
       FIsServer := False;
       
-      DoLog(Format('接受连接来自 %s:%d', [FRemoteIP, FRemotePort]));
+      DoLog(TFmt('ScreenShare.AcceptedConnectionFmt', [FRemoteIP, FRemotePort]));
       DoStateChanged(True);
       
       // 启动接收线程
@@ -576,7 +580,7 @@ begin
     end;
   except
     on E: Exception do
-      DoLog('Accept 失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.AcceptFailedFmt', [E.Message]));
   end;
 end;
 
@@ -617,7 +621,7 @@ begin
       Sent := Winapi.Winsock2.send(FSocket, AData[Total], Remaining, 0);
       if Sent <= 0 then
       begin
-        DoLog(Format('发送失败: %d', [WSAGetLastError]));
+        DoLog(TFmt('ScreenShare.SendFailedFmt', [IntToStr(WSAGetLastError)]));
         Break;
       end;
       Inc(Total, Sent);
@@ -628,7 +632,7 @@ begin
   except
     on E: Exception do
     begin
-      DoLog('发送失败: ' + E.Message);
+      DoLog(TFmt('ScreenShare.SendFailedFmt', [E.Message]));
       Disconnect;
     end;
   end;
@@ -664,21 +668,21 @@ begin
       end
       else if Received = 0 then
       begin
-        DoLog('连接已关闭');
+        DoLog(T('ScreenShare.ConnectionClosed'));
         Break;
       end
       else
       begin
         // recv 返回负数表示错误
         if FRunning then
-          DoLog(Format('接收错误: %d', [WSAGetLastError]));
+          DoLog(TFmt('ScreenShare.ReceiveErrorFmt', [IntToStr(WSAGetLastError)]));
         Break;
       end;
     except
       on E: Exception do
       begin
         if FRunning then
-          DoLog('接收错误: ' + E.Message);
+          DoLog(TFmt('ScreenShare.ReceiveErrorFmt', [E.Message]));
         Break;
       end;
     end;
@@ -698,6 +702,7 @@ begin
   FConnection.OnDataReceived := HandleDataReceived;
   FConnection.OnStateChanged := HandleStateChanged;
   FServerMode := False;
+  FServerRunning := False;
   FListenPort := SCREEN_SHARE_PORT;
 end;
 
@@ -733,26 +738,30 @@ begin
 end;
 
 function TSyncthingScreenShareBridge.StartServer(AListenPort: Word): Boolean;
+var
+  Bridge: TSyncthingScreenShareBridge;
 begin
   FServerMode := True;
+  FServerRunning := True;
   FListenPort := AListenPort;
   
   FConnection.OnLog := FOnLog;
   FLocator.OnLog := FOnLog;
   
-  DoLog(Format('启动屏幕共享服务，端口: %d', [AListenPort]));
+  DoLog(TFmt('ScreenShare.ServiceStartingFmt', [AListenPort]));
   
   Result := FConnection.Listen(AListenPort);
   if Result then
   begin
     // 在后台线程等待连接
+    Bridge := Self;
     TThread.CreateAnonymousThread(
       procedure
       begin
-        while FServerMode do
+        while Bridge.FServerRunning do
         begin
-          if FConnection.Accept(1000) then
-            DoLog('客户端已连接')
+          if Bridge.FConnection.Accept(1000) then
+            Bridge.DoLog(T('ScreenShare.ViewerConnected'))
           else
             Sleep(100);
         end;
@@ -774,41 +783,43 @@ begin
   FConnection.OnLog := FOnLog;
   FLocator.OnLog := FOnLog;
   
-  DoLog('正在获取设备地址: ' + ADeviceID);
+  DoLog(TFmt('ScreenShare.GettingDeviceAddressFmt', [ADeviceID]));
   
   // 获取设备的 Syncthing 连接地址
   if not FLocator.GetDeviceAddressEx(ADeviceID, Info) then
   begin
-    DoLog('无法获取设备地址，设备可能离线');
+    DoLog(T('ScreenShare.DeviceAddressUnavailable'));
     Exit;
   end;
   
   if Info.IsRelay then
   begin
-    DoLog('设备通过 Relay 连接，延迟可能较高');
+    DoLog(T('ScreenShare.DeviceIsRelayWarning'));
     // TODO: 实现 Relay 协议支持
   end;
   
   // 解析 IP 地址
   if not FLocator.ExtractIPPort(Info.Address, IP, SyncPort) then
   begin
-    DoLog('无法解析设备地址: ' + Info.Address);
+    DoLog(TFmt('ScreenShare.ParseDeviceAddressFailedFmt', [Info.Address]));
     Exit;
   end;
   
   // 连接到设备的屏幕共享端口
-  DoLog(Format('正在连接到 %s:%d', [IP, APort]));
+  DoLog(TFmt('ScreenShare.ConnectingToHostFmt', [IP, APort]));
   Result := FConnection.Connect(IP, APort);
   
   if Result then
-    DoLog('连接成功!')
+    DoLog(T('ScreenShare.ConnectionSucceeded'))
   else
-    DoLog('连接失败');
+    DoLog(T('ScreenShare.ConnectFailed'));
 end;
 
 procedure TSyncthingScreenShareBridge.Stop;
 begin
+  FServerRunning := False;  // 先通知后台线程退出
   FServerMode := False;
+  Sleep(150);  // 给后台线程一点时间退出
   FConnection.Disconnect;
 end;
 

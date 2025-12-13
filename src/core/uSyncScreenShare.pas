@@ -16,6 +16,15 @@ type
   TOnScreenShareState = procedure(Sender: TObject; Connected: Boolean) of object;
   TOnScreenShareStats = procedure(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer) of object;
 
+  TScreenShareCursorInfo = record
+    DeviceID: string;
+    Nickname: string;
+    XNorm: Single; // 0..1
+    YNorm: Single; // 0..1
+  end;
+
+  TOnScreenShareCursor = procedure(Sender: TObject; const Info: TScreenShareCursorInfo) of object;
+
   { TSyncScreenShare - 基于 Syncthing 的屏幕共享服务 }
   TSyncScreenShare = class
   private
@@ -47,9 +56,14 @@ type
     FFrameCount: Integer;
     FBytesSent: Int64;
     FBytesReceived: Int64;
+    FCursorEnabled: Boolean;  // 是否发送本机光标（主播端权限开关）
     FLastStatsTime: UInt64;
     FCurrentFPS: Single;
     FCurrentBitrate: Integer;
+    
+    // 本地身份（用于多光标标识）
+    FLocalDeviceID: string;
+    FLocalDeviceName: string;
     
     // 事件
     FOnFrame: TOnScreenShareFrame;
@@ -57,9 +71,11 @@ type
     FOnLog: TOnScreenShareLog;
     FOnState: TOnScreenShareState;
     FOnStats: TOnScreenShareStats;
+    FOnCursor: TOnScreenShareCursor;
     
     procedure DoLog(const Msg: string);
     procedure DoStateChanged(AConnected: Boolean);
+    procedure DoCursor(const Info: TScreenShareCursorInfo);
     procedure HandleBridgeData(Sender: TObject; Data: TBytes);
     procedure HandleBridgeState(Sender: TObject; Connected: Boolean);
     procedure HandleAudioData(Sender: TObject; Data: Pointer; Size: Integer);
@@ -68,13 +84,14 @@ type
     procedure ProcessPacket(const APacket: TScreenSharePacket);
     procedure UpdateStats;
     function GetConnected: Boolean;
+    procedure InitLocalIdentity;
   public
     constructor Create(AAPI: TSyncthingAPI; AMode: TSyncScreenShareMode);
     destructor Destroy; override;
     
     // 广播端接口
     function StartBroadcast(APort: Word = 9528): Boolean;
-    procedure SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: Integer = 0);
+    procedure SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: NativeInt = 0);
     function GetMonitors: TArray<TMonitorInfo>;
     function GetWindows: TArray<uScreenCapture.TWindowInfo>;
     
@@ -85,6 +102,9 @@ type
     // 通用接口
     procedure Stop;
     function GetAvailableDevices: TArray<TDeviceConnectionInfo>;
+    
+    /// <summary>在广播端发送当前光标位置（0..1 归一化坐标，仅 ssmBroadcaster 有效）</summary>
+    procedure SendCursor(AXNorm, AYNorm: Single);
     
     // 属性
     property Mode: TSyncScreenShareMode read FMode;
@@ -97,6 +117,9 @@ type
     property UseDeltaEncoding: Boolean read FUseDeltaEncoding write FUseDeltaEncoding;
     property KeyFrameInterval: Integer read FKeyFrameInterval write FKeyFrameInterval;
     
+    /// <summary>是否启用光标广播（仅 ssmBroadcaster 有效）</summary>
+    property CursorEnabled: Boolean read FCursorEnabled write FCursorEnabled;
+    
     property CurrentFPS: Single read FCurrentFPS;
     property CurrentBitrate: Integer read FCurrentBitrate;
     
@@ -106,12 +129,15 @@ type
     property OnLog: TOnScreenShareLog read FOnLog write FOnLog;
     property OnState: TOnScreenShareState read FOnState write FOnState;
     property OnStats: TOnScreenShareStats read FOnStats write FOnStats;
+    property OnCursor: TOnScreenShareCursor read FOnCursor write FOnCursor;
   end;
 
 implementation
 
 uses
-  Winapi.Windows;
+  Winapi.Windows,
+  UniBase.i18n,
+  uSyncthingModels;
 
 { TSyncScreenShare }
 
@@ -121,6 +147,10 @@ begin
   FMode := AMode;
   FSyncthingAPI := AAPI;
   FRunning := False;
+  FLocalDeviceID := '';
+  FLocalDeviceName := '';
+  
+  InitLocalIdentity;
   
   // 默认设置
   FFrameRate := 15;
@@ -128,6 +158,7 @@ begin
   FAudioEnabled := False;
   FUseDeltaEncoding := True;
   FKeyFrameInterval := 30;  // 每 30 帧一个关键帧
+  FCursorEnabled := True;
   
   // 创建桥接
   FBridge := TSyncthingScreenShareBridge.Create(AAPI);
@@ -175,6 +206,12 @@ begin
     FOnLog(Self, Msg);
 end;
 
+procedure TSyncScreenShare.DoCursor(const Info: TScreenShareCursorInfo);
+begin
+  if Assigned(FOnCursor) then
+    FOnCursor(Self, Info);
+end;
+
 procedure TSyncScreenShare.DoStateChanged(AConnected: Boolean);
 begin
   if Assigned(FOnState) then
@@ -184,6 +221,42 @@ end;
 function TSyncScreenShare.GetConnected: Boolean;
 begin
   Result := Assigned(FBridge) and FBridge.Connected;
+end;
+
+procedure TSyncScreenShare.InitLocalIdentity;
+var
+  Dev: TSTDevice;
+begin
+  if not Assigned(FSyncthingAPI) then
+    Exit;
+
+  try
+    // 使用 Syncthing 的 MyID 作为设备标识
+    if (FSyncthingAPI.SystemStatus.MyID <> '') then
+      FLocalDeviceID := FSyncthingAPI.SystemStatus.MyID
+    else
+      FLocalDeviceID := 'HOST';
+
+    // 从设备列表中查找本机名称
+    FLocalDeviceName := '';
+    for Dev in FSyncthingAPI.Devices do
+    begin
+      if Dev.DeviceID = FLocalDeviceID then
+      begin
+        FLocalDeviceName := Dev.Name;
+        Break;
+      end;
+    end;
+
+    if FLocalDeviceName = '' then
+      FLocalDeviceName := T('ScreenShare.HostName');
+  except
+    // 静默失败，使用默认值
+    if FLocalDeviceID = '' then
+      FLocalDeviceID := 'HOST';
+    if FLocalDeviceName = '' then
+      FLocalDeviceName := T('ScreenShare.HostName');
+  end;
 end;
 
 procedure TSyncScreenShare.HandleBridgeData(Sender: TObject; Data: TBytes);
@@ -206,7 +279,7 @@ begin
   
   if Connected then
   begin
-    DoLog('连接已建立');
+    DoLog(T('ScreenShare.ConnectionEstablished'));
     
     if FMode = ssmViewer then
     begin
@@ -220,7 +293,7 @@ begin
   end
   else
   begin
-    DoLog('连接已断开');
+    DoLog(T('ScreenShare.ConnectionDisconnected'));
     
     if FMode = ssmViewer then
     begin
@@ -254,11 +327,11 @@ begin
   
   FBridge.OnLog := FOnLog;
   
-  DoLog(Format('启动屏幕广播，端口: %d', [APort]));
+  DoLog(TFmt('ScreenShare.BroadcastStartingFmt', [APort]));
   
   if not FBridge.StartServer(APort) then
   begin
-    DoLog('启动失败');
+    DoLog(T('ScreenShare.BroadcastFailed'));
     Exit;
   end;
   
@@ -276,7 +349,7 @@ begin
   if FAudioEnabled and Assigned(FAudioCapture) then
     FAudioCapture.Start;
   
-  DoLog('屏幕广播已启动，等待观看者连接...');
+  DoLog(T('ScreenShare.BroadcastStarted'));
   Result := True;
 end;
 
@@ -288,7 +361,7 @@ begin
   
   FBridge.OnLog := FOnLog;
   
-  DoLog('正在连接到设备: ' + ADeviceID);
+  DoLog(TFmt('ScreenShare.ConnectingTo', [ADeviceID]));
   
   FRunning := True;
   FBytesReceived := 0;
@@ -299,7 +372,7 @@ begin
   if not Result then
   begin
     FRunning := False;
-    DoLog('连接失败');
+    DoLog(T('ScreenShare.ConnectFailed'));
   end;
 end;
 
@@ -332,7 +405,7 @@ begin
   if Assigned(FPacketParser) then
     FPacketParser.Clear;
   
-  DoLog('已停止');
+  DoLog(T('ScreenShare.Stopped'));
 end;
 
 procedure TSyncScreenShare.CaptureLoop;
@@ -341,6 +414,9 @@ var
   Packet: TBytes;
   FrameInterval: Integer;
   IsKeyFrame: Boolean;
+  CursorPos: TPoint;
+  ScreenRect: TRect;
+  XNorm, YNorm: Single;
 begin
   FrameInterval := 1000 div FFrameRate;
   FScreenCapture.JPEGQuality := FJPEGQuality;
@@ -384,6 +460,21 @@ begin
         if FBridge.Send(Packet) then
           FBytesSent := FBytesSent + Length(Packet);
         
+        // 发送当前光标位置（仅广播端）
+        if FBridge.Connected then
+        begin
+          ScreenRect := FScreenCapture.CaptureRect;
+          if (ScreenRect.Width > 0) and (ScreenRect.Height > 0) then
+          begin
+            if GetCursorPos(CursorPos) then
+            begin
+              XNorm := (CursorPos.X - ScreenRect.Left) / ScreenRect.Width;
+              YNorm := (CursorPos.Y - ScreenRect.Top) / ScreenRect.Height;
+              SendCursor(XNorm, YNorm);
+            end;
+          end;
+        end;
+        
         // 更新统计
         UpdateStats;
       finally
@@ -393,7 +484,7 @@ begin
       Sleep(FrameInterval);
     except
       on E: Exception do
-        DoLog('捕获错误: ' + E.Message);
+        DoLog(TFmt('ScreenShare.CaptureErrorFmt', [E.Message]));
     end;
   end;
 end;
@@ -401,6 +492,11 @@ end;
 procedure TSyncScreenShare.ProcessPacket(const APacket: TScreenSharePacket);
 var
   Stream: TMemoryStream;
+  Info: TScreenShareCursorInfo;
+  DevLen, NickLen: Integer;
+  Offset: Integer;
+  XWord, YWord: Word;
+  DevBytes, NickBytes: TBytes;
 begin
   case APacket.FrameType of
     ftKeyFrame, ftDeltaFrame:
@@ -433,6 +529,48 @@ begin
         FOnAudio(Self, @APacket.Data[0], Length(APacket.Data));
     end;
     
+    ftCursor:
+    begin
+      // 多光标数据包解析
+      if Length(APacket.Data) < 6 then
+        Exit;
+      
+      XWord := PUInt16(@APacket.Data[0])^;
+      YWord := PUInt16(@APacket.Data[2])^;
+      Info.XNorm := XWord / 65535.0;
+      Info.YNorm := YWord / 65535.0;
+      
+      Offset := 4;
+      if Offset >= Length(APacket.Data) then
+        Exit;
+      
+      DevLen := APacket.Data[Offset];
+      Inc(Offset);
+      if (DevLen < 0) or (Offset + DevLen > Length(APacket.Data)) then
+        Exit;
+      SetLength(DevBytes, DevLen);
+      if DevLen > 0 then
+      begin
+        Move(APacket.Data[Offset], DevBytes[0], DevLen);
+        Inc(Offset, DevLen);
+      end;
+      
+      if Offset >= Length(APacket.Data) then
+        Exit;
+      NickLen := APacket.Data[Offset];
+      Inc(Offset);
+      if (NickLen < 0) or (Offset + NickLen > Length(APacket.Data)) then
+        Exit;
+      SetLength(NickBytes, NickLen);
+      if NickLen > 0 then
+        Move(APacket.Data[Offset], NickBytes[0], NickLen);
+      
+      Info.DeviceID := TEncoding.UTF8.GetString(DevBytes);
+      Info.Nickname := TEncoding.UTF8.GetString(NickBytes);
+      
+      DoCursor(Info);
+    end;
+    
     ftControl:
     begin
       // 处理控制命令
@@ -440,10 +578,10 @@ begin
       begin
         case TControlCommand(APacket.Data[0]) of
           ccRequestKeyFrame:
-            DoLog('收到关键帧请求');
+            DoLog(T('ScreenShare.ReceivedKeyFrameRequest'));
           ccDisconnect:
           begin
-            DoLog('收到断开请求');
+            DoLog(T('ScreenShare.ReceivedDisconnectRequest'));
             Stop;
           end;
         end;
@@ -455,6 +593,31 @@ begin
       // 心跳，不处理
     end;
   end;
+end;
+
+procedure TSyncScreenShare.SendCursor(AXNorm, AYNorm: Single);
+var
+  Packet: TBytes;
+  X, Y: Single;
+begin
+  if FMode <> ssmBroadcaster then
+    Exit;
+  if not FRunning then
+    Exit;
+  if not FBridge.Connected then
+    Exit;
+  if not FCursorEnabled then
+    Exit;
+
+  // 归一化范围裁剪
+  X := AXNorm;
+  Y := AYNorm;
+  if X < 0 then X := 0 else if X > 1 then X := 1;
+  if Y < 0 then Y := 0 else if Y > 1 then Y := 1;
+
+  Packet := FPacketBuilder.BuildCursorPacket(FLocalDeviceID, FLocalDeviceName, X, Y);
+  if FBridge.Send(Packet) then
+    FBytesSent := FBytesSent + Length(Packet);
 end;
 
 procedure TSyncScreenShare.UpdateStats;
@@ -491,14 +654,19 @@ begin
   end;
 end;
 
-procedure TSyncScreenShare.SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: Integer);
+procedure TSyncScreenShare.SetCaptureSource(ASourceType: TCaptureSourceType; AIndex: NativeInt);
 begin
   if not Assigned(FScreenCapture) then Exit;
-  
+
   case ASourceType of
-    cstFullScreen: FScreenCapture.SetCaptureFullScreen;
-    cstMonitor: FScreenCapture.SetCaptureMonitor(AIndex);
-    cstWindow: ; // 需要窗口句柄
+    cstFullScreen:
+      FScreenCapture.SetCaptureFullScreen;
+    cstMonitor:
+      FScreenCapture.SetCaptureMonitor(Integer(AIndex));
+    cstWindow:
+      FScreenCapture.SetCaptureWindow(HWND(AIndex));
+    cstRegion:
+      ;
   end;
 end;
 

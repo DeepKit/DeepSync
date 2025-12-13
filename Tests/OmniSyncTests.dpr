@@ -18,8 +18,13 @@ uses
   TestTaskManager in 'TestTaskManager.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',
+  TestQuickShareManager in 'TestQuickShareManager.pas',
   TestUIForms in 'TestUIForms.pas',
-  TestScreenShare in 'TestScreenShare.pas';
+  TestScreenShare in 'TestScreenShare.pas',
+  TestTCPTransfer in 'TestTCPTransfer.pas',
+  TestThumbnailGenerator in 'TestThumbnailGenerator.pas',
+  TestScreenCapture in 'TestScreenCapture.pas',
+  TestParallelTransfer in 'TestParallelTransfer.pas';
 
 {$IFNDEF TESTINSIGHT}
 var

@@ -300,11 +300,11 @@ begin
   end
   else
   begin
-    // 默认行为：依赖系统证书存储验证
-    // 证书已经由 THTTPClient 验证，这里只做日志
-    Accepted := True;
+    // 依赖系统证书存储验证，不修改 Accepted 的默认值
+    // THTTPClient 会根据证书链验证结果设置 Accepted
+    // 这里只做日志记录
     if Certificate.Subject <> '' then
-      Logger.LogDebug('WebDAVClient', 'SSL certificate accepted: ' + Certificate.Subject);
+      Logger.LogDebug('WebDAVClient', 'SSL certificate validation: ' + Certificate.Subject);
   end;
 end;
 
@@ -316,7 +316,7 @@ end;
 
 function TWebDAVClient.BuildURL(const APath: string): string;
 var
-  BasePath, ResourcePath: string;
+  BasePath, ResourcePath, DecodedPath: string;
 begin
   BasePath := FConfig.BaseURL;
   if BasePath.EndsWith('/') then
@@ -326,7 +326,9 @@ begin
   if not ResourcePath.StartsWith('/') then
     ResourcePath := '/' + ResourcePath;
 
-  Result := BasePath + TNetEncoding.URL.EncodePath(ResourcePath);
+  // 先解码再编码，避免二次编码问题
+  DecodedPath := TNetEncoding.URL.Decode(ResourcePath);
+  Result := BasePath + TNetEncoding.URL.EncodePath(DecodedPath);
 end;
 
 function TWebDAVClient.CreateRequest(const AMethod, APath: string): IHTTPRequest;
@@ -419,23 +421,26 @@ begin
     '</D:prop>' +
     '</D:propfind>', TEncoding.UTF8);
   try
-    Request := CreateRequest('PROPFIND', APath);
-    Request.SetHeaderValue('Content-Type', 'application/xml; charset=utf-8');
-    Request.SetHeaderValue('Depth', IntToStr(ADepth));
+    try
+      Request := CreateRequest('PROPFIND', APath);
+      Request.SetHeaderValue('Content-Type', 'application/xml; charset=utf-8');
+      Request.SetHeaderValue('Depth', IntToStr(ADepth));
 
-    Response := FHttpClient.Execute(Request, RequestBody);
+      Response := FHttpClient.Execute(Request, RequestBody);
 
-    if Response.StatusCode = HTTP_MULTI_STATUS then
-      Result := ParseMultiStatus(Response.ContentAsString)
-    else if Response.StatusCode = HTTP_NOT_FOUND then
-      Logger.LogWarning('WebDAVClient', 'Path not found: ' + APath)
-    else
-      Logger.LogWarning('WebDAVClient', Format('PROPFIND failed: HTTP %d', [Response.StatusCode]));
-  except
-    on E: Exception do
-      ExceptionHandler.Handle(E, 'WebDAVClient.ListDirectory:' + APath);
+      if Response.StatusCode = HTTP_MULTI_STATUS then
+        Result := ParseMultiStatus(Response.ContentAsString)
+      else if Response.StatusCode = HTTP_NOT_FOUND then
+        Logger.LogWarning('WebDAVClient', 'Path not found: ' + APath)
+      else
+        Logger.LogWarning('WebDAVClient', Format('PROPFIND failed: HTTP %d', [Response.StatusCode]));
+    except
+      on E: Exception do
+        ExceptionHandler.Handle(E, 'WebDAVClient.ListDirectory:' + APath);
+    end;
+  finally
+    RequestBody.Free;
   end;
-  RequestBody.Free;
 end;
 
 function TWebDAVClient.GetResourceInfo(const APath: string): TWebDAVResource;
@@ -625,7 +630,7 @@ begin
 
     FHttpClient.OnReceiveData := HandleProgress;
     try
-      Response := FHttpClient.Get(BuildURL(ARemotePath), AStream);
+      Response := FHttpClient.Execute(Request, nil, AStream);
     finally
       FHttpClient.OnReceiveData := nil;
     end;
@@ -897,6 +902,8 @@ begin
   try
     FileStream := TFileStream.Create(StateFile, fmOpenRead or fmShareDenyNone);
     try
+      if FileStream.Size = 0 then
+        Exit;  // 空文件，返回默认状态
       SetLength(Bytes, FileStream.Size);
       FileStream.ReadBuffer(Bytes[0], FileStream.Size);
       JsonStr := TEncoding.UTF8.GetString(Bytes);
@@ -955,7 +962,8 @@ begin
     
     FileStream := TFileStream.Create(StateFile, fmCreate);
     try
-      FileStream.WriteBuffer(Bytes[0], Length(Bytes));
+      if Length(Bytes) > 0 then
+        FileStream.WriteBuffer(Bytes[0], Length(Bytes));
     finally
       FileStream.Free;
     end;
@@ -1044,28 +1052,36 @@ begin
     FileMode := fmCreate;
     
     // 检查是否可以续传
-    if FConfig.EnableResume then
+    if FConfig.EnableResume and FileExists(TempPath) then
     begin
       State := GetTransferState(ALocalPath, ARemotePath, False);
       
       // 检查临时文件是否存在且 ETag 匹配
-      if (State.BytesTransferred > 0) and FileExists(TempPath) then
+      if (State.ETag <> '') and (State.ETag = RemoteInfo.ETag) then
       begin
-        if (State.ETag <> '') and (State.ETag = RemoteInfo.ETag) then
+        // ETag 匹配，使用临时文件的实际大小作为续传位置
+        var TempFileSize: Int64 := 0;
+        var TempStream := TFileStream.Create(TempPath, fmOpenRead or fmShareDenyNone);
+        try
+          TempFileSize := TempStream.Size;
+        finally
+          TempStream.Free;
+        end;
+        
+        if TempFileSize > 0 then
         begin
           // 可以续传
-          ResumePos := State.BytesTransferred;
+          ResumePos := TempFileSize;
           FileMode := fmOpenReadWrite;
           Logger.LogInfo('WebDAVClient', Format('Resuming download from %d bytes: %s', [ResumePos, ARemotePath]));
-        end
-        else
-        begin
-          // ETag 不匹配，文件已修改，从头开始
-          Logger.LogInfo('WebDAVClient', 'Remote file changed, restarting download: ' + ARemotePath);
-          ClearTransferState(ALocalPath, ARemotePath, False);
-          if FileExists(TempPath) then
-            System.SysUtils.DeleteFile(TempPath);
         end;
+      end
+      else
+      begin
+        // ETag 不匹配或状态文件不存在，文件可能已修改，从头开始
+        Logger.LogInfo('WebDAVClient', 'Remote file changed or no state, restarting download: ' + ARemotePath);
+        ClearTransferState(ALocalPath, ARemotePath, False);
+        System.SysUtils.DeleteFile(TempPath);
       end;
     end;
     
@@ -1075,34 +1091,52 @@ begin
       if ResumePos > 0 then
         FileStream.Seek(0, soEnd); // 定位到文件末尾
       
+      // 保存初始状态（用于中断后恢复）
+      State.LocalPath := ALocalPath;
+      State.RemotePath := ARemotePath;
+      State.BytesTransferred := ResumePos;
+      State.TotalSize := RemoteInfo.ContentLength;
+      State.ETag := RemoteInfo.ETag;
+      State.LastModified := RemoteInfo.LastModified;
+      State.IsUpload := False;
+      if FConfig.EnableResume then
+        SaveTransferState(State);
+      
       // 设置进度回调
       FHttpClient.OnReceiveData := HandleProgress;
       try
         // 使用带 Range 头的 GET 请求
+        var Request := CreateRequest('GET', ARemotePath);
         if ResumePos > 0 then
         begin
-          // 创建带 Range 头的请求，使用自定义头的 Get
-          FHttpClient.CustomHeaders['Range'] := Format('bytes=%d-', [ResumePos]);
+          // 添加 Range 头实现断点续传
+          Request.SetHeaderValue('Range', Format('bytes=%d-', [ResumePos]));
           if RemoteInfo.ETag <> '' then
-            FHttpClient.CustomHeaders['If-Match'] := RemoteInfo.ETag;
-          try
-            Response := FHttpClient.Get(BuildURL(ARemotePath), FileStream);
-          finally
-            FHttpClient.CustomHeaders['Range'] := '';
-            FHttpClient.CustomHeaders['If-Match'] := '';
-          end;
-        end
-        else
-        begin
-          // 从头开始下载
-          Response := FHttpClient.Get(BuildURL(ARemotePath), FileStream);
+            Request.SetHeaderValue('If-Match', RemoteInfo.ETag);
         end;
+        Response := FHttpClient.Execute(Request, nil, FileStream);
       finally
         FHttpClient.OnReceiveData := nil;
       end;
       
       Result.StatusCode := Response.StatusCode;
       Result.StatusText := Response.StatusText;
+      
+      // 检查是否服务器忽略了 Range 头（返回 200 而非 206）
+      if (ResumePos > 0) and (Response.StatusCode = HTTP_OK) then
+      begin
+        // 服务器不支持 Range 请求，发送了完整文件
+        // 需要丢弃追加的数据，从头重新下载
+        Logger.LogWarning('WebDAVClient', 'Server ignored Range header, restarting download: ' + ARemotePath);
+        ClearTransferState(ALocalPath, ARemotePath, False);
+        FileStream.Free;
+        FileStream := nil;
+        if FileExists(TempPath) then
+          System.SysUtils.DeleteFile(TempPath);
+        // 重新尝试完整下载
+        Result := DownloadFile(ARemotePath, ALocalPath);
+        Exit;
+      end;
       
       if Response.StatusCode in [HTTP_OK, HTTP_PARTIAL_CONTENT] then
       begin
@@ -1212,93 +1246,13 @@ begin
         end;
       end;
       
-      // 小文件或不支持续传时，直接上传
-      if (FileSize <= ChunkSize) or not FConfig.EnableResume then
-      begin
-        Result := UploadFile(ALocalPath, ARemotePath);
-        if Result.Success then
-          ClearTransferState(ALocalPath, ARemotePath, True);
-        Exit;
-      end;
-      
-      // 分块上传
-      FileStream.Seek(ResumePos, soBeginning);
-      BytesSent := ResumePos;
-      
-      SetLength(Buffer, ChunkSize);
-      ChunkStream := TMemoryStream.Create;
-      try
-        while BytesSent < FileSize do
-        begin
-          if FCancelled then
-          begin
-            Result.ErrorMessage := 'Cancelled';
-            Exit;
-          end;
-          
-          BytesToSend := Min(ChunkSize, FileSize - BytesSent);
-          FileStream.ReadBuffer(Buffer[0], BytesToSend);
-          
-          ChunkStream.Clear;
-          ChunkStream.WriteBuffer(Buffer[0], BytesToSend);
-          ChunkStream.Position := 0;
-          
-          Request := CreateRequest('PUT', ARemotePath);
-          Request.SetHeaderValue('Content-Type', 'application/octet-stream');
-          Request.SetHeaderValue('Content-Range', Format('bytes %d-%d/%d', 
-            [BytesSent, BytesSent + BytesToSend - 1, FileSize]));
-          
-          FHttpClient.OnSendData := HandleProgress;
-          try
-            Response := FHttpClient.Execute(Request, ChunkStream);
-          finally
-            FHttpClient.OnSendData := nil;
-          end;
-          
-          if not (Response.StatusCode in [HTTP_OK, HTTP_CREATED, HTTP_NO_CONTENT, HTTP_PARTIAL_CONTENT]) then
-          begin
-            Result.StatusCode := Response.StatusCode;
-            Result.StatusText := Response.StatusText;
-            Result.ErrorMessage := Format('HTTP %d: %s', [Response.StatusCode, Response.StatusText]);
-            Exit;
-          end;
-          
-          BytesSent := BytesSent + BytesToSend;
-          
-          // 保存状态
-          State.LocalPath := ALocalPath;
-          State.RemotePath := ARemotePath;
-          State.BytesTransferred := BytesSent;
-          State.TotalSize := FileSize;
-          State.IsUpload := True;
-          SaveTransferState(State);
-          
-          // 进度回调
-          if Assigned(FOnProgress) then
-          begin
-            var Cancel := False;
-            FOnProgress(BytesSent, FileSize, Cancel);
-            if Cancel then
-            begin
-              FCancelled := True;
-              Result.ErrorMessage := 'Cancelled';
-              Exit;
-            end;
-          end;
-          
-          Logger.LogDebug('WebDAVClient', Format('Uploaded chunk: %d/%d bytes', [BytesSent, FileSize]));
-        end;
-      finally
-        ChunkStream.Free;
-      end;
-      
-      // 上传成功
-      Result.Success := True;
-      Result.StatusCode := HTTP_OK;
-      Result.ErrorMessage := '';
-      ClearTransferState(ALocalPath, ARemotePath, True);
-      
-      Logger.LogDebug('WebDAVClient', Format('Upload completed: %d bytes, %s', [FileSize, ARemotePath]));
+      // 直接上传整个文件
+      // 注意：标准 WebDAV 不支持分块 PUT 上传（Content-Range）
+      // 大多数服务器会忽略 Content-Range 头，导致每次 PUT 覆盖整个文件
+      // 因此这里统一使用完整文件上传
+      Result := UploadFile(ALocalPath, ARemotePath);
+      if Result.Success then
+        ClearTransferState(ALocalPath, ARemotePath, True);
     finally
       FileStream.Free;
     end;

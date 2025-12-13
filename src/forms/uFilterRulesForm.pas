@@ -56,6 +56,9 @@ function ShowFilterRulesDialog(var ARules: string): Boolean;
 
 implementation
 
+uses
+  UniBase.i18n;
+
 function ShowFilterRulesDialog(var ARules: string): Boolean;
 var
   Dlg: TFilterRulesForm;
@@ -78,7 +81,7 @@ constructor TFilterRulesForm.Create(AOwner: TComponent);
 begin
   inherited CreateNew(AOwner);
   
-  Self.Caption := '过滤规则';
+  Self.Caption := T('FilterRules.Caption');
   Self.ClientWidth := 600;
   Self.ClientHeight := 500;
   Self.Position := TFormPosition.ScreenCenter;
@@ -126,7 +129,7 @@ begin
   LblTitle.Position.Y := 20;
   LblTitle.Width := 300;
   LblTitle.Height := 30;
-  LblTitle.Text := '📝 过滤规则编辑';
+  LblTitle.Text := T('FilterRules.Title');
   LblTitle.StyledSettings := [];
   
   // 描述
@@ -136,7 +139,7 @@ begin
   LblDescription.Position.Y := 50;
   LblDescription.Width := 500;
   LblDescription.Height := 20;
-  LblDescription.Text := '定义要排除的文件和目录，支持通配符和正则表达式';
+  LblDescription.Text := T('FilterRules.Description');
   LblDescription.StyledSettings := [];
   
   // 预设区
@@ -153,7 +156,7 @@ begin
   LblPresets.Position.Y := 0;
   LblPresets.Width := 150;
   LblPresets.Height := 20;
-  LblPresets.Text := '常用预设：';
+  LblPresets.Text := T('FilterRules.Presets');
   LblPresets.StyledSettings := [];
   
   ListPresets := TListBox.Create(Self);
@@ -178,7 +181,7 @@ begin
   LblRules.Position.Y := 0;
   LblRules.Width := 320;
   LblRules.Height := 20;
-  LblRules.Text := '排除规则（每行一条）：';
+  LblRules.Text := T('FilterRules.Rules');
   LblRules.StyledSettings := [];
   
   MemoRules := TMemo.Create(Self);
@@ -197,12 +200,12 @@ begin
   LblHelp.Height := 90;
   LblHelp.WordWrap := True;
   LblHelp.StyledSettings := [];
-  LblHelp.Text := 
-    '语法说明：' + #13#10 +
-    '• 通配符: *.tmp, *.bak, temp*' + #13#10 +
-    '• 正则: re:^\..*  (以点开头的文件)' + #13#10 +
-    '• 大小过滤: size>100MB, size<1KB' + #13#10 +
-    '• 时间过滤: mtime>2024-01-01';
+  LblHelp.Text :=
+    T('FilterRules.HelpHeader') + sLineBreak +
+    T('FilterRules.HelpWildcards') + sLineBreak +
+    T('FilterRules.HelpRegex') + sLineBreak +
+    T('FilterRules.HelpSize') + sLineBreak +
+    T('FilterRules.HelpTime');
   
   // 底部按钮
   LayoutButtons := TLayout.Create(Self);
@@ -224,7 +227,7 @@ begin
   LblBtnCancel := TLabel.Create(Self);
   LblBtnCancel.Parent := BtnCancel;
   LblBtnCancel.Align := TAlignLayout.Client;
-  LblBtnCancel.Text := '取消';
+  LblBtnCancel.Text := T('Common.Cancel');
   LblBtnCancel.StyledSettings := [];
   LblBtnCancel.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnCancel.HitTest := False;
@@ -241,7 +244,7 @@ begin
   LblBtnSave := TLabel.Create(Self);
   LblBtnSave.Parent := BtnSave;
   LblBtnSave.Align := TAlignLayout.Client;
-  LblBtnSave.Text := '保存';
+  LblBtnSave.Text := T('Common.Save');
   LblBtnSave.StyledSettings := [];
   LblBtnSave.TextSettings.HorzAlign := TTextAlign.Center;
   LblBtnSave.HitTest := False;
@@ -305,49 +308,49 @@ var
 begin
   // 临时文件
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '临时文件';
+  Item.Text := T('FilterRules.PresetTempFiles');
   Item.TagString := '*.tmp'#13#10'*.temp'#13#10'~$*'#13#10'*.swp'#13#10'.DS_Store'#13#10'Thumbs.db';
   ListPresets.AddObject(Item);
   
   // 编译产物
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '编译产物';
+  Item.Text := T('FilterRules.PresetBuildArtifacts');
   Item.TagString := '*.exe'#13#10'*.dll'#13#10'*.obj'#13#10'*.o'#13#10'*.dcu'#13#10'*.pdb'#13#10'*.res'#13#10'bin'#13#10'obj'#13#10'Debug'#13#10'Release';
   ListPresets.AddObject(Item);
   
   // 版本控制
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '版本控制';
+  Item.Text := T('FilterRules.PresetVCS');
   Item.TagString := '.git'#13#10'.svn'#13#10'.hg'#13#10'.bzr';
   ListPresets.AddObject(Item);
   
   // 包管理
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '包管理目录';
+  Item.Text := T('FilterRules.PresetPackageDirs');
   Item.TagString := 'node_modules'#13#10'__pycache__'#13#10'.venv'#13#10'venv'#13#10'vendor'#13#10'.nuget';
   ListPresets.AddObject(Item);
   
   // 日志文件
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '日志文件';
+  Item.Text := T('FilterRules.PresetLogFiles');
   Item.TagString := '*.log'#13#10'*.logs'#13#10'logs';
   ListPresets.AddObject(Item);
   
   // 备份文件
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '备份文件';
+  Item.Text := T('FilterRules.PresetBackupFiles');
   Item.TagString := '*.bak'#13#10'*.backup'#13#10'*.old'#13#10'*~';
   ListPresets.AddObject(Item);
   
   // 大文件
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '大文件 (>100MB)';
+  Item.Text := T('FilterRules.PresetLargeFiles');
   Item.TagString := 'size>100MB';
   ListPresets.AddObject(Item);
   
   // 隐藏文件
   Item := TListBoxItem.Create(ListPresets);
-  Item.Text := '隐藏文件';
+  Item.Text := T('FilterRules.PresetHiddenFiles');
   Item.TagString := 're:^\..*';
   ListPresets.AddObject(Item);
 end;

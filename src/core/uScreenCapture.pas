@@ -7,6 +7,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Types, System.Generics.Collections,
+  System.Math,
   Winapi.Windows, Winapi.GDIPAPI, Winapi.GDIPOBJ, Winapi.Messages,
   Winapi.DwmApi, Winapi.MultiMon,
   Vcl.Graphics, Vcl.Imaging.jpeg;
@@ -32,9 +33,33 @@ type
   // 捕获源类型
   TCaptureSourceType = (cstFullScreen, cstMonitor, cstWindow, cstRegion);
   
+  // 捕获帧类型（避免与 uScreenShareProtocol.TFrameType 冲突）
+  TCaptureFrameType = (cftKeyFrame, cftDeltaFrame);
+  
+  // 脏矩形
+  TDirtyRect = record
+    Rect: TRect;
+    Data: TBytes;  // 该区域的 JPEG 数据
+  end;
+  TDirtyRects = TArray<TDirtyRect>;
+  
+  // 帧数据
+  TCaptureFrameData = record
+    FrameType: TCaptureFrameType;
+    Timestamp: Int64;           // 毫秒时间戳
+    FullWidth: Integer;         // 完整画面宽度
+    FullHeight: Integer;        // 完整画面高度
+    Quality: Integer;           // JPEG 质量
+    DirtyRects: TDirtyRects;    // 脏矩形列表（增量帧）
+    FullData: TBytes;           // 完整帧数据（关键帧）
+    function TotalSize: Integer;
+    function DirtyRectCount: Integer;
+  end;
+  
   TScreenCapture = class
   private
     FLastBitmap: TBitmap;
+    FPreviousBitmap: TBitmap;   // 上一帧用于差异比较
     FJPEGQuality: Integer;
     FCaptureRect: TRect;
     FSourceType: TCaptureSourceType;
@@ -42,10 +67,21 @@ type
     FWindowHandle: HWND;
     FMonitors: TList<TMonitorInfo>;
     FWindows: TList<TWindowInfo>;
+    FKeyFrameInterval: Integer; // 关键帧间隔（帧数）
+    FFrameCounter: Integer;     // 帧计数器
+    FBlockSize: Integer;        // 脏矩形检测块大小
+    FDeltaThreshold: Integer;   // 像素差异阈值
+    FEnableDelta: Boolean;      // 是否启用增量编码
     procedure RefreshMonitorList;
     procedure RefreshWindowList;
     function CaptureMonitor(MonitorIndex: Integer): TBitmap;
     function CaptureWindow(WndHandle: HWND): TBitmap;
+    function CompareBitmapBlock(const ACurrent, APrevious: TBitmap; 
+      BlockX, BlockY: Integer): Boolean;
+    function DetectDirtyBlocks(const ACurrent, APrevious: TBitmap): TArray<TRect>;
+    function MergeDirtyBlocks(const ABlocks: TArray<TRect>): TArray<TRect>;
+    function EncodeBitmapRegion(const ABitmap: TBitmap; const ARect: TRect; 
+      AQuality: Integer): TBytes;
   public
     constructor Create;
     destructor Destroy; override;
@@ -53,6 +89,11 @@ type
     function CaptureScreen: TBitmap;
     function CaptureToJPEG: TMemoryStream;
     function CaptureToStream(AStream: TStream): Boolean;
+    
+    // 增量编码捕获
+    function CaptureFrame: TCaptureFrameData;
+    function CaptureFrameToStream(AStream: TStream; out AFrameType: TCaptureFrameType): Boolean;
+    procedure ForceKeyFrame;
     
     // 设置捕获源
     procedure SetCaptureFullScreen;
@@ -74,12 +115,38 @@ type
     property SourceType: TCaptureSourceType read FSourceType;
     property MonitorIndex: Integer read FMonitorIndex;
     property WindowHandle: HWND read FWindowHandle;
+    property KeyFrameInterval: Integer read FKeyFrameInterval write FKeyFrameInterval;
+    property BlockSize: Integer read FBlockSize write FBlockSize;
+    property DeltaThreshold: Integer read FDeltaThreshold write FDeltaThreshold;
+    property EnableDelta: Boolean read FEnableDelta write FEnableDelta;
   end;
 
 implementation
 
+uses
+  UniBase.i18n;
+
 const
   PW_RENDERFULLCONTENT = $00000002;
+  DEFAULT_BLOCK_SIZE = 32;        // 32x32 像素块
+  DEFAULT_KEY_FRAME_INTERVAL = 30; // 每30帧强制关键帧
+  DEFAULT_DELTA_THRESHOLD = 10;   // 像素差异阈值
+
+{ TCaptureFrameData }
+
+function TCaptureFrameData.TotalSize: Integer;
+var
+  I: Integer;
+begin
+  Result := Length(FullData);
+  for I := 0 to High(DirtyRects) do
+    Result := Result + Length(DirtyRects[I].Data);
+end;
+
+function TCaptureFrameData.DirtyRectCount: Integer;
+begin
+  Result := Length(DirtyRects);
+end;
 
 function PrintWindow(hwnd: HWND; hdcBlt: HDC; nFlags: UINT): BOOL; stdcall; external user32;
 
@@ -98,13 +165,13 @@ begin
   if GetMonitorInfo(hm, @MonInfo) then
   begin
     Info.Index := GEnumMonitorList.Count;
-    Info.Name := Format('显示器 %d', [Info.Index + 1]);
+    Info.Name := TFmt('ScreenShare.MonitorNameFmt', [Info.Index + 1]);
     if MonInfo.szDevice[0] <> #0 then
       Info.Name := Info.Name + ' (' + string(MonInfo.szDevice) + ')';
     Info.Bounds := MonInfo.rcMonitor;
     Info.IsPrimary := (MonInfo.dwFlags and MONITORINFOF_PRIMARY) <> 0;
     if Info.IsPrimary then
-      Info.Name := Info.Name + ' [主屏]';
+      Info.Name := Info.Name + T('ScreenShare.PrimaryMonitorSuffix');
     GEnumMonitorList.Add(Info);
   end;
 end;
@@ -155,6 +222,7 @@ constructor TScreenCapture.Create;
 begin
   inherited Create;
   FLastBitmap := TBitmap.Create;
+  FPreviousBitmap := TBitmap.Create;
   FJPEGQuality := 60;
   FSourceType := cstFullScreen;
   FMonitorIndex := 0;
@@ -162,6 +230,11 @@ begin
   FCaptureRect := GetVirtualScreenRect;
   FMonitors := TList<TMonitorInfo>.Create;
   FWindows := TList<TWindowInfo>.Create;
+  FKeyFrameInterval := DEFAULT_KEY_FRAME_INTERVAL;
+  FFrameCounter := 0;
+  FBlockSize := DEFAULT_BLOCK_SIZE;
+  FDeltaThreshold := DEFAULT_DELTA_THRESHOLD;
+  FEnableDelta := True;
   RefreshMonitorList;
 end;
 
@@ -169,6 +242,7 @@ destructor TScreenCapture.Destroy;
 begin
   FreeAndNil(FWindows);
   FreeAndNil(FMonitors);
+  FreeAndNil(FPreviousBitmap);
   FreeAndNil(FLastBitmap);
   inherited;
 end;
@@ -414,6 +488,359 @@ begin
   finally
     JPEG.Free;
   end;
+end;
+
+{ 增量编码相关方法 }
+
+function TScreenCapture.CompareBitmapBlock(const ACurrent, APrevious: TBitmap;
+  BlockX, BlockY: Integer): Boolean;
+var
+  X, Y, StartX, StartY, EndX, EndY: Integer;
+  CurLine, PrevLine: PByteArray;
+  BytesPerPixel, Diff: Integer;
+  DiffCount: Integer;
+begin
+  // 返回 True 表示块有变化
+  Result := True;
+  
+  if (APrevious = nil) or (APrevious.Width = 0) then Exit;
+  if (ACurrent.Width <> APrevious.Width) or (ACurrent.Height <> APrevious.Height) then Exit;
+  if (ACurrent.PixelFormat <> pf24bit) or (APrevious.PixelFormat <> pf24bit) then Exit;
+  
+  BytesPerPixel := 3;
+  StartX := BlockX * FBlockSize;
+  StartY := BlockY * FBlockSize;
+  EndX := Min(StartX + FBlockSize, ACurrent.Width);
+  EndY := Min(StartY + FBlockSize, ACurrent.Height);
+  
+  DiffCount := 0;
+  
+  for Y := StartY to EndY - 1 do
+  begin
+    CurLine := ACurrent.ScanLine[Y];
+    PrevLine := APrevious.ScanLine[Y];
+    
+    for X := StartX to EndX - 1 do
+    begin
+      // 比较 RGB 值
+      Diff := Abs(CurLine[X * BytesPerPixel] - PrevLine[X * BytesPerPixel]) +
+              Abs(CurLine[X * BytesPerPixel + 1] - PrevLine[X * BytesPerPixel + 1]) +
+              Abs(CurLine[X * BytesPerPixel + 2] - PrevLine[X * BytesPerPixel + 2]);
+      
+      if Diff > FDeltaThreshold then
+      begin
+        Inc(DiffCount);
+        // 如果差异像素超过阈值，认为块有变化
+        if DiffCount > (FBlockSize * FBlockSize div 10) then
+          Exit(True);
+      end;
+    end;
+  end;
+  
+  Result := False;
+end;
+
+function TScreenCapture.DetectDirtyBlocks(const ACurrent, APrevious: TBitmap): TArray<TRect>;
+var
+  BlocksX, BlocksY, X, Y: Integer;
+  DirtyList: TList<TRect>;
+  R: TRect;
+begin
+  Result := nil;
+  DirtyList := TList<TRect>.Create;
+  try
+    BlocksX := (ACurrent.Width + FBlockSize - 1) div FBlockSize;
+    BlocksY := (ACurrent.Height + FBlockSize - 1) div FBlockSize;
+    
+    for Y := 0 to BlocksY - 1 do
+    begin
+      for X := 0 to BlocksX - 1 do
+      begin
+        if CompareBitmapBlock(ACurrent, APrevious, X, Y) then
+        begin
+          R.Left := X * FBlockSize;
+          R.Top := Y * FBlockSize;
+          R.Right := Min(R.Left + FBlockSize, ACurrent.Width);
+          R.Bottom := Min(R.Top + FBlockSize, ACurrent.Height);
+          DirtyList.Add(R);
+        end;
+      end;
+    end;
+    
+    Result := DirtyList.ToArray;
+  finally
+    DirtyList.Free;
+  end;
+end;
+
+function TScreenCapture.MergeDirtyBlocks(const ABlocks: TArray<TRect>): TArray<TRect>;
+var
+  I, J: Integer;
+  MergedList: TList<TRect>;
+  R, Merged: TRect;
+  CanMerge: Boolean;
+begin
+  // 简单合并：将相邻的脏块合并成更大的矩形
+  // 这里使用简化策略：如果脏块数量超过阈值，直接返回全屏
+  if Length(ABlocks) = 0 then
+    Exit(nil);
+  
+  // 如果脏块太多（>50%），直接全帧
+  if Length(ABlocks) > (FLastBitmap.Width div FBlockSize) * (FLastBitmap.Height div FBlockSize) div 2 then
+    Exit(nil);
+  
+  MergedList := TList<TRect>.Create;
+  try
+    // 添加所有块
+    for I := 0 to High(ABlocks) do
+      MergedList.Add(ABlocks[I]);
+    
+    // 尝试合并相邻块（简化实现：水平合并）
+    I := 0;
+    while I < MergedList.Count - 1 do
+    begin
+      R := MergedList[I];
+      CanMerge := False;
+      
+      for J := I + 1 to MergedList.Count - 1 do
+      begin
+        Merged := MergedList[J];
+        // 水平相邻且高度相同
+        if (R.Right = Merged.Left) and (R.Top = Merged.Top) and (R.Bottom = Merged.Bottom) then
+        begin
+          R.Right := Merged.Right;
+          MergedList[I] := R;
+          MergedList.Delete(J);
+          CanMerge := True;
+          Break;
+        end;
+        // 垂直相邻且宽度相同
+        if (R.Bottom = Merged.Top) and (R.Left = Merged.Left) and (R.Right = Merged.Right) then
+        begin
+          R.Bottom := Merged.Bottom;
+          MergedList[I] := R;
+          MergedList.Delete(J);
+          CanMerge := True;
+          Break;
+        end;
+      end;
+      
+      if not CanMerge then
+        Inc(I);
+    end;
+    
+    Result := MergedList.ToArray;
+  finally
+    MergedList.Free;
+  end;
+end;
+
+function TScreenCapture.EncodeBitmapRegion(const ABitmap: TBitmap; const ARect: TRect;
+  AQuality: Integer): TBytes;
+var
+  RegionBmp: TBitmap;
+  JPEG: TJPEGImage;
+  Stream: TMemoryStream;
+begin
+  Result := nil;
+  RegionBmp := TBitmap.Create;
+  try
+    RegionBmp.PixelFormat := pf24bit;
+    RegionBmp.SetSize(ARect.Width, ARect.Height);
+    RegionBmp.Canvas.CopyRect(
+      Rect(0, 0, ARect.Width, ARect.Height),
+      ABitmap.Canvas,
+      ARect
+    );
+    
+    JPEG := TJPEGImage.Create;
+    try
+      JPEG.CompressionQuality := AQuality;
+      JPEG.Assign(RegionBmp);
+      
+      Stream := TMemoryStream.Create;
+      try
+        JPEG.SaveToStream(Stream);
+        SetLength(Result, Stream.Size);
+        Stream.Position := 0;
+        Stream.ReadBuffer(Result[0], Stream.Size);
+      finally
+        Stream.Free;
+      end;
+    finally
+      JPEG.Free;
+    end;
+  finally
+    RegionBmp.Free;
+  end;
+end;
+
+function TScreenCapture.CaptureFrame: TCaptureFrameData;
+var
+  CurrentBitmap: TBitmap;
+  DirtyBlocks, MergedBlocks: TArray<TRect>;
+  I: Integer;
+  JPEG: TJPEGImage;
+  Stream: TMemoryStream;
+  NeedKeyFrame: Boolean;
+begin
+  // 初始化结果
+  Result.Timestamp := GetTickCount64;
+  Result.Quality := FJPEGQuality;
+  Result.DirtyRects := nil;
+  Result.FullData := nil;
+  
+  // 捕获当前帧
+  CurrentBitmap := CaptureScreen;
+  if (CurrentBitmap = nil) or (CurrentBitmap.Width = 0) then
+  begin
+    Result.FrameType := cftKeyFrame;
+    Exit;
+  end;
+  
+  Result.FullWidth := CurrentBitmap.Width;
+  Result.FullHeight := CurrentBitmap.Height;
+  
+  Inc(FFrameCounter);
+  
+  // 判断是否需要关键帧
+  NeedKeyFrame := (not FEnableDelta) or
+                  (FFrameCounter >= FKeyFrameInterval) or
+                  (FPreviousBitmap.Width <> CurrentBitmap.Width) or
+                  (FPreviousBitmap.Height <> CurrentBitmap.Height);
+  
+  if NeedKeyFrame then
+  begin
+    // 关键帧：编码完整图像
+    Result.FrameType := cftKeyFrame;
+    FFrameCounter := 0;
+    
+    JPEG := TJPEGImage.Create;
+    try
+      JPEG.CompressionQuality := FJPEGQuality;
+      JPEG.Assign(CurrentBitmap);
+      
+      Stream := TMemoryStream.Create;
+      try
+        JPEG.SaveToStream(Stream);
+        SetLength(Result.FullData, Stream.Size);
+        Stream.Position := 0;
+        Stream.ReadBuffer(Result.FullData[0], Stream.Size);
+      finally
+        Stream.Free;
+      end;
+    finally
+      JPEG.Free;
+    end;
+  end
+  else
+  begin
+    // 增量帧：检测变化区域
+    DirtyBlocks := DetectDirtyBlocks(CurrentBitmap, FPreviousBitmap);
+    
+    if Length(DirtyBlocks) = 0 then
+    begin
+      // 无变化，发送空增量帧
+      Result.FrameType := cftDeltaFrame;
+      Exit;
+    end;
+    
+    MergedBlocks := MergeDirtyBlocks(DirtyBlocks);
+    
+    if Length(MergedBlocks) = 0 then
+    begin
+      // 变化太多，回退到关键帧
+      Result.FrameType := cftKeyFrame;
+      FFrameCounter := 0;
+      
+      JPEG := TJPEGImage.Create;
+      try
+        JPEG.CompressionQuality := FJPEGQuality;
+        JPEG.Assign(CurrentBitmap);
+        
+        Stream := TMemoryStream.Create;
+        try
+          JPEG.SaveToStream(Stream);
+          SetLength(Result.FullData, Stream.Size);
+          Stream.Position := 0;
+          Stream.ReadBuffer(Result.FullData[0], Stream.Size);
+        finally
+          Stream.Free;
+        end;
+      finally
+        JPEG.Free;
+      end;
+    end
+    else
+    begin
+      // 增量帧：只编码变化区域
+      Result.FrameType := cftDeltaFrame;
+      SetLength(Result.DirtyRects, Length(MergedBlocks));
+      
+      for I := 0 to High(MergedBlocks) do
+      begin
+        Result.DirtyRects[I].Rect := MergedBlocks[I];
+        Result.DirtyRects[I].Data := EncodeBitmapRegion(CurrentBitmap, MergedBlocks[I], FJPEGQuality);
+      end;
+    end;
+  end;
+  
+  // 保存当前帧为上一帧
+  FPreviousBitmap.Assign(CurrentBitmap);
+end;
+
+function TScreenCapture.CaptureFrameToStream(AStream: TStream; out AFrameType: TCaptureFrameType): Boolean;
+var
+  Frame: TCaptureFrameData;
+  I: Integer;
+  RectCount: Word;
+  R: TRect;
+  DataLen: Cardinal;
+begin
+  Result := False;
+  Frame := CaptureFrame;
+  AFrameType := Frame.FrameType;
+  
+  if (Frame.FullWidth = 0) then Exit;
+  
+  // 写入帧头
+  AStream.WriteBuffer(Frame.FrameType, SizeOf(TCaptureFrameType));
+  AStream.WriteBuffer(Frame.Timestamp, SizeOf(Int64));
+  AStream.WriteBuffer(Frame.FullWidth, SizeOf(Integer));
+  AStream.WriteBuffer(Frame.FullHeight, SizeOf(Integer));
+  AStream.WriteBuffer(Frame.Quality, SizeOf(Integer));
+  
+  if Frame.FrameType = cftKeyFrame then
+  begin
+    // 关键帧：写入完整数据
+    DataLen := Length(Frame.FullData);
+    AStream.WriteBuffer(DataLen, SizeOf(Cardinal));
+    if DataLen > 0 then
+      AStream.WriteBuffer(Frame.FullData[0], DataLen);
+  end
+  else
+  begin
+    // 增量帧：写入脏矩形列表
+    RectCount := Length(Frame.DirtyRects);
+    AStream.WriteBuffer(RectCount, SizeOf(Word));
+    
+    for I := 0 to RectCount - 1 do
+    begin
+      R := Frame.DirtyRects[I].Rect;
+      AStream.WriteBuffer(R, SizeOf(TRect));
+      DataLen := Length(Frame.DirtyRects[I].Data);
+      AStream.WriteBuffer(DataLen, SizeOf(Cardinal));
+      if DataLen > 0 then
+        AStream.WriteBuffer(Frame.DirtyRects[I].Data[0], DataLen);
+    end;
+  end;
+  
+  Result := True;
+end;
+
+procedure TScreenCapture.ForceKeyFrame;
+begin
+  FFrameCounter := FKeyFrameInterval;
 end;
 
 end.

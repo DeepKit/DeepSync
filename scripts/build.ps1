@@ -62,6 +62,11 @@ $CompilerArgs = @(
     "-B",
     "-NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;FMX",
     "-U$SyncLocalRoot",
+    "-U$SyncLocalRoot\OmniSync\src\core",
+    "-U$SyncLocalRoot\OmniSync\src\frames",
+    "-U$SyncLocalRoot\OmniSync\src\forms",
+    "-U$SyncLocalRoot\UniBase\Core",
+    "-U$SyncLocalRoot\UniBase\FMX",
     $ProjectFile
 )
 

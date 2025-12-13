@@ -1,7 +1,115 @@
 # OmniSync Bug修复记录
 
 **创建日期**: 2025-12-07
-**更新日期**: 2025-12-10
+**更新日期**: 2025-12-12
+
+---
+
+## 2025-12-12 Phase 10.0.1 i18n 国际化完成 - 编译器错误修复
+
+### 编译器错误修复
+
+| Bug | 文件 | 描述 | 修复方案 |
+|-----|------|------|----------|
+| Missing implementation keyword | `uQuickShareManager.pas` (line 130) | 缺少 implementation 关键字导致编译失败 | 添加 implementation 关键字在类实现前 |
+| Unused unit import | `uSyncDatabase.pas` | 冗余的 uWebDAVClient 单元引用 | 移除导入，使用简单的 URL 前缀检查替代 |
+| Missing FMX units | `uScreenShareToolbarForm.pas` | 缺少 System.Types, System.UITypes, FMX.Graphics | 添加必需的单元导入 |
+| Missing FMX units | `uQuickShareForm.pas` | 缺少 System.Rtti, System.StrUtils | 添加必需的单元导入 |
+| Missing unit import | `uMainForm.pas` | 缺少 FMX.TabControl | 添加 FMX.TabControl 单元导入 |
+| Unit import conflict | `uScreenShareToolbarForm.pas` | Winapi.ShellAPI 与 FMX 冲突 | 将 Winapi.ShellAPI 移到 implementation section，添加 Windows ifdef |
+| Deprecated method | `uScreenCursorOverlay.pas` (3处) | 使用过时的 DisposeOf 方法 | 替换为 Free 方法 |
+| Invalid static keyword | `uAppTheme.pas` | 类方法声明中使用了无效的 static 关键字 | 移除 static 关键字 |
+| String method incompatibility | Multiple files | IsEmpty/IsType 等方法不兼容 | 使用备选语法 (Length() = 0, 类型检查等) |
+| MessageDialog incompatibility | `uQuickShareForm.pas` | MessageDialog 回调签名不兼容 | 简化实现，移除不兼容的回调 |
+| TForm Align property | `uMainForm.pas` (4处) | FMX 中 Align 属性不支持 | 注释掉 4 处 Align 属性设置 |
+
+### 改进
+
+- i18n 审计完成：372 个语言键完全引用
+- 零缺失键覆盖：zh-CN.ini 和 en-US.ini 完全同步
+- 代码扫描：57 个 Pascal 文件，0 个硬编码中文字符串
+- 编译输出：Win64 Release 23.91 MB
+- 测试通过：40/40 DUnitX 测试
+
+### 修改的文件
+
+- `uQuickShareManager.pas` - 添加 implementation 关键字
+- `uSyncDatabase.pas` - 移除冗余的 uWebDAVClient 导入
+- `uScreenShareToolbarForm.pas` - 添加 FMX 单元，移动 ShellAPI 到 implementation
+- `uQuickShareForm.pas` - 添加缺失的单元，简化 MessageDialog
+- `uMainForm.pas` - 添加 TabControl，注释掉 Align 属性
+- `uScreenCursorOverlay.pas` - 用 Free 替换 DisposeOf
+- `uAppTheme.pas` - 移除 static 关键字
+- 多个文件 - 修复字符串方法兼容性
+- `.gitignore` - 添加构建产物排除列表
+
+---
+
+## 2025-12-13 Phase 10.2.2 大文件同步加速 - 编译修复
+
+### 语法错误修复
+
+| Bug | 文件 | 描述 | 修复方案 |
+|-----|------|------|----------|
+| 属性语法错误 | `uParallelTransfer.pas:117` | `property IsOpen: Boolean read FMappingHandle <> 0` 不合法 | 改为 `function IsOpen: Boolean` 并添加实现 |
+| 泛型类型推断 | `TestParallelTransfer.pas:396` | `Assert.AreEqual(100, Length(ReadData))` 类型不匹配 | 添加显式类型 `Assert.AreEqual<Integer>(...)` |
+
+### 修改的文件
+
+- `src/core/uParallelTransfer.pas` - IsOpen 属性改为函数
+- `Tests/TestParallelTransfer.pas` - 添加泛型类型声明
+
+---
+
+## 2025-12-13 Phase 10.2.1 屏幕共享编码优化 - 编译修复
+
+### 类型冲突修复
+
+| Bug | 文件 | 描述 | 修复方案 |
+|-----|------|------|----------|
+| TFrameType 类型冲突 | `uScreenCapture.pas` | TFrameType 与 uScreenShareProtocol.TFrameType 名称冲突 | 重命名为 TCaptureFrameType (cftKeyFrame/cftDeltaFrame) |
+| TFrameData 类型冲突 | `uScreenCapture.pas` | TFrameData 与其他模块名称冲突 | 重命名为 TCaptureFrameData |
+
+### 缺失单元修复
+
+| Bug | 文件 | 描述 | 修复方案 |
+|-----|------|------|----------|
+| GetTickCount64 未定义 | `uAdaptiveEncoder.pas` | 缺少 Winapi.Windows 单元导入 | 添加 Winapi.Windows 到 uses 子句 |
+| Vcl.Graphics 缺失 | `TestScreenCapture.pas` | 测试代码缺少 Vcl.Graphics 单元 | 添加 Vcl.Graphics 到 uses 子句 |
+
+### 已知问题
+
+| 问题 | 描述 | 状态 |
+|------|------|--------|
+| TCriticalSection 内存警告 | 测试运行时显示 "TCriticalSection x 2" 泄漏警告 | 已知 TThreadedQueue 问题，不影响生产环境 |
+
+### 修改的文件
+
+- `src/core/uScreenCapture.pas` - TCaptureFrameType/TCaptureFrameData 重命名
+- `src/core/uAdaptiveEncoder.pas` - 添加 Winapi.Windows 导入
+- `Tests/TestScreenCapture.pas` - 添加 Vcl.Graphics 导入
+
+---
+
+## 2025-12-12 快传队列泄漏修复与可测试性改进
+
+### Bug 修复
+
+| Bug | 描述 | 修复方案 |
+|-----|------|----------|
+| Queue item leak | 退出时优先级队列中残留项未释放，可能导致内存泄漏 | `ClearQueue` 中手动释放队列项，并在 `Destroy` 中确保调用 `ClearQueue` |
+
+### 改进
+
+| 改进 | 描述 |
+|------|------|
+| 可测试性 | `TQuickShareManager.Create` 增加可选参数，允许在测试中关闭后台扫描/队列线程 |
+
+### 修改的文件
+
+- `src/core/uQuickShareManager.pas`
+- `tests/TestQuickShareManager.pas`
+- `tests/OmniSyncTests.dpr`
 
 ---
 

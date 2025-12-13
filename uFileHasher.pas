@@ -3,7 +3,8 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Hash, System.Math;
+  System.SysUtils, System.Classes, System.Hash, System.Math,
+  UniBase.i18n;
 
 type
   // 哈希计算选项
@@ -54,7 +55,7 @@ begin
   Result := '';
   
   if not TFile.Exists(AFilePath) then
-    raise Exception.CreateFmt('文件不存在: %s', [AFilePath]);
+    raise Exception.Create(TFmt('FileHasher.FileNotExistFmt', [AFilePath]));
 
   try
     FileStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
@@ -140,8 +141,7 @@ begin
   except
     on E: Exception do
     begin
-      raise Exception.CreateFmt('计算文件哈希失败 [%s]: %s', 
-        [AFilePath, E.Message]);
+      raise Exception.Create(TFmt('FileHasher.HashFailedFmt', [AFilePath, E.Message]));
     end;
   end;
 end;

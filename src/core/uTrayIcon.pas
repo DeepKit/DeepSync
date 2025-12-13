@@ -9,7 +9,8 @@ interface
 uses
   System.SysUtils, System.Classes,
   Winapi.Windows, Winapi.Messages, Winapi.ShellAPI,
-  FMX.Forms, FMX.Platform.Win;
+  FMX.Forms, FMX.Platform.Win,
+  UniBase.i18n;
 
 const
   WM_TRAYICON = WM_USER + 100;
@@ -127,7 +128,7 @@ var
 begin
   inherited Create;
   FVisible := False;
-  FTooltip := 'OmniSync';
+  FTooltip := T('App.Name');
   TrayIconInstance := Self;
   
   // Get FMX form's Windows handle
@@ -179,12 +180,12 @@ begin
   FPopupMenu := Winapi.Windows.CreatePopupMenu;
   if FPopupMenu <> 0 then
   begin
-    AppendMenu(FPopupMenu, MF_STRING, IDM_SHOW, '显示主窗口');
+    AppendMenu(FPopupMenu, MF_STRING, IDM_SHOW, PChar(T('Tray.ShowMainWindow')));
     AppendMenu(FPopupMenu, MF_SEPARATOR, IDM_SEPARATOR, nil);
-    AppendMenu(FPopupMenu, MF_STRING, IDM_START_ALL, '启动所有任务');
-    AppendMenu(FPopupMenu, MF_STRING, IDM_PAUSE_ALL, '暂停所有任务');
+    AppendMenu(FPopupMenu, MF_STRING, IDM_START_ALL, PChar(T('Tray.StartAllTasks')));
+    AppendMenu(FPopupMenu, MF_STRING, IDM_PAUSE_ALL, PChar(T('Tray.PauseAllTasks')));
     AppendMenu(FPopupMenu, MF_SEPARATOR, IDM_SEPARATOR, nil);
-    AppendMenu(FPopupMenu, MF_STRING, IDM_EXIT, '退出');
+    AppendMenu(FPopupMenu, MF_STRING, IDM_EXIT, PChar(T('Tray.Exit')));
   end;
 end;
 

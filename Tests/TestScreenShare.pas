@@ -6,7 +6,7 @@ unit TestScreenShare;
 interface
 
 uses
-  DUnitX.TestFramework, System.SysUtils, System.Classes, System.SyncObjs,
+  DUnitX.TestFramework, System.SysUtils, System.Classes, System.SyncObjs, System.Math,
   FMX.Graphics;
 
 type
@@ -18,6 +18,9 @@ type
     
     [Test]
     procedure Test_PacketBuilder_BuildAudioPacket;
+
+    [Test]
+    procedure Test_PacketBuilder_BuildCursorPacket;
     
     [Test]
     procedure Test_PacketBuilder_BuildControlPacket;
@@ -101,10 +104,36 @@ type
     procedure Test_ViewerProperties;
   end;
 
+  // Note: TTestScreenShareServer tests depend on uScreenShareServer which has
+  // FMX/VCL compatibility issues with TThread.Queue in console test apps.
+  // These tests are moved to separate GUI test project.
+  
+  [TestFixture]
+  TTestViewerPermissions = class
+  public
+    [Test]
+    procedure Test_DefaultPermissions;
+    
+    [Test]
+    procedure Test_ClientCreate_HasDefaultPermissions;
+    
+    [Test]
+    procedure Test_ClientHasPermission;
+    
+    [Test]
+    procedure Test_ClientGrantPermission;
+    
+    [Test]
+    procedure Test_ClientRevokePermission;
+    
+    [Test]
+    procedure Test_PermissionConstants;
+  end;
+
 implementation
 
 uses
-  uScreenShareProtocol, uScreenCapture, uSyncthingRelay, uSyncScreenShare;
+  uScreenShareProtocol, uSyncthingRelay, uSyncScreenShare, uScreenShareServer, uScreenCapture;
 
 { TTestScreenShareProtocol }
 
@@ -143,6 +172,52 @@ begin
     Assert.IsTrue(Length(Packet) > 1024, 'Packet should include header + data');
     Assert.AreEqual(Byte(Ord(ftAudio)), Packet[3], 'FrameType should be Audio');
   finally
+    Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketBuilder_BuildCursorPacket;
+var
+  Builder: TPacketBuilder;
+  Parser: TPacketParser;
+  Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+  XNorm, YNorm: Single;
+  Offset: Integer;
+  DevLen, NickLen: Integer;
+  DevID, Nick: string;
+begin
+  Builder := TPacketBuilder.Create;
+  Parser := TPacketParser.Create;
+  try
+    Packet := Builder.BuildCursorPacket('dev-1', 'Alice', 0.25, 0.75);
+    Parser.AddData(Packet);
+
+    Assert.IsTrue(Parser.TryParsePacket(ParsedPacket), 'Should parse cursor packet');
+    Assert.AreEqual(ftCursor, ParsedPacket.FrameType, 'FrameType should be Cursor');
+    Assert.IsTrue(Length(ParsedPacket.Data) >= 6, 'Cursor packet data should have minimal length');
+
+    // Parse payload (same format as uSyncScreenShare.ProcessPacket)
+    XNorm := PWord(@ParsedPacket.Data[0])^ / 65535.0;
+    YNorm := PWord(@ParsedPacket.Data[2])^ / 65535.0;
+
+    Assert.IsTrue(Abs(XNorm - 0.25) < 0.01, 'XNorm should be close to 0.25');
+    Assert.IsTrue(Abs(YNorm - 0.75) < 0.01, 'YNorm should be close to 0.75');
+
+    Offset := 4;
+    DevLen := ParsedPacket.Data[Offset];
+    Inc(Offset);
+    DevID := TEncoding.UTF8.GetString(Copy(ParsedPacket.Data, Offset, DevLen));
+    Inc(Offset, DevLen);
+
+    NickLen := ParsedPacket.Data[Offset];
+    Inc(Offset);
+    Nick := TEncoding.UTF8.GetString(Copy(ParsedPacket.Data, Offset, NickLen));
+
+    Assert.AreEqual('dev-1', DevID, 'DeviceID should match');
+    Assert.AreEqual('Alice', Nick, 'Nickname should match');
+  finally
+    Parser.Free;
     Builder.Free;
   end;
 end;
@@ -318,8 +393,8 @@ begin
   try
     Monitors := Capture.GetMonitors;
     Assert.IsTrue(Length(Monitors) >= 1, 'Should have at least 1 monitor');
-    Assert.IsTrue(Monitors[0].Width > 0, 'Monitor width should be > 0');
-    Assert.IsTrue(Monitors[0].Height > 0, 'Monitor height should be > 0');
+    Assert.IsTrue(Monitors[0].Bounds.Width > 0, 'Monitor width should be > 0');
+    Assert.IsTrue(Monitors[0].Bounds.Height > 0, 'Monitor height should be > 0');
   finally
     Capture.Free;
   end;
@@ -561,10 +636,96 @@ begin
   end;
 end;
 
+{ TTestViewerPermissions }
+
+procedure TTestViewerPermissions.Test_DefaultPermissions;
+begin
+  // DEFAULT_VIEWER_PERMISSIONS should include View, CursorVisible, Audio
+  Assert.IsTrue(vpView in DEFAULT_VIEWER_PERMISSIONS, 'Default should include vpView');
+  Assert.IsTrue(vpCursorVisible in DEFAULT_VIEWER_PERMISSIONS, 'Default should include vpCursorVisible');
+  Assert.IsTrue(vpAudio in DEFAULT_VIEWER_PERMISSIONS, 'Default should include vpAudio');
+  Assert.IsFalse(vpRemoteControl in DEFAULT_VIEWER_PERMISSIONS, 'Default should NOT include vpRemoteControl');
+end;
+
+procedure TTestViewerPermissions.Test_ClientCreate_HasDefaultPermissions;
+var
+  Client: TScreenShareClient;
+begin
+  Client := TScreenShareClient.Create;
+  try
+    Assert.AreEqual(DEFAULT_VIEWER_PERMISSIONS, Client.Permissions, 'New client should have default permissions');
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TTestViewerPermissions.Test_ClientHasPermission;
+var
+  Client: TScreenShareClient;
+begin
+  Client := TScreenShareClient.Create;
+  try
+    Assert.IsTrue(Client.HasPermission(vpView), 'Client should have vpView');
+    Assert.IsTrue(Client.HasPermission(vpCursorVisible), 'Client should have vpCursorVisible');
+    Assert.IsTrue(Client.HasPermission(vpAudio), 'Client should have vpAudio');
+    Assert.IsFalse(Client.HasPermission(vpRemoteControl), 'Client should NOT have vpRemoteControl');
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TTestViewerPermissions.Test_ClientGrantPermission;
+var
+  Client: TScreenShareClient;
+begin
+  Client := TScreenShareClient.Create;
+  try
+    Assert.IsFalse(Client.HasPermission(vpRemoteControl), 'Initially should NOT have vpRemoteControl');
+    
+    Client.GrantPermission(vpRemoteControl);
+    
+    Assert.IsTrue(Client.HasPermission(vpRemoteControl), 'After grant should have vpRemoteControl');
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TTestViewerPermissions.Test_ClientRevokePermission;
+var
+  Client: TScreenShareClient;
+begin
+  Client := TScreenShareClient.Create;
+  try
+    Assert.IsTrue(Client.HasPermission(vpAudio), 'Initially should have vpAudio');
+    
+    Client.RevokePermission(vpAudio);
+    
+    Assert.IsFalse(Client.HasPermission(vpAudio), 'After revoke should NOT have vpAudio');
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TTestViewerPermissions.Test_PermissionConstants;
+begin
+  // Test FULL_VIEWER_PERMISSIONS
+  Assert.IsTrue(vpView in FULL_VIEWER_PERMISSIONS, 'Full should include vpView');
+  Assert.IsTrue(vpCursorVisible in FULL_VIEWER_PERMISSIONS, 'Full should include vpCursorVisible');
+  Assert.IsTrue(vpRemoteControl in FULL_VIEWER_PERMISSIONS, 'Full should include vpRemoteControl');
+  Assert.IsTrue(vpAudio in FULL_VIEWER_PERMISSIONS, 'Full should include vpAudio');
+  
+  // Test MINIMAL_VIEWER_PERMISSIONS
+  Assert.IsTrue(vpView in MINIMAL_VIEWER_PERMISSIONS, 'Minimal should include vpView');
+  Assert.IsFalse(vpCursorVisible in MINIMAL_VIEWER_PERMISSIONS, 'Minimal should NOT include vpCursorVisible');
+  Assert.IsFalse(vpRemoteControl in MINIMAL_VIEWER_PERMISSIONS, 'Minimal should NOT include vpRemoteControl');
+  Assert.IsFalse(vpAudio in MINIMAL_VIEWER_PERMISSIONS, 'Minimal should NOT include vpAudio');
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestScreenShareProtocol);
   TDUnitX.RegisterTestFixture(TTestScreenCapture);
   TDUnitX.RegisterTestFixture(TTestSyncthingRelay);
   TDUnitX.RegisterTestFixture(TTestSyncScreenShare);
+  TDUnitX.RegisterTestFixture(TTestViewerPermissions);
 
 end.

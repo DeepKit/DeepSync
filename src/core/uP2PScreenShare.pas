@@ -87,7 +87,7 @@ const
 implementation
 
 uses
-  Winapi.Windows;
+  Winapi.Windows, UniBase.i18n;
 
 { TP2PScreenShare }
 
@@ -141,7 +141,7 @@ begin
   case State of
     p2pConnected:
     begin
-      DoLog('P2P 连接建立');
+      DoLog(T('P2P.ConnectionEstablished'));
       if FMode = psmBroadcaster then
         StartCapture
       else if Assigned(FAudioPlayer) then
@@ -156,7 +156,7 @@ begin
     
     p2pDisconnected, p2pFailed:
     begin
-      DoLog('P2P 连接断开');
+      DoLog(T('P2P.ConnectionDisconnected'));
       if FMode = psmBroadcaster then
         StopCapture
       else if Assigned(FAudioPlayer) then
@@ -254,7 +254,7 @@ begin
           end;
         except
           on E: Exception do
-            DoLog('捕获错误: ' + E.Message);
+            DoLog(TFmt('P2P.CaptureErrorFmt', [E.Message]));
         end;
         
         Sleep(FrameInterval);
@@ -263,7 +263,7 @@ begin
   FCaptureThread.FreeOnTerminate := False;
   FCaptureThread.Start;
   
-  DoLog('屏幕捕获已启动');
+  DoLog(T('P2P.ScreenCaptureStarted'));
 end;
 
 procedure TP2PScreenShare.StopCapture;
@@ -278,7 +278,7 @@ begin
   if Assigned(FAudioCapture) and FAudioCapture.Running then
     FAudioCapture.Stop;
     
-  DoLog('屏幕捕获已停止');
+  DoLog(T('P2P.ScreenCaptureStopped'));
 end;
 
 procedure TP2PScreenShare.SendFrame(AStream: TMemoryStream);
@@ -347,10 +347,21 @@ begin
           Bitmap.LoadFromStream(Stream);
           
           if Assigned(FOnFrameReceived) then
-            TThread.Synchronize(nil, procedure
-            begin
-              FOnFrameReceived(Self, Bitmap);
-            end);
+          begin
+            // Queue to UI thread; transfer ownership of Bitmap to queued callback
+            var LBitmap := Bitmap;
+            Bitmap := nil;
+            TThread.Queue(nil,
+              procedure
+              begin
+                try
+                  if Assigned(FOnFrameReceived) then
+                    FOnFrameReceived(Self, LBitmap);
+                finally
+                  LBitmap.Free;
+                end;
+              end);
+          end;
         finally
           Bitmap.Free;
         end;

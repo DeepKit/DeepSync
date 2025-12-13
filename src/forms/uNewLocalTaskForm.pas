@@ -85,7 +85,7 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, System.IOUtils;
+  FMX.Platform, System.IOUtils, UniBase.i18n;
 
 procedure TNewLocalTaskForm.FormCreate(Sender: TObject);
 begin
@@ -115,7 +115,7 @@ begin
   LblSyncDirection.Position.Y := LblSyncMode.Position.Y + 65;
   LblSyncDirection.Width := 80;
   LblSyncDirection.Height := 20;
-  LblSyncDirection.Text := '同步方向';
+  LblSyncDirection.Text := T('LocalTask.DirectionLabel');
   LblSyncDirection.StyledSettings := [];
   
   // 同步方向下拉框
@@ -161,16 +161,16 @@ procedure TNewLocalTaskForm.ComboSyncDirectionChange(Sender: TObject);
 begin
   case ComboSyncDirection.ItemIndex of
     0: begin
-      LblSyncDirectionHint.Text := '源文件夹的更改将同步到目标文件夹';
-      LblDeleteBehavior.Text := '⚠️ 源文件删除后，目标对应文件将移入回收站';
+      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintOneWay');
+      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorOneWay');
     end;
     1: begin
-      LblSyncDirectionHint.Text := '目标文件夹的更改将同步到源文件夹';
-      LblDeleteBehavior.Text := '⚠️ 目标文件删除后，源对应文件将移入回收站';
+      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintReverse');
+      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorReverse');
     end;
     2: begin
-      LblSyncDirectionHint.Text := '两个文件夹相互同步，保持一致';
-      LblDeleteBehavior.Text := '⚠️ 任一方删除文件，另一方对应文件将移入回收站';
+      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintTwoWay');
+      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorTwoWay');
     end;
   end;
 end;
@@ -245,40 +245,40 @@ end;
 
 procedure TNewLocalTaskForm.InitializeUI;
 begin
-  LblTitle.Text := '🏠 新建局域网同步任务';
-  LblTaskName.Text := '任务名称';
-  LblSourcePath.Text := '源路径';
-  LblTargetPath.Text := '目标路径';
-  LblSyncMode.Text := '同步模式';
-  LblFileCategory.Text := '文件类型';
-  LblBtnBrowseSource.Text := '浏览...';
-  LblBtnBrowseTarget.Text := '浏览...';
-  LblBtnCancel.Text := '取消';
-  LblBtnCreate.Text := '创建任务';
+  LblTitle.Text := '🏠 ' + T('LocalTask.TitleNew');
+  LblTaskName.Text := T('NewTask.TaskName');
+  LblSourcePath.Text := T('NewTask.SourcePath');
+  LblTargetPath.Text := T('NewTask.TargetPath');
+  LblSyncMode.Text := T('NewTask.SyncMode');
+  LblFileCategory.Text := T('LocalTask.FileCategoryLabel');
+  LblBtnBrowseSource.Text := T('LocalTask.Browse');
+  LblBtnBrowseTarget.Text := T('LocalTask.Browse');
+  LblBtnCancel.Text := T('Common.Cancel');
+  LblBtnCreate.Text := T('LocalTask.Create');
   
   // 同步模式
   ComboSyncMode.Items.Clear;
-  ComboSyncMode.Items.Add('手动同步');
-  ComboSyncMode.Items.Add('实时同步');
+  ComboSyncMode.Items.Add(T('SyncMode.Manual'));
+  ComboSyncMode.Items.Add(T('SyncMode.Realtime'));
   ComboSyncMode.ItemIndex := 0;
-  LblSyncModeHint.Text := '手动：需手动触发 | 实时：文件变化自动同步';
+  LblSyncModeHint.Text := T('LocalTask.SyncModeHint');
   
   // 同步方向
   ComboSyncDirection.Items.Clear;
-  ComboSyncDirection.Items.Add('单向备份 (源 → 目标)');
-  ComboSyncDirection.Items.Add('单向反向 (目标 → 源)');
-  ComboSyncDirection.Items.Add('双向同步 (相互同步)');
+  ComboSyncDirection.Items.Add(T('LocalTask.DirectionOneWay'));
+  ComboSyncDirection.Items.Add(T('LocalTask.DirectionReverse'));
+  ComboSyncDirection.Items.Add(T('LocalTask.DirectionTwoWay'));
   ComboSyncDirection.ItemIndex := 0;
   ComboSyncDirectionChange(nil); // 触发初始说明更新
   
   // 文件类型
   ComboFileCategory.Items.Clear;
-  ComboFileCategory.Items.Add('自定义');
-  ComboFileCategory.Items.Add('图片文件');
-  ComboFileCategory.Items.Add('音乐文件');
-  ComboFileCategory.Items.Add('视频文件');
-  ComboFileCategory.Items.Add('文档文件');
-  ComboFileCategory.Items.Add('代码项目');
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryCustom'));
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryImages'));
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryMusic'));
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryVideo'));
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryDocs'));
+  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryCode'));
   ComboFileCategory.ItemIndex := 0;
 end;
 
@@ -295,15 +295,15 @@ begin
   ComboFileCategory.ItemIndex := AData.FileCategory;
   ComboSyncDirectionChange(nil); // 更新说明
   
-  LblTitle.Text := '🏠 编辑局域网同步任务';
-  LblBtnCreate.Text := '保存更改';
+  LblTitle.Text := '🏠 ' + T('LocalTask.TitleEdit');
+  LblBtnCreate.Text := T('LocalTask.SaveChanges');
 end;
 
 procedure TNewLocalTaskForm.BtnBrowseSourceClick(Sender: TObject);
 var
   SelectedPath: string;
 begin
-  SelectedPath := BrowseForFolder('选择源文件夹');
+  SelectedPath := BrowseForFolder(T('LocalTask.SelectSourceFolder'));
   if SelectedPath <> '' then
     EditSourcePath.Text := SelectedPath;
 end;
@@ -312,7 +312,7 @@ procedure TNewLocalTaskForm.BtnBrowseTargetClick(Sender: TObject);
 var
   SelectedPath: string;
 begin
-  SelectedPath := BrowseForFolder('选择目标文件夹');
+  SelectedPath := BrowseForFolder(T('LocalTask.SelectTargetFolder'));
   if SelectedPath <> '' then
     EditTargetPath.Text := SelectedPath;
 end;
@@ -330,7 +330,7 @@ begin
   
   if Trim(EditTaskName.Text) = '' then
   begin
-    ShowMessage('请输入任务名称');
+    ShowMessage(T('NewTask.EnterTaskName'));
     EditTaskName.SetFocus;
     Exit;
   end;
@@ -340,14 +340,14 @@ begin
   
   if SrcPath = '' then
   begin
-    ShowMessage('请选择源路径');
+    ShowMessage(T('NewTask.SelectSourcePath'));
     EditSourcePath.SetFocus;
     Exit;
   end;
   
   if DstPath = '' then
   begin
-    ShowMessage('请选择目标路径');
+    ShowMessage(T('NewTask.SelectTargetPath'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -355,7 +355,7 @@ begin
   // 验证源路径存在
   if not System.IOUtils.TDirectory.Exists(SrcPath) then
   begin
-    ShowMessage('源路径不存在，请选择有效的文件夹');
+    ShowMessage(T('TaskManager.SourceNotExist'));
     EditSourcePath.SetFocus;
     Exit;
   end;
@@ -369,7 +369,7 @@ begin
     except
       on E: Exception do
       begin
-        ShowMessage('目标路径无法创建: ' + E.Message);
+        ShowMessage(TFmt('TaskManager.CreateTargetFailed', [E.Message]));
         EditTargetPath.SetFocus;
         Exit;
       end;
@@ -379,7 +379,7 @@ begin
   // 验证路径不能相同或嵌套
   if SameText(SrcPath, DstPath) then
   begin
-    ShowMessage('源路径和目标路径不能相同');
+    ShowMessage(T('TaskManager.SamePathError'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -388,7 +388,7 @@ begin
   if SrcPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(DstPath.ToLower)) or
      DstPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(SrcPath.ToLower)) then
   begin
-    ShowMessage('源路径和目标路径不能相互包含');
+    ShowMessage(T('TaskManager.SamePathError'));
     EditTargetPath.SetFocus;
     Exit;
   end;

@@ -17,6 +17,12 @@ type
 
   TFileChangeEvent = procedure(Sender: TObject; const Changes: TArray<TFileChange>) of object;
 
+  // 快照项：包含哈希值和原始路径
+  TSnapshotItem = record
+    Hash: Int64;         // 时间戳+大小的哈希
+    OriginalPath: string; // 保留原始大小写的路径
+  end;
+
   TFileSystemWatcher = class(TComponent)
   private
     FPath: string;
@@ -26,13 +32,13 @@ type
     FActive: Boolean;
     FThread: TThread;
     FStopEvent: TEvent;
-    FSnapshot: TDictionary<string, Int64>; // file -> ticks (LastWriteTimeUtc)
+    FSnapshot: TDictionary<string, TSnapshotItem>; // lowerKey -> item
     FLock: TCriticalSection;
     FIntervalMs: Cardinal;
     FMode: TWatchMode;
     FNativeWatcher: TNativeFileWatcher;
-    function TakeSnapshot: TDictionary<string, Int64>;
-    procedure DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, Int64>);
+    function TakeSnapshot: TDictionary<string, TSnapshotItem>;
+    procedure DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, TSnapshotItem>);
     procedure RunPolling;
     procedure RunNative;
     procedure OnNativeChange(const AChanges: TArray<TNativeFileChange>);
@@ -60,7 +66,7 @@ begin
   FIntervalMs := 500;
   FMode := wmPolling;
   FStopEvent := TEvent.Create(nil, True, False, '');
-  FSnapshot := TDictionary<string, Int64>.Create;
+  FSnapshot := TDictionary<string, TSnapshotItem>.Create;
   FLock := TCriticalSection.Create;
   FNativeWatcher := TNativeFileWatcher.Create;
 end;
@@ -82,13 +88,14 @@ begin
   Result := Trunc((DT - UnixStartDate) * 24 * 60 * 60 * 1000); // ms
 end;
 
-function TFileSystemWatcher.TakeSnapshot: TDictionary<string, Int64>;
+function TFileSystemWatcher.TakeSnapshot: TDictionary<string, TSnapshotItem>;
 var
   Files: TArray<string>;
   F: string;
   Key: string;
+  Item: TSnapshotItem;
 begin
-  Result := TDictionary<string, Int64>.Create;
+  Result := TDictionary<string, TSnapshotItem>.Create;
   if (FPath = '') or (not TDirectory.Exists(FPath)) then Exit;
   // 使用高效文件枚举
   Files := TFastFileEnumerator.GetFiles(FPath, FRecursive);
@@ -96,17 +103,19 @@ begin
   begin
     try
       Key := F.ToLower;
-      Result.AddOrSetValue(Key, GetUtcTicks(TFile.GetLastWriteTimeUtc(F)) xor TFile.GetSize(F));
+      Item.Hash := GetUtcTicks(TFile.GetLastWriteTimeUtc(F)) xor TFile.GetSize(F);
+      Item.OriginalPath := F;  // 保留原始路径
+      Result.AddOrSetValue(Key, Item);
     except
     end;
   end;
 end;
 
-procedure TFileSystemWatcher.DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, Int64>);
+procedure TFileSystemWatcher.DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, TSnapshotItem>);
 var
   Changes: TList<TFileChange>;
   K: string;
-  VOld, VNew: Int64;
+  OldItem, NewItem: TSnapshotItem;
   Change: TFileChange;
 begin
   Changes := TList<TFileChange>.Create;
@@ -114,19 +123,19 @@ begin
     // deletions and modifications
     for K in OldSnap.Keys do
     begin
-      if NewSnap.TryGetValue(K, VNew) then
+      OldItem := OldSnap[K];
+      if NewSnap.TryGetValue(K, NewItem) then
       begin
-        VOld := OldSnap[K];
-        if VOld <> VNew then
+        if OldItem.Hash <> NewItem.Hash then
         begin
-          Change.Path := K;
+          Change.Path := NewItem.OriginalPath;  // 使用新的原始路径
           Change.Action := faModified;
           Changes.Add(Change);
         end;
       end
       else
       begin
-        Change.Path := K;
+        Change.Path := OldItem.OriginalPath;  // 使用原始路径
         Change.Action := faDeleted;
         Changes.Add(Change);
       end;
@@ -135,7 +144,8 @@ begin
     for K in NewSnap.Keys do
       if not OldSnap.ContainsKey(K) then
       begin
-        Change.Path := K;
+        NewItem := NewSnap[K];
+        Change.Path := NewItem.OriginalPath;  // 使用原始路径
         Change.Action := faAdded;
         Changes.Add(Change);
       end;
@@ -174,26 +184,31 @@ begin
       else
         RunNative;
     end);
-  FThread.FreeOnTerminate := True;
+  FThread.FreeOnTerminate := False;  // 手动管理线程生命周期
   FThread.Start;
 end;
 
 procedure TFileSystemWatcher.Stop;
+var
+  ThreadRef: TThread;
 begin
   if not FActive then Exit;
   FActive := False;
   if Assigned(FStopEvent) then
     FStopEvent.SetEvent;
-  if Assigned(FThread) then
+  // 先获取线程引用再等待和释放
+  ThreadRef := FThread;
+  FThread := nil;
+  if Assigned(ThreadRef) then
   begin
-    FThread.WaitFor;
-    FThread := nil;
+    ThreadRef.WaitFor;
+    ThreadRef.Free;
   end;
 end;
 
 procedure TFileSystemWatcher.RunPolling;
 var
-  OldSnap, NewSnap: TDictionary<string, Int64>;
+  OldSnap, NewSnap: TDictionary<string, TSnapshotItem>;
 begin
   while FActive do
   begin
@@ -202,7 +217,7 @@ begin
     
     FLock.Enter;
     try
-      OldSnap := TDictionary<string, Int64>.Create;
+      OldSnap := TDictionary<string, TSnapshotItem>.Create;
       // 手动拷贝快照
       for var Pair in FSnapshot do
         OldSnap.AddOrSetValue(Pair.Key, Pair.Value);

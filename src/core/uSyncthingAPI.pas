@@ -72,6 +72,9 @@ type
     function RemoveFolder(const AFolderID: string): Boolean;
     function UpdateFolder(const AFolder: TSTFolder): Boolean;
     
+    /// <summary>更新已存在设备的名称（同步到 Syncthing 配置 / config.xml）。</summary>
+    function UpdateDeviceName(const ADeviceID, ANewName: string): Boolean;
+    
     // 状态 API
     function GetFolderStatus(const AFolderID: string): TSTFolderStatus;
     function GetConnectionStatus(const ADeviceID: string): TJSONObject;
@@ -105,7 +108,7 @@ type
 implementation
 
 uses
-  System.IOUtils, System.NetEncoding
+  System.IOUtils, System.NetEncoding, UniBase.i18n
   {$IFDEF MSWINDOWS}
   , Winapi.Windows
   {$ENDIF};
@@ -223,7 +226,7 @@ begin
   
   // 所有重试失败
   if Assigned(LastException) then
-    raise TSyncthingAPIError.CreateFmt('请求失败 (已重试 %d 次): %s', [FMaxRetries, FLastError]);
+    raise TSyncthingAPIError.CreateFmt(T('Syncthing.RequestFailedRetryFmt'), [FMaxRetries, FLastError]);
 end;
 
 function TSyncthingAPI.DoGet(const APath: string): string;
@@ -286,7 +289,7 @@ begin
       FConnected := False;
       FLastError := E.Message;
       if Assigned(FOnError) then
-        FOnError(Self, Format('连接失败 (第 %d 次尝试): %s', [FConnectionAttempts, E.Message]));
+        FOnError(Self, TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]));
     end;
   end;
 end;
@@ -478,6 +481,47 @@ begin
     Result := True;
   except
     Result := False;
+  end;
+end;
+
+function TSyncthingAPI.UpdateDeviceName(const ADeviceID, ANewName: string): Boolean;
+var
+  DevicesJson: TJSONArray;
+  Response: string;
+  I: Integer;
+  DevObj: TJSONObject;
+begin
+  Result := False;
+  if ADeviceID = '' then
+    Exit;
+
+  FLock.Enter;
+  try
+    Response := DoGet('/rest/config/devices');
+    DevicesJson := TJSONObject.ParseJSONValue(Response) as TJSONArray;
+    try
+      if DevicesJson = nil then
+        Exit;
+
+      for I := 0 to DevicesJson.Count - 1 do
+      begin
+        DevObj := DevicesJson.Items[I] as TJSONObject;
+        if DevObj.GetValue<string>('deviceID', '') = ADeviceID then
+        begin
+          DevObj.RemovePair('name');
+          DevObj.AddPair('name', ANewName);
+          Break;
+        end;
+      end;
+
+      // 将完整数组写回（Syncthing 会持久化到 config.xml）
+      DoPost('/rest/config/devices', DevicesJson.ToString);
+      Result := True;
+    finally
+      DevicesJson.Free;
+    end;
+  finally
+    FLock.Leave;
   end;
 end;
 

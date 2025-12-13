@@ -277,10 +277,14 @@ begin
         Rec.FirstFailedAt := Query.FieldByName('first_failed_at').AsDateTime;
         
         if not Query.FieldByName('last_retry_at').IsNull then
-          Rec.LastRetryAt := Query.FieldByName('last_retry_at').AsDateTime;
+          Rec.LastRetryAt := Query.FieldByName('last_retry_at').AsDateTime
+        else
+          Rec.LastRetryAt := 0;
         
         if not Query.FieldByName('next_retry_at').IsNull then
-          Rec.NextRetryAt := Query.FieldByName('next_retry_at').AsDateTime;
+          Rec.NextRetryAt := Query.FieldByName('next_retry_at').AsDateTime
+        else
+          Rec.NextRetryAt := 0;
         
         Rec.IsResolved := Query.FieldByName('is_resolved').AsBoolean;
         
@@ -468,6 +472,9 @@ begin
         Rec.RetryCount := Query.FieldByName('retry_count').AsInteger;
         Rec.MaxRetries := Query.FieldByName('max_retries').AsInteger;
         Rec.FirstFailedAt := Query.FieldByName('first_failed_at').AsDateTime;
+        // 最近失败列表中不关心下次重试时间，统一置 0，避免未初始化
+        Rec.LastRetryAt := 0;
+        Rec.NextRetryAt := 0;
         Rec.IsResolved := Query.FieldByName('is_resolved').AsBoolean;
         
         List.Add(Rec);

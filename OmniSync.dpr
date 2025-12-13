@@ -31,6 +31,8 @@ uses
   uConflictResolveForm in 'src\forms\uConflictResolveForm.pas',
   uSyncHistoryForm in 'src\forms\uSyncHistoryForm.pas',
   uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
+  // 解锁模块
+  uOmniSyncUnlock in 'src\core\uOmniSyncUnlock.pas',
   // 快传模块
   uQuickShareManager in 'src\core\uQuickShareManager.pas',
   uQuickShareForm in 'src\forms\uQuickShareForm.pas' {QuickShareForm},

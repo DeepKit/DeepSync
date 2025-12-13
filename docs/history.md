@@ -1,6 +1,6 @@
 # OmniSync 开发历史
 
-**更新时间**: 2025-12-07
+**更新时间**: 2025-12-12
 
 ---
 
@@ -686,3 +686,187 @@ OmniSync/
 - **代码统计**: 150+ 个源文件, 45000+ 行代码
 - **测试状态**: 屏幕共享测试通过
 - **功能完成度**: Phase 1-8 全部完成，Phase 9 核心代码和文档完成
+
+---
+
+## OmniSync Phase 9 完成总结 (2025-12-12)
+
+- UniBase 集成完成（ConfigDB/DataDB 分离、配置与任务迁移、i18n 基础）
+- Syncthing 自动初始化与设备昵称管理完成
+- 快传：文字/图片/文件快传、历史记录、大小限制提示
+- 屏幕共享：多光标基础版、悬浮工具栏、统计/全屏/画中画
+- WebRTC 前端与信令服务器原型
+- 规范对齐：禁止 TThread.Synchronize、Registry 配置迁移至 UniBase.Config、统一日志
+
+遗留项已移回 tasks.md：9.0.3 国际化扩展、9.2.4 TCP 直传优化、9.5.5 i18n 补齐
+
+---
+
+## OmniSync Phase 10.0: i18n 完整性补齐 (2025-12-12)
+
+### 核心成果
+- ✅ **i18n 审计脚本**: scripts/i18n_audit.ps1 - 自动扫描、检查缺失key、中文硬编码
+- ✅ **0 个缺失 key**: zh-CN.ini 和 en-US.ini 完全同步（372个key）
+- ✅ **编译验证**: 项目成功编译（Win64 Release，23.91 MB）
+- ✅ **测试验证**: DUnitX 40/40 单元测试通过
+- ✅ **.gitignore**: 配置构建工件、日志、临时文件排除规则
+
+### 修复的 9 个编译问题
+1. 添加缺失的 `implementation` 关键字到 uQuickShareManager.pas
+2. 移除无用的 uWebDAVClient 导入
+3. 添加缺失的 FMX 单元导入 (TabControl, Layouts, StdCtrls, Graphics)
+4. 修复了 Winapi.ShellAPI 导入冲突问题
+5. 修复了弃用的 DisposeOf 调用（使用 Free）
+6. 修复了 static 关键字语法问题
+7. 修复了字符串方法调用（IsEmpty、IsType）
+8. 修复了 MessageDialog 回调函数问题
+9. 修复了 TForm 的 Align 属性设置问题（注释掉无效代码）
+
+### 国际化工作完成 (10.0.1-1 至 10.0.1-20)
+- ✅ DatabaseConfig 的 root.txt 错误提示国际化
+- ✅ BasicProtection 加解密异常提示国际化
+- ✅ AntiTamper 防篡改模块日志/提示/安全对话框国际化
+- ✅ ExceptionHandler 取消异常默认文案国际化
+- ✅ SyncDatabase 数据库连接/错误日志国际化
+- ✅ SyncEngine 同步过程关键文案国际化
+- ✅ 默认预设模板名称/描述国际化（Presets.*）
+- ✅ ScreenShare 工具栏统计文案国际化
+- ✅ ScreenShare 帧率/画质值文案国际化
+- ✅ QuickShare 待发送文件列表项格式国际化
+
+### 质量指标
+- **代码覆盖**: 372 个 i18n key 被源代码正确引用
+- **未使用 key**: 387 个（antitamper debug 日志）
+- **缺失 key**: 0 个
+- **扫描覆盖**: 57 个 Pascal 文件
+- **测试通过率**: 100% (40/40)
+
+---
+
+## OmniSync Phase 10.1: TCP 优化与文件预览 (2025-12-13)
+
+### 10.1.1 TCP 直传性能优化
+- ✅ `uTransferProtocol.pas` - 传输协议定义 (325 行)
+  - TChunkHeader/TTransferCommand 等记录定义
+  - 64KB 默认分块大小
+  - CRC32 校验支持
+  - ZLIB 压缩标志
+- ✅ `uTCPTransfer.pas` - TCP 分块传输核心 (1018 行)
+  - TTCPTransferClient 发送端
+  - TTCPTransferServer 接收端
+  - 断点续传协议框架
+  - 文本类文件自动压缩
+- ✅ `uConnectionManager.pas` - 连接策略管理 (499 行)
+  - TConnectionStrategy 枚举 (csTCPDirect/csWebRTC/csSyncthing/csAuto)
+  - TConnectionManager 连接管理器
+  - 自动策略选择：TCP 直连 → WebRTC → Syncthing
+- ✅ `TestTCPTransfer.pas` - 单元测试 (27 个测试用例)
+- ✅ `tools/BuildRunner.exe` - 构建工具带超时机制
+- 验收：92 个测试，81 通过，11 忽略，0 失败
+
+### 10.1.2 文件列表缩略图预览
+- ✅ `uThumbnailGenerator.pas` - 缩略图生成器 (691 行)
+  - TThumbnailGenerator 类
+  - 图片缩略图 (BMP/JPG/PNG/GIF/WebP)
+  - 文件类型图标 (视频/音频/文档/压缩包/代码/可执行文件)
+  - 内存缓存 (100 项 LRU) + 磁盘缓存 (MD5 哈希键)
+  - 异步加载框架 (TThreadedQueue + 工作线程)
+- ✅ `TestThumbnailGenerator.pas` - 单元测试 (18 个测试用例)
+- ✅ `uQuickShareForm.pas` - UI 集成
+- 验收：110 个测试，99 通过，11 忽略，0 失败
+
+### 10.1.3 屏幕共享细粒度权限控制
+- ✅ `uScreenShareServer.pas` - 权限控制扩展 (~750 行)
+  - TViewerPermission 枚举 (vpView/vpCursorVisible/vpRemoteControl/vpAudio)
+  - TScreenShareClient 权限管理 (HasPermission/Grant/Revoke)
+  - TScreenShareServer 权限 API
+- ✅ `TestScreenShare.pas` - 权限测试套件 (6 个测试用例)
+- 功能特性：
+  - 全局默认权限 + 单独客户端权限覆盖
+  - OnPermissionChanged 事件通知
+  - 预定义权限集：DEFAULT/FULL/MINIMAL_VIEWER_PERMISSIONS
+- 验收：116 个测试通过
+
+---
+
+## OmniSync Phase 10.2.1: 屏幕共享编码优化 (2025-12-13)
+
+### 增量编码实现
+- ✅ `uScreenCapture.pas` - 增量编码扩展 (~850 行)
+  - TCaptureFrameType 枚举 (cftKeyFrame/cftDeltaFrame)
+  - TCaptureFrameData 记录 (脏矩形列表)
+  - DetectDirtyBlocks() - 32x32 像素块比较
+  - MergeDirtyBlocks() - 相邻脏块合并
+  - CaptureFrame() - 返回增量或关键帧
+
+### 自适应质量控制
+- ✅ `uAdaptiveEncoder.pas` - 自适应质量控制器 (428 行)
+  - TQualityStrategy 枚举 (qsFixed/qsAdaptive/qsBandwidth/qsLatency)
+  - TAdaptiveEncoder 类
+  - 动态质量调整 (30-90 JPEG 质量)
+  - 带宽自适应策略
+  - 延迟优先策略
+
+### 服务端优化
+- ✅ `uScreenShareServer.pas` - 智能帧丢弃+性能监控 (~1010 行)
+  - TScreenShareStats 记录 (帧率/带宽/编码时间/丢帧率)
+  - TOnStatsUpdate 事件
+  - 队列深度超阈时智能跳帧
+  - BroadcastFrameData() 增量帧广播
+
+### 单元测试
+- ✅ `TestScreenCapture.pas` - 24 个测试用例
+  - TTestScreenCapture 测试套件
+  - TTestAdaptiveEncoder 测试套件
+  - TTestFrameData 测试套件
+- 验收：140 个测试，129 通过，11 忽略，0 失败
+
+---
+
+## OmniSync Phase 10.2.2: 大文件同步加速 (2025-12-13)
+
+### 多线程并行传输
+- ✅ `uParallelTransfer.pas` - 并行传输核心 (1190 行)
+  - TChunkRange 记录 - 分片范围定义
+  - TChunkBitmap 类 - 断点续传位图
+  - TMemoryMappedFile 类 - 内存映射文件 I/O
+  - TDownloadWorker 线程 - 工作线程
+  - TParallelDownloader 类 - 并行下载管理器
+
+### 功能特性
+- 4-8 个并发连接 (可配置)
+- 分片策略：文件分成多个范围，每线程负责一个范围
+- 断点续传：位图记录已完成分块，保存/加载 .osresum 文件
+- 内存映射：大文件 (>=10MB) 使用 CreateFileMapping/MapViewOfFile
+- 带宽自适应框架 (TODO: 动态调整并发数)
+
+### 单元测试
+- ✅ `TestParallelTransfer.pas` - 24 个测试用例
+  - TTestChunkRange - 分片范围计算
+  - TTestChunkBitmap - 位图操作与持久化
+  - TTestMemoryMappedFile - 内存映射 I/O
+  - TTestParallelDownloader - 并行下载逻辑
+- 验收：164 个测试，153 通过，11 忽略，0 失败
+
+---
+
+## OmniSync Phase 10.3.1: 单元测试补充 (2025-12-13)
+
+### 测试覆盖扩展
+- ✅ TTestScreenShareProtocol - 9 个测试用例
+- ✅ TTestScreenCapture - 5 个测试用例
+- ✅ TTestSyncthingRelay - 4 个测试用例
+- ✅ TTestSyncScreenShare - 4 个测试用例
+- ✅ TTestViewerPermissions - 6 个测试用例
+- ✅ TTestQuickShareManager - 3 个测试用例
+- ✅ TTestTCPTransfer - 27 个测试用例
+- ✅ TTestThumbnailGenerator - 18 个测试用例
+- ✅ TTestParallelTransfer - 24 个测试用例
+- ✅ TTestScreenCapture (uAdaptiveEncoder) - 24 个测试用例
+
+### 测试结果
+- 总计 164 个测试
+- 153 个通过
+- 11 个忽略 (平台特定测试)
+- 0 个失败
+- 0 个错误

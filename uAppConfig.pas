@@ -238,9 +238,16 @@ begin
 end;
 
 class function TAppConfig.Instance: TAppConfig;
+var
+  NewLock: TCriticalSection;
 begin
+  // 使用双重检查锁定和原子操作确保线程安全
   if not Assigned(FLock) then
-    FLock := TCriticalSection.Create;
+  begin
+    NewLock := TCriticalSection.Create;
+    if TInterlocked.CompareExchange(Pointer(FLock), Pointer(NewLock), nil) <> nil then
+      NewLock.Free;  // 另一个线程已创建锁，释放我们创建的
+  end;
     
   FLock.Enter;
   try
@@ -444,7 +451,11 @@ begin
   except
     on E: Exception do
     begin
-      OutputDebugString(PChar('TAppConfig.LoadFromFile failed: ' + E.Message));
+      try
+        UBLogger.Error('TAppConfig.LoadFromFile failed: ' + E.Message, 'OmniSync.AppConfig');
+      except
+        // Never raise from logging
+      end;
       // 加载失败，使用默认值
       LoadDefaults;
     end;
