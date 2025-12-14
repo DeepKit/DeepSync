@@ -7,17 +7,27 @@ Built-in languages
 - Simplified Chinese (zh-CN)
 
 Additional languages (distributed separately)
-- fr-FR, de-DE, es-ES, it-IT, pt-BR, nl-NL, pl-PL, tr-TR, ru-RU
-- zh-TW, ja-JP, ko-KR, th-TH, vi-VN, id-ID, hi-IN
-- ar-SA, he-IL (RTL)
+- ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR
+- nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW
+
+Download location (local builds)
+- Packed ZIPs per language are created under: `dist/langs-packs/<lang>/OmniSync-<lang>.zip`
+- Aggregated checksums: `dist/langs-packs/SHA256SUMS.txt`
 
 Install a language pack
-1. Download the `.ini` file for your locale (e.g., `fr-FR.ini`).
-2. Create a `langs` folder next to `OmniSync.exe` if it does not exist.
-3. Copy the `.ini` file into `langs/`.
-4. Restart OmniSync and choose the language in Settings → Language (or it auto-detects at first launch).
+1. Download the ZIP for your locale (e.g., `OmniSync-fr-FR.zip`).
+2. Extract the ZIP; copy the single `.ini` file into `langs/` next to `OmniSync.exe` (create if missing).
+3. Restart OmniSync and choose the language in Settings → Language (or it auto-detects at first launch).
+
+Verify integrity
+- On Windows PowerShell:
+  ```powershell
+  Get-FileHash -Algorithm SHA256 .\\OmniSync-fr-FR.zip
+  # Compare with dist\\langs-packs\\SHA256SUMS.txt
+  ```
 
 Notes
 - Missing keys fall back to English.
-- RTL languages (ar/he) will enable right-to-left layout automatically.
+- RTL languages (ar) will enable right-to-left layout automatically.
 - If a translation looks off, you can edit the `.ini` and restart the app (safe to customize).
+- Some language files may be machine-translated drafts and marked "Needs Review" in the header.

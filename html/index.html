@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniSync 全能同步 —— 一站式本地/远程/快传/屏幕共享</title>
+  <meta name="description" content="OmniSync：局域网同步、Syncthing 远程同步、文件与文字快传、屏幕共享，另含实验性的 S3 兼容云存储" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <img class="logo" src="assets/logo.svg" alt="OmniSync"/>
+      <h1>OmniSync 全能同步</h1>
+      <p class="subtitle">局域网同步 · Syncthing 多设备 · ⚡快传 · 🖥屏幕共享 · ☁ S3 云存储（实验）</p>
+      <div class="cta">
+        <a class="btn primary" href="../OmniSync-v1.1.0-rc.1-win64.zip">下载 v1.1.0-rc.1</a>
+        <a class="btn" href="../docs/User_Manual_EN.md">查看用户手册</a>
+        <a class="btn" href="#langs">语言包</a>
+      </div>
+      <p class="note">当前版本：v1.1.0-rc.1 · 发布日期：2025-12-14 · 云存储为实验功能</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="features wrap">
+      <h2>核心功能</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>🏠 局域网文件同步</h3>
+          <p>一键创建本地同步任务，支持单向/双向/镜像模式、实时监控与回收站策略。</p>
+        </div>
+        <div class="card">
+          <h3>🌐 远程同步（Syncthing）</h3>
+          <p>友好的设备管理与文件夹配置界面，多设备自动发现与直连/中继联通。</p>
+        </div>
+        <div class="card">
+          <h3>⚡ 快传</h3>
+          <p>文字/文件/图片一键秒传；支持粘贴图片直发、历史记录、一键重发。</p>
+        </div>
+        <div class="card">
+          <h3>🖥 屏幕共享</h3>
+          <p>本地网络演示与远程协助，多观察者、多光标叠加，帧率与画质可调。</p>
+        </div>
+        <div class="card">
+          <h3>☁ 云存储（实验）</h3>
+          <p>S3 兼容：AWS S3 / 阿里云 OSS / 腾讯云 COS / MinIO / 华为 OBS。支持列举、上传（含分片）、下载与删除。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="i18n wrap" id="langs">
+      <h2>多语言支持</h2>
+      <p>安装包内置：简体中文（zh-CN）与英文（en-US）。其余语言以“语言包”形式单独提供。</p>
+      <ul class="langs">
+        <li>ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR</li>
+        <li>nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW</li>
+      </ul>
+      <p>
+        下载位置（本地构建）：<code>dist/langs-packs/&lt;语言代码&gt;/OmniSync-&lt;语言代码&gt;.zip</code>
+        <br/>校验文件：<code>dist/langs-packs/SHA256SUMS.txt</code>
+      </p>
+      <ol>
+        <li>解压 ZIP，得到 <code>.ini</code> 语言文件</li>
+        <li>将文件复制到安装目录的 <code>langs/</code> 子目录（没有则新建）</li>
+        <li>重启 OmniSync，在 设置 → Language 中切换</li>
+      </ol>
+      <p class="muted">注：部分语言为机翻初稿，文件头已标注“Needs Review”。缺失键将自动回退到英文。</p>
+    </section>
+
+    <section class="release wrap">
+      <h2>版本与许可证</h2>
+      <p>当前版本：v1.1.0-rc.1（预发布）。云存储功能为“实验”标签，接口与表现可能在未来版本调整。</p>
+      <p>更多细节请查看 <a href="../docs/RELEASE_NOTES_v1.1.0-rc.1.md">发布说明</a> 与 <a href="../docs/Language_Packs.md">语言包文档</a>。</p>
+    </section>
+
+    <section class="contact wrap">
+      <h2>联系与反馈</h2>
+      <p>问题反馈与功能建议，欢迎发送到支持邮箱或提交工单。</p>
+      <ul>
+        <li>邮箱：support@omnisync.example.com</li>
+        <li>问题反馈：GitHub Issues / Discussions</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <span>© 2025 OmniSync</span>
+      <a href="#top" class="top">回到顶部 ↑</a>
+    </div>
+  </footer>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
