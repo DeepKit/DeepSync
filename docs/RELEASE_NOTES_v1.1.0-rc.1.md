@@ -26,7 +26,8 @@ How to try (developer preview)
 - Units: `uCloudStorageInterface`, `uS3Client`, `uS3SyncProvider`, `uCloudStorageFactory`
 
 Localization
-- Languages available: Simplified Chinese (zh-CN) and English (en-US)
+- Languages available in ZIP: Simplified Chinese (zh-CN) and English (en-US)
+- Additional language packs are distributed separately; see `docs/Language_Packs.md`.
 
 Packaging
 - Windows x64 Release build packaged as a ZIP archive
