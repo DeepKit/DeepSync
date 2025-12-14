@@ -111,6 +111,9 @@ type
     FOnProgress: TS3SyncProgressEvent;
     FCancelled: Boolean;
     FLock: TCriticalSection;
+
+    function IsCancelled: Boolean;
+    procedure SetCancelled(AValue: Boolean);
     
     // 文件扫描
     function ScanLocalFiles: TDictionary<string, TS3SyncItem>;
@@ -201,6 +204,26 @@ destructor TS3SyncProvider.Destroy;
 begin
   FLock.Free;
   inherited;
+end;
+
+function TS3SyncProvider.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelled;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TS3SyncProvider.SetCancelled(AValue: Boolean);
+begin
+  FLock.Enter;
+  try
+    FCancelled := AValue;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 function TS3SyncProvider.GetRelativePath(const AFullPath: string): string;
@@ -340,7 +363,7 @@ begin
   
   for FilePath in Files do
   begin
-    if FCancelled then
+    if IsCancelled then
       Break;
       
     if not ShouldInclude(FilePath) then
@@ -385,7 +408,7 @@ begin
     Inc(PrefixLen);
   
   repeat
-    if FCancelled then
+    if IsCancelled then
       Break;
       
     ListResult := FClient.ListObjects(FBucket, '', Options);
@@ -627,7 +650,7 @@ begin
       
       while Offset < AFileSize do
       begin
-        if FCancelled then
+        if IsCancelled then
         begin
           FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
           UploadAborted := True;
@@ -708,7 +731,7 @@ begin
   if Assigned(FOnProgress) then
     FOnProgress(ACurrentItem, AItemIndex, ATotalItems, ABytesTransferred, ATotalBytes, Cancel);
   if Cancel then
-    FCancelled := True;
+    SetCancelled(True);
 end;
 
 function TS3SyncProvider.Sync(const ALocalPath: string; const ARemotePrefix: string): TS3SyncResult;
@@ -721,7 +744,7 @@ var
   FailedList: TList<TS3SyncItem>;
 begin
   Result := Default(TS3SyncResult);
-  FCancelled := False;
+  SetCancelled(False);
   FLocalPath := IncludeTrailingPathDelimiter(ALocalPath);
   FRemotePrefix := ARemotePrefix;
   
@@ -740,7 +763,7 @@ begin
         // 执行同步
         for I := 0 to Length(SyncPlan) - 1 do
         begin
-          if FCancelled then
+          if IsCancelled then
             Break;
             
           Item := SyncPlan[I];
@@ -777,8 +800,8 @@ begin
         end;
         
         Result.FailedItems := FailedList.ToArray;
-        Result.Success := (Result.FailedCount = 0) and not FCancelled;
-        if FCancelled then
+        Result.Success := (Result.FailedCount = 0) and not IsCancelled;
+        if IsCancelled then
           Result.ErrorMessage := 'Sync cancelled by user';
       finally
         RemoteFiles.Free;
@@ -796,7 +819,7 @@ function TS3SyncProvider.Preview(const ALocalPath: string; const ARemotePrefix: 
 var
   LocalFiles, RemoteFiles: TDictionary<string, TS3SyncItem>;
 begin
-  FCancelled := False;
+  SetCancelled(False);
   FLocalPath := IncludeTrailingPathDelimiter(ALocalPath);
   FRemotePrefix := ARemotePrefix;
   

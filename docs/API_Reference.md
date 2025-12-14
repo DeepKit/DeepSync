@@ -1,7 +1,7 @@
 # OmniSync API Reference
 
-**Version**: v1.0.0  
-**Last Updated**: 2025-12-13
+**Version**: v1.1.0-rc.1  
+**Last Updated**: 2025-12-14
 
 ---
 
@@ -188,6 +188,53 @@ function ParseFramePacket(const AData: TBytes;
   out AWidth, AHeight: Integer; out AQuality: Byte): TBytes;
 ```
 Parses received frame packet.
+
+---
+
+## Cloud Storage (Experimental)
+
+### Units: `uCloudStorageInterface`, `uS3Client`, `uS3SyncProvider`, `uCloudStorageFactory`
+
+S3-compatible cloud storage client and sync provider (experimental in v1.1.0-rc.1).
+
+#### Quick Start (Code)
+```pascal
+uses uCloudStorageFactory, uS3Client, uS3SyncProvider;
+
+var
+  Storage: ICloudStorage;
+  Config: TS3Config;
+  Sync: TS3SyncProvider;
+  R: TCloudResult;
+begin
+  Config := TS3ConfigBuilder.Create
+    .Provider(s3pAWS)
+    .AccessKey('AKID')
+    .SecretKey('SECRET')
+    .Region('us-east-1')
+    .Endpoint('s3.us-east-1.amazonaws.com')
+    .UseSSL(True)
+    .Build;
+
+  Storage := TCloudStorageFactory.CreateS3(Config);
+  R := Storage.TestConnection;
+  // ... handle R.Success
+
+  Sync := TS3SyncProvider.Create(Storage as TS3Client, 'my-bucket');
+  try
+    // Local → S3 example
+    var Result := Sync.Sync('D:\\data', 'backup/');
+  finally
+    Sync.Free;
+  end;
+end;
+```
+
+#### Notes
+- Credentials are kept in-memory using DPAPI/AES (Windows) via UniBase.Security.
+- Multipart upload is automatically used for files over `MultipartThreshold` (default 100MB).
+- `TS3Client.DeleteObjects` uses S3 batch delete API (`?delete`) with Content-MD5.
+- Cancellation is thread-safe; multipart uploads are aborted on errors.
 
 ---
 

@@ -1,7 +1,7 @@
 # OmniSync - User Manual
 
-**Version**: v1.0.0  
-**Last Updated**: 2025-12-13  
+**Version**: v1.1.0-rc.1  
+**Last Updated**: 2025-12-14  
 **Language**: English | [简体中文](./用户手册.md)
 
 ---
@@ -278,6 +278,26 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
 4. If still high, reselect capture source
 5. Check [Log] for errors
 ```
+
+---
+
+## Cloud Storage (Experimental)
+
+> Status: Experimental (S3-compatible only in this release). UI for cloud tasks will arrive in a later phase. Advanced users and integrators can already use the API.
+
+What you can do now
+- Connect to S3-compatible storage (AWS S3, Aliyun OSS, Tencent COS, MinIO, Huawei OBS)
+- List objects, download/upload (incl. multipart for large files), delete, copy
+
+How to try (developer preview)
+1. In your Delphi code, use `uCloudStorageFactory` and `TS3ConfigBuilder` to create a client.
+2. Use `uS3SyncProvider` to run sync tasks (local ↔ S3) programmatically.
+3. See API_Reference (Cloud Storage) for examples.
+
+Limitations in v1.1.0-rc.1
+- No UI for creating cloud sync tasks yet.
+- Credentials stored securely via DPAPI AES (Windows). Provide AccessKey/Secret and Endpoint/Region.
+- Feature may change without notice; please treat as preview.
 
 ---
 

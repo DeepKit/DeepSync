@@ -32,12 +32,15 @@ type
   private
     FProvider: TS3Provider;
     FAccessKeyId: string;
-    FSecretAccessKey: string;
+    FSecretAccessKeyEnc: TBytes; // DPAPI/AES 加密后的密钥
     FEndpoint: string;
     FRegion: string;
     FUseSSL: Boolean;
     FUsePathStyle: Boolean;  // True: endpoint/bucket/key, False: bucket.endpoint/key
     FSignatureVersion: Integer;  // 2 or 4
+
+    function GetSecretAccessKey: string;
+    procedure SetSecretAccessKey(const Value: string);
   public
     constructor Create; reintroduce;
     
@@ -46,7 +49,7 @@ type
     
     property Provider: TS3Provider read FProvider write FProvider;
     property AccessKeyId: string read FAccessKeyId write FAccessKeyId;
-    property SecretAccessKey: string read FSecretAccessKey write FSecretAccessKey;
+    property SecretAccessKey: string read GetSecretAccessKey write SetSecretAccessKey;
     property Endpoint: string read FEndpoint write FEndpoint;
     property Region: string read FRegion write FRegion;
     property UseSSL: Boolean read FUseSSL write FUseSSL;
@@ -62,6 +65,10 @@ type
     FHttpClient: THTTPClient;
     FOnProgress: TCloudProgressEvent;
     FCancelled: Boolean;
+    FCancelLock: TObject;
+    
+    function GetCancelled: Boolean;
+    procedure SetCancelled(AValue: Boolean);
     
     // AWS Signature V4
     function GetCanonicalUri(const ABucket, AKey: string): string;
@@ -139,7 +146,8 @@ function S3ProviderEndpoint(AProvider: TS3Provider; const ARegion: string): stri
 implementation
 
 uses
-  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults;
+  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults,
+  UniBase.Security;
 
 const
   AWS_ALGORITHM = 'AWS4-HMAC-SHA256';
@@ -195,7 +203,7 @@ begin
   inherited Create(cstS3);
   FProvider := s3pAWS;
   FAccessKeyId := '';
-  FSecretAccessKey := '';
+  SetLength(FSecretAccessKeyEnc, 0);
   FEndpoint := '';
   FRegion := 'us-east-1';
   FUseSSL := True;
@@ -243,6 +251,16 @@ begin
   end;
 end;
 
+function TS3Config.GetSecretAccessKey: string;
+begin
+  Result := UnprotectStringDpapi(FSecretAccessKeyEnc);
+end;
+
+procedure TS3Config.SetSecretAccessKey(const Value: string);
+begin
+  FSecretAccessKeyEnc := ProtectStringDpapi(Value);
+end;
+
 { TS3Client }
 
 constructor TS3Client.Create(AConfig: TS3Config; AOwnsConfig: Boolean = False);
@@ -251,6 +269,7 @@ begin
   FConfig := AConfig;
   FOwnsConfig := AOwnsConfig;
   FCancelled := False;
+  FCancelLock := TObject.Create;
   
   FHttpClient := THTTPClient.Create;
   FHttpClient.ConnectionTimeout := FConfig.TimeoutSec * 1000;
@@ -263,6 +282,7 @@ begin
   FHttpClient.Free;
   if FOwnsConfig then
     FConfig.Free;
+  FCancelLock.Free;
   inherited;
 end;
 
@@ -476,7 +496,7 @@ var
   Headers: TNetHeaders;
   Response: IHTTPResponse;
 begin
-  if FCancelled then
+  if GetCancelled then
     raise ECloudStorageException.Create('CANCELLED', 'Operation cancelled');
     
   URL := BuildURL(ABucket, AKey, AQueryParams);
@@ -519,11 +539,31 @@ procedure TS3Client.HandleProgress(const ASender: TObject; AContentLength, ARead
 var
   Cancel: Boolean;
 begin
-  Cancel := FCancelled;
+  Cancel := GetCancelled;
   if Assigned(FOnProgress) then
     FOnProgress(AReadCount, AContentLength, Cancel);
   AAbort := Cancel;
-  FCancelled := Cancel;
+  SetCancelled(Cancel);
+end;
+
+function TS3Client.GetCancelled: Boolean;
+begin
+  TMonitor.Enter(FCancelLock);
+  try
+    Result := FCancelled;
+  finally
+    TMonitor.Exit(FCancelLock);
+  end;
+end;
+
+procedure TS3Client.SetCancelled(AValue: Boolean);
+begin
+  TMonitor.Enter(FCancelLock);
+  try
+    FCancelled := AValue;
+  finally
+    TMonitor.Exit(FCancelLock);
+  end;
 end;
 
 function TS3Client.ParseISO8601(const ADateStr: string): TDateTime;
@@ -964,19 +1004,50 @@ end;
 function TS3Client.DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
 var
   I: Integer;
-  R: TCloudResult;
+  XmlBody, KeyEscaped: string;
+  RequestBody, ResponseBody: TStringStream;
+  StatusCode: Integer;
+  Headers: TNetHeaders;
+  Md5: TBytes;
+  Md5Base64: string;
+  ErrCode, ErrMsg, ReqId: string;
 begin
-  // 简单实现：逐个删除
-  // TODO: 实现批量删除 API
-  Result := TCloudResult.OK;
+  if Length(AKeys) = 0 then
+    Exit(TCloudResult.OK);
+
+  // 构建批量删除 XML
+  XmlBody := '<?xml version="1.0" encoding="UTF-8"?>'<#10> +
+             '<Delete>'<#10> +
+             '  <Quiet>true</Quiet>'<#10>;
   for I := 0 to Length(AKeys) - 1 do
   begin
-    R := DeleteObject(ABucket, AKeys[I]);
-    if not R.Success then
-    begin
-      Result := R;
-      Exit;
-    end;
+    KeyEscaped := AKeys[I];
+    XmlBody := XmlBody + '  <Object><Key>' + KeyEscaped + '</Key></Object>' + #10;
+  end;
+  XmlBody := XmlBody + '</Delete>';
+
+  RequestBody := TStringStream.Create(XmlBody, TEncoding.UTF8);
+  ResponseBody := TStringStream.Create('', TEncoding.UTF8);
+  try
+    // Content-MD5 (base64) per S3 requirement for DeleteObjects
+    Md5 := THashMD5.GetHashBytes(RequestBody.Bytes);
+    Md5Base64 := TNetEncoding.Base64.EncodeBytesToString(Md5);
+
+    SetLength(Headers, 2);
+    Headers[0] := TNameValuePair.Create('Content-Type', 'application/xml');
+    Headers[1] := TNameValuePair.Create('Content-MD5', Md5Base64);
+
+    StatusCode := DoRequest('POST', ABucket, '', 'delete', RequestBody, ResponseBody, Headers);
+
+    if StatusCode = 200 then
+      Result := TCloudResult.OK
+    else if ParseError(ResponseBody.DataString, ErrCode, ErrMsg, ReqId) then
+      Result := TCloudResult.Fail(ErrCode, ErrMsg)
+    else
+      Result := TCloudResult.Fail('HTTP_' + IntToStr(StatusCode), 'HTTP Error: ' + IntToStr(StatusCode));
+  finally
+    RequestBody.Free;
+    ResponseBody.Free;
   end;
 end;
 
@@ -1064,12 +1135,12 @@ end;
 
 procedure TS3Client.Cancel;
 begin
-  FCancelled := True;
+  SetCancelled(True);
 end;
 
 procedure TS3Client.Reset;
 begin
-  FCancelled := False;
+  SetCancelled(False);
 end;
 
 // ICloudStorageResumable

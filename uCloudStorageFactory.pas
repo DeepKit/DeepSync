@@ -94,7 +94,8 @@ end;
 
 class function TCloudStorageFactory.CreateS3(const AConfig: TS3Config): ICloudStorage;
 begin
-  Result := TS3Client.Create(AConfig);
+  // 由客户端持有配置，避免内存泄漏
+  Result := TS3Client.Create(AConfig, True);
 end;
 
 class function TCloudStorageFactory.CreateS3(AProvider: TS3Provider;
@@ -108,7 +109,7 @@ begin
   Config.SecretAccessKey := ASecretKey;
   if AEndpoint <> '' then
     Config.Endpoint := AEndpoint;
-  Result := TS3Client.Create(Config);
+  Result := TS3Client.Create(Config, True);
 end;
 
 class function TCloudStorageFactory.CreateAliyunOSS(
@@ -133,7 +134,7 @@ begin
   Config.SecretAccessKey := ASecretKey;
   Config.Endpoint := AEndpoint;
   Config.UseSSL := AUseSSL;
-  Result := TS3Client.Create(Config);
+  Result := TS3Client.Create(Config, True);
 end;
 
 class function TCloudStorageFactory.CreateHuaweiOBS(
@@ -179,7 +180,7 @@ begin
       else
         Config.Provider := s3pAWS;
         
-      Result := TS3Client.Create(Config);
+      Result := TS3Client.Create(Config, True);
     end
     else
       raise ECloudStorageException.Create('UNSUPPORTED_TYPE', 

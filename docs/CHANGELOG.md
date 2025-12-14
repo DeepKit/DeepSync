@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## v1.1.0-rc.1 (2025-12-14)
+
+Highlights
+- Experimental: S3-compatible cloud storage (client + sync provider)
+- Security & stability improvements in cloud code
+
+Added
+- Cloud Storage (Experimental):
+  - `uCloudStorageInterface.pas` unified interfaces
+  - `uS3Client.pas` S3 client with AWS Signature V4
+  - `uS3SyncProvider.pas` local↔S3 sync (multipart upload, incremental sync)
+  - `uCloudStorageFactory.pas` factory and `TS3ConfigBuilder`
+
+Changed
+- Thread safety: cancellation flags are now lock-protected (client & provider)
+- Batch delete: `TS3Client.DeleteObjects` now uses S3 batch API (`?delete`) with `Content-MD5`
+- Secure secrets: SecretAccessKey stored encrypted in memory via DPAPI/AES (UniBase.Security)
+
+Fixed
+- Memory ownership: `TS3Client` can own `TS3Config` to avoid leaks
+- Multipart cleanup: aborts unfinished uploads on error/cancel
+- XML parsing: ensure `TXMLDocument.Active := True` before `LoadFromXML`
+- HTTP request body: reset stream position after hashing
+
+Notes
+- The S3 feature is marked Experimental in this release. UI for cloud sync tasks will be delivered in a later phase.
+- Tests that require external credentials are skipped by default.
