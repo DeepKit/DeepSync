@@ -1,80 +1,8 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<test-results name="D:\_Progs\02Business\OmniSync\Tests\OmniSyncTests.exe" total="40" errors="0" failures="0" ignored="0" inconclusive="0" not-run="0" skipped="0" invalid="0" date="2025-12-13" time="1.850">
+<test-results name="D:\_Progs\02Business\OmniSync\Tests\OmniSyncTests.exe" total="0" errors="0" failures="0" ignored="0" inconclusive="0" not-run="0" skipped="0" invalid="0" date="2025-12-13" time="0.000">
   <culture-info current-culture="en" current-uiculture="en" />
-  <test-suite type="Assembly" name="OmniSyncTests.exe" executed="true" result="Success" success="True" time="1.850" asserts="0">
+  <test-suite type="Assembly" name="OmniSyncTests.exe" executed="true" result="Success" success="True" time="0.000" asserts="0">
     <results>
-        <test-suite type="Namespace" name="TestAsyncLogger" executed="true" result="Success" success="True" time="1.608" asserts="0" >
-          <results>
-              <test-suite type="Fixture" name="TTestAsyncLogger" executed="True" result="Success" success="True" time="1.608" >
-                <results>
-                  <test-case name="Test_Logger_Singleton" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogInfo_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogError_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogWarning_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogDebug_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_MultipleLogEntries" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_ConcurrentLogging" executed="True" result="Success" success="True" time="0.514" asserts="0" />
-                  <test-case name="Test_LogFormat_ContainsTimestamp" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogFormat_ContainsLevel" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_LogFormat_ContainsCategory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                </results>
-              </test-suite>
-          </results>
-        </test-suite>
-        <test-suite type="Namespace" name="TestAtomicWrite" executed="true" result="Success" success="True" time="0.025" asserts="0" >
-          <results>
-              <test-suite type="Fixture" name="TTestAtomicWrite" executed="True" result="Success" success="True" time="0.025" >
-                <results>
-                  <test-case name="Test_WriteAllText_CreatesFile" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_WriteAllText_OverwritesExisting" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_WriteAllText_NoTmpFileLeft" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_WriteAllBytes_CreatesFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_SaveStringList_CreatesFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_CleanupTempFiles_RemovesTmpFiles" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_CleanupTempFiles_KeepsNormalFiles" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_WriteAllText_HandlesUnicode" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_WriteAllText_LargeFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                </results>
-              </test-suite>
-          </results>
-        </test-suite>
-        <test-suite type="Namespace" name="TestTaskManager" executed="true" result="Success" success="True" time="0.216" asserts="0" >
-          <results>
-              <test-suite type="Fixture" name="TTestTaskManager" executed="True" result="Success" success="True" time="0.216" >
-                <results>
-                  <test-case name="Test_CreateTaskManager" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_AddLocalTask" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_GetLocalTasks" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_UpdateLocalTask" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_DeleteLocalTask" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_AddRemoteTask" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_TaskEvents" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_GenerateUniqueIDs" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_GetTaskByID" executed="True" result="Success" success="True" time="0.001" asserts="0" />
-                  <test-case name="Test_TaskCounts" executed="True" result="Success" success="True" time="0.002" asserts="0" />
-                  <test-case name="Test_UpdateRemoteTask" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_DeleteRemoteTask" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_RemoteTaskStatusTransitions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_MixedTaskTypes" executed="True" result="Success" success="True" time="0.003" asserts="0" />
-                  <test-case name="Test_TaskPersistence" executed="True" result="Success" success="True" time="0.019" asserts="0" />
-                </results>
-              </test-suite>
-          </results>
-        </test-suite>
-        <test-suite type="Namespace" name="TestUIForms" executed="true" result="Success" success="True" time="0.000" asserts="0" >
-          <results>
-              <test-suite type="Fixture" name="TTestUIForms" executed="True" result="Success" success="True" time="0.000" >
-                <results>
-                  <test-case name="Test_ConflictInfo_Record" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_ConflictResolution_Enum" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_FilterRules_ParseRules" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_AppTheme_Colors" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_AppTheme_StatusColors" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                  <test-case name="Test_AppTheme_GetStatusText" executed="True" result="Success" success="True" time="0.000" asserts="0" />
-                </results>
-              </test-suite>
-          </results>
-        </test-suite>
     </results>
   </test-suite>
 </test-results>

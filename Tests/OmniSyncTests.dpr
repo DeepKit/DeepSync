@@ -26,7 +26,8 @@ uses
   TestScreenCapture in 'TestScreenCapture.pas',
   TestParallelTransfer in 'TestParallelTransfer.pas',
   TestStress in 'TestStress.pas',
-  TestCompatibility in 'TestCompatibility.pas';
+  TestCompatibility in 'TestCompatibility.pas',
+  TestCloudStorage in 'TestCloudStorage.pas';
 
 {$IFNDEF TESTINSIGHT}
 var
