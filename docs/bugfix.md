@@ -1,7 +1,25 @@
 # OmniSync Bug修复记录
 
 **创建日期**: 2025-12-07
-**更新日期**: 2025-12-12
+**更新日期**: 2025-12-15
+
+---
+
+## 2025-12-14 Phase 11.1 S3 云存储 Bug 修复
+
+### S3 客户端修复
+
+| Bug | 文件 | 描述 | 修复方案 |
+|-----|------|------|----------|
+| FOwnsConfig 所有权 | `uS3Client.pas` | 配置对象所有权管理不清 | 明确 FOwnsConfig 标志，仅在拥有时释放 |
+| AbortMultipartUpload | `uS3SyncProvider.pas` | 分片上传异常时未中止 | 在 except 块中调用 AbortMultipartUpload |
+| XML Doc.Active | `uS3Client.pas` | XML 文档解析时 Active 状态未检查 | 添加 Doc.Active 检查 |
+| Stream Position | `uS3SyncProvider.pas` | 流位置未重置导致重试失败 | 上传前重置 Stream.Position := 0 |
+
+### 修改的文件
+
+- `src/core/uS3Client.pas` - FOwnsConfig 和 XML 修复
+- `src/core/uS3SyncProvider.pas` - AbortMultipart 和 Stream Position 修复
 
 ---
 

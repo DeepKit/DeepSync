@@ -1016,9 +1016,9 @@ begin
     Exit(TCloudResult.OK);
 
   // 构建批量删除 XML
-  XmlBody := '<?xml version="1.0" encoding="UTF-8"?>'<#10> +
-             '<Delete>'<#10> +
-             '  <Quiet>true</Quiet>'<#10>;
+  XmlBody := '<?xml version="1.0" encoding="UTF-8"?>' + #10 +
+             '<Delete>' + #10 +
+             '  <Quiet>true</Quiet>' + #10;
   for I := 0 to Length(AKeys) - 1 do
   begin
     KeyEscaped := AKeys[I];
@@ -1030,7 +1030,7 @@ begin
   ResponseBody := TStringStream.Create('', TEncoding.UTF8);
   try
     // Content-MD5 (base64) per S3 requirement for DeleteObjects
-    Md5 := THashMD5.GetHashBytes(RequestBody.Bytes);
+    Md5 := THashMD5.GetHashBytes(XmlBody);
     Md5Base64 := TNetEncoding.Base64.EncodeBytesToString(Md5);
 
     SetLength(Headers, 2);

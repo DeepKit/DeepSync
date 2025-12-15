@@ -1,6 +1,6 @@
 # OmniSync 开发历史
 
-**更新时间**: 2025-12-12
+**更新时间**: 2025-12-15
 
 ---
 
@@ -935,10 +935,57 @@ OmniSync/
 
 ---
 
+## OmniSync Phase 11: 云存储集成 (2025-12-13/14)
+
+### 11.1 S3 兼容存储支持
+- ✅ `uS3Client.pas` (1200 行) - S3 客户端核心
+  - AWS Signature V4 签名认证
+  - 支持: AWS S3、阿里云 OSS、腾讯 COS、MinIO、华为 OBS
+  - 功能: ListObjects, GetObject, PutObject, DeleteObject, CopyObject
+  - Multipart Upload 支持 (>100MB 文件)
+- ✅ `uS3SyncProvider.pas` (810 行) - S3 同步提供者
+  - 单向/双向同步
+  - 增量同步 (ETag/LastModified)
+  - 分片上传支持
+- ✅ `uCloudStorageFactory.pas` (277 行) - 云存储工厂
+  - 从配置创建客户端
+  - TS3ConfigBuilder 流式 API
+
+### 11.4 统一云存储抽象层
+- ✅ `uCloudStorageInterface.pas` (462 行) - 云存储接口
+  - ICloudStorage/ICloudStorageResumable 接口定义
+  - TCloudObject, TCloudResult, TCloudListOptions 等类型
+  - ECloudStorageException 异常体系
+- ✅ 单元测试 - S3 客户端和同步提供者测试覆盖
+
+---
+
+## OmniSync v1.1.0-rc.1 发布 (2025-12-14)
+
+### 发布内容
+- ✅ S3 兼容云存储支持 (AWS/OSS/COS/MinIO/OBS)
+- ✅ 云存储统一抽象接口
+- ✅ S3 bug 修复 (FOwnsConfig/AbortMultipart/XML/Stream)
+
+---
+
+## OmniSync i18n 多语言框架扩展 (2025-12-15)
+
+### 语言包扩展
+- ✅ 从 2 个语言扩展到 20 个语言
+- ✅ 新增语言: ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR, nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW
+- ✅ `scripts/generate_languages.ps1` - 语言生成脚本
+- ✅ `scripts/mt_translate_ini.ps1` - 机器翻译脚本
+- ✅ `scripts/package_language_packs.ps1` - 打包脚本
+- ✅ `docs/Language_Packs.md` - 语言包策略文档
+- ✅ `html/` - 语言包下载网站
+
+---
+
 ## 版本信息
 
-- **当前版本**: v1.0.0 (OmniSync Phase 10 全部完成)
+- **当前版本**: v1.1.0-rc.1
 - **编译状态**: 成功
-- **代码统计**: 160+ 个源文件, 50000+ 行代码
+- **代码统计**: 200+ 个源文件, 65000+ 行代码
 - **测试状态**: 231 个测试, 217 通过, 14 忽略, 0 失败
-- **功能完成度**: Phase 1-10 全部完成
+- **功能完成度**: Phase 1-10 全部完成, Phase 11.1/11.4 已完成

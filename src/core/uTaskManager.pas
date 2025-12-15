@@ -8,11 +8,11 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.SyncObjs,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uSyncthingModels, uSyncthingAPI,
-  uSyncthingProcess, uSyncEngine, uSyncDatabase, uAtomicWrite;
+  uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uSyncthingModels, uSyncthingAPI,
+  uSyncthingProcess, uSyncEngine, uSyncDatabase, uAtomicWrite, uCloudStorageInterface;
 
 type
-  TOmniTaskType = (ottLocal, ottRemote);
+  TOmniTaskType = (ottLocal, ottRemote, ottCloud);
   TOmniTaskStatus = (otsIdle, otsRunning, otsPaused, otsError, otsComplete);
   
   TOmniTask = class
@@ -28,6 +28,7 @@ type
     FLastSync: TDateTime;
     FLocalTaskData: TLocalTaskData;
     FRemoteTaskData: TRemoteTaskData;
+    FCloudTaskData: TCloudTaskData;
   public
     property ID: string read FID write FID;
     property TaskType: TOmniTaskType read FTaskType write FTaskType;
@@ -40,6 +41,7 @@ type
     property LastSync: TDateTime read FLastSync write FLastSync;
     property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
     property RemoteTaskData: TRemoteTaskData read FRemoteTaskData write FRemoteTaskData;
+    property CloudTaskData: TCloudTaskData read FCloudTaskData write FCloudTaskData;
   end;
   
   TTaskChangeEvent = procedure(Sender: TObject; Task: TOmniTask) of object;
@@ -50,6 +52,7 @@ type
   private
     FLocalTasks: TObjectList<TOmniTask>;
     FRemoteTasks: TObjectList<TOmniTask>;
+    FCloudTasks: TObjectList<TOmniTask>;
     FSyncEngine: TSyncEngine;
     FSyncDatabase: TSyncDatabase;
     FSyncthingProcess: TSyncthingProcess;
@@ -70,6 +73,8 @@ type
     procedure LoadLocalTasksFromJson;        // 仅用于 9.0.2 迁移兼容
     procedure MigrateLocalTasksFromJsonToDatabase(const LegacyFile: string);
     procedure SaveLocalTasks;                // 兼容旧调用，现为 no-op（任务持久化由 DataDB 负责）
+    procedure LoadCloudTasks;                // 从 JSON 加载云任务
+    procedure SaveCloudTasks;                // 保存云任务到 JSON
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
     procedure DoTaskUpdatedSync(Task: TOmniTask);
@@ -94,6 +99,12 @@ type
     procedure StartRemoteTask(const TaskID: string);
     procedure StopRemoteTask(const TaskID: string);
     
+    function AddCloudTask(const Data: TCloudTaskData): TOmniTask;
+    function UpdateCloudTask(const TaskID: string; const Data: TCloudTaskData): Boolean;
+    function DeleteCloudTask(const TaskID: string): Boolean;
+    procedure StartCloudTask(const TaskID: string);
+    procedure StopCloudTask(const TaskID: string);
+    
     function GetSyncthingDevices: TArray<TSTDevice>;
     function AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
     function RemoveSyncthingDevice(const ADeviceID: string): Boolean;
@@ -101,6 +112,7 @@ type
     
     function GetLocalTasks: TArray<TOmniTask>;
     function GetRemoteTasks: TArray<TOmniTask>;
+    function GetCloudTasks: TArray<TOmniTask>;
     function GetAllTasks: TArray<TOmniTask>;
     function GetTaskByID(const TaskID: string): TOmniTask;
     
@@ -126,7 +138,9 @@ uses
   System.DateUtils,
   UniBase.Manager,
   UniBase.Config,
-  UniBase.i18n;
+  UniBase.i18n,
+  uAliyunDriveClient,
+  uCloudStorageFactory;
 
 function IsPathNested(const Path1, Path2: string): Boolean;
 var
@@ -175,6 +189,7 @@ begin
   inherited Create;
   FLocalTasks := TObjectList<TOmniTask>.Create(True);
   FRemoteTasks := TObjectList<TOmniTask>.Create(True);
+  FCloudTasks := TObjectList<TOmniTask>.Create(True);
   FRunningTaskIDs := TList<string>.Create;
   FCancelTokens := TDictionary<string, TEvent>.Create;
   FRealtimeEngines := TDictionary<string, uSyncEngine.TSyncTask>.Create;
@@ -209,6 +224,7 @@ begin
   FSyncthingAPI.OnError := HandleSyncthingError;
   
   LoadLocalTasks;
+  LoadCloudTasks;
 end;
 
 destructor TTaskManager.Destroy;
@@ -246,6 +262,7 @@ begin
   FreeAndNil(FRealtimeDatabases);
   
   SaveLocalTasks;
+  SaveCloudTasks;
   FreeAndNil(FRunningTaskIDs);
   FreeAndNil(FSyncthingAPI);
   FreeAndNil(FSyncthingProcess);
@@ -253,6 +270,7 @@ begin
   FreeAndNil(FSyncDatabase);
   FreeAndNil(FLocalTasks);
   FreeAndNil(FRemoteTasks);
+  FreeAndNil(FCloudTasks);
   inherited;
 end;
 
@@ -653,6 +671,134 @@ procedure TTaskManager.SaveLocalTasks;
 begin
   // 9.0.2 起，局域网任务改由 DataDB (TSyncDatabase.sync_tasks) 持久化，
   // 此方法仅为兼容旧调用，不再写入 local_tasks.json。
+end;
+
+procedure TTaskManager.LoadCloudTasks;
+var
+  FilePath, JSONStr: string;
+  JSONArr: TJSONArray;
+  JSONObj: TJSONObject;
+  Task: TOmniTask;
+  I, DirInt: Integer;
+  TypeStr: string;
+begin
+  FCloudTasks.Clear;
+  FilePath := TPath.Combine(FDataPath, 'cloud_tasks.json');
+  if not TFile.Exists(FilePath) then Exit;
+
+  try
+    JSONStr := TFile.ReadAllText(FilePath, TEncoding.UTF8);
+    JSONArr := TJSONObject.ParseJSONValue(JSONStr) as TJSONArray;
+    if not Assigned(JSONArr) then Exit;
+
+    try
+      for I := 0 to JSONArr.Count - 1 do
+      begin
+        JSONObj := JSONArr.Items[I] as TJSONObject;
+        Task := TOmniTask.Create;
+        Task.FID := JSONObj.GetValue<string>('id', '');
+        Task.FTaskType := ottCloud;
+        Task.FName := JSONObj.GetValue<string>('name', '');
+        Task.FSourcePath := JSONObj.GetValue<string>('localPath', '');
+        Task.FTargetPath := JSONObj.GetValue<string>('remotePath', '');
+        Task.FEnabled := JSONObj.GetValue<Boolean>('enabled', True);
+        Task.FStatus := otsIdle;
+
+        Task.FCloudTaskData.TaskName := Task.FName;
+        Task.FCloudTaskData.LocalPath := Task.FSourcePath;
+        Task.FCloudTaskData.RemotePath := JSONObj.GetValue<string>('remotePath', '');
+        Task.FCloudTaskData.RemoteFolderId := JSONObj.GetValue<string>('remoteFolderId', '');
+        Task.FCloudTaskData.RemoteBucketOrDrive := JSONObj.GetValue<string>('driveId', '');
+        Task.FCloudTaskData.Enabled := Task.FEnabled;
+
+        TypeStr := JSONObj.GetValue<string>('storageType', 'aliyundrive');
+        if SameText(TypeStr, 's3') then
+          Task.FCloudTaskData.StorageType := cstS3
+        else
+          Task.FCloudTaskData.StorageType := cstAliyunDrive;
+
+        DirInt := JSONObj.GetValue<Integer>('direction', 1);
+        case DirInt of
+          0: Task.FCloudTaskData.Direction := ctdUpload;
+          1: Task.FCloudTaskData.Direction := ctdDownload;
+        else Task.FCloudTaskData.Direction := ctdTwoWay;
+        end;
+
+        // Auth
+        Task.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
+        Task.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
+        Task.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
+        Task.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
+        Task.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
+
+        FCloudTasks.Add(Task);
+      end;
+    finally
+      JSONArr.Free;
+    end;
+
+    if FCloudTasks.Count > 0 then
+      DoLog(TFmt('TaskManager.Core.LoadedCloudTasks', [FCloudTasks.Count]), 0);
+  except
+    on E: Exception do
+      DoLog(TFmt('TaskManager.Core.LoadCloudTasksFailed', [E.Message]), 2);
+  end;
+end;
+
+procedure TTaskManager.SaveCloudTasks;
+var
+  FilePath: string;
+  JSONArr: TJSONArray;
+  JSONObj: TJSONObject;
+  Task: TOmniTask;
+  DirInt: Integer;
+begin
+  FilePath := TPath.Combine(FDataPath, 'cloud_tasks.json');
+
+  JSONArr := TJSONArray.Create;
+  try
+    for Task in FCloudTasks do
+    begin
+      JSONObj := TJSONObject.Create;
+      JSONObj.AddPair('id', Task.ID);
+      JSONObj.AddPair('name', Task.Name);
+      JSONObj.AddPair('localPath', Task.CloudTaskData.LocalPath);
+      JSONObj.AddPair('remotePath', Task.CloudTaskData.RemotePath);
+      JSONObj.AddPair('remoteFolderId', Task.CloudTaskData.RemoteFolderId);
+      JSONObj.AddPair('driveId', Task.CloudTaskData.RemoteBucketOrDrive);
+      JSONObj.AddPair('enabled', Task.Enabled);
+
+      if Task.CloudTaskData.StorageType = cstS3 then
+        JSONObj.AddPair('storageType', 's3')
+      else
+        JSONObj.AddPair('storageType', 'aliyundrive');
+
+      case Task.CloudTaskData.Direction of
+        ctdUpload: DirInt := 0;
+        ctdDownload: DirInt := 1;
+      else DirInt := 2;
+      end;
+      JSONObj.AddPair('direction', TJSONNumber.Create(DirInt));
+
+      // Auth
+      JSONObj.AddPair('domainId', Task.CloudTaskData.DomainId);
+      JSONObj.AddPair('clientId', Task.CloudTaskData.ClientId);
+      JSONObj.AddPair('accessToken', Task.CloudTaskData.AccessToken);
+      JSONObj.AddPair('refreshToken', Task.CloudTaskData.RefreshToken);
+      JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(Task.CloudTaskData.TokenExpiresAt));
+
+      JSONArr.AddElement(JSONObj);
+    end;
+
+    try
+      TFile.WriteAllText(FilePath, JSONArr.ToJSON, TEncoding.UTF8);
+    except
+      on E: Exception do
+        DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
+    end;
+  finally
+    JSONArr.Free;
+  end;
 end;
 
 function TTaskManager.AddLocalTask(const Data: TLocalTaskData): TOmniTask;
@@ -1324,6 +1470,377 @@ begin
     FOnTaskUpdated(Self, Task);
 end;
 
+{ Cloud Tasks }
+
+function TTaskManager.AddCloudTask(const Data: TCloudTaskData): TOmniTask;
+begin
+  Result := TOmniTask.Create;
+  Result.FID := 'cloud_' + GenerateTaskID;
+  Result.FTaskType := ottCloud;
+  Result.FName := Data.TaskName;
+  Result.FSourcePath := Data.LocalPath;
+  Result.FTargetPath := Data.RemoteBucketOrDrive + '/' + Data.RemotePath;
+  Result.FEnabled := Data.Enabled;
+  Result.FStatus := otsIdle;
+  Result.FCloudTaskData := Data;
+
+  FCloudTasks.Add(Result);
+  SaveCloudTasks;  // 持久化
+  DoLog(TFmt('TaskManager.Core.CreatedCloudTask', [Data.TaskName]), 0);
+
+  if Assigned(FOnTaskAdded) then
+    FOnTaskAdded(Self, Result);
+end;
+
+function TTaskManager.UpdateCloudTask(const TaskID: string; const Data: TCloudTaskData): Boolean;
+var
+  Task: TOmniTask;
+begin
+  Result := False;
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
+
+  Task.FName := Data.TaskName;
+  Task.FSourcePath := Data.LocalPath;
+  Task.FTargetPath := Data.RemoteBucketOrDrive + '/' + Data.RemotePath;
+  Task.FEnabled := Data.Enabled;
+  Task.FCloudTaskData := Data;
+
+  Result := True;
+  SaveCloudTasks;  // 持久化
+  DoLog(TFmt('TaskManager.Core.UpdatedCloudTask', [Data.TaskName]), 0);
+
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+end;
+
+function TTaskManager.DeleteCloudTask(const TaskID: string): Boolean;
+var
+  I: Integer;
+  Task: TOmniTask;
+begin
+  Result := False;
+  for I := FCloudTasks.Count - 1 downto 0 do
+  begin
+    if FCloudTasks[I].ID = TaskID then
+    begin
+      Task := FCloudTasks[I];
+      DoLog(TFmt('TaskManager.Core.DeletedCloudTask', [Task.Name]), 0);
+      if Assigned(FOnTaskRemoved) then
+        FOnTaskRemoved(Self, Task);
+      FCloudTasks.Delete(I);
+      SaveCloudTasks;  // 持久化
+      Result := True;
+      Break;
+    end;
+  end;
+end;
+
+procedure TTaskManager.StartCloudTask(const TaskID: string);
+var
+  Task: TOmniTask;
+  TaskName, TaskLocal, TaskRemotePath, TaskDriveId, TaskRemoteFolderId: string;
+  TaskDomainId, TaskAccessToken, TaskRefreshToken, TaskClientId: string;
+  TaskTokenExpiresAt: TDateTime;
+  TaskDirection: TCloudTaskDirection;
+  TaskStorageType: TCloudStorageType;
+  CancelEvent: TEvent;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
+
+  if FRunningTaskIDs.Contains(TaskID) then
+  begin
+    DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1);
+    Exit;
+  end;
+
+  FRunningTaskIDs.Add(TaskID);
+
+  CancelEvent := TEvent.Create(nil, True, False, '');
+  FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
+
+  Task.FStatus := otsRunning;
+  Task.FProgress := 0;
+  DoLog(TFmt('TaskManager.Core.StartedCloudTask', [Task.Name]), 0);
+
+  if Assigned(FOnTaskUpdated) then
+    FOnTaskUpdated(Self, Task);
+
+  // Copy task params
+  TaskName := Task.Name;
+  TaskLocal := Task.CloudTaskData.LocalPath;
+  TaskRemotePath := Task.CloudTaskData.RemotePath;
+  TaskRemoteFolderId := Task.CloudTaskData.RemoteFolderId;
+  TaskDriveId := Task.CloudTaskData.RemoteBucketOrDrive;
+  TaskDirection := Task.CloudTaskData.Direction;
+  TaskStorageType := Task.CloudTaskData.StorageType;
+  // Auth info
+  TaskDomainId := Task.CloudTaskData.DomainId;
+  TaskClientId := Task.CloudTaskData.ClientId;
+  TaskAccessToken := Task.CloudTaskData.AccessToken;
+  TaskRefreshToken := Task.CloudTaskData.RefreshToken;
+  TaskTokenExpiresAt := Task.CloudTaskData.TokenExpiresAt;
+
+  TThread.CreateAnonymousThread(
+    procedure
+    var
+      LocalTask: TOmniTask;
+      WasCancelled: Boolean;
+      Evt: TEvent;
+      Cli: TAliyunDriveClient;
+      Cfg: TAliyunDriveConfig;
+      Items: TArray<TCloudObject>;
+      Item: TCloudObject;
+      LocalFile: string;
+      R: TCloudResult;
+      DownloadedCount, TotalCount: Integer;
+      ParentFileId: string;
+      TokenRefreshed: Boolean;
+    begin
+      WasCancelled := False;
+      Cli := nil;
+      TokenRefreshed := False;
+      try
+        if CancelEvent.WaitFor(0) = wrSignaled then
+        begin
+          WasCancelled := True;
+          Exit;
+        end;
+
+        // Only Aliyun Drive is currently supported for cloud download
+        if TaskStorageType = cstAliyunDrive then
+        begin
+          Cfg := TAliyunDriveConfig.Create;
+          Cfg.DomainId := TaskDomainId;
+          Cfg.DriveId := TaskDriveId;
+          Cfg.AccessToken := TaskAccessToken;
+          Cfg.RefreshToken := TaskRefreshToken;
+          Cfg.TokenExpiresAt := TaskTokenExpiresAt;
+          Cli := TAliyunDriveClient.Create(Cfg, True);
+
+          // Check if token is expired or about to expire (within 5 minutes)
+          if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
+          begin
+            DoLogSync('Cloud: Token expired or expiring soon, refreshing...', 0);
+            R := Cli.RefreshAccessToken(TaskRefreshToken, TaskClientId);
+            if R.Success then
+            begin
+              DoLogSync('Cloud: Token refreshed successfully', 0);
+              TokenRefreshed := True;
+              // Update task data with new tokens (on main thread)
+              TThread.Queue(nil,
+                procedure
+                var LT: TOmniTask;
+                begin
+                  if FIsDestroying then Exit;
+                  LT := GetTaskByID(TaskID);
+                  if Assigned(LT) then
+                  begin
+                    LT.FCloudTaskData.AccessToken := Cli.Config.AccessToken;
+                    LT.FCloudTaskData.RefreshToken := Cli.Config.RefreshToken;
+                    LT.FCloudTaskData.TokenExpiresAt := Cli.Config.TokenExpiresAt;
+                    SaveCloudTasks;  // 持久化新 Token
+                  end;
+                end);
+            end
+            else
+            begin
+              DoLogSync('Cloud: Token refresh failed - ' + R.ErrorMessage, 2);
+              // Continue anyway, maybe the old token still works
+            end;
+          end;
+
+          if TaskDirection in [ctdDownload, ctdTwoWay] then
+          begin
+            // 使用 RemoteFolderId（如果有），否则使用 RemotePath，否则默认 'root'
+            ParentFileId := TaskRemoteFolderId;
+            if ParentFileId = '' then ParentFileId := TaskRemotePath;
+            if ParentFileId = '' then ParentFileId := 'root';
+            DoLogSync('Cloud: listing remote folder ' + ParentFileId + '...', 0);
+            Items := Cli.ListChildren(TaskDriveId, ParentFileId);
+            TotalCount := Length(Items);
+            DownloadedCount := 0;
+
+            for Item in Items do
+            begin
+              if CancelEvent.WaitFor(0) = wrSignaled then
+              begin
+                WasCancelled := True;
+                Break;
+              end;
+
+              if Item.ObjectType = cotFile then
+              begin
+                LocalFile := TPath.Combine(TaskLocal, Item.Key);
+                DoLogSync('Cloud: downloading ' + Item.Key, 0);
+                R := Cli.DownloadFileById(TaskDriveId, Item.ETag, LocalFile);
+                if R.Success then
+                begin
+                  Inc(DownloadedCount);
+                  TThread.Queue(nil,
+                    procedure
+                    var LT: TOmniTask;
+                    begin
+                      if FIsDestroying then Exit;
+                      LT := GetTaskByID(TaskID);
+                      if Assigned(LT) then
+                      begin
+                        if TotalCount > 0 then
+                          LT.FProgress := (DownloadedCount / TotalCount) * 100;
+                        if Assigned(FOnTaskProgress) then
+                          FOnTaskProgress(Self, LT, LT.FProgress, Item.Key);
+                      end;
+                    end);
+                end
+                else
+                  DoLogSync('Cloud: download failed - ' + R.ErrorMessage, 2);
+              end;
+            end;
+          end;
+
+          // 上传功能
+          if TaskDirection in [ctdUpload, ctdTwoWay] then
+          begin
+            ParentFileId := TaskRemoteFolderId;
+            if ParentFileId = '' then ParentFileId := TaskRemotePath;
+            if ParentFileId = '' then ParentFileId := 'root';
+            DoLogSync('Cloud: scanning local folder for upload...', 0);
+
+            // 扫描本地文件
+            var LocalFiles: TArray<string>;
+            if TDirectory.Exists(TaskLocal) then
+              LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soTopDirectoryOnly)
+            else
+              SetLength(LocalFiles, 0);
+
+            TotalCount := Length(LocalFiles);
+            var UploadedCount: Integer := 0;
+
+            for var LF in LocalFiles do
+            begin
+              if CancelEvent.WaitFor(0) = wrSignaled then
+              begin
+                WasCancelled := True;
+                Break;
+              end;
+
+              var FileName := TPath.GetFileName(LF);
+              DoLogSync('Cloud: uploading ' + FileName, 0);
+              var UploadResult := Cli.UploadFile(TaskDriveId, ParentFileId, FileName, LF);
+              if UploadResult.Success then
+              begin
+                Inc(UploadedCount);
+                TThread.Queue(nil,
+                  procedure
+                  var LT: TOmniTask;
+                  begin
+                    if FIsDestroying then Exit;
+                    LT := GetTaskByID(TaskID);
+                    if Assigned(LT) then
+                    begin
+                      if TotalCount > 0 then
+                        LT.FProgress := (UploadedCount / TotalCount) * 100;
+                      if Assigned(FOnTaskProgress) then
+                        FOnTaskProgress(Self, LT, LT.FProgress, FileName);
+                    end;
+                  end);
+              end
+              else
+                DoLogSync('Cloud: upload failed - ' + UploadResult.ErrorMessage, 2);
+            end;
+          end;
+        end
+        else
+        begin
+          DoLogSync('Cloud: S3 sync not implemented yet', 1);
+        end;
+
+        // Completed
+        TThread.Queue(nil,
+          procedure
+          begin
+            if FIsDestroying then Exit;
+
+            LocalTask := GetTaskByID(TaskID);
+            if Assigned(LocalTask) then
+            begin
+              if WasCancelled then
+              begin
+                LocalTask.FStatus := otsPaused;
+                DoLog(TFmt('TaskManager.Core.CancelledCloudTask', [TaskName]), 1);
+              end
+              else
+              begin
+                LocalTask.FStatus := otsComplete;
+                LocalTask.FProgress := 100;
+                LocalTask.FLastSync := Now;
+                DoLog(TFmt('TaskManager.Core.CompletedCloudTask', [TaskName]), 0);
+              end;
+
+              FRunningTaskIDs.Remove(TaskID);
+              if FCancelTokens.TryGetValue(TaskID, Evt) then
+              begin
+                FCancelTokens.Remove(TaskID);
+                Evt.Free;
+              end;
+
+              if Assigned(FOnTaskUpdated) then
+                FOnTaskUpdated(Self, LocalTask);
+            end;
+          end);
+      except
+        on E: Exception do
+        begin
+          TThread.Queue(nil,
+            procedure
+            begin
+              if FIsDestroying then Exit;
+
+              LocalTask := GetTaskByID(TaskID);
+              if Assigned(LocalTask) then
+              begin
+                LocalTask.FStatus := otsError;
+                FRunningTaskIDs.Remove(TaskID);
+                if FCancelTokens.TryGetValue(TaskID, Evt) then
+                begin
+                  FCancelTokens.Remove(TaskID);
+                  Evt.Free;
+                end;
+                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, E.Message]), 2);
+                if Assigned(FOnTaskUpdated) then
+                  FOnTaskUpdated(Self, LocalTask);
+              end;
+            end);
+        end;
+      end;
+      // Cli owns Cfg
+      FreeAndNil(Cli);
+    end).Start;
+end;
+
+procedure TTaskManager.StopCloudTask(const TaskID: string);
+var
+  Task: TOmniTask;
+  CancelEvent: TEvent;
+begin
+  Task := GetTaskByID(TaskID);
+  if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
+
+  if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+  begin
+    CancelEvent.SetEvent;
+    DoLog(TFmt('TaskManager.Core.SendingCancelSignalCloud', [Task.Name]), 1);
+  end
+  else
+  begin
+    Task.FStatus := otsPaused;
+    DoLog(TFmt('TaskManager.Core.PausedCloudTask', [Task.Name]), 1);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
+  end;
+end;
+
 function TTaskManager.GetSyncthingDevices: TArray<TSTDevice>;
 var
   Devices: TObjectList<TSTDevice>;
@@ -1448,18 +1965,33 @@ begin
     Result[I] := FRemoteTasks[I];
 end;
 
+function TTaskManager.GetCloudTasks: TArray<TOmniTask>;
+var
+  I: Integer;
+begin
+  SetLength(Result, FCloudTasks.Count);
+  for I := 0 to FCloudTasks.Count - 1 do
+    Result[I] := FCloudTasks[I];
+end;
+
 function TTaskManager.GetAllTasks: TArray<TOmniTask>;
 var
-  LocalArr, RemoteArr: TArray<TOmniTask>;
-  I: Integer;
+  LocalArr, RemoteArr, CloudArr: TArray<TOmniTask>;
+  I, Offset: Integer;
 begin
   LocalArr := GetLocalTasks;
   RemoteArr := GetRemoteTasks;
-  SetLength(Result, Length(LocalArr) + Length(RemoteArr));
+  CloudArr := GetCloudTasks;
+  SetLength(Result, Length(LocalArr) + Length(RemoteArr) + Length(CloudArr));
+  Offset := 0;
   for I := 0 to High(LocalArr) do
-    Result[I] := LocalArr[I];
+    Result[Offset + I] := LocalArr[I];
+  Inc(Offset, Length(LocalArr));
   for I := 0 to High(RemoteArr) do
-    Result[Length(LocalArr) + I] := RemoteArr[I];
+    Result[Offset + I] := RemoteArr[I];
+  Inc(Offset, Length(RemoteArr));
+  for I := 0 to High(CloudArr) do
+    Result[Offset + I] := CloudArr[I];
 end;
 
 function TTaskManager.GetTaskByID(const TaskID: string): TOmniTask;
@@ -1470,6 +2002,8 @@ begin
   for Task in FLocalTasks do
     if Task.ID = TaskID then Exit(Task);
   for Task in FRemoteTasks do
+    if Task.ID = TaskID then Exit(Task);
+  for Task in FCloudTasks do
     if Task.ID = TaskID then Exit(Task);
 end;
 
@@ -1482,6 +2016,8 @@ begin
     if Task.Status = otsRunning then Inc(Result);
   for Task in FRemoteTasks do
     if Task.Status = otsRunning then Inc(Result);
+  for Task in FCloudTasks do
+    if Task.Status = otsRunning then Inc(Result);
 end;
 
 function TTaskManager.GetPausedCount: Integer;
@@ -1493,11 +2029,13 @@ begin
     if Task.Status = otsPaused then Inc(Result);
   for Task in FRemoteTasks do
     if Task.Status = otsPaused then Inc(Result);
+  for Task in FCloudTasks do
+    if Task.Status = otsPaused then Inc(Result);
 end;
 
 function TTaskManager.GetTotalTaskCount: Integer;
 begin
-  Result := FLocalTasks.Count + FRemoteTasks.Count;
+  Result := FLocalTasks.Count + FRemoteTasks.Count + FCloudTasks.Count;
 end;
 
 end.

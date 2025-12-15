@@ -69,7 +69,7 @@ type
   TSyncStatus = (ssIdle, ssRunning, ssPaused, ssComplete, ssError);
   
   // 同步类型枚举
-  TSyncType = (stLocal, stRemote);  // 局域网同步 / 远程同步(Syncthing)
+  TSyncType = (stLocal, stRemote, stCloud);  // 局域网同步 / 远程同步(Syncthing) / 云同步
 
 implementation
 

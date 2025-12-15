@@ -14,7 +14,8 @@ uses
   uAppTheme, uSidePanelFrame, uTaskCardFrame, uTaskManager,
   uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm,
   uQuickShareForm, uQuickShareManager,
-  uScreenShareForm, uSyncthingRelay
+  uScreenShareForm, uSyncthingRelay,
+  uNewCloudTaskForm
   {$IFDEF MSWINDOWS}
   , uTrayIcon
   {$ENDIF};
@@ -113,6 +114,7 @@ type
     procedure ShowQuickShareInfo;
     procedure ShowScreenShareInfo;
     procedure InitializeQuickShare;
+    procedure ShowNewCloudTaskDialog; // 新建云任务
     procedure HandleQuickShareLog(Sender: TObject; const Msg: string);
     procedure HandleQuickShareDockModeChanged(Sender: TObject; NewMode: TQuickShareDockMode);
     procedure RefreshDeviceManagerList;
@@ -616,6 +618,11 @@ begin
   Tasks := FTaskManager.GetRemoteTasks;
   for Task in Tasks do
     CreateTaskCard(Task);
+
+  // 加载云同步任务
+  Tasks := FTaskManager.GetCloudTasks;
+  for Task in Tasks do
+    CreateTaskCard(Task);
     
   // 如果没有任务，显示示例
   if FTaskCards.Count = 0 then
@@ -638,10 +645,13 @@ begin
   Card.Margins.Bottom := 15;
   
   // 设置任务类型
-  if Task.TaskType = ottLocal then
-    Card.SyncType := stLocal
+  case Task.TaskType of
+    ottLocal: Card.SyncType := stLocal;
+    ottRemote: Card.SyncType := stRemote;
+    ottCloud: Card.SyncType := stCloud;
   else
-    Card.SyncType := stRemote;
+    Card.SyncType := stLocal;
+  end;
   
   // 转换状态
   case Task.Status of
@@ -686,10 +696,11 @@ begin
   if Sender is TTaskCardFrame then
   begin
     Card := TTaskCardFrame(Sender);
-    if Card.SyncType = stLocal then
-      FTaskManager.StartLocalTask(Card.TaskID)
-    else
-      FTaskManager.StartRemoteTask(Card.TaskID);
+    case Card.SyncType of
+      stLocal: FTaskManager.StartLocalTask(Card.TaskID);
+      stRemote: FTaskManager.StartRemoteTask(Card.TaskID);
+      stCloud: FTaskManager.StartCloudTask(Card.TaskID);
+    end;
   end;
 end;
 
@@ -700,10 +711,11 @@ begin
   if Sender is TTaskCardFrame then
   begin
     Card := TTaskCardFrame(Sender);
-    if Card.SyncType = stLocal then
-      FTaskManager.StopLocalTask(Card.TaskID)
-    else
-      FTaskManager.StopRemoteTask(Card.TaskID);
+    case Card.SyncType of
+      stLocal: FTaskManager.StopLocalTask(Card.TaskID);
+      stRemote: FTaskManager.StopRemoteTask(Card.TaskID);
+      stCloud: FTaskManager.StopCloudTask(Card.TaskID);
+    end;
   end;
 end;
 
@@ -711,13 +723,13 @@ procedure TMainForm.HandleTaskDeleteClick(Sender: TObject);
 var
   Card: TTaskCardFrame;
   TaskID: string;
-  IsLocal: Boolean;
+  TaskSyncType: TSyncType;
 begin
   if Sender is TTaskCardFrame then
   begin
     Card := TTaskCardFrame(Sender);
     TaskID := Card.TaskID;
-    IsLocal := Card.SyncType = stLocal;
+    TaskSyncType := Card.SyncType;
     
     // 二次确认删除
     TDialogService.MessageDialog(
@@ -730,10 +742,11 @@ begin
       begin
         if AResult = mrYes then
         begin
-          if IsLocal then
-            FTaskManager.DeleteLocalTask(TaskID)
-          else
-            FTaskManager.DeleteRemoteTask(TaskID);
+          case TaskSyncType of
+            stLocal: FTaskManager.DeleteLocalTask(TaskID);
+            stRemote: FTaskManager.DeleteRemoteTask(TaskID);
+            stCloud: FTaskManager.DeleteCloudTask(TaskID);
+          end;
         end;
       end);
   end;
@@ -745,6 +758,7 @@ var
   Task: TOmniTask;
   LocalDlg: TNewLocalTaskForm;
   RemoteDlg: TNewRemoteTaskForm;
+  CloudDlg: TNewCloudTaskForm;
   LocalData: TLocalTaskData;
   RemoteData: TRemoteTaskData;
   Devices: TArray<TSTDevice>;
@@ -758,50 +772,57 @@ begin
     
     if not Assigned(Task) then Exit;
     
-    if Card.SyncType = stLocal then
-    begin
-      // 编辑局域网任务
-      LocalDlg := TNewLocalTaskForm.Create(Self);
-      try
-        LocalData := Task.LocalTaskData;
-        LocalDlg.LoadTaskData(LocalData);
-        
-        if LocalDlg.ShowModal = mrOk then
-        begin
-          FTaskManager.UpdateLocalTask(Task.ID, LocalDlg.TaskData);
-          Log(TFmt('Main.Tasks.TaskUpdated', [LocalDlg.TaskData.TaskName]), 0);
+    case Card.SyncType of
+      stLocal:
+      begin
+        // 编辑局域网任务
+        LocalDlg := TNewLocalTaskForm.Create(Self);
+        try
+          LocalData := Task.LocalTaskData;
+          LocalDlg.LoadTaskData(LocalData);
+          
+          if LocalDlg.ShowModal = mrOk then
+          begin
+            FTaskManager.UpdateLocalTask(Task.ID, LocalDlg.TaskData);
+            Log(TFmt('Main.Tasks.TaskUpdated', [LocalDlg.TaskData.TaskName]), 0);
+          end;
+        finally
+          LocalDlg.Free;
         end;
-      finally
-        LocalDlg.Free;
       end;
-    end
-    else
-    begin
-      // 编辑远程任务
-      RemoteDlg := TNewRemoteTaskForm.Create(Self);
-      try
-        // 加载可用设备
-        Devices := FTaskManager.GetSyncthingDevices;
-        SetLength(DeviceIDs, Length(Devices));
-        SetLength(DeviceNames, Length(Devices));
-        for I := 0 to High(Devices) do
-        begin
-          DeviceIDs[I] := Devices[I].DeviceID;
-          DeviceNames[I] := Devices[I].Name;
+      stRemote:
+      begin
+        // 编辑远程任务
+        RemoteDlg := TNewRemoteTaskForm.Create(Self);
+        try
+          // 加载可用设备
+          Devices := FTaskManager.GetSyncthingDevices;
+          SetLength(DeviceIDs, Length(Devices));
+          SetLength(DeviceNames, Length(Devices));
+          for I := 0 to High(Devices) do
+          begin
+            DeviceIDs[I] := Devices[I].DeviceID;
+            DeviceNames[I] := Devices[I].Name;
+          end;
+          RemoteDlg.LoadAvailableDevices(DeviceIDs, DeviceNames);
+          
+          // 加载现有任务数据
+          RemoteData := Task.RemoteTaskData;
+          RemoteDlg.LoadTaskData(RemoteData);
+          
+          if RemoteDlg.ShowModal = mrOk then
+          begin
+            FTaskManager.UpdateRemoteTask(Task.ID, RemoteDlg.TaskData);
+            Log(TFmt('Main.Tasks.RemoteTaskUpdated', [RemoteDlg.TaskData.FolderLabel]), 0);
+          end;
+        finally
+          RemoteDlg.Free;
         end;
-        RemoteDlg.LoadAvailableDevices(DeviceIDs, DeviceNames);
-        
-        // 加载现有任务数据
-        RemoteData := Task.RemoteTaskData;
-        RemoteDlg.LoadTaskData(RemoteData);
-        
-        if RemoteDlg.ShowModal = mrOk then
-        begin
-          FTaskManager.UpdateRemoteTask(Task.ID, RemoteDlg.TaskData);
-          Log(TFmt('Main.Tasks.RemoteTaskUpdated', [RemoteDlg.TaskData.FolderLabel]), 0);
-        end;
-      finally
-        RemoteDlg.Free;
+      end;
+      stCloud:
+      begin
+        // 云任务编辑（目前显示信息，暂不支持完整编辑）
+        Log(TFmt('Main.Tasks.CloudTaskInfoFmt', [Task.Name, Task.SourcePath, Task.TargetPath]), 0);
       end;
     end;
   end;
@@ -996,6 +1017,14 @@ end;
 
 procedure TMainForm.BtnNewTaskClick(Sender: TObject);
 begin
+  {$IFDEF MSWINDOWS}
+  // 按住 Shift 点击“新建”，打开 云任务 对话框（临时入口）
+  if (GetKeyState(VK_SHIFT) < 0) then
+  begin
+    ShowNewCloudTaskDialog;
+    Exit;
+  end;
+  {$ENDIF}
   if FCurrentFilter = stLocal then
     ShowNewLocalTaskDialog
   else
@@ -1550,6 +1579,26 @@ begin
   
   if RealtimeCount > 0 then
     Log(TFmt('Main.Tasks.AutoStartTasks', [RealtimeCount]), 0);
+end;
+
+procedure TMainForm.ShowNewCloudTaskDialog;
+var
+  Dlg: TNewCloudTaskForm;
+  NewTask: TOmniTask;
+begin
+  Dlg := TNewCloudTaskForm.Create(Self);
+  try
+    if Dlg.ShowModal = mrOk then
+    begin
+      NewTask := FTaskManager.AddCloudTask(Dlg.TaskData);
+      if Assigned(NewTask) then
+        Log(T('Main.Tasks.CloudTaskCreated') + ': ' + Dlg.TaskData.TaskName, 0)
+      else
+        Log(T('Main.Tasks.CloudTaskCreateFailed'), 2);
+    end;
+  finally
+    Dlg.Free;
+  end;
 end;
 
 procedure TMainForm.ShowScreenShareInfo;

@@ -11,7 +11,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
-  uCloudStorageInterface, uS3Client;
+  uCloudStorageInterface, uS3Client, uAliyunDriveClient;
 
 type
   /// <summary>云存储工厂</summary>
@@ -41,6 +41,11 @@ type
     
     /// <summary>创建华为云 OBS 客户端</summary>
     class function CreateHuaweiOBS(const AAccessKey, ASecretKey, ARegion: string): ICloudStorage;
+
+    /// <summary>创建 阿里云盘 客户端</summary>
+    class function CreateAliyunDrive(const AConfig: TAliyunDriveConfig): ICloudStorage; overload;
+    /// <summary>创建 阿里云盘 客户端（快捷方式）</summary>
+    class function CreateAliyunDrive(const ADomainId, ADriveId, AAccessToken, ARefreshToken: string): ICloudStorage; overload;
     
     /// <summary>从 JSON 配置创建客户端</summary>
     class function CreateFromJSON(const AJsonConfig: string): ICloudStorage;
@@ -83,8 +88,9 @@ uses
 class constructor TCloudStorageFactory.Create;
 begin
   FRegisteredProviders := TDictionary<TCloudStorageType, TClass>.Create;
-  // 目前只支持 S3
+  // 已支持：S3 及 阿里云盘（占位）
   FRegisteredProviders.Add(cstS3, TS3Client);
+  FRegisteredProviders.Add(cstAliyunDrive, TAliyunDriveClient);
 end;
 
 class destructor TCloudStorageFactory.Destroy;
@@ -143,11 +149,31 @@ begin
   Result := CreateS3(s3pHuaweiOBS, AAccessKey, ASecretKey, ARegion);
 end;
 
+class function TCloudStorageFactory.CreateAliyunDrive(
+  const AConfig: TAliyunDriveConfig): ICloudStorage;
+begin
+  Result := TAliyunDriveClient.Create(AConfig, True);
+end;
+
+class function TCloudStorageFactory.CreateAliyunDrive(
+  const ADomainId, ADriveId, AAccessToken, ARefreshToken: string): ICloudStorage;
+var
+  Cfg: TAliyunDriveConfig;
+begin
+  Cfg := TAliyunDriveConfig.Create;
+  Cfg.DomainId := ADomainId;
+  Cfg.DriveId := ADriveId;
+  Cfg.AccessToken := AAccessToken;
+  Cfg.RefreshToken := ARefreshToken;
+  Result := TAliyunDriveClient.Create(Cfg, True);
+end;
+
 class function TCloudStorageFactory.CreateFromJSON(const AJsonConfig: string): ICloudStorage;
 var
   JsonObj: TJSONObject;
   StorageType: string;
   Config: TS3Config;
+  ACfg: TAliyunDriveConfig;
 begin
   Result := nil;
   JsonObj := TJSONObject.ParseJSONValue(AJsonConfig) as TJSONObject;
@@ -181,6 +207,17 @@ begin
         Config.Provider := s3pAWS;
         
       Result := TS3Client.Create(Config, True);
+    end
+    else if SameText(StorageType, 'aliyundrive') or SameText(StorageType, 'alipan') or SameText(StorageType, 'aliyun') then
+    begin
+      ACfg := TAliyunDriveConfig.Create;
+      ACfg.DisplayName := JsonObj.GetValue<string>('displayName', 'AliyunDrive');
+      ACfg.DomainId := JsonObj.GetValue<string>('domainId', '');
+      ACfg.DriveId := JsonObj.GetValue<string>('driveId', '');
+      ACfg.AccessToken := JsonObj.GetValue<string>('accessToken', '');
+      ACfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
+      ACfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
+      Result := TAliyunDriveClient.Create(ACfg, True);
     end
     else
       raise ECloudStorageException.Create('UNSUPPORTED_TYPE', 
