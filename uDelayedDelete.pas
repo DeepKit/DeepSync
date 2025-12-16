@@ -29,7 +29,6 @@ type
     class function GetRecyclePath(const BasePath: string): string;
     class function GetRetentionDays: Integer;
     class function RecordToDatabase(const Item: TRecycleItem; AConnection: TFDConnection): Boolean;
-    class function MarkAsPurged(RecycleItemID: Integer; AConnection: TFDConnection): Boolean;
   public
     /// <summary>将文件移动到回收站（延迟删除）</summary>
     /// <param name="FilePath">要删除的文件完整路径</param>
@@ -409,30 +408,6 @@ begin
     except
       on E: Exception do
         ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
-    end;
-  finally
-    Query.Free;
-  end;
-end;
-
-class function TDelayedDeleteManager.MarkAsPurged(RecycleItemID: Integer; AConnection: TFDConnection): Boolean;
-var
-  Query: TFDQuery;
-begin
-  Result := False;
-  if not Assigned(AConnection) then Exit;
-  
-  Query := TFDQuery.Create(nil);
-  try
-    try
-      Query.Connection := AConnection;
-      Query.SQL.Text := 'UPDATE recycle_items SET is_purged = 1 WHERE id = :id';
-      Query.ParamByName('id').AsInteger := RecycleItemID;
-      Query.ExecSQL;
-      Result := True;
-    except
-      on E: Exception do
-        ExceptionHandler.Handle(E, 'DelayedDelete.MarkAsPurged');
     end;
   finally
     Query.Free;

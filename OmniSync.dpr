@@ -46,7 +46,9 @@ uses
   // Syncthing 屏幕共享
   uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
   uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
-  uSyncScreenShare in 'src\core\uSyncScreenShare.pas';
+  uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
+  uOneDriveClient in 'src\\core\\uOneDriveClient.pas',
+  uBaiduPanClient in 'src\\core\\uBaiduPanClient.pas';
 
 {$R *.res}
 

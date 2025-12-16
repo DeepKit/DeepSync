@@ -370,5 +370,7 @@ initialization
 
 finalization
   TNetworkRecoveryManager.ReleaseInstance;
+  // 释放类级别的锁
+  FreeAndNil(TNetworkRecoveryManager.FLock);
 
 end.

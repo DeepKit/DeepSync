@@ -91,7 +91,6 @@ type
     procedure EnqueueItem(Item: TQuickShareItem);
     function DequeueItem: TQuickShareItem;
     procedure ScanForNewFiles;
-    procedure CleanupOldFiles(MaxAgeHours: Integer = 24);
     function DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
     function DoSendText(const Text, Title: string; Priority: TQuickSharePriority): TQuickShareItem;
   public
@@ -745,29 +744,6 @@ begin
   except
     on E: Exception do
       DoError(TFmt('QuickShare.ScanFolderError', [E.Message]));
-  end;
-end;
-
-procedure TQuickShareManager.CleanupOldFiles(MaxAgeHours: Integer);
-var
-  Files: TStringDynArray;
-  FilePath: string;
-  FileTime: TDateTime;
-begin
-  if not TDirectory.Exists(FQuickSharePath) then Exit;
-  
-  try
-    Files := TDirectory.GetFiles(FQuickSharePath);
-    for FilePath in Files do
-    begin
-      FileTime := TFile.GetLastWriteTime(FilePath);
-      if HoursBetween(Now, FileTime) > MaxAgeHours then
-        TFile.Delete(FilePath);
-    end;
-    DoLog(TFmt('QuickShare.CleanupComplete', [MaxAgeHours]));
-  except
-    on E: Exception do
-      DoError(TFmt('QuickShare.CleanupError', [E.Message]));
   end;
 end;
 

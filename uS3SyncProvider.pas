@@ -1,5 +1,7 @@
 unit uS3SyncProvider;
 
+{$WARN SYMBOL_PLATFORM OFF}
+
 {$REGION 'Documentation'}
 /// <summary>
 /// S3 同步提供者
@@ -27,8 +29,38 @@ type
     scsLocalWins,       // 本地优先
     scsRemoteWins,      // 云端优先
     scsNewerWins,       // 较新者优先
-    scsSkip             // 跳过冲突文件
+    scsSkip,            // 跳过冲突文件
+    scsManual           // 手动选择
   );
+
+  /// <summary>冲突解决结果</summary>
+  TS3ConflictResolution = (
+    scrUseLocal,        // 使用本地版本
+    scrUseRemote,       // 使用远程版本
+    scrKeepBoth,        // 保留两个（远程文件重命名）
+    scrSkip             // 跳过此文件
+  );
+
+  /// <summary>冲突信息记录</summary>
+  TS3ConflictInfo = record
+    LocalPath: string;
+    RemoteKey: string;
+    LocalSize: Int64;
+    RemoteSize: Int64;
+    LocalModified: TDateTime;
+    RemoteModified: TDateTime;
+    LocalETag: string;
+    RemoteETag: string;
+  end;
+
+  /// <summary>冲突解决回调</summary>
+  /// <param name="AConflict">冲突信息</param>
+  /// <param name="AApplyToAll">返回是否应用到所有冲突</param>
+  /// <returns>冲突解决结果</returns>
+  TS3ConflictResolveCallback = reference to function(
+    const AConflict: TS3ConflictInfo;
+    var AApplyToAll: Boolean
+  ): TS3ConflictResolution;
 
   /// <summary>同步操作类型</summary>
   TS3SyncAction = (
@@ -109,8 +141,11 @@ type
     FLocalPath: string;
     FConfig: TS3SyncConfig;
     FOnProgress: TS3SyncProgressEvent;
+    FOnConflict: TS3ConflictResolveCallback;
     FCancelled: Boolean;
     FLock: TCriticalSection;
+    FApplyToAllResolution: TS3ConflictResolution;
+    FApplyToAllSet: Boolean;
 
     function IsCancelled: Boolean;
     procedure SetCancelled(AValue: Boolean);
@@ -125,7 +160,6 @@ type
     function GetRemoteKey(const ARelativePath: string): string;
     function MatchesPattern(const APath: string; const APatterns: TArray<string>): Boolean;
     function ShouldInclude(const APath: string): Boolean;
-    function ComputeLocalMD5(const AFilePath: string): string;
     function NormalizeETag(const AETag: string): string;
     
     // 同步逻辑
@@ -135,6 +169,10 @@ type
     function DownloadFile(const ARemoteKey, ALocalPath: string): Boolean;
     function DeleteLocalFile(const ALocalPath: string): Boolean;
     function DeleteRemoteFile(const ARemoteKey: string): Boolean;
+    
+    // 冲突处理
+    function ResolveConflict(var AItem: TS3SyncItem): TS3SyncAction;
+    function GenerateConflictFileName(const APath: string): string;
     
     // 分片上传
     function UploadMultipart(const ALocalPath, ARemoteKey: string; AFileSize: Int64): Boolean;
@@ -156,7 +194,11 @@ type
     
     property Config: TS3SyncConfig read FConfig write FConfig;
     property OnProgress: TS3SyncProgressEvent read FOnProgress write FOnProgress;
+    property OnConflict: TS3ConflictResolveCallback read FOnConflict write FOnConflict;
     property Bucket: string read FBucket write FBucket;
+    
+    /// <summary>重置应用到所有冲突的选择</summary>
+    procedure ResetApplyToAll;
   end;
 
 implementation
@@ -198,6 +240,14 @@ begin
   FConfig := TS3SyncConfig.Default;
   FCancelled := False;
   FLock := TCriticalSection.Create;
+  FApplyToAllSet := False;
+  FApplyToAllResolution := scrSkip;
+end;
+
+procedure TS3SyncProvider.ResetApplyToAll;
+begin
+  FApplyToAllSet := False;
+  FApplyToAllResolution := scrSkip;
 end;
 
 destructor TS3SyncProvider.Destroy;
@@ -310,32 +360,6 @@ begin
     Result := MatchesPattern(APath, FConfig.IncludePatterns);
 end;
 
-function TS3SyncProvider.ComputeLocalMD5(const AFilePath: string): string;
-var
-  FileStream: TFileStream;
-  Hash: THashMD5;
-  Buffer: TBytes;
-  BytesRead: Integer;
-begin
-  Result := '';
-  if not FileExists(AFilePath) then
-    Exit;
-    
-  FileStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyWrite);
-  try
-    Hash := THashMD5.Create;
-    SetLength(Buffer, 64 * 1024);
-    repeat
-      BytesRead := FileStream.Read(Buffer[0], Length(Buffer));
-      if BytesRead > 0 then
-        Hash.Update(Buffer, BytesRead);
-    until BytesRead = 0;
-    Result := Hash.HashAsString.ToLower;
-  finally
-    FileStream.Free;
-  end;
-end;
-
 function TS3SyncProvider.NormalizeETag(const AETag: string): string;
 begin
   Result := AETag;
@@ -352,7 +376,6 @@ var
   Files: TStringDynArray;
   FilePath, RelPath: string;
   Item: TS3SyncItem;
-  FileInfo: TSearchRec;
 begin
   Result := TDictionary<string, TS3SyncItem>.Create;
   
@@ -552,7 +575,9 @@ begin
                     else
                       MergedItem.Action := ssaDownload;
                   scsSkip:
-                    MergedItem.Action := ssaConflict;
+                    MergedItem.Action := ssaSkip;  // 策略设为跳过时直接跳过
+                  scsManual:
+                    MergedItem.Action := ssaConflict;  // 手动模式标记为冲突待处理
                 end;
               end;
             end
@@ -572,7 +597,114 @@ begin
   end;
 end;
 
+function TS3SyncProvider.GenerateConflictFileName(const APath: string): string;
+var
+  Dir, Name, Ext, NewName: string;
+  Counter: Integer;
+begin
+  Dir := ExtractFilePath(APath);
+  Name := TPath.GetFileNameWithoutExtension(APath);
+  Ext := ExtractFileExt(APath);
+  
+  // 生成带时间戳的文件名: filename_conflict_20251216_123456.ext
+  NewName := Format('%s_conflict_%s%s', [
+    Name,
+    FormatDateTime('yyyymmdd_hhnnss', Now),
+    Ext
+  ]);
+  Result := TPath.Combine(Dir, NewName);
+  
+  // 如果仍然冲突，添加计数器
+  Counter := 1;
+  while FileExists(Result) do
+  begin
+    NewName := Format('%s_conflict_%s_%d%s', [
+      Name,
+      FormatDateTime('yyyymmdd_hhnnss', Now),
+      Counter,
+      Ext
+    ]);
+    Result := TPath.Combine(Dir, NewName);
+    Inc(Counter);
+  end;
+end;
+
+function TS3SyncProvider.ResolveConflict(var AItem: TS3SyncItem): TS3SyncAction;
+var
+  ConflictInfo: TS3ConflictInfo;
+  Resolution: TS3ConflictResolution;
+  ApplyToAll: Boolean;
+begin
+  Result := ssaSkip;
+  
+  // 如果已经设置了"应用到所有"，直接使用之前的选择
+  if FApplyToAllSet then
+  begin
+    case FApplyToAllResolution of
+      scrUseLocal:
+        Result := ssaUpload;
+      scrUseRemote:
+        Result := ssaDownload;
+      scrKeepBoth:
+        begin
+          // 保留两个：先下载远程文件（重命名），再上传本地文件
+          // 这里返回特殊处理标记
+          Result := ssaDownload;
+          // 修改本地路径为冲突文件名
+          AItem.LocalPath := GenerateConflictFileName(AItem.LocalPath);
+        end;
+      scrSkip:
+        Result := ssaSkip;
+    end;
+    Exit;
+  end;
+  
+  // 如果没有设置回调，使用默认策略（跳过）
+  if not Assigned(FOnConflict) then
+    Exit;
+  
+  // 构建冲突信息
+  ConflictInfo.LocalPath := AItem.LocalPath;
+  ConflictInfo.RemoteKey := AItem.RemoteKey;
+  ConflictInfo.LocalSize := AItem.LocalSize;
+  ConflictInfo.RemoteSize := AItem.RemoteSize;
+  ConflictInfo.LocalModified := AItem.LocalModified;
+  ConflictInfo.RemoteModified := AItem.RemoteModified;
+  ConflictInfo.LocalETag := AItem.LocalETag;
+  ConflictInfo.RemoteETag := AItem.RemoteETag;
+  
+  // 调用回调获取用户选择
+  ApplyToAll := False;
+  Resolution := FOnConflict(ConflictInfo, ApplyToAll);
+  
+  // 记住"应用到所有"的选择
+  if ApplyToAll then
+  begin
+    FApplyToAllSet := True;
+    FApplyToAllResolution := Resolution;
+  end;
+  
+  // 转换为同步操作
+  case Resolution of
+    scrUseLocal:
+      Result := ssaUpload;
+    scrUseRemote:
+      Result := ssaDownload;
+    scrKeepBoth:
+      begin
+        // 保留两个：下载远程文件到重命名的路径
+        Result := ssaDownload;
+        AItem.LocalPath := GenerateConflictFileName(AItem.LocalPath);
+      end;
+    scrSkip:
+      Result := ssaSkip;
+  end;
+end;
+
 function TS3SyncProvider.ExecuteSyncItem(var AItem: TS3SyncItem): Boolean;
+var
+  ResolvedAction: TS3SyncAction;
+  OriginalLocalPath: string;
 begin
   Result := False;
   AItem.Processed := True;
@@ -584,6 +716,30 @@ begin
   end;
   
   try
+    // 处理冲突项
+    if AItem.Action = ssaConflict then
+    begin
+      OriginalLocalPath := AItem.LocalPath;
+      ResolvedAction := ResolveConflict(AItem);
+      
+      // 如果是"保留两个"，需要特殊处理
+      if (ResolvedAction = ssaDownload) and (AItem.LocalPath <> OriginalLocalPath) then
+      begin
+        // 先下载远程文件到新路径
+        Result := DownloadFile(AItem.RemoteKey, AItem.LocalPath);
+        if Result then
+        begin
+          // 恢复原路径，再上传本地文件
+          AItem.LocalPath := OriginalLocalPath;
+          Result := UploadFile(OriginalLocalPath, AItem.RemoteKey, AItem.LocalSize);
+        end;
+        AItem.Success := Result;
+        Exit;
+      end
+      else
+        AItem.Action := ResolvedAction;
+    end;
+    
     case AItem.Action of
       ssaUpload:
         Result := UploadFile(AItem.LocalPath, AItem.RemoteKey, AItem.LocalSize);
@@ -593,7 +749,7 @@ begin
         Result := DeleteLocalFile(AItem.LocalPath);
       ssaDeleteRemote:
         Result := DeleteRemoteFile(AItem.RemoteKey);
-      ssaSkip, ssaConflict:
+      ssaSkip:
         Result := True;
     end;
     AItem.Success := Result;

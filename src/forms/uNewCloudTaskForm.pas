@@ -2,6 +2,7 @@ unit uNewCloudTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
+{$WARN SYMBOL_DEPRECATED OFF}
 
 interface
 
@@ -11,7 +12,7 @@ uses
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
-  uOAuthPKCE, uAliyunDriveClient, uCloudPathBrowserForm
+  uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient, uCloudPathBrowserForm
   {$IFDEF MSWINDOWS}
   , Winapi.ShellAPI, Winapi.Windows
   {$ENDIF}
@@ -19,6 +20,15 @@ uses
 
 type
   TCloudTaskDirection = (ctdUpload, ctdDownload, ctdTwoWay);
+  
+  /// <summary>双向同步冲突策略</summary>
+  TCloudConflictStrategy = (
+    ccsLocalPriority,    // 本地优先：冲突时保留本地文件
+    ccsRemotePriority,   // 远程优先：冲突时保留远程文件
+    ccsNewerWins,        // 新版本优先：保留修改时间较新的文件
+    ccsSkip,             // 跳过：不处理冲突文件
+    ccsManual            // 手动选择：弹窗让用户选择
+  );
 
   TCloudTaskData = record
     TaskName: string;
@@ -28,6 +38,7 @@ type
     RemotePath: string;             // 远程路径/前缀
     RemoteFolderId: string;         // AliyunDrive: file_id of remote folder
     Direction: TCloudTaskDirection;
+    ConflictStrategy: TCloudConflictStrategy;  // 双向同步冲突策略
     Enabled: Boolean;
     // Authentication (AliyunDrive)
     DomainId: string;
@@ -35,6 +46,18 @@ type
     AccessToken: string;
     RefreshToken: string;
     TokenExpiresAt: TDateTime;
+    // Authentication (S3)
+    S3AccessKey: string;
+    S3SecretKey: string;
+    S3Endpoint: string;
+    S3Region: string;
+    // Authentication (OneDrive)
+    OneDriveClientId: string;
+    OneDriveRedirectUri: string;
+    // Authentication (BaiduPan)
+    BaiduPanAppKey: string;
+    BaiduPanSecretKey: string;
+    BaiduPanRemotePath: string;
   end;
 
   TNewCloudTaskForm = class(TForm)
@@ -54,6 +77,12 @@ type
     LblDomainId: TLabel; EditDomainId: TEdit;
     LblRemotePath: TLabel; EditRemotePath: TEdit; BtnBrowseRemote: TButton;
     LblDirection: TLabel; ComboDirection: TComboBox;
+    LblConflictStrategy: TLabel; ComboConflictStrategy: TComboBox;
+    // S3 专用字段
+    LblS3AccessKey: TLabel; EditS3AccessKey: TEdit;
+    LblS3SecretKey: TLabel; EditS3SecretKey: TEdit;
+    LblS3Endpoint: TLabel; EditS3Endpoint: TEdit;
+    LblS3Region: TLabel; EditS3Region: TEdit;
     // Buttons
     BtnCancel: TButton; BtnCreate: TButton; BtnTest: TButton; BtnAuthorize: TButton; BtnPasteCode: TButton;
     // Data
@@ -77,6 +106,7 @@ type
     procedure OnAuthorizeClick(Sender: TObject);
     procedure OnPasteCodeClick(Sender: TObject);
     procedure OnBrowseRemoteClick(Sender: TObject);
+    procedure OnDirectionChange(Sender: TObject);
   public
     constructor Create(AOwner: TComponent); override;
     property TaskData: TCloudTaskData read FTaskData;
@@ -147,7 +177,7 @@ end;
 
 procedure TNewCloudTaskForm.BuildUI;
 var
-  Y, H, Sp, Lw, Rw: Single;
+  Y, H, Sp, Rw: Single;
 begin
   // base containers
   RectBackground := TRectangle.Create(Self);
@@ -158,9 +188,9 @@ begin
   RectPanel := TRectangle.Create(Self);
   RectPanel.Parent := Self;
   RectPanel.Position.X := 120;
-  RectPanel.Position.Y := 80;
+  RectPanel.Position.Y := 40;
   RectPanel.Width := 560;
-  RectPanel.Height := 520;
+  RectPanel.Height := 620;
   ShadowEffect := TShadowEffect.Create(Self);
   ShadowEffect.Parent := RectPanel;
 
@@ -172,7 +202,7 @@ begin
   LblTitle.StyledSettings := [];
 
   // dynamic inputs
-  Y := 56; H := 30; Sp := 10; Lw := 130; Rw := 440;
+  Y := 56; H := 30; Sp := 10; Rw := 440;
   LblTaskName := CreateLabel(Self, RectPanel, '任务名称', 24, Y);
   Y := Y + 22;
   EditTaskName := CreateEdit(Self, RectPanel, 24, Y, Rw);
@@ -182,8 +212,10 @@ begin
   Y := Y + 22;
   ComboStorageType := CreateCombo(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
-  ComboStorageType.Items.Add('S3 / 兼容');
+  ComboStorageType.Items.Add('S3 / OSS / COS');
   ComboStorageType.Items.Add('阿里云盘');
+  ComboStorageType.Items.Add('OneDrive');
+  ComboStorageType.Items.Add('百度网盘');
   ComboStorageType.ItemIndex := 0;
   ComboStorageType.OnChange := OnStorageTypeChange;
 
@@ -210,6 +242,30 @@ begin
   EditDomainId := CreateEdit(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
 
+  // S3 专用字段
+  LblS3AccessKey := CreateLabel(Self, RectPanel, 'Access Key', 24, Y);
+  Y := Y + 22;
+  EditS3AccessKey := CreateEdit(Self, RectPanel, 24, Y, Rw);
+  Y := Y + H + Sp + 6;
+
+  LblS3SecretKey := CreateLabel(Self, RectPanel, 'Secret Key', 24, Y);
+  Y := Y + 22;
+  EditS3SecretKey := CreateEdit(Self, RectPanel, 24, Y, Rw);
+  EditS3SecretKey.Password := True;
+  Y := Y + H + Sp + 6;
+
+  LblS3Endpoint := CreateLabel(Self, RectPanel, 'Endpoint', 24, Y);
+  Y := Y + 22;
+  EditS3Endpoint := CreateEdit(Self, RectPanel, 24, Y, Rw);
+  EditS3Endpoint.TextPrompt := 's3.us-east-1.amazonaws.com';
+  Y := Y + H + Sp + 6;
+
+  LblS3Region := CreateLabel(Self, RectPanel, 'Region', 24, Y);
+  Y := Y + 22;
+  EditS3Region := CreateEdit(Self, RectPanel, 24, Y, Rw);
+  EditS3Region.Text := 'us-east-1';
+  Y := Y + H + Sp + 6;
+
   LblRemotePath := CreateLabel(Self, RectPanel, '远程路径/前缀', 24, Y);
   Y := Y + 22;
   EditRemotePath := CreateEdit(Self, RectPanel, 24, Y, Rw - 100);
@@ -230,6 +286,21 @@ begin
   ComboDirection.Items.Add('从云端下载');
   ComboDirection.Items.Add('双向同步');
   ComboDirection.ItemIndex := 0;
+  ComboDirection.OnChange := OnDirectionChange;
+
+  // 冲突策略（仅双向同步时显示）
+  LblConflictStrategy := CreateLabel(Self, RectPanel, '冲突策略', 24, Y);
+  Y := Y + 22;
+  ComboConflictStrategy := CreateCombo(Self, RectPanel, 24, Y, Rw);
+  ComboConflictStrategy.Items.Add('本地优先');
+  ComboConflictStrategy.Items.Add('远程优先');
+  ComboConflictStrategy.Items.Add('较新优先');
+  ComboConflictStrategy.Items.Add('跳过');
+  ComboConflictStrategy.Items.Add('手动选择');
+  ComboConflictStrategy.ItemIndex := 2;  // 默认较新优先
+  // 初始隐藏（只有双向同步时显示）
+  LblConflictStrategy.Visible := False;
+  ComboConflictStrategy.Visible := False;
 
   // Buttons bottom-right
   BtnCancel := TButton.Create(Self);
@@ -300,10 +371,14 @@ procedure TNewCloudTaskForm.OnCreateClick(Sender: TObject);
 begin
   // 填充 TaskData（不落库，交由调用方处理）
   FTaskData.TaskName := Trim(EditTaskName.Text);
-  if ComboStorageType.ItemIndex = 0 then
-    FTaskData.StorageType := cstS3
+  case ComboStorageType.ItemIndex of
+    0: FTaskData.StorageType := cstS3;
+    1: FTaskData.StorageType := cstAliyunDrive;
+    2: FTaskData.StorageType := cstOneDrive;
+    3: FTaskData.StorageType := cstBaiduPan;
   else
-    FTaskData.StorageType := cstAliyunDrive;
+    FTaskData.StorageType := cstS3;
+  end;
   FTaskData.LocalPath := Trim(EditLocalPath.Text);
   FTaskData.RemoteBucketOrDrive := Trim(EditRemoteBucketOrDrive.Text);
   FTaskData.RemotePath := NormalizeCloudPath(Trim(EditRemotePath.Text));
@@ -320,27 +395,98 @@ begin
   FTaskData.AccessToken := FAccessToken;
   FTaskData.RefreshToken := FRefreshToken;
   FTaskData.TokenExpiresAt := FTokenExpiresAt;
+  // Auth fields (S3)
+  FTaskData.S3AccessKey := Trim(EditS3AccessKey.Text);
+  FTaskData.S3SecretKey := Trim(EditS3SecretKey.Text);
+  FTaskData.S3Endpoint := Trim(EditS3Endpoint.Text);
+  FTaskData.S3Region := Trim(EditS3Region.Text);
+  if FTaskData.S3Region = '' then FTaskData.S3Region := 'us-east-1';
+  // Auth fields (OneDrive)
+  if ComboStorageType.ItemIndex = 2 then
+  begin
+    FTaskData.OneDriveClientId := FClientId;
+    FTaskData.OneDriveRedirectUri := 'http://localhost';
+  end;
+  // Auth fields (BaiduPan)
+  if ComboStorageType.ItemIndex = 3 then
+  begin
+    FTaskData.BaiduPanAppKey := Trim(EditS3AccessKey.Text);
+    FTaskData.BaiduPanSecretKey := Trim(EditS3SecretKey.Text);
+    FTaskData.BaiduPanRemotePath := Trim(EditRemoteBucketOrDrive.Text);
+    if FTaskData.BaiduPanRemotePath = '' then
+      FTaskData.BaiduPanRemotePath := '/apps/OmniSync';
+  end;
+  // Conflict strategy
+  case ComboConflictStrategy.ItemIndex of
+    0: FTaskData.ConflictStrategy := ccsLocalPriority;
+    1: FTaskData.ConflictStrategy := ccsRemotePriority;
+    2: FTaskData.ConflictStrategy := ccsNewerWins;
+    3: FTaskData.ConflictStrategy := ccsSkip;
+    4: FTaskData.ConflictStrategy := ccsManual;
+  else FTaskData.ConflictStrategy := ccsNewerWins;
+  end;
   ModalResult := mrOk;
 end;
 
-procedure TNewCloudTaskForm.OnStorageTypeChange(Sender: TObject);
+procedure TNewCloudTaskForm.OnDirectionChange(Sender: TObject);
+var
+  IsTwoWay: Boolean;
 begin
-  if ComboStorageType.ItemIndex = 0 then
+  IsTwoWay := (ComboDirection.ItemIndex = 2);  // 双向同步
+  if Assigned(LblConflictStrategy) then
+    LblConflictStrategy.Visible := IsTwoWay;
+  if Assigned(ComboConflictStrategy) then
+    ComboConflictStrategy.Visible := IsTwoWay;
+end;
+
+procedure TNewCloudTaskForm.OnStorageTypeChange(Sender: TObject);
+var
+  IsS3, IsAliyun, IsOneDrive, IsBaiduPan: Boolean;
+begin
+  IsS3 := (ComboStorageType.ItemIndex = 0);
+  IsAliyun := (ComboStorageType.ItemIndex = 1);
+  IsOneDrive := (ComboStorageType.ItemIndex = 2);
+  IsBaiduPan := (ComboStorageType.ItemIndex = 3);
+
+  // 设置标签文本
+  if IsS3 then
+    LblRemoteBucketOrDrive.Text := 'Bucket'
+  else if IsOneDrive then
+    LblRemoteBucketOrDrive.Text := 'Drive ID (留空使用默认)'
+  else if IsBaiduPan then
+    LblRemoteBucketOrDrive.Text := '远程根目录'
+  else
+    LblRemoteBucketOrDrive.Text := 'DriveId';
+
+  // S3 字段可见性
+  if Assigned(LblS3AccessKey) then LblS3AccessKey.Visible := IsS3 or IsBaiduPan;
+  if Assigned(EditS3AccessKey) then EditS3AccessKey.Visible := IsS3 or IsBaiduPan;
+  if Assigned(LblS3SecretKey) then LblS3SecretKey.Visible := IsS3 or IsBaiduPan;
+  if Assigned(EditS3SecretKey) then EditS3SecretKey.Visible := IsS3 or IsBaiduPan;
+  if Assigned(LblS3Endpoint) then LblS3Endpoint.Visible := IsS3;
+  if Assigned(EditS3Endpoint) then EditS3Endpoint.Visible := IsS3;
+  if Assigned(LblS3Region) then LblS3Region.Visible := IsS3;
+  if Assigned(EditS3Region) then EditS3Region.Visible := IsS3;
+
+  // 修改标签文本 (BaiduPan 使用 AppKey/SecretKey)
+  if IsBaiduPan then
   begin
-    LblRemoteBucketOrDrive.Text := 'Bucket';
-    LblDomainId.Visible := False;
-    EditDomainId.Visible := False;
-    if Assigned(BtnAuthorize) then BtnAuthorize.Visible := False;
-    if Assigned(BtnPasteCode) then BtnPasteCode.Visible := False;
+    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := 'App Key';
+    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := 'Secret Key';
   end
   else
   begin
-    LblRemoteBucketOrDrive.Text := 'DriveId';
-    LblDomainId.Visible := True;
-    EditDomainId.Visible := True;
-    if Assigned(BtnAuthorize) then BtnAuthorize.Visible := True;
-    if Assigned(BtnPasteCode) then BtnPasteCode.Visible := True;
+    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := 'Access Key';
+    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := 'Secret Key';
   end;
+
+  // Aliyun DomainId 字段可见性
+  LblDomainId.Visible := IsAliyun;
+  EditDomainId.Visible := IsAliyun;
+
+  // OAuth 按钮可见性（Aliyun、OneDrive、BaiduPan 都需要）
+  if Assigned(BtnAuthorize) then BtnAuthorize.Visible := IsAliyun or IsOneDrive or IsBaiduPan;
+  if Assigned(BtnPasteCode) then BtnPasteCode.Visible := IsAliyun or IsOneDrive or IsBaiduPan;
 end;
 
 procedure TNewCloudTaskForm.OnTestClick(Sender: TObject);
@@ -349,7 +495,79 @@ var
   Storage: ICloudStorage;
   ResultMsg: string;
   R: TCloudResult;
+  OneDriveCfg: TOneDriveConfig;
+  OneDriveCli: TOneDriveClient;
+  BaiduCfg: TBaiduPanConfig;
+  BaiduCli: TBaiduPanClient;
 begin
+  // BaiduPan 使用专门的测试方式
+  if ComboStorageType.ItemIndex = 3 then
+  begin
+    if FAccessToken = '' then
+    begin
+      ShowMessage('请先完成百度网盘授权');
+      Exit;
+    end;
+    BaiduCfg := TBaiduPanConfig.Create;
+    try
+      BaiduCfg.AppKey := Trim(EditS3AccessKey.Text);
+      BaiduCfg.SecretKey := Trim(EditS3SecretKey.Text);
+      BaiduCfg.AccessToken := FAccessToken;
+      BaiduCfg.RefreshToken := FRefreshToken;
+      BaiduCfg.RemotePath := Trim(EditRemoteBucketOrDrive.Text);
+      if BaiduCfg.RemotePath = '' then
+        BaiduCfg.RemotePath := '/apps/OmniSync';
+      BaiduCli := TBaiduPanClient.Create(BaiduCfg, True);
+      try
+        R := BaiduCli.TestConnection;
+        if R.Success then
+          ResultMsg := '连接成功'
+        else
+          ResultMsg := Format('连接失败: %s - %s', [R.ErrorCode, R.ErrorMessage]);
+        ShowMessage(ResultMsg);
+      finally
+        // BaiduCli 拥有 BaiduCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage('测试异常: ' + E.Message);
+    end;
+    Exit;
+  end;
+
+  // OneDrive 使用专门的测试方式
+  if ComboStorageType.ItemIndex = 2 then
+  begin
+    if FAccessToken = '' then
+    begin
+      ShowMessage('请先完成 OneDrive 授权');
+      Exit;
+    end;
+    OneDriveCfg := TOneDriveConfig.Create;
+    try
+      OneDriveCfg.ClientId := FClientId;
+      OneDriveCfg.AccessToken := FAccessToken;
+      OneDriveCfg.RefreshToken := FRefreshToken;
+      OneDriveCfg.DriveId := Trim(EditRemoteBucketOrDrive.Text);
+      OneDriveCli := TOneDriveClient.Create(OneDriveCfg, True);
+      try
+        R := OneDriveCli.TestConnection;
+        if R.Success then
+          ResultMsg := '连接成功'
+        else
+          ResultMsg := Format('连接失败: %s - %s', [R.ErrorCode, R.ErrorMessage]);
+        ShowMessage(ResultMsg);
+      finally
+        // OneDriveCli 拥有 OneDriveCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage('测试异常: ' + E.Message);
+    end;
+    Exit;
+  end;
+
+  // S3 / Aliyun 使用 Factory
   Json := TJSONObject.Create;
   try
     if ComboStorageType.ItemIndex = 0 then
@@ -359,10 +577,10 @@ begin
 
     if ComboStorageType.ItemIndex = 0 then
     begin
-      Json.AddPair('accessKey', '');
-      Json.AddPair('secretKey', '');
-      Json.AddPair('region', 'us-east-1');
-      Json.AddPair('endpoint', '');
+      Json.AddPair('accessKey', Trim(EditS3AccessKey.Text));
+      Json.AddPair('secretKey', Trim(EditS3SecretKey.Text));
+      Json.AddPair('region', Trim(EditS3Region.Text));
+      Json.AddPair('endpoint', Trim(EditS3Endpoint.Text));
     end
     else
     begin
@@ -386,7 +604,6 @@ begin
 end;
 
 procedure TNewCloudTaskForm.OnBrowseRemoteClick(Sender: TObject);
-var Dlg: TForm; Alias: string;
 begin
   if ComboStorageType.ItemIndex = 1 then
   begin
@@ -424,10 +641,55 @@ procedure TNewCloudTaskForm.OnAuthorizeClick(Sender: TObject);
 var
   ClientId, RedirectURI, CodeChallenge, Url: string;
   Values: array[0..0] of string;
+  AppKey: string;
 begin
+  // BaiduPan 授权
+  if ComboStorageType.ItemIndex = 3 then
+  begin
+    AppKey := Trim(EditS3AccessKey.Text);
+    if AppKey = '' then
+    begin
+      ShowMessage('请先填写百度网盘的 App Key');
+      Exit;
+    end;
+    FClientId := AppKey;  // 复用 FClientId 存储 AppKey
+
+    RedirectURI := 'oob';
+    Url := TBaiduPanClient.BuildAuthorizeUrl(AppKey, RedirectURI);
+
+    {$IFDEF MSWINDOWS}
+    ShellExecute(0, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
+    {$ENDIF}
+    Exit;
+  end;
+
+  // OneDrive 授权
+  if ComboStorageType.ItemIndex = 2 then
+  begin
+    // 让用户输入 ClientId
+    Values[0] := FClientId;
+    if not InputQuery('ClientId', ['请输入 OneDrive 应用的 ClientId：'], Values) then Exit;
+    ClientId := Values[0];
+    if ClientId = '' then Exit;
+    FClientId := ClientId;
+
+    RedirectURI := 'http://localhost';
+    FCodeVerifier := GenerateCodeVerifier(64);
+    FAuthState := IntToHex(Random(MaxInt), 8);
+    CodeChallenge := CodeChallengeFromVerifier(FCodeVerifier);
+
+    Url := TOneDriveClient.BuildAuthorizeUrl(ClientId, RedirectURI, CodeChallenge, FAuthState);
+
+    {$IFDEF MSWINDOWS}
+    ShellExecute(0, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
+    {$ENDIF}
+    Exit;
+  end;
+
+  // Aliyun 授权
   if ComboStorageType.ItemIndex <> 1 then
   begin
-    ShowMessage('仅阿里云盘需要授权登录');
+    ShowMessage('仅阿里云盘、OneDrive 和百度网盘需要授权登录');
     Exit;
   end;
   if Trim(EditDomainId.Text) = '' then
@@ -463,22 +725,85 @@ var
   Values: array[0..0] of string;
   Cfg: TAliyunDriveConfig;
   Cli: TAliyunDriveClient;
+  OneDriveCfg: TOneDriveConfig;
+  OneDriveCli: TOneDriveClient;
+  BaiduCfg: TBaiduPanConfig;
+  BaiduCli: TBaiduPanClient;
   R: TCloudResult;
 begin
-  if ComboStorageType.ItemIndex <> 1 then Exit;
-
   Values[0] := '';
   if not InputQuery('授权码', ['请粘贴浏览器地址栏 code 参数值：'], Values) then Exit;
   Code := Values[0];
   if Code = '' then Exit;
 
-  // 使用已保存的 ClientId
   ClientId := FClientId;
-  if ClientId = '' then
+  if (ClientId = '') and (ComboStorageType.ItemIndex <> 3) then
   begin
     ShowMessage('请先点击“授权登录”按钮输入 ClientId');
     Exit;
   end;
+
+  // BaiduPan Token 交换
+  if ComboStorageType.ItemIndex = 3 then
+  begin
+    BaiduCfg := TBaiduPanConfig.Create;
+    try
+      BaiduCfg.AppKey := Trim(EditS3AccessKey.Text);
+      BaiduCfg.SecretKey := Trim(EditS3SecretKey.Text);
+      BaiduCli := TBaiduPanClient.Create(BaiduCfg, True);
+      try
+        R := BaiduCli.ExchangeCodeForToken(Code);
+        if R.Success then
+        begin
+          FAccessToken := BaiduCli.Config.AccessToken;
+          FRefreshToken := BaiduCli.Config.RefreshToken;
+          FTokenExpiresAt := BaiduCli.Config.TokenExpiresAt;
+          ShowMessage('授权成功，已获取 AccessToken。现在可点击“测试连接”。');
+        end
+        else
+          ShowMessage(Format('授权失败: %s - %s', [R.ErrorCode, R.ErrorMessage]));
+      finally
+        // BaiduCli 持有 BaiduCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage('授权异常: ' + E.Message);
+    end;
+    Exit;
+  end;
+
+  // OneDrive Token 交换
+  if ComboStorageType.ItemIndex = 2 then
+  begin
+    RedirectURI := 'http://localhost';
+    OneDriveCfg := TOneDriveConfig.Create;
+    try
+      OneDriveCfg.ClientId := ClientId;
+      OneDriveCfg.RedirectUri := RedirectURI;
+      OneDriveCli := TOneDriveClient.Create(OneDriveCfg, True);
+      try
+        R := OneDriveCli.ExchangeCodeForToken(Code, FCodeVerifier);
+        if R.Success then
+        begin
+          FAccessToken := OneDriveCli.Config.AccessToken;
+          FRefreshToken := OneDriveCli.Config.RefreshToken;
+          FTokenExpiresAt := OneDriveCli.Config.TokenExpiresAt;
+          ShowMessage('授权成功，已获取 AccessToken。现在可点击“测试连接”。');
+        end
+        else
+          ShowMessage(Format('授权失败: %s - %s', [R.ErrorCode, R.ErrorMessage]));
+      finally
+        // OneDriveCli 持有 OneDriveCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage('授权异常: ' + E.Message);
+    end;
+    Exit;
+  end;
+
+  // Aliyun Token 交换
+  if ComboStorageType.ItemIndex <> 1 then Exit;
   RedirectURI := 'http://localhost/omnisync-pkce';
 
   Cfg := TAliyunDriveConfig.Create;

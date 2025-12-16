@@ -471,6 +471,8 @@ initialization
 finalization
   try
     TLogger.ReleaseInstance;
+    // 释放类级别的锁
+    FreeAndNil(TLogger.FClassLock);
   except
     // 忽略关闭日志时的异常，避免影响程序退出/测试结果
   end;

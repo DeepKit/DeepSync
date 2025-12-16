@@ -62,7 +62,6 @@ type
     procedure DoStateChanged(AConnected: Boolean);
     procedure ReceiveLoop;
     class procedure InitWinsock;
-    class procedure CleanupWinsock;
   public
     constructor Create;
     destructor Destroy; override;
@@ -347,15 +346,6 @@ begin
   begin
     if WSAStartup($0202, WSAData) = 0 then
       GWinsockInitialized := True;
-  end;
-end;
-
-class procedure TDirectConnection.CleanupWinsock;
-begin
-  if GWinsockInitialized then
-  begin
-    WSACleanup;
-    GWinsockInitialized := False;
   end;
 end;
 

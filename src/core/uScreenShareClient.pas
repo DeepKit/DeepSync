@@ -278,7 +278,7 @@ begin
         case Cmd of
           CMD_FRAME:
           begin
-            FrameSize := FTCPClient.IOHandler.ReadLongWord;
+            FrameSize := FTCPClient.IOHandler.ReadUInt32;
             
             Stream.Clear;
             FTCPClient.IOHandler.ReadStream(Stream, FrameSize, False);

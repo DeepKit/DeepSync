@@ -77,9 +77,8 @@ type
     procedure SaveCloudTasks;                // 保存云任务到 JSON
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
-    procedure DoTaskUpdatedSync(Task: TOmniTask);
-    procedure DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
+    procedure DoCloudProgress(const ATaskID: string; ACurrent, ATotal: Integer; const AItemName: string);
     function EnsureSyncthingConnected: Boolean;
     procedure HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
     procedure HandleSyncthingError(Sender: TObject; const AError: string);
@@ -136,11 +135,17 @@ implementation
 
 uses
   System.DateUtils,
+  System.Hash,
   UniBase.Manager,
   UniBase.Config,
   UniBase.i18n,
   uAliyunDriveClient,
-  uCloudStorageFactory;
+  uOneDriveClient,
+  uBaiduPanClient,
+  uCloudStorageFactory,
+  uS3Client,
+  uS3SyncProvider,
+  uConflictResolveForm;
 
 function IsPathNested(const Path1, Path2: string): Boolean;
 var
@@ -149,6 +154,56 @@ begin
   P1 := IncludeTrailingPathDelimiter(LowerCase(Path1));
   P2 := IncludeTrailingPathDelimiter(LowerCase(Path2));
   Result := (P1 = P2) or P1.StartsWith(P2) or P2.StartsWith(P1);
+end;
+
+// 计算文件 MD5 哈希（用于与 S3 ETag 比对）
+function ComputeFileMD5(const AFilePath: string): string;
+var
+  FileStream: TFileStream;
+  Hash: THashMD5;
+  Buffer: TBytes;
+  BytesRead: Integer;
+begin
+  Result := '';
+  if not TFile.Exists(AFilePath) then Exit;
+  try
+    FileStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
+    try
+      Hash := THashMD5.Create;
+      SetLength(Buffer, 65536);  // 64KB 缓冲区
+      repeat
+        BytesRead := FileStream.Read(Buffer[0], Length(Buffer));
+        if BytesRead > 0 then
+          Hash.Update(Buffer, BytesRead);
+      until BytesRead = 0;
+      Result := Hash.HashAsString.ToLower;
+    finally
+      FileStream.Free;
+    end;
+  except
+    Result := '';
+  end;
+end;
+
+// 比较本地文件 MD5 与 S3 ETag 是否一致
+// S3 ETag 格式为 "d41d8cd9..."（带引号）或 d41d8cd9...（不带引号）
+function IsFileMatchingETag(const AFilePath, AETag: string): Boolean;
+var
+  LocalMD5, CleanETag: string;
+begin
+  Result := False;
+  if not TFile.Exists(AFilePath) then Exit;
+  
+  // 移除 ETag 中的引号
+  CleanETag := AETag;
+  if CleanETag.StartsWith('"') then CleanETag := CleanETag.Substring(1);
+  if CleanETag.EndsWith('"') then CleanETag := CleanETag.Substring(0, CleanETag.Length - 1);
+  
+  // 分片上传的文件 ETag 包含 "-N"，无法比对
+  if CleanETag.Contains('-') then Exit;
+  
+  LocalMD5 := ComputeFileMD5(AFilePath);
+  Result := SameText(LocalMD5, CleanETag);
 end;
 
 // 根据文件类型生成过滤规则（包含模式，以分号分隔）
@@ -312,28 +367,6 @@ begin
   end;
 end;
 
-procedure TTaskManager.DoTaskUpdatedSync(Task: TOmniTask);
-begin
-  TThread.Queue(nil,
-    procedure
-    begin
-      if FIsDestroying then Exit;
-      if Assigned(FOnTaskUpdated) then
-        FOnTaskUpdated(Self, Task);
-    end);
-end;
-
-procedure TTaskManager.DoTaskProgressSync(Task: TOmniTask; Progress: Single; const CurrentFile: string);
-begin
-  TThread.Queue(nil,
-    procedure
-    begin
-      if FIsDestroying then Exit;
-      if Assigned(FOnTaskProgress) then
-        FOnTaskProgress(Self, Task, Progress, CurrentFile);
-    end);
-end;
-
 procedure TTaskManager.DoLogSync(const AMessage: string; ALevel: Integer);
 begin
   TThread.Queue(nil,
@@ -341,6 +374,33 @@ begin
     begin
       if FIsDestroying then Exit;
       DoLog(AMessage, ALevel);
+    end);
+end;
+
+procedure TTaskManager.DoCloudProgress(const ATaskID: string; ACurrent, ATotal: Integer; const AItemName: string);
+var
+  LTaskID: string;
+  LCurrent, LTotal: Integer;
+  LItemName: string;
+begin
+  // Copy to local vars for closure capture
+  LTaskID := ATaskID;
+  LCurrent := ACurrent;
+  LTotal := ATotal;
+  LItemName := AItemName;
+  
+  TThread.Queue(nil,
+    procedure
+    var LT: TOmniTask;
+    begin
+      if FIsDestroying then Exit;
+      LT := GetTaskByID(LTaskID);
+      if Assigned(LT) and (LTotal > 0) then
+      begin
+        LT.FProgress := (LCurrent / LTotal) * 100;
+        if Assigned(FOnTaskProgress) then
+          FOnTaskProgress(Self, LT, LT.FProgress, LItemName);
+      end;
     end);
 end;
 
@@ -714,6 +774,10 @@ begin
         TypeStr := JSONObj.GetValue<string>('storageType', 'aliyundrive');
         if SameText(TypeStr, 's3') then
           Task.FCloudTaskData.StorageType := cstS3
+        else if SameText(TypeStr, 'onedrive') then
+          Task.FCloudTaskData.StorageType := cstOneDrive
+        else if SameText(TypeStr, 'baidupan') or SameText(TypeStr, 'baidu') then
+          Task.FCloudTaskData.StorageType := cstBaiduPan
         else
           Task.FCloudTaskData.StorageType := cstAliyunDrive;
 
@@ -724,12 +788,29 @@ begin
         else Task.FCloudTaskData.Direction := ctdTwoWay;
         end;
 
-        // Auth
+        // Auth (Aliyun)
         Task.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
         Task.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
         Task.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
         Task.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
         Task.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
+        // Auth (S3)
+        Task.FCloudTaskData.S3AccessKey := JSONObj.GetValue<string>('s3AccessKey', '');
+        Task.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
+        Task.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
+        Task.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
+        // Auth (OneDrive)
+        Task.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
+        Task.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
+        // Conflict strategy
+        case JSONObj.GetValue<Integer>('conflictStrategy', 2) of
+          0: Task.FCloudTaskData.ConflictStrategy := ccsLocalPriority;
+          1: Task.FCloudTaskData.ConflictStrategy := ccsRemotePriority;
+          2: Task.FCloudTaskData.ConflictStrategy := ccsNewerWins;
+          3: Task.FCloudTaskData.ConflictStrategy := ccsSkip;
+          4: Task.FCloudTaskData.ConflictStrategy := ccsManual;
+        else Task.FCloudTaskData.ConflictStrategy := ccsNewerWins;
+        end;
 
         FCloudTasks.Add(Task);
       end;
@@ -768,10 +849,14 @@ begin
       JSONObj.AddPair('driveId', Task.CloudTaskData.RemoteBucketOrDrive);
       JSONObj.AddPair('enabled', Task.Enabled);
 
-      if Task.CloudTaskData.StorageType = cstS3 then
-        JSONObj.AddPair('storageType', 's3')
+      case Task.CloudTaskData.StorageType of
+        cstS3: JSONObj.AddPair('storageType', 's3');
+        cstOneDrive: JSONObj.AddPair('storageType', 'onedrive');
+      else if Task.CloudTaskData.StorageType = cstBaiduPan then
+        JSONObj.AddPair('storageType', 'baidupan')
       else
         JSONObj.AddPair('storageType', 'aliyundrive');
+      end;
 
       case Task.CloudTaskData.Direction of
         ctdUpload: DirInt := 0;
@@ -780,12 +865,29 @@ begin
       end;
       JSONObj.AddPair('direction', TJSONNumber.Create(DirInt));
 
-      // Auth
+      // Auth (Aliyun)
       JSONObj.AddPair('domainId', Task.CloudTaskData.DomainId);
       JSONObj.AddPair('clientId', Task.CloudTaskData.ClientId);
       JSONObj.AddPair('accessToken', Task.CloudTaskData.AccessToken);
       JSONObj.AddPair('refreshToken', Task.CloudTaskData.RefreshToken);
       JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(Task.CloudTaskData.TokenExpiresAt));
+      // Auth (S3)
+      JSONObj.AddPair('s3AccessKey', Task.CloudTaskData.S3AccessKey);
+      JSONObj.AddPair('s3SecretKey', Task.CloudTaskData.S3SecretKey);
+      JSONObj.AddPair('s3Endpoint', Task.CloudTaskData.S3Endpoint);
+      JSONObj.AddPair('s3Region', Task.CloudTaskData.S3Region);
+      // Auth (OneDrive)
+      JSONObj.AddPair('oneDriveClientId', Task.CloudTaskData.OneDriveClientId);
+      JSONObj.AddPair('oneDriveRedirectUri', Task.CloudTaskData.OneDriveRedirectUri);
+      // Conflict strategy
+      case Task.CloudTaskData.ConflictStrategy of
+        ccsLocalPriority: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(0));
+        ccsRemotePriority: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(1));
+        ccsNewerWins: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(2));
+        ccsSkip: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(3));
+        ccsManual: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(4));
+      else JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(2));  // 默认较新优先
+      end;
 
       JSONArr.AddElement(JSONObj);
     end;
@@ -1545,6 +1647,9 @@ var
   TaskDirection: TCloudTaskDirection;
   TaskStorageType: TCloudStorageType;
   CancelEvent: TEvent;
+  // S3 params
+  TaskS3AccessKey, TaskS3SecretKey, TaskS3Endpoint, TaskS3Region: string;
+  TaskConflictStrategy: TCloudConflictStrategy;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
@@ -1572,15 +1677,22 @@ begin
   TaskLocal := Task.CloudTaskData.LocalPath;
   TaskRemotePath := Task.CloudTaskData.RemotePath;
   TaskRemoteFolderId := Task.CloudTaskData.RemoteFolderId;
-  TaskDriveId := Task.CloudTaskData.RemoteBucketOrDrive;
+  TaskDriveId := Task.CloudTaskData.RemoteBucketOrDrive;  // S3: Bucket
   TaskDirection := Task.CloudTaskData.Direction;
   TaskStorageType := Task.CloudTaskData.StorageType;
-  // Auth info
+  // Auth info (Aliyun)
   TaskDomainId := Task.CloudTaskData.DomainId;
   TaskClientId := Task.CloudTaskData.ClientId;
   TaskAccessToken := Task.CloudTaskData.AccessToken;
   TaskRefreshToken := Task.CloudTaskData.RefreshToken;
   TaskTokenExpiresAt := Task.CloudTaskData.TokenExpiresAt;
+  // Auth info (S3)
+  TaskS3AccessKey := Task.CloudTaskData.S3AccessKey;
+  TaskS3SecretKey := Task.CloudTaskData.S3SecretKey;
+  TaskS3Endpoint := Task.CloudTaskData.S3Endpoint;
+  TaskS3Region := Task.CloudTaskData.S3Region;
+  // Conflict strategy
+  TaskConflictStrategy := Task.CloudTaskData.ConflictStrategy;
 
   TThread.CreateAnonymousThread(
     procedure
@@ -1651,86 +1763,367 @@ begin
             end;
           end;
 
+          // 下载功能 - 支持递归子目录
           if TaskDirection in [ctdDownload, ctdTwoWay] then
           begin
-            // 使用 RemoteFolderId（如果有），否则使用 RemotePath，否则默认 'root'
             ParentFileId := TaskRemoteFolderId;
             if ParentFileId = '' then ParentFileId := TaskRemotePath;
             if ParentFileId = '' then ParentFileId := 'root';
-            DoLogSync('Cloud: listing remote folder ' + ParentFileId + '...', 0);
-            Items := Cli.ListChildren(TaskDriveId, ParentFileId);
-            TotalCount := Length(Items);
-            DownloadedCount := 0;
+            DoLogSync('Cloud: listing remote folder recursively ' + ParentFileId + '...', 0);
 
-            for Item in Items do
-            begin
-              if CancelEvent.WaitFor(0) = wrSignaled then
-              begin
-                WasCancelled := True;
-                Break;
-              end;
+            // BFS to collect all files with relative paths and metadata
+            // Store: FileId, RelPath, Size, LastModified using parallel lists
+            var DlFileIds: TList<string> := TList<string>.Create;
+            var DlRelPaths: TList<string> := TList<string>.Create;
+            var DlSizes: TList<Int64> := TList<Int64>.Create;
+            var DlTimes: TList<TDateTime> := TList<TDateTime>.Create;
+            try
+              var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <FolderId, RelPath>
+              try
+                BFSQueue.Enqueue(TPair<string, string>.Create(ParentFileId, ''));
 
-              if Item.ObjectType = cotFile then
-              begin
-                LocalFile := TPath.Combine(TaskLocal, Item.Key);
-                DoLogSync('Cloud: downloading ' + Item.Key, 0);
-                R := Cli.DownloadFileById(TaskDriveId, Item.ETag, LocalFile);
-                if R.Success then
+                while BFSQueue.Count > 0 do
                 begin
-                  Inc(DownloadedCount);
-                  TThread.Queue(nil,
-                    procedure
-                    var LT: TOmniTask;
+                  if CancelEvent.WaitFor(0) = wrSignaled then
+                  begin
+                    WasCancelled := True;
+                    Break;
+                  end;
+
+                  var Current := BFSQueue.Dequeue;
+                  Items := Cli.ListChildren(TaskDriveId, Current.Key);
+                  for Item in Items do
+                  begin
+                    var ItemRelPath: string;
+                    if Current.Value = '' then
+                      ItemRelPath := Item.Key
+                    else
+                      ItemRelPath := Current.Value + PathDelim + Item.Key;
+
+                    if Item.ObjectType = cotDirectory then
+                      BFSQueue.Enqueue(TPair<string, string>.Create(Item.ETag, ItemRelPath))  // ETag = file_id
+                    else if Item.ObjectType = cotFile then
                     begin
-                      if FIsDestroying then Exit;
-                      LT := GetTaskByID(TaskID);
-                      if Assigned(LT) then
-                      begin
-                        if TotalCount > 0 then
-                          LT.FProgress := (DownloadedCount / TotalCount) * 100;
-                        if Assigned(FOnTaskProgress) then
-                          FOnTaskProgress(Self, LT, LT.FProgress, Item.Key);
-                      end;
-                    end);
-                end
-                else
-                  DoLogSync('Cloud: download failed - ' + R.ErrorMessage, 2);
+                      DlFileIds.Add(Item.ETag);  // file_id stored in ETag
+                      DlRelPaths.Add(ItemRelPath);
+                      DlSizes.Add(Item.Size);
+                      DlTimes.Add(Item.LastModified);
+                    end;
+                  end;
+                end;
+              finally
+                BFSQueue.Free;
               end;
+
+              if not WasCancelled then
+              begin
+                TotalCount := DlFileIds.Count;
+                DownloadedCount := 0;
+                var SkippedCount := 0;
+
+                for var I := 0 to DlFileIds.Count - 1 do
+                begin
+                  if CancelEvent.WaitFor(0) = wrSignaled then
+                  begin
+                    WasCancelled := True;
+                    Break;
+                  end;
+
+                  var DlRelPath := DlRelPaths[I];
+                  LocalFile := TPath.Combine(TaskLocal, DlRelPath);
+                  var LocalDir := ExtractFilePath(LocalFile);
+                  if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
+                    TDirectory.CreateDirectory(LocalDir);
+
+                  // Incremental sync: check if local file matches remote
+                  var NeedDownload := True;
+                  if TFile.Exists(LocalFile) then
+                  begin
+                    var LocalSize := TFile.GetSize(LocalFile);
+                    var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
+                    // Skip if size matches and local is newer or same time
+                    if (LocalSize = DlSizes[I]) and (LocalModified >= DlTimes[I] - (1/86400)) then  // 1 second tolerance
+                    begin
+                      NeedDownload := False;
+                      Inc(SkippedCount);
+                    end;
+                  end;
+
+                  if NeedDownload then
+                  begin
+                    DoLogSync('Cloud: downloading ' + DlRelPath, 0);
+                    R := Cli.DownloadFileById(TaskDriveId, DlFileIds[I], LocalFile);
+                    if R.Success then
+                      Inc(DownloadedCount)
+                    else
+                      DoLogSync('Cloud: download failed - ' + R.ErrorMessage, 2);
+                  end;
+
+                  DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, DlRelPath);
+                end;
+
+                if SkippedCount > 0 then
+                  DoLogSync('Cloud: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
+              end;
+            finally
+              DlFileIds.Free;
+              DlRelPaths.Free;
+              DlSizes.Free;
+              DlTimes.Free;
             end;
           end;
 
-          // 上传功能
+          // 上传功能 - 支持递归目录
           if TaskDirection in [ctdUpload, ctdTwoWay] then
           begin
             ParentFileId := TaskRemoteFolderId;
             if ParentFileId = '' then ParentFileId := TaskRemotePath;
             if ParentFileId = '' then ParentFileId := 'root';
-            DoLogSync('Cloud: scanning local folder for upload...', 0);
+            DoLogSync('Cloud: scanning local folder (recursive) for upload...', 0);
 
-            // 扫描本地文件
+            // 递归扫描本地文件
             var LocalFiles: TArray<string>;
             if TDirectory.Exists(TaskLocal) then
-              LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soTopDirectoryOnly)
+              LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
             else
               SetLength(LocalFiles, 0);
 
             TotalCount := Length(LocalFiles);
             var UploadedCount: Integer := 0;
+            
+            // 缓存已创建的远程文件夹: RelativePath -> FileId
+            var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
+            try
+              FolderCache.Add('', ParentFileId);  // 根目录
+              
+              for var LF in LocalFiles do
+              begin
+                if CancelEvent.WaitFor(0) = wrSignaled then
+                begin
+                  WasCancelled := True;
+                  Break;
+                end;
 
-            for var LF in LocalFiles do
+                var FileName := TPath.GetFileName(LF);
+                var RelPath := LF.Substring(Length(TaskLocal)).TrimLeft(['\', '/']);
+                var RelDir := ExtractFilePath(RelPath).TrimRight(['\', '/']);
+                
+                // 确保远程目录存在
+                var TargetFolderId := ParentFileId;
+                if RelDir <> '' then
+                begin
+                  if not FolderCache.TryGetValue(RelDir, TargetFolderId) then
+                  begin
+                    // 递归创建目录结构
+                    var Parts := RelDir.Split(['\', '/']);
+                    var CurrentPath := '';
+                    var CurrentParentId := ParentFileId;
+                    for var Part in Parts do
+                    begin
+                      if Part = '' then Continue;
+                      if CurrentPath <> '' then
+                        CurrentPath := CurrentPath + '/';
+                      CurrentPath := CurrentPath + Part;
+                      
+                      if not FolderCache.TryGetValue(CurrentPath, TargetFolderId) then
+                      begin
+                        // 创建此目录
+                        DoLogSync('Cloud: creating folder ' + CurrentPath, 0);
+                        R := Cli.CreateFolder(TaskDriveId, CurrentParentId, Part);
+                        if R.Success then
+                        begin
+                          // 重新列出以获取新建目录的 file_id
+                          var SubItems := Cli.ListChildren(TaskDriveId, CurrentParentId);
+                          for var SubItem in SubItems do
+                          begin
+                            if (SubItem.ObjectType = cotDirectory) and SameText(SubItem.Key, Part) then
+                            begin
+                              TargetFolderId := SubItem.ETag;  // file_id stored in ETag
+                              Break;
+                            end;
+                          end;
+                          FolderCache.Add(CurrentPath, TargetFolderId);
+                        end
+                        else
+                        begin
+                          DoLogSync('Cloud: failed to create folder ' + CurrentPath + ' - ' + R.ErrorMessage, 2);
+                          TargetFolderId := CurrentParentId;  // fallback
+                        end;
+                      end;
+                      CurrentParentId := TargetFolderId;
+                    end;
+                  end;
+                end;
+                
+                DoLogSync('Cloud: uploading ' + RelPath, 0);
+                var UploadResult := Cli.UploadFile(TaskDriveId, TargetFolderId, FileName, LF);
+                if UploadResult.Success then
+                begin
+                  Inc(UploadedCount);
+                  DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
+                end
+                else
+                  DoLogSync('Cloud: upload failed - ' + UploadResult.ErrorMessage, 2);
+              end;
+            finally
+              FolderCache.Free;
+            end;
+          end;
+        end
+        else if TaskStorageType = cstS3 then
+        begin
+          // S3 同步实现 - 使用 TS3SyncProvider
+          var S3Cfg: TS3Config := TS3Config.Create;
+          var S3Cli: TS3Client := nil;
+          var S3Provider: TS3SyncProvider := nil;
+          try
+            S3Cfg.AccessKeyId := TaskS3AccessKey;
+            S3Cfg.SecretAccessKey := TaskS3SecretKey;
+            S3Cfg.Endpoint := TaskS3Endpoint;
+            S3Cfg.Region := TaskS3Region;
+            if TaskS3Region = '' then S3Cfg.Region := 'us-east-1';
+            S3Cli := TS3Client.Create(S3Cfg, True);
+            S3Provider := TS3SyncProvider.Create(S3Cli, TaskDriveId);
+
+            // 配置同步方向
+            var SyncCfg := TS3SyncConfig.Default;
+            case TaskDirection of
+              ctdUpload: SyncCfg.Direction := ssdLocalToRemote;
+              ctdDownload: SyncCfg.Direction := ssdRemoteToLocal;
+              ctdTwoWay: SyncCfg.Direction := ssdBidirectional;
+            end;
+
+            // 配置冲突策略
+            case TaskConflictStrategy of
+              ccsLocalPriority: SyncCfg.ConflictStrategy := scsLocalWins;
+              ccsRemotePriority: SyncCfg.ConflictStrategy := scsRemoteWins;
+              ccsNewerWins: SyncCfg.ConflictStrategy := scsNewerWins;
+              ccsSkip: SyncCfg.ConflictStrategy := scsSkip;
+              ccsManual: SyncCfg.ConflictStrategy := scsManual;
+            end;
+            S3Provider.Config := SyncCfg;
+
+            // 设置进度回调
+            S3Provider.OnProgress := procedure(
+              const ACurrentItem: string;
+              AItemIndex, ATotalItems: Integer;
+              ABytesTransferred, ATotalBytes: Int64;
+              var ACancel: Boolean)
+            var
+              LProgressItem: string;
+              LItemIndex, LTotalItems: Integer;
             begin
+              // 检查取消信号
               if CancelEvent.WaitFor(0) = wrSignaled then
               begin
+                ACancel := True;
                 WasCancelled := True;
-                Break;
+                Exit;
               end;
 
-              var FileName := TPath.GetFileName(LF);
-              DoLogSync('Cloud: uploading ' + FileName, 0);
-              var UploadResult := Cli.UploadFile(TaskDriveId, ParentFileId, FileName, LF);
-              if UploadResult.Success then
+              // 捕获变量用于 TThread.Queue
+              LProgressItem := ACurrentItem;
+              LItemIndex := AItemIndex;
+              LTotalItems := ATotalItems;
+
+              TThread.Queue(nil,
+                procedure
+                var LT: TOmniTask;
+                begin
+                  if FIsDestroying then Exit;
+                  LT := GetTaskByID(TaskID);
+                  if Assigned(LT) then
+                  begin
+                    if LTotalItems > 0 then
+                      LT.FProgress := (LItemIndex / LTotalItems) * 100;
+                    if Assigned(FOnTaskProgress) then
+                      FOnTaskProgress(Self, LT, LT.FProgress, LProgressItem);
+                  end;
+                end);
+            end;
+
+            // 设置冲突解决回调（仅当策略为手动时有效）
+            if TaskConflictStrategy = ccsManual then
+            begin
+              S3Provider.OnConflict := function(
+                const AConflict: TS3ConflictInfo;
+                var AApplyToAll: Boolean): TS3ConflictResolution
+              var
+                ConflictInfo: TConflictInfo;
+                Resolution: TConflictResolution;
+                UserApplyToAll: Boolean;
+                DialogResult: Boolean;
               begin
-                Inc(UploadedCount);
+                Result := scrSkip;
+                UserApplyToAll := False;
+
+                // 构建 UI 冲突信息
+                ConflictInfo.SourcePath := AConflict.LocalPath;
+                ConflictInfo.TargetPath := AConflict.RemoteKey;
+                ConflictInfo.SourceSize := AConflict.LocalSize;
+                ConflictInfo.TargetSize := AConflict.RemoteSize;
+                ConflictInfo.SourceTime := AConflict.LocalModified;
+                ConflictInfo.TargetTime := AConflict.RemoteModified;
+
+                // 同步到主线程显示对话框
+                TThread.Synchronize(nil,
+                  procedure
+                  begin
+                    DialogResult := ShowConflictResolveDialog(ConflictInfo, Resolution, UserApplyToAll);
+                  end);
+
+                if DialogResult then
+                begin
+                  AApplyToAll := UserApplyToAll;
+                  case Resolution of
+                    crKeepSource: Result := scrUseLocal;
+                    crKeepTarget: Result := scrUseRemote;
+                    crKeepBoth: Result := scrKeepBoth;
+                    crSkip: Result := scrSkip;
+                  end;
+                end;
+              end;
+            end;
+
+            // 执行同步
+            DoLogSync('S3: starting sync with provider...', 0);
+            var SyncResult := S3Provider.Sync(TaskLocal, TaskRemotePath);
+
+            // 报告结果
+            DoLogSync(Format('S3: sync completed - uploaded: %d, downloaded: %d, skipped: %d, failed: %d',
+              [SyncResult.UploadedCount, SyncResult.DownloadedCount,
+               SyncResult.SkippedCount, SyncResult.FailedCount]), 0);
+
+            if not SyncResult.Success and (SyncResult.ErrorMessage <> '') then
+              DoLogSync('S3: ' + SyncResult.ErrorMessage, 2);
+
+          finally
+            FreeAndNil(S3Provider);
+            FreeAndNil(S3Cli);
+          end;
+        end
+        else if TaskStorageType = cstOneDrive then
+        begin
+          // OneDrive 同步实现
+          var ODCfg: TOneDriveConfig := TOneDriveConfig.Create;
+          var ODCli: TOneDriveClient := nil;
+          try
+            ODCfg.ClientId := TaskClientId;
+            ODCfg.RedirectUri := 'http://localhost';
+            ODCfg.AccessToken := TaskAccessToken;
+            ODCfg.RefreshToken := TaskRefreshToken;
+            ODCfg.TokenExpiresAt := TaskTokenExpiresAt;
+            ODCfg.DriveId := TaskDriveId;  // 可留空，使用默认 drive
+            ODCli := TOneDriveClient.Create(ODCfg, True);
+
+            // 检查 token 是否过期
+            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
+            begin
+              DoLogSync('OneDrive: Token expired or expiring soon, refreshing...', 0);
+              R := ODCli.RefreshAccessToken;
+              if R.Success then
+              begin
+                DoLogSync('OneDrive: Token refreshed successfully', 0);
                 TThread.Queue(nil,
                   procedure
                   var LT: TOmniTask;
@@ -1739,21 +2132,454 @@ begin
                     LT := GetTaskByID(TaskID);
                     if Assigned(LT) then
                     begin
-                      if TotalCount > 0 then
-                        LT.FProgress := (UploadedCount / TotalCount) * 100;
-                      if Assigned(FOnTaskProgress) then
-                        FOnTaskProgress(Self, LT, LT.FProgress, FileName);
+                      LT.FCloudTaskData.AccessToken := ODCli.Config.AccessToken;
+                      LT.FCloudTaskData.RefreshToken := ODCli.Config.RefreshToken;
+                      LT.FCloudTaskData.TokenExpiresAt := ODCli.Config.TokenExpiresAt;
+                      SaveCloudTasks;
                     end;
                   end);
               end
               else
-                DoLogSync('Cloud: upload failed - ' + UploadResult.ErrorMessage, 2);
+                DoLogSync('OneDrive: Token refresh failed - ' + R.ErrorMessage, 2);
             end;
+
+            // 下载功能 - 支持递归子目录和增量同步
+            if TaskDirection in [ctdDownload, ctdTwoWay] then
+            begin
+              DoLogSync('OneDrive: listing remote folder recursively...', 0);
+              // Parallel lists for file metadata
+              var ODFileIds: TList<string> := TList<string>.Create;
+              var ODRelPaths: TList<string> := TList<string>.Create;
+              var ODSizes: TList<Int64> := TList<Int64>.Create;
+              var ODTimes: TList<TDateTime> := TList<TDateTime>.Create;
+              try
+                // BFS to collect all files
+                var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <ItemId, RelPath>
+                try
+                  var StartItemId: string := TaskRemoteFolderId;
+                  if StartItemId = '' then StartItemId := 'root';
+                  BFSQueue.Enqueue(TPair<string, string>.Create(StartItemId, ''));
+
+                  while BFSQueue.Count > 0 do
+                  begin
+                    if CancelEvent.WaitFor(0) = wrSignaled then
+                    begin
+                      WasCancelled := True;
+                      Break;
+                    end;
+
+                    var Current := BFSQueue.Dequeue;
+                    var ODItems := ODCli.ListChildren(Current.Key);
+                    for var It in ODItems do
+                    begin
+                      var ItemRelPath: string;
+                      if Current.Value = '' then
+                        ItemRelPath := It.DisplayName
+                      else
+                        ItemRelPath := Current.Value + PathDelim + It.DisplayName;
+
+                      if It.ObjectType = cotDirectory then
+                        BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
+                      else if It.ObjectType = cotFile then
+                      begin
+                        ODFileIds.Add(It.Key);
+                        ODRelPaths.Add(ItemRelPath);
+                        ODSizes.Add(It.Size);
+                        ODTimes.Add(It.LastModified);
+                      end;
+                    end;
+                  end;
+                finally
+                  BFSQueue.Free;
+                end;
+
+                if not WasCancelled then
+                begin
+                  TotalCount := ODFileIds.Count;
+                  DownloadedCount := 0;
+                  var SkippedCount := 0;
+
+                  for var I := 0 to ODFileIds.Count - 1 do
+                  begin
+                    if CancelEvent.WaitFor(0) = wrSignaled then
+                    begin
+                      WasCancelled := True;
+                      Break;
+                    end;
+
+                    var ODRelPath := ODRelPaths[I];
+                    LocalFile := TPath.Combine(TaskLocal, ODRelPath);
+                    var LocalDir := ExtractFilePath(LocalFile);
+                    if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
+                      TDirectory.CreateDirectory(LocalDir);
+
+                    // Incremental sync: check if local file matches remote
+                    var NeedDownload := True;
+                    if TFile.Exists(LocalFile) then
+                    begin
+                      var LocalSize := TFile.GetSize(LocalFile);
+                      var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
+                      if (LocalSize = ODSizes[I]) and (LocalModified >= ODTimes[I] - (1/86400)) then
+                      begin
+                        NeedDownload := False;
+                        Inc(SkippedCount);
+                      end;
+                    end;
+
+                    if NeedDownload then
+                    begin
+                      DoLogSync('OneDrive: downloading ' + ODRelPath, 0);
+                      R := ODCli.DownloadToFile('', ODFileIds[I], LocalFile);
+                      if R.Success then
+                        Inc(DownloadedCount)
+                      else
+                        DoLogSync('OneDrive: download failed - ' + R.ErrorMessage, 2);
+                    end;
+
+                    DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, ODRelPath);
+                  end;
+
+                  if SkippedCount > 0 then
+                    DoLogSync('OneDrive: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
+                end;
+              finally
+                ODFileIds.Free;
+                ODRelPaths.Free;
+                ODSizes.Free;
+                ODTimes.Free;
+              end;
+            end;
+
+            // 上传功能 - 支持递归子目录
+            if TaskDirection in [ctdUpload, ctdTwoWay] then
+            begin
+              DoLogSync('OneDrive: scanning local folder recursively for upload...', 0);
+              var LocalFiles: TArray<string>;
+              if TDirectory.Exists(TaskLocal) then
+                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
+              else
+                SetLength(LocalFiles, 0);
+
+              TotalCount := Length(LocalFiles);
+              var UploadedCount: Integer := 0;
+
+              // 获取远程根文件夹 ID
+              var RootItemId: string := TaskRemoteFolderId;
+              if RootItemId = '' then RootItemId := 'root';
+
+              // Cache for created folder IDs: RelPath -> ItemId
+              var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
+              try
+                FolderCache.Add('', RootItemId);
+
+                for var LF in LocalFiles do
+                begin
+                  if CancelEvent.WaitFor(0) = wrSignaled then
+                  begin
+                    WasCancelled := True;
+                    Break;
+                  end;
+
+                  // Calculate relative path
+                  var RelPath := LF;
+                  if RelPath.StartsWith(TaskLocal, True) then
+                    RelPath := RelPath.Substring(Length(TaskLocal));
+                  if RelPath.StartsWith(PathDelim) then
+                    RelPath := RelPath.Substring(1);
+
+                  var FileName := TPath.GetFileName(LF);
+                  var RelDir := ExtractFilePath(RelPath);
+                  if RelDir.EndsWith(PathDelim) then
+                    RelDir := RelDir.Substring(0, Length(RelDir) - 1);
+
+                  // Ensure parent folder exists
+                  var ParentItemId: string := RootItemId;
+                  if RelDir <> '' then
+                  begin
+                    if not FolderCache.TryGetValue(RelDir, ParentItemId) then
+                    begin
+                      // Create folder hierarchy
+                      var Parts := RelDir.Split([PathDelim]);
+                      var CurrentPath := '';
+                      var CurrentParent := RootItemId;
+
+                      for var Part in Parts do
+                      begin
+                        if CurrentPath = '' then
+                          CurrentPath := Part
+                        else
+                          CurrentPath := CurrentPath + PathDelim + Part;
+
+                        if not FolderCache.TryGetValue(CurrentPath, ParentItemId) then
+                        begin
+                          R := ODCli.CreateFolder(CurrentParent, Part);
+                          if R.Success and (R.RequestId <> '') then
+                          begin
+                            ParentItemId := R.RequestId;
+                            FolderCache.Add(CurrentPath, ParentItemId);
+                          end
+                          else
+                          begin
+                            DoLogSync('OneDrive: failed to create folder ' + Part + ' - ' + R.ErrorMessage, 2);
+                            ParentItemId := CurrentParent;
+                          end;
+                        end;
+                        CurrentParent := ParentItemId;
+                      end;
+                    end;
+                  end;
+
+                  DoLogSync('OneDrive: uploading ' + RelPath, 0);
+                  var UploadResult := ODCli.UploadFromFile(ParentItemId, FileName, LF);
+                  if UploadResult.Success then
+                  begin
+                    Inc(UploadedCount);
+                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
+                  end
+                  else
+                    DoLogSync('OneDrive: upload failed - ' + UploadResult.ErrorMessage, 2);
+                end;
+              finally
+                FolderCache.Free;
+              end;
+            end;
+          finally
+            FreeAndNil(ODCli);
+          end;
+        end
+        else if TaskStorageType = cstBaiduPan then
+        begin
+          // Baidu Pan 同步实现（基础版：按文件列表下载/上传单层目录）
+          var BDCfg: TBaiduPanConfig := TBaiduPanConfig.Create;
+          var BDCli: TBaiduPanClient := nil;
+          try
+            // 从 Task 保存的字段推断：使用 RemoteBucketOrDrive 作为根路径（若为空则 /apps/OmniSync）
+            BDCfg.AppKey := Task.CloudTaskData.BaiduPanAppKey;
+            BDCfg.SecretKey := Task.CloudTaskData.BaiduPanSecretKey;
+            BDCfg.AccessToken := TaskAccessToken;
+            BDCfg.RefreshToken := TaskRefreshToken;
+            if Task.CloudTaskData.BaiduPanRemotePath <> '' then
+              BDCfg.RemotePath := Task.CloudTaskData.BaiduPanRemotePath
+            else
+              BDCfg.RemotePath := '/apps/OmniSync';
+
+            BDCli := TBaiduPanClient.Create(BDCfg, True);
+
+            // 简单 token 过期刷新
+            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
+            begin
+              DoLogSync('BaiduPan: Token expiring soon, refreshing...', 0);
+              R := BDCli.RefreshAccessToken;
+              if R.Success then
+              begin
+                TThread.Queue(nil,
+                  procedure
+                  var LT: TOmniTask;
+                  begin
+                    if FIsDestroying then Exit;
+                    LT := GetTaskByID(TaskID);
+                    if Assigned(LT) then
+                    begin
+                      LT.FCloudTaskData.AccessToken := BDCli.Config.AccessToken;
+                      LT.FCloudTaskData.RefreshToken := BDCli.Config.RefreshToken;
+                      LT.FCloudTaskData.TokenExpiresAt := BDCli.Config.TokenExpiresAt;
+                      SaveCloudTasks;
+                    end;
+                  end);
+              end
+              else
+                DoLogSync('BaiduPan: Token refresh failed - ' + R.ErrorMessage, 2);
+            end;
+
+            // 下载 - 支持递归子目录和增量同步
+            if TaskDirection in [ctdDownload, ctdTwoWay] then
+            begin
+              DoLogSync('BaiduPan: listing remote folder recursively...', 0);
+              // Parallel lists for file metadata
+              var BDRemotePaths: TList<string> := TList<string>.Create;
+              var BDRelPaths: TList<string> := TList<string>.Create;
+              var BDSizes: TList<Int64> := TList<Int64>.Create;
+              var BDTimes: TList<TDateTime> := TList<TDateTime>.Create;
+              try
+                // BFS to collect all files
+                var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <RemotePath, RelPath>
+                try
+                  BFSQueue.Enqueue(TPair<string, string>.Create(BDCfg.RemotePath, ''));
+
+                  while BFSQueue.Count > 0 do
+                  begin
+                    if CancelEvent.WaitFor(0) = wrSignaled then
+                    begin
+                      WasCancelled := True;
+                      Break;
+                    end;
+
+                    var Current := BFSQueue.Dequeue;
+                    var BDItems := BDCli.ListFiles(Current.Key);
+                    for var It in BDItems do
+                    begin
+                      var ItemRelPath: string;
+                      if Current.Value = '' then
+                        ItemRelPath := It.DisplayName
+                      else
+                        ItemRelPath := Current.Value + PathDelim + It.DisplayName;
+
+                      if It.ObjectType = cotDirectory then
+                        BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
+                      else if It.ObjectType = cotFile then
+                      begin
+                        BDRemotePaths.Add(It.Key);
+                        BDRelPaths.Add(ItemRelPath);
+                        BDSizes.Add(It.Size);
+                        BDTimes.Add(It.LastModified);
+                      end;
+                    end;
+                  end;
+                finally
+                  BFSQueue.Free;
+                end;
+
+                if not WasCancelled then
+                begin
+                  TotalCount := BDRemotePaths.Count;
+                  DownloadedCount := 0;
+                  var SkippedCount := 0;
+
+                  for var I := 0 to BDRemotePaths.Count - 1 do
+                  begin
+                    if CancelEvent.WaitFor(0) = wrSignaled then
+                    begin
+                      WasCancelled := True;
+                      Break;
+                    end;
+
+                    var BDRelPath := BDRelPaths[I];
+                    LocalFile := TPath.Combine(TaskLocal, BDRelPath);
+                    var LocalDir := ExtractFilePath(LocalFile);
+                    if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
+                      TDirectory.CreateDirectory(LocalDir);
+
+                    // Incremental sync: check if local file matches remote
+                    var NeedDownload := True;
+                    if TFile.Exists(LocalFile) then
+                    begin
+                      var LocalSize := TFile.GetSize(LocalFile);
+                      var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
+                      if (LocalSize = BDSizes[I]) and (LocalModified >= BDTimes[I] - (1/86400)) then
+                      begin
+                        NeedDownload := False;
+                        Inc(SkippedCount);
+                      end;
+                    end;
+
+                    if NeedDownload then
+                    begin
+                      DoLogSync('BaiduPan: downloading ' + BDRelPath, 0);
+                      R := BDCli.DownloadToFile('', BDRemotePaths[I], LocalFile);
+                      if R.Success then
+                        Inc(DownloadedCount)
+                      else
+                        DoLogSync('BaiduPan: download failed - ' + R.ErrorMessage, 2);
+                    end;
+
+                    DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, BDRelPath);
+                  end;
+
+                  if SkippedCount > 0 then
+                    DoLogSync('BaiduPan: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
+                end;
+              finally
+                BDRemotePaths.Free;
+                BDRelPaths.Free;
+                BDSizes.Free;
+                BDTimes.Free;
+              end;
+            end;
+
+            // 上传 - 支持递归子目录
+            if TaskDirection in [ctdUpload, ctdTwoWay] then
+            begin
+              DoLogSync('BaiduPan: scanning local folder recursively for upload...', 0);
+              var LocalFiles: TArray<string> := nil;
+              if TDirectory.Exists(TaskLocal) then
+                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories);
+
+              TotalCount := Length(LocalFiles);
+              var UploadedCount: Integer := 0;
+
+              // Cache for created folders
+              var FolderCache: TDictionary<string, Boolean> := TDictionary<string, Boolean>.Create;
+              try
+                for var LF in LocalFiles do
+                begin
+                  if CancelEvent.WaitFor(0) = wrSignaled then
+                  begin
+                    WasCancelled := True;
+                    Break;
+                  end;
+
+                  // Calculate relative path
+                  var RelPath := LF;
+                  if RelPath.StartsWith(TaskLocal, True) then
+                    RelPath := RelPath.Substring(Length(TaskLocal));
+                  if RelPath.StartsWith(PathDelim) then
+                    RelPath := RelPath.Substring(1);
+
+                  var FileName := TPath.GetFileName(LF);
+                  var RelDir := ExtractFilePath(RelPath);
+                  if RelDir.EndsWith(PathDelim) then
+                    RelDir := RelDir.Substring(0, Length(RelDir) - 1);
+
+                  // Build remote path for the file's folder
+                  var RemoteDir := BDCfg.RemotePath;
+                  if RelDir <> '' then
+                  begin
+                    // Convert Windows path to Unix style for BaiduPan
+                    var RemoteRelDir := RelDir.Replace(PathDelim, '/');
+                    RemoteDir := BDCfg.RemotePath + '/' + RemoteRelDir;
+
+                    // Create folder if not already created
+                    if not FolderCache.ContainsKey(RemoteDir) then
+                    begin
+                      // Create each level of the path
+                      var Parts := RemoteRelDir.Split(['/']);
+                      var CurrentPath := BDCfg.RemotePath;
+                      for var Part in Parts do
+                      begin
+                        CurrentPath := CurrentPath + '/' + Part;
+                        if not FolderCache.ContainsKey(CurrentPath) then
+                        begin
+                          R := BDCli.CreateRemoteFolder(CurrentPath);
+                          if R.Success then
+                            FolderCache.Add(CurrentPath, True)
+                          else
+                            DoLogSync('BaiduPan: failed to create folder ' + CurrentPath + ' - ' + R.ErrorMessage, 1);
+                        end;
+                      end;
+                    end;
+                  end;
+
+                  DoLogSync('BaiduPan: uploading ' + RelPath, 0);
+                  var UploadResult := BDCli.UploadFromFile(RemoteDir, FileName, LF);
+                  if UploadResult.Success then
+                  begin
+                    Inc(UploadedCount);
+                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
+                  end
+                  else
+                    DoLogSync('BaiduPan: upload failed - ' + UploadResult.ErrorMessage, 2);
+                end;
+              finally
+                FolderCache.Free;
+              end;
+            end;
+          finally
+            FreeAndNil(BDCli);
           end;
         end
         else
         begin
-          DoLogSync('Cloud: S3 sync not implemented yet', 1);
+          DoLogSync('Cloud: unsupported storage type', 2);
         end;
 
         // Completed
@@ -2039,3 +2865,4 @@ begin
 end;
 
 end.
+

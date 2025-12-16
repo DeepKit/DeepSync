@@ -582,7 +582,7 @@ var
   Obj: TCloudObject;
   ObjList: TList<TCloudObject>;
   PrefixList: TList<string>;
-  I, J, K: Integer;
+  I, J: Integer;
 begin
   Result.IsTruncated := False;
   Result.NextContinuationToken := '';
@@ -949,7 +949,6 @@ function TS3Client.UploadFromStream(const ABucket, AKey: string; AStream: TStrea
 var
   ResponseBody: TStringStream;
   StatusCode: Integer;
-  ETag: string;
   ErrCode, ErrMsg, ReqId: string;
   Headers: TNetHeaders;
 begin
@@ -1174,7 +1173,6 @@ function TS3Client.UploadPart(const ABucket, AKey, AUploadId: string;
 var
   ResponseBody: TStringStream;
   QueryParams: string;
-  StatusCode: Integer;
   URL, PayloadHash: string;
   Headers: TNetHeaders;
   Response: IHTTPResponse;
@@ -1270,7 +1268,6 @@ function TS3Client.DownloadRange(const ABucket, AKey: string;
 var
   Headers: TNetHeaders;
   ResponseBody: TMemoryStream;
-  StatusCode: Integer;
   URL, PayloadHash: string;
   Response: IHTTPResponse;
 begin

@@ -101,7 +101,6 @@ type
     procedure HandleError(Sender: TObject; const Msg: string);
     function FormatFileSize(Size: Int64): string;
     procedure DoHistoryCopyOrOpen(const AID: string);
-    function IsImageFile(const FilePath: string): Boolean;
     procedure HandleProgress(Sender: TObject; const FileName: string; Progress: Integer);
   public
     procedure SetManager(AManager: TQuickShareManager);
@@ -594,14 +593,6 @@ begin
     Result := Format('%.1f MB', [Size / (1024 * 1024)])
   else
     Result := Format('%.2f GB', [Size / (1024 * 1024 * 1024)]);
-end;
-
-function TQuickShareForm.IsImageFile(const FilePath: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(FilePath));
-  Result := (Ext = '.png') or (Ext = '.jpg') or (Ext = '.jpeg') or (Ext = '.bmp') or (Ext = '.gif') or (Ext = '.webp');
 end;
 
 procedure TQuickShareForm.DoHistoryCopyOrOpen(const AID: string);

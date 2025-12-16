@@ -1,6 +1,6 @@
 # OmniSync 开发历史
 
-**更新时间**: 2025-12-15
+**更新时间**: 2025-12-16
 
 ---
 
@@ -982,10 +982,122 @@ OmniSync/
 
 ---
 
+## OmniSync Phase 11.5: S3 同步执行与优化 (2025-12-16)
+
+### 11.5.1 S3 同步执行
+- ✅ StartCloudTask 中实现 S3 上传/下载逻辑
+- ✅ 支持递归目录上传/下载
+- ✅ 进度回调和取消支持
+
+### 11.5.2 S3 增量同步
+- ✅ 基于 ETag/MD5 哈希比对
+- ✅ 自动跳过已同步文件
+
+### 11.5.3 冲突处理
+- ✅ `uS3SyncProvider.pas` 扩展 - 冲突解决支持
+  - 新增 `scsManual` 策略（手动选择）
+  - 新增 `TS3ConflictResolution` 枚举（scrUseLocal/scrUseRemote/scrKeepBoth/scrSkip）
+  - 新增 `TS3ConflictInfo` 冲突信息记录
+  - 新增 `TS3ConflictResolveCallback` 回调类型
+  - `ResolveConflict()` 方法 - 处理冲突项
+  - `GenerateConflictFileName()` 方法 - 生成冲突文件名
+  - "应用到所有冲突" 功能支持
+- ✅ `uTaskManager.pas` 重构 - S3 同步使用 Provider
+  - S3 同步改用 `TS3SyncProvider.Sync()` 方法
+  - 注册冲突解决回调，同步到主线程显示 UI
+  - 集成 `uConflictResolveForm` 对话框
+- ✅ `uNewCloudTaskForm.pas` 扩展 - 添加 ccsManual 策略
+  - `TCloudConflictStrategy` 新增 `ccsManual` 枚举值
+  - 冲突策略下拉框添加"手动选择"选项
+- ✅ i18n 支持 - 中/英文冲突策略文本
+  - `ConflictStrategy`, `ConflictManual`, `ConflictHintManual` 等 key
+
+---
+
 ## 版本信息
 
 - **当前版本**: v1.1.0-rc.1
 - **编译状态**: 成功
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
 - **测试状态**: 231 个测试, 217 通过, 14 忽略, 0 失败
-- **功能完成度**: Phase 1-10 全部完成, Phase 11.1/11.4 已完成
+- **功能完成度**: Phase 1-10 全部完成, Phase 11.1/11.4/11.5 已完成
+
+---
+
+## OmniSync Phase 11.3.1: OneDrive API (2025-12-16)
+
+### OneDrive 客户端实现
+- ✅ `uOneDriveClient.pas` (1051 行) - Microsoft Graph API 客户端
+  - `TOneDriveConfig` 配置类 - ClientId/RedirectUri/AccessToken/RefreshToken
+  - `TOneDriveClient` 客户端类 - 实现 ICloudStorage 和 ICloudStorageResumable 接口
+  - OAuth2 + PKCE 认证支持
+  - `BuildAuthorizeUrl()` - 构建授权 URL
+  - `ExchangeCodeForToken()` - 授权码换 Token
+  - `RefreshAccessToken()` - 刷新 Token
+
+### 文件操作
+- ✅ 列表: `ListChildren()`, `GetItemByPath()`, `ListObjects()`
+- ✅ 下载: `DownloadToFile()`, `DownloadToStream()`, `DownloadRange()`
+- ✅ 上传: `UploadFromFile()`, `UploadFromStream()`
+- ✅ 分片上传: `InitiateMultipartUpload()`, `UploadLargeFile()` (>4MB 文件)
+- ✅ 删除: `DeleteObject()`, `DeleteObjects()`
+- ✅ 其他: `CreateFolder()`, `CopyObject()`, `GetDelta()`
+
+### UI 集成
+- ✅ `uNewCloudTaskForm.pas` 扩展
+  - ComboStorageType 添加 `OneDrive` 选项
+  - OAuth 授权流程支持
+  - 测试连接功能
+- ✅ `uTaskManager.pas` 扩展
+  - OneDrive 任务数据存储 (JSON)
+  - OneDrive 同步执行 (上传/下载)
+  - Token 自动刷新
+
+### i18n 支持
+- ✅ zh-CN.ini / en-US.ini 添加 OneDrive 相关文本
+  - ProviderOneDrive, OneDriveClientIdHint, OneDriveDriveIdHint
+  - OneDriveAuthSuccess, OneDriveAuthFailed
+  - OneDriveSyncStart, OneDriveSyncComplete, OneDriveTokenRefreshed
+
+### 编译验证
+- ✅ OmniSync.exe (24.46 MB) 编译成功
+
+---
+
+## OmniSync Phase 11.2.1: 百度网盘 API (2025-12-16)
+
+### 百度网盘客户端实现
+- ✅ `uBaiduPanClient.pas` (1170 行) - 百度网盘开放平台 API 客户端
+  - `TBaiduPanConfig` 配置类 - AppKey/SecretKey/AccessToken/RefreshToken
+  - `TBaiduPanClient` 客户端类 - 实现 ICloudStorage 和 ICloudStorageResumable 接口
+  - OAuth2 认证支持（无 PKCE）
+  - `BuildAuthorizeUrl()` - 构建授权 URL
+  - `ExchangeCodeForToken()` - 授权码换 Token
+  - `RefreshAccessToken()` - 刷新 Token
+
+### 文件操作
+- ✅ 列表: `ListObjects()`, `GetFileList()`, `GetFileMeta()`
+- ✅ 下载: `DownloadToFile()`, `DownloadToStream()`, `DownloadRange()`
+- ✅ 上传: `UploadFromFile()`, `UploadFromStream()`
+- ✅ 分片上传: `Precreate()`, `UploadChunk()`, `CreateFile()` (4MB chunks, MD5 per block)
+- ✅ 删除: `DeleteObject()`, `DeleteObjects()`
+- ✅ 其他: `CreateFolder()`, `CopyObject()`, `ObjectExists()`, `GetObjectMeta()`
+
+### UI 集成
+- ✅ `uNewCloudTaskForm.pas` 扩展
+  - ComboStorageType 添加 `百度网盘` 选项 (index 3)
+  - OAuth 授权流程支持 (AppKey/SecretKey 配置)
+  - 测试连接功能
+- ✅ `uTaskManager.pas` 扩展
+  - 百度网盘任务数据存储 (JSON: baidupan/baidu type)
+  - 百度网盘同步执行 (上传/下载)
+  - Token 自动刷新
+
+### i18n 支持
+- ✅ zh-CN.ini / en-US.ini 添加百度网盘相关文本
+  - ProviderBaiduPan, BaiduPanAppKeyHint, BaiduPanSecretKeyHint
+  - BaiduPanRemotePathHint, BaiduPanAuthSuccess, BaiduPanSyncComplete
+
+### 编译验证
+- ✅ OmniSync.exe (24.51 MB) 编译成功
+

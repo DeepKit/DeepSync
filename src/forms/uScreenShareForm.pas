@@ -73,7 +73,6 @@ type
     procedure HandleScreenShareLog(Sender: TObject; const Msg: string);
     procedure HandleScreenShareState(Sender: TObject; Connected: Boolean);
     procedure HandleScreenShareStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
-    procedure HandleScreenShareFrame(Sender: TObject; ABitmap: TBitmap);
     procedure OnDeviceCheckChange(Sender: TObject);
     function GetSelectedDeviceID: string;
     procedure EnsureToolbar;
@@ -372,12 +371,6 @@ begin
   end
   else
     LblStatus.Text := TFmt('ScreenShare.StatusViewingFmt', [FPS, Bitrate]);
-end;
-
-procedure TScreenShareForm.HandleScreenShareFrame(Sender: TObject; ABitmap: TBitmap);
-begin
-  // 观看模式：显示收到的帧
-  // TODO: 如果需要在当前窗口显示预览
 end;
 
 procedure TScreenShareForm.LoadDevices(ADevices: TObjectList<TSTDevice>);

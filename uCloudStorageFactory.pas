@@ -247,7 +247,8 @@ end;
 
 destructor TS3ConfigBuilder.Destroy;
 begin
-  // 注意: FConfig 会被传递给 S3Client，不在此处释放
+  // 释放未使用的 Config (Build 后会创建新的)
+  FConfig.Free;
   inherited;
 end;
 

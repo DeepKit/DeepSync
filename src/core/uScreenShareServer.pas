@@ -590,16 +590,16 @@ begin
   DeviceName := '';
   
   try
-    Magic := AContext.Connection.IOHandler.ReadLongWord;
+    Magic := AContext.Connection.IOHandler.ReadUInt32;
     if Magic <> PROTOCOL_MAGIC then Exit;
     
     Cmd := AContext.Connection.IOHandler.ReadByte;
     if Cmd <> CMD_AUTH then Exit;
     
-    IDLen := AContext.Connection.IOHandler.ReadWord;
+    IDLen := AContext.Connection.IOHandler.ReadUInt16;
     DeviceID := AContext.Connection.IOHandler.ReadString(IDLen, IndyTextEncoding_UTF8);
     
-    NameLen := AContext.Connection.IOHandler.ReadWord;
+    NameLen := AContext.Connection.IOHandler.ReadUInt16;
     DeviceName := AContext.Connection.IOHandler.ReadString(NameLen, IndyTextEncoding_UTF8);
     
     Result := DeviceID <> '';

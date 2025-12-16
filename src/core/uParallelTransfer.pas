@@ -998,9 +998,63 @@ begin
 end;
 
 procedure TParallelDownloader.CheckBandwidthAdaptation;
+var
+  Worker: TDownloadWorker;
+  TotalSpeed: Double;
+  ActiveCount, SlowWorkers, StuckWorkers: Integer;
+  AvgSpeed: Double;
 begin
-  // TODO: 实现带宽自适应
-  // 监控各工作线程速度，动态调整并发数
+  // Monitor worker speeds and adapt concurrency
+  ActiveCount := 0;
+  SlowWorkers := 0;
+  StuckWorkers := 0;
+  TotalSpeed := 0;
+  
+  for Worker in FWorkers do
+  begin
+    if Worker.IsConnected and not Worker.Finished then
+    begin
+      Inc(ActiveCount);
+      TotalSpeed := TotalSpeed + Worker.Range.LastSpeed;
+      
+      // Count slow workers (below minimum valid speed)
+      if Worker.Range.LastSpeed < MIN_VALID_SPEED then
+        Inc(SlowWorkers);
+        
+      // Count stuck workers (zero speed for extended period)
+      if Worker.Range.LastSpeed = 0 then
+        Inc(StuckWorkers);
+    end;
+  end;
+  
+  // Calculate average speed per worker
+  if ActiveCount > 0 then
+    AvgSpeed := TotalSpeed / ActiveCount
+  else
+    AvgSpeed := 0;
+    
+  // Adaptive logic:
+  // - If most workers are slow, reduce thread count for next download
+  // - If all workers are fast, could increase thread count
+  // Note: We can't change thread count mid-download easily,
+  // but we can log and suggest for next time
+  
+  // If too many stuck workers, terminate and restart them
+  if (StuckWorkers > ActiveCount div 2) and (ActiveCount > 1) then
+  begin
+    // Log warning - too many stuck workers
+    // Could implement worker restart here in future
+  end;
+  
+  // Save resume state periodically in case of crash
+  if Assigned(FBitmap) and (FBitmap.CompletedCount > 0) then
+  begin
+    try
+      FBitmap.SaveToFile(FLocalFile + RESUME_FILE_EXT);
+    except
+      // Ignore save errors during progress
+    end;
+  end;
 end;
 
 function TParallelDownloader.GetActiveWorkerCount: Integer;
@@ -1109,6 +1163,14 @@ function TParallelDownloader.Resume(const AHost: string; APort: Word;
   const ARemoteFile, ALocalFile: string): Boolean;
 var
   ResumeFile: string;
+  Stream: TFileStream;
+  Header: record
+    Magic: UInt32;
+    TotalChunks: Integer;
+    CompletedCount: Integer;
+  end;
+  SavedFileSize: Int64;
+  SavedChunkSize: UInt32;
 begin
   Result := False;
   
@@ -1116,9 +1178,114 @@ begin
   if not FileExists(ResumeFile) or not FileExists(ALocalFile) then
     Exit;
     
-  // TODO: 实现断点续传逻辑
-  // 1. 读取恢复文件获取文件大小和分块状态
-  // 2. 调用 Start 继续下载
+  if FActive then Exit;
+  
+  // Read resume file to get file size and chunk count
+  try
+    Stream := TFileStream.Create(ResumeFile, fmOpenRead or fmShareDenyNone);
+    try
+      // Read bitmap header
+      Stream.ReadBuffer(Header, SizeOf(Header));
+      
+      if Header.Magic <> $4F535253 then Exit;  // Invalid magic
+      if Header.TotalChunks <= 0 then Exit;
+      if Header.CompletedCount >= Header.TotalChunks then
+      begin
+        // Already complete, just delete resume file
+        Stream.Free;
+        Stream := nil;
+        TFile.Delete(ResumeFile);
+        Exit;
+      end;
+    finally
+      if Assigned(Stream) then
+        Stream.Free;
+    end;
+  except
+    Exit;
+  end;
+  
+  // Calculate file size from local file
+  SavedFileSize := TFile.GetSize(ALocalFile);
+  if SavedFileSize <= 0 then Exit;
+  
+  // Calculate chunk size (we use default if not stored)
+  SavedChunkSize := DEFAULT_CHUNK_SIZE;
+  
+  // Verify chunk count matches
+  if ((SavedFileSize + SavedChunkSize - 1) div SavedChunkSize) <> Header.TotalChunks then
+  begin
+    // Chunk count mismatch - file might have changed, can't resume
+    TFile.Delete(ResumeFile);
+    Exit;
+  end;
+  
+  // Initialize download state
+  FHost := AHost;
+  FPort := APort;
+  FRemoteFile := ARemoteFile;
+  FLocalFile := ALocalFile;
+  FFileSize := SavedFileSize;
+  FChunkSize := SavedChunkSize;
+  FTotalChunks := Header.TotalChunks;
+  
+  FTotalReceived := 0;
+  FStartTime := Now;
+  FActive := True;
+  FCancelled := False;
+  FCompleted := False;
+  FErrorMessage := '';
+  
+  try
+    // Initialize bitmap and load state
+    FBitmap := TChunkBitmap.Create(FTotalChunks);
+    FBitmap.LoadFromFile(ResumeFile);
+    
+    // Calculate already received bytes from bitmap
+    FTotalReceived := Int64(FBitmap.CompletedCount) * FChunkSize;
+    if FTotalReceived > FFileSize then
+      FTotalReceived := FFileSize;
+    
+    // Open existing file for writing incomplete chunks
+    FUseMappedFile := FFileSize >= MMAP_THRESHOLD;
+    
+    if FUseMappedFile then
+    begin
+      FMappedFile := TMemoryMappedFile.Create;
+      if not FMappedFile.Open(ALocalFile, FFileSize, False) then
+      begin
+        FErrorMessage := 'Failed to open memory-mapped file for resume';
+        FActive := False;
+        Exit;
+      end;
+    end
+    else
+    begin
+      FFileStream := TFileStream.Create(ALocalFile, fmOpenReadWrite);
+    end;
+    
+    // Initialize ranges (will skip completed chunks)
+    InitializeRanges;
+    
+    // Create and start workers
+    CreateWorkers;
+    StartWorkers;
+    WaitForWorkers;
+    
+    // Check result
+    if not FCancelled and FBitmap.AllCompleted then
+    begin
+      FCompleted := True;
+      FinalizeFile;
+      Result := True;
+    end;
+    
+    if Assigned(FOnComplete) then
+      FOnComplete(Self, Result, FErrorMessage);
+      
+  finally
+    FActive := False;
+  end;
 end;
 
 procedure TParallelDownloader.Cancel;

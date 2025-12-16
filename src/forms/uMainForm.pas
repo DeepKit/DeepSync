@@ -758,7 +758,6 @@ var
   Task: TOmniTask;
   LocalDlg: TNewLocalTaskForm;
   RemoteDlg: TNewRemoteTaskForm;
-  CloudDlg: TNewCloudTaskForm;
   LocalData: TLocalTaskData;
   RemoteData: TRemoteTaskData;
   Devices: TArray<TSTDevice>;
