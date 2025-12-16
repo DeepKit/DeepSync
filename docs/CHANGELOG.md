@@ -2,6 +2,44 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.1.0 (2025-12-16)
+
+Highlights
+- Complete cloud storage integration (S3/Aliyun Drive/OneDrive/Baidu Pan)
+- Security enhancement: DPAPI encrypted credential storage
+- Performance optimization and stability improvements
+
+Added
+- Cloud Storage:
+  - `uAliyunDriveClient.pas` - Aliyun Drive (alipan) with OAuth2 PKCE
+  - `uOneDriveClient.pas` - Microsoft OneDrive via Graph API
+  - `uBaiduPanClient.pas` - Baidu Pan with chunked upload (4MB)
+  - `uNewCloudTaskForm.pas` - Cloud sync task creation UI
+  - `uCloudPathBrowserForm.pas` - Cloud path browser dialog
+  - Recursive directory sync for all cloud providers
+  - Incremental sync (file size/time comparison)
+- Security:
+  - DPAPI encryption for AccessToken, RefreshToken, S3SecretKey
+  - Backward compatible with unencrypted legacy format
+- Performance:
+  - Parallel download with bandwidth adaptation
+  - Resume support (.osresum state files)
+
+Changed
+- Cloud tasks now stored with `credentialsEncrypted` flag
+- Improved memory management (fixed 3 memory leaks)
+
+Fixed
+- `TS3ConfigBuilder` destructor memory leak
+- `TLogger.FClassLock` not freed in finalization
+- `TNetworkRecoveryManager.FLock` not freed in finalization
+
+Tests
+- 266 tests total, 252 passed, 14 ignored (require credentials)
+- Zero memory leaks reported
+
+---
+
 ## v1.1.0-rc.1 (2025-12-14)
 
 Highlights

@@ -21,7 +21,7 @@ $DelphiPath = "d:\Program Files (x86)\Embarcadero\Studio\23.0"
 $DCC64 = Join-Path $DelphiPath "bin\dcc64.exe"
 
 # Version info
-$Version = "1.0.0"
+$Version = "1.1.0"
 $BuildDate = Get-Date -Format "yyyy-MM-dd"
 
 Write-Host "======================================" -ForegroundColor Cyan
