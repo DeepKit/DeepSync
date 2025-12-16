@@ -136,9 +136,12 @@ implementation
 uses
   System.DateUtils,
   System.Hash,
+  System.NetEncoding,
+  System.RegularExpressions,
   UniBase.Manager,
   UniBase.Config,
   UniBase.i18n,
+  UniBase.Security,
   uAliyunDriveClient,
   uOneDriveClient,
   uBaiduPanClient,
@@ -154,6 +157,49 @@ begin
   P1 := IncludeTrailingPathDelimiter(LowerCase(Path1));
   P2 := IncludeTrailingPathDelimiter(LowerCase(Path2));
   Result := (P1 = P2) or P1.StartsWith(P2) or P2.StartsWith(P1);
+end;
+
+// 加密字符串并返回 Base64 编码
+function EncryptCredential(const APlainText: string): string;
+var
+  EncBytes: TBytes;
+begin
+  if APlainText = '' then
+    Exit('');
+  try
+    EncBytes := ProtectStringDpapi(APlainText);
+    Result := TNetEncoding.Base64.EncodeBytesToString(EncBytes);
+  except
+    Result := APlainText;  // 加密失败则保留原文
+  end;
+end;
+
+// 解密 Base64 编码的字符串
+function DecryptCredential(const AEncrypted: string): string;
+var
+  EncBytes: TBytes;
+begin
+  if AEncrypted = '' then
+    Exit('');
+  try
+    // 尝试 Base64 解码
+    EncBytes := TNetEncoding.Base64.DecodeStringToBytes(AEncrypted);
+    if Length(EncBytes) > 0 then
+      Result := UnprotectStringDpapi(EncBytes)
+    else
+      Result := AEncrypted;  // 不是有效 Base64，可能是旧版明文
+  except
+    // 解密失败或不是 DPAPI 格式，假定为旧版明文存储
+    Result := AEncrypted;
+  end;
+end;
+
+// 检查字符串是否是加密格式（Base64 编码的 DPAPI 数据）
+function IsEncryptedCredential(const AValue: string): Boolean;
+begin
+  // DPAPI 加密后的 Base64 通常以特定模式开头，但最可靠的是尝试解密
+  // 简单检查：如果符合 Base64 格式且较长，可能是加密的
+  Result := (Length(AValue) > 100) and TRegEx.IsMatch(AValue, '^[A-Za-z0-9+/=]+$');
 end;
 
 // 计算文件 MD5 哈希（用于与 S3 ETag 比对）
@@ -788,15 +834,29 @@ begin
         else Task.FCloudTaskData.Direction := ctdTwoWay;
         end;
 
+        // 检查是否为加密格式（向后兼容旧版明文存储）
+        var IsEncrypted := JSONObj.GetValue<Boolean>('credentialsEncrypted', False);
+        
         // Auth (Aliyun)
         Task.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
         Task.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
-        Task.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
-        Task.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
+        if IsEncrypted then
+        begin
+          Task.FCloudTaskData.AccessToken := DecryptCredential(JSONObj.GetValue<string>('accessToken', ''));
+          Task.FCloudTaskData.RefreshToken := DecryptCredential(JSONObj.GetValue<string>('refreshToken', ''));
+        end
+        else
+        begin
+          Task.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
+          Task.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
+        end;
         Task.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
         // Auth (S3)
         Task.FCloudTaskData.S3AccessKey := JSONObj.GetValue<string>('s3AccessKey', '');
-        Task.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
+        if IsEncrypted then
+          Task.FCloudTaskData.S3SecretKey := DecryptCredential(JSONObj.GetValue<string>('s3SecretKey', ''))
+        else
+          Task.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
         Task.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
         Task.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
         // Auth (OneDrive)
@@ -865,20 +925,22 @@ begin
       end;
       JSONObj.AddPair('direction', TJSONNumber.Create(DirInt));
 
-      // Auth (Aliyun)
+      // Auth (Aliyun) - 加密敏感凭据
       JSONObj.AddPair('domainId', Task.CloudTaskData.DomainId);
       JSONObj.AddPair('clientId', Task.CloudTaskData.ClientId);
-      JSONObj.AddPair('accessToken', Task.CloudTaskData.AccessToken);
-      JSONObj.AddPair('refreshToken', Task.CloudTaskData.RefreshToken);
+      JSONObj.AddPair('accessToken', EncryptCredential(Task.CloudTaskData.AccessToken));
+      JSONObj.AddPair('refreshToken', EncryptCredential(Task.CloudTaskData.RefreshToken));
       JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(Task.CloudTaskData.TokenExpiresAt));
-      // Auth (S3)
+      // Auth (S3) - 加密 SecretKey
       JSONObj.AddPair('s3AccessKey', Task.CloudTaskData.S3AccessKey);
-      JSONObj.AddPair('s3SecretKey', Task.CloudTaskData.S3SecretKey);
+      JSONObj.AddPair('s3SecretKey', EncryptCredential(Task.CloudTaskData.S3SecretKey));
       JSONObj.AddPair('s3Endpoint', Task.CloudTaskData.S3Endpoint);
       JSONObj.AddPair('s3Region', Task.CloudTaskData.S3Region);
       // Auth (OneDrive)
       JSONObj.AddPair('oneDriveClientId', Task.CloudTaskData.OneDriveClientId);
       JSONObj.AddPair('oneDriveRedirectUri', Task.CloudTaskData.OneDriveRedirectUri);
+      // 版本标记用于识别加密格式
+      JSONObj.AddPair('credentialsEncrypted', TJSONBool.Create(True));
       // Conflict strategy
       case Task.CloudTaskData.ConflictStrategy of
         ccsLocalPriority: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(0));
