@@ -373,4 +373,9 @@ object MainForm: TMainForm
       Text = #63458' '#36816#34892#20013' | '#24635#20219#21153': 4 | '#36816#34892#20013': 1 | 1 '#35774#22791#22312#32447
     end
   end
+  object FDGUIxWaitCursor1: TFDGUIxWaitCursor
+    Provider = 'FMX'
+    Left = 432
+    Top = 306
+  end
 end

@@ -7,7 +7,9 @@ uses
   FMX.Forms,
   FMX.Dialogs,
   UniBase.Manager,
+  UniBase.Config,
   {$IFDEF MSWINDOWS}
+  Winapi.Windows,
   uSingleInstance in 'src\core\uSingleInstance.pas',
   uAutoStart in 'src\core\uAutoStart.pas',
   uTrayIcon in 'src\core\uTrayIcon.pas',
@@ -57,6 +59,68 @@ var
   RootPathFile: string;
   UB: TUniBaseManager;
 
+function DetectSystemLanguage: string;
+{$IFDEF MSWINDOWS}
+var
+  LangID: Winapi.Windows.LANGID;
+  Primary: Word;
+begin
+  // 使用 Windows 用户界面语言作为默认界面语言
+  LangID := Winapi.Windows.GetUserDefaultUILanguage;
+  Primary := LangID and $3FF;
+  case Primary of
+    Winapi.Windows.LANG_CHINESE:
+      Result := 'zh-CN';
+    Winapi.Windows.LANG_ENGLISH:
+      Result := 'en-US';
+  else
+    // 其他语言暂时回退到英文（可按需扩展到更多语言代码）
+    Result := 'en-US';
+  end;
+end;
+{$ELSE}
+begin
+  // 非 Windows 平台暂时统一使用英文
+  Result := 'en-US';
+end;
+{$ENDIF}
+
+/// <summary>
+/// 解析初始语言：优先用户配置，其次系统语言
+/// 配置键:
+///   UI.LanguageMode = 'auto' | 'fixed'
+///   UI.Language = 'zh-CN' | 'en-US' | ...
+/// </summary>
+function ResolveInitialLanguage: string;
+var
+  Mode: string;
+  Lang: string;
+begin
+  // 1. 读取语言模式，默认 auto（跟随系统）
+  Mode := GetConfig('UI.LanguageMode', 'auto');
+
+  // 2. 读取固定语言值
+  Lang := GetConfig('UI.Language', '');
+
+  if SameText(Mode, 'fixed') and (Lang <> '') then
+  begin
+    // 用户已经显式选过某个语言
+    Result := Lang;
+    Exit;
+  end;
+
+  // 3. 其余情况都按系统语言自动决定
+  Result := DetectSystemLanguage;
+
+  // 4. 第一次运行时，把自动选择结果存一份，作为默认值
+  if Lang = '' then
+  begin
+    SetConfig('UI.Language', Result);
+    // 保持 auto 模式，后续用户可在设置中切换为 fixed
+    SetConfig('UI.LanguageMode', 'auto');
+  end;
+end;
+
 begin
   {$IFDEF MSWINDOWS}
   // 单实例检查
@@ -84,8 +148,9 @@ begin
       Exit;
     end;
 
-    // 设置初始语言为英文，避免在翻译前出现乱码
-    UB.I18n.CurrentLanguage := 'en-US';
+    // 使用 UniBase 的 i18n，在启动时根据配置/操作系统语言选择界面语言
+    // 优先级：用户配置 (fixed) > 系统语言 (auto)
+    UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
 

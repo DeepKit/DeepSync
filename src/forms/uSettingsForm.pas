@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
-  FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox,
+  FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox,
   uAppTheme;
 
 type
@@ -71,17 +71,53 @@ type
     FEditMyDeviceID: TEdit;
     FBtnCopyID: TRectangle;
     FLblBtnCopyID: TLabel;
+    FBtnShowQR: TRectangle;
+    FLblBtnShowQR: TLabel;
     FLblRemoteHint: TLabel;
+    // 快传设置
+    FLayoutQuickShare: TLayout;
+    FLblQuickShareTitle: TLabel;
+    FLblSoundNotification: TLabel;
+    FSwitchSoundNotification: TSwitch;
+    FLblE2EEncryption: TLabel;
+    FSwitchE2EEncryption: TSwitch;
+    FLblE2EKey: TLabel;
+    FEditE2EKey: TEdit;
+    FBtnGenerateKey: TRectangle;
+    FLblBtnGenerateKey: TLabel;
+    FLblE2EHint: TLabel;
+    // 语言设置
+    FLayoutLanguage: TLayout;
+    FLblLanguageTitle: TLabel;
+    FLblLanguage: TLabel;
+    FCboLanguage: TComboBox;
+    FLblFollowSystem: TLabel;
+    FSwitchFollowSystem: TSwitch;
+    // 主题设置
+    FLayoutTheme: TLayout;
+    FLblThemeTitle: TLabel;
+    FLblThemeMode: TLabel;
+    FCboThemeMode: TComboBox;
     {$IFDEF MSWINDOWS}
     procedure CreateStartupControls;
     {$ENDIF}
     procedure CreateRemoteControls;
+    procedure CreateQuickShareControls;
+    procedure CreateLanguageControls;
+    procedure CreateThemeControls;
     procedure BtnCopyIDClick(Sender: TObject);
+    procedure BtnShowQRClick(Sender: TObject);
+    procedure BtnGenerateKeyClick(Sender: TObject);
+    procedure SwitchFollowSystemSwitch(Sender: TObject);
     procedure LoadMyDeviceID;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure LoadSettings;
     procedure SaveSettings;
+    procedure LoadLanguageSettings;
+    procedure SaveLanguageSettings;
+    procedure LoadThemeSettings;
+    procedure SaveThemeSettings;
   public
   end;
 
@@ -93,11 +129,12 @@ implementation
 {$R *.fmx}
 
 uses
-  uAppConfig, uSyncthingAPI, uSyncthingModels
+  uAppConfig, uSyncthingAPI, uSyncthingModels, uQRCode, uQuickShareCrypto
   {$IFDEF MSWINDOWS}
   , uAutoStart
   {$ENDIF}
-  , FMX.Platform, System.Rtti, UniBase.i18n;
+  , FMX.Platform, System.Rtti, UniBase.i18n, UniBase.Config, UniBase.Manager,
+  FMX.DialogService;
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
@@ -105,6 +142,9 @@ begin
   CreateStartupControls;
   {$ENDIF}
   CreateRemoteControls;
+  CreateQuickShareControls;
+  CreateLanguageControls;
+  CreateThemeControls;
   ApplyTheme;
   InitializeUI;
   LoadSettings;
@@ -155,7 +195,7 @@ begin
   FBtnCopyID.Parent := FLayoutRemote;
   FBtnCopyID.Position.X := 370;
   FBtnCopyID.Position.Y := 55;
-  FBtnCopyID.Width := 80;
+  FBtnCopyID.Width := 60;
   FBtnCopyID.Height := 28;
   FBtnCopyID.Fill.Color := TAppTheme.Primary;
   FBtnCopyID.XRadius := 6;
@@ -172,6 +212,29 @@ begin
   FLblBtnCopyID.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnCopyID.HitTest := False;
   
+  // QR码按钮
+  FBtnShowQR := TRectangle.Create(Self);
+  FBtnShowQR.Parent := FLayoutRemote;
+  FBtnShowQR.Position.X := 435;
+  FBtnShowQR.Position.Y := 55;
+  FBtnShowQR.Width := 60;
+  FBtnShowQR.Height := 28;
+  FBtnShowQR.Fill.Color := TAppTheme.BgInput;
+  FBtnShowQR.Stroke.Color := TAppTheme.Border;
+  FBtnShowQR.XRadius := 6;
+  FBtnShowQR.YRadius := 6;
+  FBtnShowQR.OnClick := BtnShowQRClick;
+  FBtnShowQR.Cursor := crHandPoint;
+  
+  FLblBtnShowQR := TLabel.Create(Self);
+  FLblBtnShowQR.Parent := FBtnShowQR;
+  FLblBtnShowQR.Align := TAlignLayout.Client;
+  FLblBtnShowQR.Text := 'QR';
+  FLblBtnShowQR.StyledSettings := [];
+  FLblBtnShowQR.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblBtnShowQR.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnShowQR.HitTest := False;
+  
   // 帮助说明
   FLblRemoteHint := TLabel.Create(Self);
   FLblRemoteHint.Parent := FLayoutRemote;
@@ -186,9 +249,219 @@ begin
   FLblRemoteHint.Text := T('Settings.RemoteHint');
 end;
 
+procedure TSettingsForm.CreateQuickShareControls;
+begin
+  // 创建快传设置布局
+  FLayoutQuickShare := TLayout.Create(Self);
+  FLayoutQuickShare.Parent := ScrollContent;
+  FLayoutQuickShare.Align := TAlignLayout.Top;
+  FLayoutQuickShare.Height := 180;  // 增加高度以容纳 E2E 设置
+  FLayoutQuickShare.Position.Y := FLayoutRemote.Position.Y + FLayoutRemote.Height + 10;
+  
+  // 分组标题
+  FLblQuickShareTitle := TLabel.Create(Self);
+  FLblQuickShareTitle.Parent := FLayoutQuickShare;
+  FLblQuickShareTitle.Align := TAlignLayout.Top;
+  FLblQuickShareTitle.Height := 30;
+  FLblQuickShareTitle.Text := '⚡ ' + T('Settings.QuickShareSection');
+  FLblQuickShareTitle.StyledSettings := [];
+  FLblQuickShareTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblQuickShareTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 声音提示标签
+  FLblSoundNotification := TLabel.Create(Self);
+  FLblSoundNotification.Parent := FLayoutQuickShare;
+  FLblSoundNotification.Position.X := 10;
+  FLblSoundNotification.Position.Y := 40;
+  FLblSoundNotification.Width := 200;
+  FLblSoundNotification.Text := T('Settings.SoundNotification');
+  FLblSoundNotification.StyledSettings := [];
+  FLblSoundNotification.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 声音提示开关
+  FSwitchSoundNotification := TSwitch.Create(Self);
+  FSwitchSoundNotification.Parent := FLayoutQuickShare;
+  FSwitchSoundNotification.Position.X := 220;
+  FSwitchSoundNotification.Position.Y := 40;
+  
+  // E2E 加密标签
+  FLblE2EEncryption := TLabel.Create(Self);
+  FLblE2EEncryption.Parent := FLayoutQuickShare;
+  FLblE2EEncryption.Position.X := 10;
+  FLblE2EEncryption.Position.Y := 70;
+  FLblE2EEncryption.Width := 200;
+  FLblE2EEncryption.Text := T('Settings.E2EEncryption');
+  FLblE2EEncryption.StyledSettings := [];
+  FLblE2EEncryption.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // E2E 加密开关
+  FSwitchE2EEncryption := TSwitch.Create(Self);
+  FSwitchE2EEncryption.Parent := FLayoutQuickShare;
+  FSwitchE2EEncryption.Position.X := 220;
+  FSwitchE2EEncryption.Position.Y := 70;
+  
+  // 共享密钥标签
+  FLblE2EKey := TLabel.Create(Self);
+  FLblE2EKey.Parent := FLayoutQuickShare;
+  FLblE2EKey.Position.X := 10;
+  FLblE2EKey.Position.Y := 105;
+  FLblE2EKey.Width := 200;
+  FLblE2EKey.Text := T('Settings.E2ESharedKey');
+  FLblE2EKey.StyledSettings := [];
+  FLblE2EKey.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 共享密钥输入框
+  FEditE2EKey := TEdit.Create(Self);
+  FEditE2EKey.Parent := FLayoutQuickShare;
+  FEditE2EKey.Position.X := 10;
+  FEditE2EKey.Position.Y := 125;
+  FEditE2EKey.Width := 300;
+  FEditE2EKey.Height := 28;
+  FEditE2EKey.Password := True;  // 密码模式显示
+  FEditE2EKey.TextPrompt := T('Settings.E2EKeyPlaceholder');
+  
+  // 生成密钥按钮
+  FBtnGenerateKey := TRectangle.Create(Self);
+  FBtnGenerateKey.Parent := FLayoutQuickShare;
+  FBtnGenerateKey.Position.X := 320;
+  FBtnGenerateKey.Position.Y := 125;
+  FBtnGenerateKey.Width := 80;
+  FBtnGenerateKey.Height := 28;
+  FBtnGenerateKey.Fill.Color := TAppTheme.Primary;
+  FBtnGenerateKey.XRadius := 6;
+  FBtnGenerateKey.YRadius := 6;
+  FBtnGenerateKey.OnClick := BtnGenerateKeyClick;
+  FBtnGenerateKey.Cursor := crHandPoint;
+  
+  FLblBtnGenerateKey := TLabel.Create(Self);
+  FLblBtnGenerateKey.Parent := FBtnGenerateKey;
+  FLblBtnGenerateKey.Align := TAlignLayout.Client;
+  FLblBtnGenerateKey.Text := T('Settings.GenerateKey');
+  FLblBtnGenerateKey.StyledSettings := [];
+  FLblBtnGenerateKey.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  FLblBtnGenerateKey.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnGenerateKey.HitTest := False;
+  
+  // E2E 说明
+  FLblE2EHint := TLabel.Create(Self);
+  FLblE2EHint.Parent := FLayoutQuickShare;
+  FLblE2EHint.Position.X := 10;
+  FLblE2EHint.Position.Y := 158;
+  FLblE2EHint.Width := 450;
+  FLblE2EHint.Height := 20;
+  FLblE2EHint.Text := T('Settings.E2EHint');
+  FLblE2EHint.StyledSettings := [];
+  FLblE2EHint.TextSettings.Font.Size := 11;
+  FLblE2EHint.TextSettings.FontColor := TAppTheme.TextMuted;
+end;
+
+procedure TSettingsForm.CreateLanguageControls;
+begin
+  // 创建语言设置布局
+  FLayoutLanguage := TLayout.Create(Self);
+  FLayoutLanguage.Parent := ScrollContent;
+  FLayoutLanguage.Align := TAlignLayout.Top;
+  FLayoutLanguage.Height := 110;
+  FLayoutLanguage.Position.Y := FLayoutQuickShare.Position.Y + FLayoutQuickShare.Height + 10;
+  
+  // 分组标题
+  FLblLanguageTitle := TLabel.Create(Self);
+  FLblLanguageTitle.Parent := FLayoutLanguage;
+  FLblLanguageTitle.Align := TAlignLayout.Top;
+  FLblLanguageTitle.Height := 30;
+  FLblLanguageTitle.Text := '🌐 ' + T('Settings.LanguageSection');
+  FLblLanguageTitle.StyledSettings := [];
+  FLblLanguageTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblLanguageTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 跟随系统标签
+  FLblFollowSystem := TLabel.Create(Self);
+  FLblFollowSystem.Parent := FLayoutLanguage;
+  FLblFollowSystem.Position.X := 10;
+  FLblFollowSystem.Position.Y := 40;
+  FLblFollowSystem.Width := 200;
+  FLblFollowSystem.Text := T('Settings.FollowSystemLanguage');
+  FLblFollowSystem.StyledSettings := [];
+  FLblFollowSystem.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 跟随系统开关
+  FSwitchFollowSystem := TSwitch.Create(Self);
+  FSwitchFollowSystem.Parent := FLayoutLanguage;
+  FSwitchFollowSystem.Position.X := 220;
+  FSwitchFollowSystem.Position.Y := 40;
+  FSwitchFollowSystem.OnSwitch := SwitchFollowSystemSwitch;
+  
+  // 语言选择标签
+  FLblLanguage := TLabel.Create(Self);
+  FLblLanguage.Parent := FLayoutLanguage;
+  FLblLanguage.Position.X := 10;
+  FLblLanguage.Position.Y := 75;
+  FLblLanguage.Width := 200;
+  FLblLanguage.Text := T('Settings.Language');
+  FLblLanguage.StyledSettings := [];
+  FLblLanguage.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 语言下拉框
+  FCboLanguage := TComboBox.Create(Self);
+  FCboLanguage.Parent := FLayoutLanguage;
+  FCboLanguage.Position.X := 220;
+  FCboLanguage.Position.Y := 70;
+  FCboLanguage.Width := 180;
+  FCboLanguage.Height := 28;
+  
+  // 添加内置语言选项 (zh-CN 和 en-US)
+  FCboLanguage.Items.AddObject('简体中文', TObject(PChar('zh-CN')));
+  FCboLanguage.Items.AddObject('English', TObject(PChar('en-US')));
+end;
+
+procedure TSettingsForm.CreateThemeControls;
+begin
+  // 创建主题设置布局
+  FLayoutTheme := TLayout.Create(Self);
+  FLayoutTheme.Parent := ScrollContent;
+  FLayoutTheme.Align := TAlignLayout.Top;
+  FLayoutTheme.Height := 80;
+  FLayoutTheme.Position.Y := FLayoutLanguage.Position.Y + FLayoutLanguage.Height + 10;
+  
+  // 分组标题
+  FLblThemeTitle := TLabel.Create(Self);
+  FLblThemeTitle.Parent := FLayoutTheme;
+  FLblThemeTitle.Align := TAlignLayout.Top;
+  FLblThemeTitle.Height := 30;
+  FLblThemeTitle.Text := '🎨 ' + T('Settings.ThemeSection');
+  FLblThemeTitle.StyledSettings := [];
+  FLblThemeTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblThemeTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  
+  // 主题模式标签
+  FLblThemeMode := TLabel.Create(Self);
+  FLblThemeMode.Parent := FLayoutTheme;
+  FLblThemeMode.Position.X := 10;
+  FLblThemeMode.Position.Y := 40;
+  FLblThemeMode.Width := 200;
+  FLblThemeMode.Text := T('Settings.ThemeMode');
+  FLblThemeMode.StyledSettings := [];
+  FLblThemeMode.TextSettings.FontColor := TAppTheme.TextPrimary;
+  
+  // 主题模式下拉框
+  FCboThemeMode := TComboBox.Create(Self);
+  FCboThemeMode.Parent := FLayoutTheme;
+  FCboThemeMode.Position.X := 220;
+  FCboThemeMode.Position.Y := 35;
+  FCboThemeMode.Width := 180;
+  FCboThemeMode.Height := 28;
+  
+  // 添加主题选项
+  FCboThemeMode.Items.Add(T('Settings.ThemeSystem'));  // 跟随系统
+  FCboThemeMode.Items.Add(T('Settings.ThemeLight'));   // 浅色
+  FCboThemeMode.Items.Add(T('Settings.ThemeDark'));    // 深色
+end;
+
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
 var
   ClipboardService: IFMXClipboardService;
+  Btn: TLabel;
+  Proc: TThreadProcedure;
 begin
   if FEditMyDeviceID.Text = '' then Exit;
   
@@ -197,21 +470,108 @@ begin
     ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
     FLblBtnCopyID.Text := '✓ ' + T('Settings.CopyIDSucceeded');
     // 2秒后恢复
+    Btn := FLblBtnCopyID;
     TThread.CreateAnonymousThread(procedure
     begin
       Sleep(2000);
-      TThread.Queue(nil, procedure
+      Proc := procedure
       begin
-        if Assigned(FLblBtnCopyID) then
-          FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
-      end);
+        if Assigned(Btn) then
+          Btn.Text := '📋 ' + T('Settings.CopyID');
+      end;
+      TThread.Queue(nil, Proc);
     end).Start;
   end;
+end;
+
+procedure TSettingsForm.BtnShowQRClick(Sender: TObject);
+var
+  QRGen: TQRCodeGenerator;
+  QRBitmap: TBitmap;
+  QRForm: TForm;
+  QRImage: TImage;
+  LblHint: TLabel;
+  DeviceID: string;
+begin
+  DeviceID := FEditMyDeviceID.Text;
+  if DeviceID = '' then
+  begin
+    ShowMessage(T('Settings.MyDeviceIDUnavailable'));
+    Exit;
+  end;
+  
+  QRGen := TQRCodeGenerator.Create;
+  try
+    if not QRGen.Generate(DeviceID, qrMedium) then
+    begin
+      ShowMessage('QR code generation failed');
+      Exit;
+    end;
+    
+    QRBitmap := QRGen.ToBitmap(6, 2, TAlphaColorRec.Black, TAlphaColorRec.White);
+    try
+      // 创建弹出窗口显示 QR 码
+      QRForm := TForm.CreateNew(Self);
+      try
+        QRForm.Caption := T('Settings.QRCodeTitle');
+        QRForm.ClientWidth := 280;
+        QRForm.ClientHeight := 320;
+        QRForm.Position := TFormPosition.ScreenCenter;
+        QRForm.BorderStyle := TFmxFormBorderStyle.ToolWindow;
+        QRForm.FormStyle := TFormStyle.StayOnTop;
+        
+        QRImage := TImage.Create(QRForm);
+        QRImage.Parent := QRForm;
+        QRImage.Align := TAlignLayout.Top;
+        QRImage.Height := 250;
+        QRImage.Margins.Left := 15;
+        QRImage.Margins.Top := 15;
+        QRImage.Margins.Right := 15;
+        QRImage.WrapMode := TImageWrapMode.Fit;
+        QRImage.Bitmap.Assign(QRBitmap);
+        
+        LblHint := TLabel.Create(QRForm);
+        LblHint.Parent := QRForm;
+        LblHint.Align := TAlignLayout.Client;
+        LblHint.Margins.Left := 15;
+        LblHint.Margins.Right := 15;
+        LblHint.Margins.Bottom := 15;
+        LblHint.TextSettings.HorzAlign := TTextAlign.Center;
+        LblHint.StyledSettings := [];
+        LblHint.TextSettings.Font.Size := 11;
+        LblHint.TextSettings.FontColor := TAppTheme.TextSecondary;
+        LblHint.WordWrap := True;
+        LblHint.Text := T('Settings.QRCodeHint');
+        
+        QRForm.ShowModal;
+      finally
+        QRForm.Free;
+      end;
+    finally
+      QRBitmap.Free;
+    end;
+  finally
+    QRGen.Free;
+  end;
+ end;
+
+procedure TSettingsForm.BtnGenerateKeyClick(Sender: TObject);
+begin
+  if Assigned(FEditE2EKey) then
+    FEditE2EKey.Text := TQuickShareCrypto.GenerateSharedKey;
+end;
+
+procedure TSettingsForm.SwitchFollowSystemSwitch(Sender: TObject);
+begin
+  // 开关改变时禁用/启用语言下拉框
+  if Assigned(FCboLanguage) then
+    FCboLanguage.Enabled := not FSwitchFollowSystem.IsChecked;
 end;
 
 procedure TSettingsForm.LoadMyDeviceID;
 var
   Form: TSettingsForm;
+  Proc: TThreadProcedure;
 begin
   Form := Self;
   TThread.CreateAnonymousThread(procedure
@@ -222,7 +582,7 @@ begin
   begin
     MyID := '';
     try
-      API := TSyncthingAPI.Create('http://127.0.0.1:8384', '');
+      API := TSyncthingAPI.Create('http://*********:8384', '');
       try
         if API.Connect then
         begin
@@ -235,7 +595,7 @@ begin
     except
     end;
     
-    TThread.Queue(nil, procedure
+    Proc := procedure
     begin
       if Assigned(Form) and Assigned(Form.FEditMyDeviceID) then
       begin
@@ -244,7 +604,8 @@ begin
         else
           Form.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
       end;
-    end);
+    end;
+    TThread.Queue(nil, Proc);
   end).Start;
 end;
 
@@ -412,10 +773,66 @@ begin
   SwitchDebugOutput.IsChecked := Config.Log.EnableDebugOutput;
   SwitchFileLogging.IsChecked := Config.Log.EnableFileLogging;
   
+  // 快传设置
+  if Assigned(FSwitchSoundNotification) then
+    FSwitchSoundNotification.IsChecked := Config.QuickShare.EnableSoundNotification;
+  
+  // E2E 加密设置
+  if Assigned(FSwitchE2EEncryption) then
+    FSwitchE2EEncryption.IsChecked := Config.QuickShare.EnableE2EEncryption;
+  if Assigned(FEditE2EKey) then
+    FEditE2EKey.Text := Config.QuickShare.E2ESharedKey;
+  
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
     FSwitchAutoStart.IsChecked := TAutoStart.IsEnabled;
   {$ENDIF}
+  
+  // 语言设置
+  LoadLanguageSettings;
+  
+  // 主题设置
+  LoadThemeSettings;
+end;
+
+procedure TSettingsForm.LoadLanguageSettings;
+var
+  Mode, Lang: string;
+  I: Integer;
+begin
+  // 从 UniBase.Config 读取语言设置
+  Mode := GetConfig('UI.LanguageMode', 'auto');
+  Lang := GetConfig('UI.Language', 'zh-CN');
+  
+  // 设置“跟随系统”开关
+  if Assigned(FSwitchFollowSystem) then
+  begin
+    FSwitchFollowSystem.IsChecked := SameText(Mode, 'auto');
+    // 更新下拉框状态
+    if Assigned(FCboLanguage) then
+      FCboLanguage.Enabled := not FSwitchFollowSystem.IsChecked;
+  end;
+  
+  // 设置语言下拉框选中项
+  if Assigned(FCboLanguage) then
+  begin
+    for I := 0 to FCboLanguage.Items.Count - 1 do
+    begin
+      if SameText(Lang, 'zh-CN') and (I = 0) then
+      begin
+        FCboLanguage.ItemIndex := 0;
+        Break;
+      end
+      else if SameText(Lang, 'en-US') and (I = 1) then
+      begin
+        FCboLanguage.ItemIndex := 1;
+        Break;
+      end;
+    end;
+    // 默认选择第一项
+    if FCboLanguage.ItemIndex < 0 then
+      FCboLanguage.ItemIndex := 0;
+  end;
 end;
 
 procedure TSettingsForm.SaveSettings;
@@ -425,6 +842,7 @@ var
   FileCopyConfig: TFileCopyConfig;
   RecycleConfig: TRecycleBinConfig;
   LogConfig: TLogConfig;
+  QuickShareConfig: TQuickShareConfig;
 begin
   Config := AppConfig;
   
@@ -453,6 +871,22 @@ begin
   LogConfig.EnableFileLogging := SwitchFileLogging.IsChecked;
   Config.Log := LogConfig;
   
+  // 快传设置
+  QuickShareConfig := Config.QuickShare;
+  if Assigned(FSwitchSoundNotification) then
+    QuickShareConfig.EnableSoundNotification := FSwitchSoundNotification.IsChecked;
+  if Assigned(FSwitchE2EEncryption) then
+    QuickShareConfig.EnableE2EEncryption := FSwitchE2EEncryption.IsChecked;
+  if Assigned(FEditE2EKey) then
+  begin
+    QuickShareConfig.E2ESharedKey := FEditE2EKey.Text;
+    // 如果密钥变化，清除已派生的密钥
+    TQuickShareCrypto.ClearKey;
+    if QuickShareConfig.EnableE2EEncryption and (QuickShareConfig.E2ESharedKey <> '') then
+      TQuickShareCrypto.SetSharedKey(QuickShareConfig.E2ESharedKey);
+  end;
+  Config.QuickShare := QuickShareConfig;
+  
   // 保存到文件
   Config.SaveToFile;
   
@@ -460,6 +894,81 @@ begin
   if Assigned(FSwitchAutoStart) then
     TAutoStart.SetEnabled(FSwitchAutoStart.IsChecked);
   {$ENDIF}
+  
+  // 保存语言设置
+  SaveLanguageSettings;
+  
+  // 保存主题设置
+  SaveThemeSettings;
+end;
+
+procedure TSettingsForm.SaveLanguageSettings;
+var
+  NewMode, NewLang, OldLang: string;
+begin
+  // 确定语言模式
+  if Assigned(FSwitchFollowSystem) and FSwitchFollowSystem.IsChecked then
+    NewMode := 'auto'
+  else
+    NewMode := 'fixed';
+  
+  // 确定语言代码
+  if Assigned(FCboLanguage) and (FCboLanguage.ItemIndex >= 0) then
+  begin
+    case FCboLanguage.ItemIndex of
+      0: NewLang := 'zh-CN';
+      1: NewLang := 'en-US';
+    else
+      NewLang := 'en-US';
+    end;
+  end
+  else
+    NewLang := 'en-US';
+  
+  // 获取旧语言，用于检查是否需要重启提示
+  OldLang := GetConfig('UI.Language', '');
+  
+  // 保存到 UniBase.Config
+  SetConfig('UI.LanguageMode', NewMode);
+  SetConfig('UI.Language', NewLang);
+  
+  // 如果语言改变，立即应用新语言
+  if not SameText(OldLang, NewLang) then
+  begin
+    UniBase.Manager.UniBase.I18n.CurrentLanguage := NewLang;
+    // 提示用户重启应用以完全应用新语言
+    ShowMessage(T('Settings.LanguageChangeHint'));
+  end;
+end;
+
+procedure TSettingsForm.LoadThemeSettings;
+begin
+  if not Assigned(FCboThemeMode) then Exit;
+  
+  // 根据当前主题模式设置下拉框
+  case TAppTheme.GetThemeMode of
+    tmSystem: FCboThemeMode.ItemIndex := 0;
+    tmLight: FCboThemeMode.ItemIndex := 1;
+    tmDark: FCboThemeMode.ItemIndex := 2;
+  end;
+end;
+
+procedure TSettingsForm.SaveThemeSettings;
+var
+  NewMode: TThemeMode;
+begin
+  if not Assigned(FCboThemeMode) then Exit;
+  
+  case FCboThemeMode.ItemIndex of
+    0: NewMode := tmSystem;
+    1: NewMode := tmLight;
+    2: NewMode := tmDark;
+  else
+    NewMode := tmSystem;
+  end;
+  
+  // 应用新主题
+  TAppTheme.SetThemeMode(NewMode);
 end;
 
 procedure TSettingsForm.BtnSaveClick(Sender: TObject);

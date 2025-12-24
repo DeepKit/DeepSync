@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <!-- Browser Frame -->
+  <rect x="50" y="50" width="700" height="400" rx="8" fill="#fff" stroke="#94a3b8" stroke-width="2" filter="drop-shadow(0 4px 6px rgba(0,0,0,0.1))"/>
+  <rect x="50" y="50" width="700" height="40" rx="8" fill="#f1f5f9" />
+  <rect x="50" y="80" width="700" height="10" fill="#f1f5f9" /> <!-- cover bottom rounded corners of top bar -->
+  <circle cx="80" cy="70" r="5" fill="#cbd5e1" />
+  <circle cx="100" cy="70" r="5" fill="#cbd5e1" />
+  <rect x="130" y="60" width="400" height="20" rx="4" fill="#fff" stroke="#e2e8f0" />
+  <text x="140" y="74" font-family="Arial" font-size="12" fill="#9ca3af">https://omnisync.local/share/abc-123</text>
+
+  <!-- Screen Content (Code Editor Mockup) -->
+  <rect x="52" y="92" width="696" height="356" fill="#1e293b" />
+  <rect x="80" y="120" width="200" height="20" fill="#334155" rx="4"/>
+  <rect x="80" y="150" width="300" height="10" fill="#475569" rx="2"/>
+  <rect x="80" y="170" width="250" height="10" fill="#475569" rx="2"/>
+  <rect x="80" y="190" width="180" height="10" fill="#475569" rx="2"/>
+  <rect x="80" y="230" width="350" height="10" fill="#475569" rx="2"/>
+
+  <!-- Multiple Cursors -->
+  <!-- Cursor 1: Host -->
+  <path d="M150 160 L 150 180 L 165 175 Z" fill="#fff" stroke="none" />
+  
+  <!-- Cursor 2: Guest Alice (Interacting) -->
+  <path d="M400 200 L 400 220 L 415 215 Z" fill="#f472b6" stroke="#fff" stroke-width="1" />
+  <rect x="410" y="215" width="40" height="16" rx="4" fill="#f472b6" />
+  <text x="415" y="227" font-family="Arial" font-size="10" fill="white">Alice</text>
+  <!-- Highlight circle -->
+  <circle cx="400" cy="200" r="20" stroke="#f472b6" stroke-width="2" stroke-dasharray="4 4" fill="none" opacity="0.8"/>
+
+  <!-- Cursor 3: Guest Bob -->
+  <path d="M250 300 L 250 320 L 265 315 Z" fill="#3a7afe" stroke="#fff" stroke-width="1" />
+  <rect x="260" y="315" width="30" height="16" rx="4" fill="#3a7afe" />
+  <text x="265" y="327" font-family="Arial" font-size="10" fill="white">Bob</text>
+
+  <!-- Bottom Control Bar -->
+  <rect x="250" y="400" width="300" height="40" rx="20" fill="#0f172a" stroke="#334155" />
+  <circle cx="280" cy="420" r="12" fill="#ef4444" /> <!-- Stop -->
+  <rect x="274" y="414" width="12" height="12" fill="white" rx="1" />
+  
+  <circle cx="330" cy="420" r="12" fill="#334155" /> <!-- Mic -->
+  <circle cx="380" cy="420" r="12" fill="#3a7afe" /> <!-- Pen -->
+  <circle cx="430" cy="420" r="12" fill="#334155" /> <!-- Settings -->
+  
+</svg>

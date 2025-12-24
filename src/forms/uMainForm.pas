@@ -15,9 +15,10 @@ uses
   uNewLocalTaskForm, uNewRemoteTaskForm, uDeviceManagerForm, uSettingsForm,
   uQuickShareForm, uQuickShareManager,
   uScreenShareForm, uSyncthingRelay,
-  uNewCloudTaskForm
+  uNewCloudTaskForm, uGlobalHotkeys
   {$IFDEF MSWINDOWS}
-  , uTrayIcon
+  , uTrayIcon, FireDAC.UI.Intf, FireDAC.FMXUI.Wait, FireDAC.Stan.Intf,
+  FireDAC.Comp.UI
   {$ENDIF};
 
 type
@@ -57,6 +58,7 @@ type
     LblEmptySubtitle: TLabel;
     BtnEmptyCreate: TRectangle;
     LblBtnEmptyCreate: TLabel;
+    FDGUIxWaitCursor1: TFDGUIxWaitCursor;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure FormClose(Sender: TObject; var Action: TCloseAction);
@@ -123,8 +125,12 @@ type
     procedure SaveWindowPosition;
     procedure UpdateEmptyState;
     procedure AutoStartRealtimeTasks;
+    procedure InitializeGlobalHotkeys;
+    procedure HandleGlobalHotkey(Action: THotkeyAction);
   public
     procedure UpdateStatusBar;
+    procedure ShowQuickShareWindow;
+    procedure ToggleMainWindow;
   end;
 
 var
@@ -196,6 +202,9 @@ begin
     end;
   end;
   
+  // 初始化主题系统
+  TAppTheme.Initialize;
+  
   InitializeSidePanel;
   InitializeTaskManager;
   {$IFDEF MSWINDOWS}
@@ -210,6 +219,11 @@ begin
   
   Log(T('App.Started'), 0);
   Log(T('App.StartedFMX'), 0);
+  
+  // 初始化全局快捷键
+  {$IFDEF MSWINDOWS}
+  InitializeGlobalHotkeys;
+  {$ENDIF}
   
   // 检测 Syncthing 安装状态
   CheckSyncthingStatus;
@@ -1625,6 +1639,115 @@ begin
   
   Log(T('Nav.ScreenShare') + ' - ' + T('Nav.ScreenShareDesc'), 0);
   Log(TFmt('Main.ScreenShareDefaultPortFmt', [SCREEN_SHARE_PORT]), 0);
+end;
+
+{$IFDEF MSWINDOWS}
+procedure TMainForm.InitializeGlobalHotkeys;
+var
+  HK: TGlobalHotkeyManager;
+begin
+  // 初始化全局快捷键管理器
+  TGlobalHotkeyManager.Initialize;
+  
+  HK := GlobalHotkeys;
+  if Assigned(HK) then
+  begin
+    HK.OnHotkey := HandleGlobalHotkey;
+    HK.LoadFromConfig;
+    
+    if HK.IsRegistered(haShowQuickShare) then
+      Log(TFmt('Settings.HotkeyRegistered', ['Ctrl+Shift+V -> ' + T('Settings.HotkeyShowQuickShare')]), 0);
+    if HK.IsRegistered(haShowMainWindow) then
+      Log(TFmt('Settings.HotkeyRegistered', ['Ctrl+Shift+O -> ' + T('Settings.HotkeyShowMainWindow')]), 0);
+  end;
+end;
+{$ELSE}
+procedure TMainForm.InitializeGlobalHotkeys;
+begin
+  // Non-Windows: Global hotkeys not supported
+end;
+{$ENDIF}
+
+procedure TMainForm.HandleGlobalHotkey(Action: THotkeyAction);
+begin
+  case Action of
+    haShowQuickShare:
+      ShowQuickShareWindow;
+    haShowMainWindow:
+      ToggleMainWindow;
+    haQuickSendClipboard:
+      begin
+        // TODO: 实现快速发送剪贴板内容
+      end;
+    haStartScreenShare:
+      begin
+        ShowScreenShareInfo;
+      end;
+    haToggleSync:
+      begin
+        // TODO: 切换同步状态
+      end;
+  end;
+end;
+
+procedure TMainForm.ShowQuickShareWindow;
+begin
+  // 确保快传已初始化
+  if not Assigned(FQuickShareManager) then
+    InitializeQuickShare;
+  
+  // 显示主窗口并切换到快传页面
+  {$IFDEF MSWINDOWS}
+  if Self.WindowState = TWindowState.wsMinimized then
+    ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_RESTORE)
+  else if not Self.Visible then
+  begin
+    Self.Show;
+    ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_SHOW);
+  end;
+  {$ELSE}
+  if Self.WindowState = TWindowState.wsMinimized then
+    Self.WindowState := TWindowState.wsNormal
+  else if not Self.Visible then
+    Self.Show;
+  {$ENDIF}
+  
+  Self.BringToFront;
+  
+  // 切换到快传页面
+  FSidePanel.SelectedNav := navQuickShare;
+  HandleNavItemClick(FSidePanel, navQuickShare);
+end;
+
+procedure TMainForm.ToggleMainWindow;
+begin
+  {$IFDEF MSWINDOWS}
+  if Self.Visible and (Self.WindowState <> TWindowState.wsMinimized) then
+  begin
+    // 隐藏窗口
+    ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_HIDE);
+  end
+  else
+  begin
+    // 显示窗口
+    if Self.WindowState = TWindowState.wsMinimized then
+      ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_RESTORE)
+    else
+    begin
+      Self.Show;
+      ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_SHOW);
+    end;
+    Self.BringToFront;
+  end;
+  {$ELSE}
+  if Self.Visible then
+    Self.Hide
+  else
+  begin
+    Self.Show;
+    Self.BringToFront;
+  end;
+  {$ENDIF}
 end;
 
 end.

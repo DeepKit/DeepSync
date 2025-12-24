@@ -8,12 +8,18 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.DateUtils, System.SyncObjs, System.Types, System.StrUtils,
-  UniBase.i18n,
-  uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock;
+  System.NetEncoding,
+  UniBase.i18n, UniBase.Manager, UniBase.MRU, UniBase.Types,
+  uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock, uSoundNotification, uAppConfig,
+  uQuickShareCrypto;
 
 const
   QUICKTEXT_EXT = '.quicktext';
+  QUICKTEXT_EXT_E2E = '.quicktext.e2e';  // 加密文本扩展名
   QUICKSHARE_FOLDER = 'QuickShare';
+  // MRU 类别常量
+  MRU_CATEGORY_RECEIVED = 'QuickShare.Received';
+  MRU_CATEGORY_SENT = 'QuickShare.Sent';
 
 type
   TQuickShareType = (qstFile, qstText);
@@ -91,6 +97,9 @@ type
     procedure EnqueueItem(Item: TQuickShareItem);
     function DequeueItem: TQuickShareItem;
     procedure ScanForNewFiles;
+    // MRU 持久化
+    procedure SaveHistoryToMRU(Item: TQuickShareItem);
+    procedure LoadHistoryFromMRU;
     function DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
     function DoSendText(const Text, Title: string; Priority: TQuickSharePriority): TQuickShareItem;
   public
@@ -148,6 +157,9 @@ begin
   if not TDirectory.Exists(FQuickSharePath) then
     TDirectory.CreateDirectory(FQuickSharePath);
     
+  // 从 MRU 加载持久化的历史记录
+  LoadHistoryFromMRU;
+  
   if AEnableBackgroundThreads then
   begin
     StartWatching;
@@ -192,6 +204,10 @@ end;
 
 procedure TQuickShareManager.DoReceived(Item: TQuickShareItem);
 begin
+  // 播放声音提示（根据配置）
+  if AppConfig.QuickShare.EnableSoundNotification then
+    TSoundNotification.Play(sntQuickShareReceived);
+    
   if Assigned(FOnReceived) then
     TThread.Queue(nil, procedure
     begin
@@ -219,9 +235,11 @@ end;
 // 内部方法：实际执行文件发送
 function TQuickShareManager.DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
 var
-  DestPath: string;
+  DestPath, DestBasePath: string;
   Item: TQuickShareItem;
   PriorityPrefix: string;
+  UseE2E: Boolean;
+  OriginalFileName: string;
 begin
   Result := nil;
   if not TFile.Exists(FilePath) then
@@ -246,6 +264,22 @@ begin
     end;
   end;
   
+  // 检查 E2E 加密配置
+  UseE2E := AppConfig.QuickShare.EnableE2EEncryption and
+            (AppConfig.QuickShare.E2ESharedKey <> '');
+  if UseE2E and not TQuickShareCrypto.IsKeySet then
+  begin
+    try
+      TQuickShareCrypto.SetSharedKey(AppConfig.QuickShare.E2ESharedKey);
+    except
+      on E: Exception do
+      begin
+        DoError(TFmt('QuickShare.E2EKeyError', [E.Message]));
+        UseE2E := False;
+      end;
+    end;
+  end;
+  
   try
     // 根据优先级添加前缀，确保紧急文件排在最前面
     case Priority of
@@ -255,38 +289,57 @@ begin
       PriorityPrefix := '';
     end;
     
-    DestPath := TPath.Combine(FQuickSharePath, PriorityPrefix + TPath.GetFileName(FilePath));
+    OriginalFileName := TPath.GetFileName(FilePath);
+    DestBasePath := TPath.Combine(FQuickSharePath, PriorityPrefix + TPath.GetFileNameWithoutExtension(FilePath));
     
     // 如果目标已存在，添加时间戳
+    if UseE2E then
+      DestPath := DestBasePath + TPath.GetExtension(FilePath) + ENCRYPTED_EXT
+    else
+      DestPath := DestBasePath + TPath.GetExtension(FilePath);
+      
     if TFile.Exists(DestPath) then
     begin
-      DestPath := TPath.Combine(FQuickSharePath,
+      DestBasePath := TPath.Combine(FQuickSharePath,
         PriorityPrefix + TPath.GetFileNameWithoutExtension(FilePath) + '_' +
-        FormatDateTime('hhnnss', Now) +
-        TPath.GetExtension(FilePath));
+        FormatDateTime('hhnnss', Now));
+      if UseE2E then
+        DestPath := DestBasePath + TPath.GetExtension(FilePath) + ENCRYPTED_EXT
+      else
+        DestPath := DestBasePath + TPath.GetExtension(FilePath);
     end;
     
     // 根据传输模式预留 TCP 直传扩展点（当前仍通过 Syncthing 目录拷贝）
     case FTransferMode of
       qtmSyncthing:
         begin
-          DoProgress(TPath.GetFileName(FilePath), 0);
-          TFile.Copy(FilePath, DestPath);
-          DoProgress(TPath.GetFileName(FilePath), 100);
+          DoProgress(OriginalFileName, 0);
+          if UseE2E then
+          begin
+            // E2E 加密发送
+            DestPath := TQuickShareCrypto.EncryptFile(FilePath, DestBasePath + TPath.GetExtension(FilePath));
+            DoLog(T('QuickShare.E2EEncrypted'));
+          end
+          else
+            TFile.Copy(FilePath, DestPath);
+          DoProgress(OriginalFileName, 100);
         end;
       qtmDirect:
         begin
           DoLog(T('QuickShare.DirectNotImplemented'));
-          DoProgress(TPath.GetFileName(FilePath), 0);
-          TFile.Copy(FilePath, DestPath);
-          DoProgress(TPath.GetFileName(FilePath), 100);
+          DoProgress(OriginalFileName, 0);
+          if UseE2E then
+            DestPath := TQuickShareCrypto.EncryptFile(FilePath, DestBasePath + TPath.GetExtension(FilePath))
+          else
+            TFile.Copy(FilePath, DestPath);
+          DoProgress(OriginalFileName, 100);
         end;
     end;
     
     Item := TQuickShareItem.Create;
     Item.ID := GenerateID;
     Item.ShareType := qstFile;
-    Item.FileName := TPath.GetFileName(DestPath);
+    Item.FileName := OriginalFileName; // 显示原始文件名
     Item.FilePath := DestPath;
     Item.FileSize := TFile.GetSize(DestPath);
     Item.Timestamp := Now;
@@ -307,6 +360,9 @@ begin
     else
       DoLog(TFmt('QuickShare.FileSent', [Item.FileName]));
     end;
+    
+    // 持久化到 MRU
+    SaveHistoryToMRU(Item);
     Result := Item;
   except
     on E: Exception do
@@ -321,12 +377,31 @@ var
   JSON: TJSONObject;
   Item: TQuickShareItem;
   PriorityPrefix: string;
+  UseE2E: Boolean;
+  JSONStr: string;
+  EncryptedData: TBytes;
 begin
   Result := nil;
   if Text.Trim.IsEmpty then
   begin
     DoError(T('QuickShare.TextEmpty'));
     Exit;
+  end;
+  
+  // 检查 E2E 加密配置
+  UseE2E := AppConfig.QuickShare.EnableE2EEncryption and
+            (AppConfig.QuickShare.E2ESharedKey <> '');
+  if UseE2E and not TQuickShareCrypto.IsKeySet then
+  begin
+    try
+      TQuickShareCrypto.SetSharedKey(AppConfig.QuickShare.E2ESharedKey);
+    except
+      on E: Exception do
+      begin
+        DoError(TFmt('QuickShare.E2EKeyError', [E.Message]));
+        UseE2E := False;
+      end;
+    end;
   end;
   
   try
@@ -338,7 +413,11 @@ begin
       PriorityPrefix := '';
     end;
     
-    FileName := PriorityPrefix + 'text_' + FormatDateTime('yyyymmdd_hhnnss', Now) + QUICKTEXT_EXT;
+    // 根据是否加密选择扩展名
+    if UseE2E then
+      FileName := PriorityPrefix + 'text_' + FormatDateTime('yyyymmdd_hhnnss', Now) + QUICKTEXT_EXT_E2E
+    else
+      FileName := PriorityPrefix + 'text_' + FormatDateTime('yyyymmdd_hhnnss', Now) + QUICKTEXT_EXT;
     FilePath := TPath.Combine(FQuickSharePath, FileName);
     
     JSON := TJSONObject.Create;
@@ -350,7 +429,18 @@ begin
       JSON.AddPair('sender', 'local');
       JSON.AddPair('priority', Integer(Priority));
       
-      TFile.WriteAllText(FilePath, JSON.ToJSON, TEncoding.UTF8);
+      JSONStr := JSON.ToJSON;
+      
+      if UseE2E then
+      begin
+        // E2E 加密文本
+        EncryptedData := TQuickShareCrypto.EncryptString(JSONStr);
+        // 写入加密数据（Base64 编码）
+        TFile.WriteAllText(FilePath, TNetEncoding.Base64.EncodeBytesToString(EncryptedData), TEncoding.UTF8);
+        DoLog(T('QuickShare.E2ETextEncrypted'));
+      end
+      else
+        TFile.WriteAllText(FilePath, JSONStr, TEncoding.UTF8);
     finally
       JSON.Free;
     end;
@@ -380,6 +470,9 @@ begin
     else
       DoLog(TFmt('QuickShare.TextSentFmt', [PreviewText]));
     end;
+    
+    // 持久化到 MRU
+    SaveHistoryToMRU(Item);
     Result := Item;
   except
     on E: Exception do
@@ -622,10 +715,43 @@ function TQuickShareManager.ParseQuickTextFile(const FilePath: string): TQuickSh
 var
   JSON: TJSONObject;
   Content: string;
+  IsE2E: Boolean;
+  EncryptedData, DecryptedData: TBytes;
 begin
   Result := nil;
   try
+    // 检查是否是加密文本文件
+    IsE2E := FilePath.ToLower.EndsWith(QUICKTEXT_EXT_E2E);
+    
     Content := TFile.ReadAllText(FilePath, TEncoding.UTF8);
+    
+    if IsE2E then
+    begin
+      // 解密文本
+      if not TQuickShareCrypto.IsKeySet then
+      begin
+        if AppConfig.QuickShare.E2ESharedKey <> '' then
+          TQuickShareCrypto.SetSharedKey(AppConfig.QuickShare.E2ESharedKey)
+        else
+        begin
+          DoLog(T('QuickShare.E2EKeyNotSet'));
+          Exit;
+        end;
+      end;
+      
+      try
+        EncryptedData := TNetEncoding.Base64.DecodeStringToBytes(Content);
+        Content := TQuickShareCrypto.DecryptString(EncryptedData);
+        DoLog(T('QuickShare.E2ETextDecrypted'));
+      except
+        on E: Exception do
+        begin
+          DoError(TFmt('QuickShare.E2EDecryptFailed', [E.Message]));
+          Exit;
+        end;
+      end;
+    end;
+    
     JSON := TJSONObject.ParseJSONValue(Content) as TJSONObject;
     if JSON = nil then Exit;
     
@@ -676,10 +802,10 @@ end;
 procedure TQuickShareManager.ScanForNewFiles;
 var
   Files: TStringDynArray;
-  FilePath, FileName: string;
+  FilePath, FileName, DecryptedPath, FileExt: string;
   FileTime: TDateTime;
   Item: TQuickShareItem;
-  IsNew: Boolean;
+  IsNew, IsE2EFile, IsE2EText: Boolean;
 begin
   if not TDirectory.Exists(FQuickSharePath) then Exit;
   
@@ -689,6 +815,7 @@ begin
     begin
       FileName := TPath.GetFileName(FilePath);
       FileTime := TFile.GetLastWriteTime(FilePath);
+      FileExt := TPath.GetExtension(FilePath).ToLower;
       
       FLock.Enter;
       try
@@ -704,8 +831,12 @@ begin
       
       if IsNew then
       begin
-        // 检查是否是快传文字文件
-        if TPath.GetExtension(FilePath).ToLower = QUICKTEXT_EXT then
+        // 检查文件类型
+        IsE2EText := FilePath.ToLower.EndsWith(QUICKTEXT_EXT_E2E);
+        IsE2EFile := (FileExt = ENCRYPTED_EXT) and not IsE2EText;
+        
+        // 检查是否是快传文字文件（包括加密和未加密）
+        if (FileExt = QUICKTEXT_EXT) or IsE2EText then
         begin
           Item := ParseQuickTextFile(FilePath);
           if Item <> nil then
@@ -716,7 +847,55 @@ begin
             finally
               FLock.Leave;
             end;
+            // 持久化到 MRU
+            SaveHistoryToMRU(Item);
             DoReceived(Item);
+          end;
+        end
+        else if IsE2EFile then
+        begin
+          // E2E 加密文件 - 解密后处理
+          if not TQuickShareCrypto.IsKeySet then
+          begin
+            if AppConfig.QuickShare.E2ESharedKey <> '' then
+              TQuickShareCrypto.SetSharedKey(AppConfig.QuickShare.E2ESharedKey)
+            else
+            begin
+              DoLog(T('QuickShare.E2EKeyNotSet'));
+              Continue;
+            end;
+          end;
+          
+          try
+            DecryptedPath := TQuickShareCrypto.DecryptFile(FilePath, FQuickSharePath);
+            DoLog(TFmt('QuickShare.E2EFileDecrypted', [TPath.GetFileName(DecryptedPath)]));
+            
+            // 删除加密文件
+            TFile.Delete(FilePath);
+            
+            // 创建历史项
+            Item := TQuickShareItem.Create;
+            Item.ID := GenerateID;
+            Item.ShareType := qstFile;
+            Item.FileName := TPath.GetFileName(DecryptedPath);
+            Item.FilePath := DecryptedPath;
+            Item.FileSize := TFile.GetSize(DecryptedPath);
+            Item.Timestamp := Now;
+            Item.IsReceived := True;
+            
+            FLock.Enter;
+            try
+              FReceivedItems.Add(Item);
+              // 更新扫描记录（用解密后的文件名）
+              FLastScanFiles.AddOrSetValue(Item.FileName, TFile.GetLastWriteTime(DecryptedPath));
+            finally
+              FLock.Leave;
+            end;
+            SaveHistoryToMRU(Item);
+            DoReceived(Item);
+          except
+            on E: Exception do
+              DoError(TFmt('QuickShare.E2EDecryptFailed', [E.Message]));
           end;
         end
         else
@@ -737,6 +916,8 @@ begin
           finally
             FLock.Leave;
           end;
+          // 持久化到 MRU
+          SaveHistoryToMRU(Item);
           DoReceived(Item);
         end;
       end;
@@ -786,6 +967,7 @@ function TQuickShareManager.DeleteHistoryItem(const AID: string): Boolean;
 var
   I: Integer;
   FilePath, FileName: string;
+  MRU: TUniBaseMRU;
 begin
   Result := False;
   if AID = '' then
@@ -812,6 +994,18 @@ begin
       FLastScanFiles.Remove(FileName);
   finally
     FLock.Leave;
+  end;
+
+  // 从 MRU 中删除
+  if Result then
+  begin
+    try
+      MRU := UniBase.Manager.UniBase().MRU;
+      if MRU <> nil then
+        MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, AID);
+    except
+      // 忽略 MRU 删除失败
+    end;
   end;
 
   if Result and (FilePath <> '') and TFile.Exists(FilePath) then
@@ -875,6 +1069,8 @@ begin
 end;
 
 procedure TQuickShareManager.ClearHistory;
+var
+  MRU: TUniBaseMRU;
 begin
   FLock.Enter;
   try
@@ -884,6 +1080,19 @@ begin
   finally
     FLock.Leave;
   end;
+  
+  // 清空 MRU 中的历史记录
+  try
+    MRU := UniBase.Manager.UniBase().MRU;
+    if MRU <> nil then
+    begin
+      MRU.ClearMRU(MRU_CATEGORY_RECEIVED);
+      MRU.ClearMRU(MRU_CATEGORY_SENT);
+    end;
+  except
+    // 忽略 MRU 清空失败
+  end;
+  
   DoLog(T('QuickShare.HistoryCleared'));
 end;
 
@@ -910,6 +1119,228 @@ begin
   except
     on E: Exception do
       DoError(TFmt('QuickShare.SaveFailed', [E.Message]));
+  end;
+end;
+
+procedure TQuickShareManager.SaveHistoryToMRU(Item: TQuickShareItem);
+var
+  MRU: TUniBaseMRU;
+  Category: string;
+  ItemKey, DisplayName: string;
+  JSON: TJSONObject;
+begin
+  if Item = nil then Exit;
+  
+  try
+    MRU := UniBase.Manager.UniBase().MRU;
+    if MRU = nil then Exit;
+    
+    // 确定类别
+    if Item.IsReceived then
+      Category := MRU_CATEGORY_RECEIVED
+    else
+      Category := MRU_CATEGORY_SENT;
+    
+    // ItemKey 使用 ID
+    ItemKey := Item.ID;
+    
+    // DisplayName 存储 JSON 序列化的完整信息
+    JSON := TJSONObject.Create;
+    try
+      JSON.AddPair('id', Item.ID);
+      JSON.AddPair('type', Integer(Item.ShareType));
+      JSON.AddPair('fileName', Item.FileName);
+      JSON.AddPair('filePath', Item.FilePath);
+      JSON.AddPair('textContent', Item.TextContent);
+      JSON.AddPair('senderDevice', Item.SenderDevice);
+      JSON.AddPair('timestamp', DateTimeToStr(Item.Timestamp));
+      JSON.AddPair('fileSize', Item.FileSize);
+      JSON.AddPair('isReceived', Item.IsReceived);
+      JSON.AddPair('priority', Integer(Item.Priority));
+      JSON.AddPair('status', Integer(Item.Status));
+      DisplayName := JSON.ToJSON;
+    finally
+      JSON.Free;
+    end;
+    
+    MRU.AddMRU(Category, ItemKey, DisplayName);
+  except
+    // 忽略 MRU 保存失败，不影响主功能
+  end;
+end;
+
+procedure TQuickShareManager.LoadHistoryFromMRU;
+
+  function GetJSONStr(AJSON: TJSONObject; const AKey, ADefault: string): string;
+  var
+    V: TJSONValue;
+  begin
+    V := AJSON.GetValue(AKey);
+    if V <> nil then
+      Result := V.Value
+    else
+      Result := ADefault;
+  end;
+  
+  function GetJSONInt(AJSON: TJSONObject; const AKey: string; ADefault: Integer): Integer;
+  var
+    V: TJSONValue;
+  begin
+    V := AJSON.GetValue(AKey);
+    if V <> nil then
+      Result := StrToIntDef(V.Value, ADefault)
+    else
+      Result := ADefault;
+  end;
+  
+  function GetJSONInt64(AJSON: TJSONObject; const AKey: string; ADefault: Int64): Int64;
+  var
+    V: TJSONValue;
+  begin
+    V := AJSON.GetValue(AKey);
+    if V <> nil then
+      Result := StrToInt64Def(V.Value, ADefault)
+    else
+      Result := ADefault;
+  end;
+  
+  function GetJSONBool(AJSON: TJSONObject; const AKey: string; ADefault: Boolean): Boolean;
+  var
+    V: TJSONValue;
+  begin
+    V := AJSON.GetValue(AKey);
+    if V <> nil then
+    begin
+      if V is TJSONTrue then
+        Result := True
+      else if V is TJSONFalse then
+        Result := False
+      else
+        Result := SameText(V.Value, 'true') or (V.Value = '1');
+    end
+    else
+      Result := ADefault;
+  end;
+
+var
+  MRU: TUniBaseMRU;
+  MRUItems: TMRUItemArray;
+  LMRUItem: TMRUItem;
+  LJSON: TJSONObject;
+  LItem: TQuickShareItem;
+  I, Limit: Integer;
+  LJSONValue: TJSONValue;
+begin
+  try
+    MRU := UniBase.Manager.UniBase().MRU;
+    if MRU = nil then Exit;
+    
+    // 根据解锁状态限制加载的历史记录数量
+    Limit := OmniSyncUnlock.GetHistoryLimit;
+    
+    // 加载接收的历史
+    MRUItems := MRU.GetMRUItems(MRU_CATEGORY_RECEIVED, Limit);
+    for I := 0 to High(MRUItems) do
+    begin
+      LMRUItem := MRUItems[I];
+      if LMRUItem.DisplayName = '' then Continue;
+      
+      try
+        LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
+        if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
+        begin
+          LJSONValue.Free;
+          Continue;
+        end;
+        LJSON := TJSONObject(LJSONValue);
+        try
+          LItem := TQuickShareItem.Create;
+          LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
+          LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
+          LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
+          LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
+          LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
+          LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
+          LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
+          LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
+          LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', True);
+          LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
+          LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
+          
+          // 验证文件是否仍然存在（对于文件类型）
+          if (LItem.ShareType = qstFile) and (not TFile.Exists(LItem.FilePath)) then
+          begin
+            LItem.Free;
+            // 从 MRU 中移除无效项
+            MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, LMRUItem.ItemKey);
+            LJSON.Free;
+            Continue;
+          end;
+          
+          FLock.Enter;
+          try
+            FReceivedItems.Add(LItem);
+            // 记录文件名以避免重复扫描
+            if LItem.FileName <> '' then
+              FLastScanFiles.AddOrSetValue(LItem.FileName, LItem.Timestamp);
+          finally
+            FLock.Leave;
+          end;
+        finally
+          LJSON.Free;
+        end;
+      except
+        // 忽略解析失败的项
+      end;
+    end;
+    
+    // 加载发送的历史
+    MRUItems := MRU.GetMRUItems(MRU_CATEGORY_SENT, Limit);
+    for I := 0 to High(MRUItems) do
+    begin
+      LMRUItem := MRUItems[I];
+      if LMRUItem.DisplayName = '' then Continue;
+      
+      try
+        LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
+        if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
+        begin
+          LJSONValue.Free;
+          Continue;
+        end;
+        LJSON := TJSONObject(LJSONValue);
+        try
+          LItem := TQuickShareItem.Create;
+          LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
+          LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
+          LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
+          LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
+          LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
+          LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
+          LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
+          LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
+          LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', False);
+          LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
+          LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
+          
+          FLock.Enter;
+          try
+            FSentItems.Add(LItem);
+          finally
+            FLock.Leave;
+          end;
+        finally
+          LJSON.Free;
+        end;
+      except
+        // 忽略解析失败的项
+      end;
+    end;
+    
+    DoLog(TFmt('QuickShare.HistoryLoaded', [FReceivedItems.Count, FSentItems.Count]));
+  except
+    on E: Exception do
+      DoLog('QuickShare: Failed to load history from MRU: ' + E.Message);
   end;
 end;
 

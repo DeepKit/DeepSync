@@ -66,7 +66,7 @@ implementation
 {$R *.fmx}
 
 uses
-  UniBase.i18n
+  UniBase.i18n, UniBase.Manager
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
   {$ENDIF}
@@ -87,6 +87,16 @@ begin
   LblBtnTopMost.Text := T('Buttons.TopMost');
 
   UpdateConnectionStatus(False);
+  
+  // Restore window position from UniBase.FormState
+  {$IFDEF MSWINDOWS}
+  try
+    if UBFormState.FormStateExists('ScreenViewerForm') then
+      UBFormState.RestoreFormState(Self);
+  except
+    // Ignore errors to avoid blocking startup
+  end;
+  {$ENDIF}
 end;
 
 procedure TScreenViewerForm.FormDestroy(Sender: TObject);
@@ -101,6 +111,17 @@ end;
 
 procedure TScreenViewerForm.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
+  // Save window position before closing
+  {$IFDEF MSWINDOWS}
+  try
+    // Don't save when fullscreen or minimized
+    if (not FIsFullscreen) and (Self.WindowState <> TWindowState.wsMinimized) then
+      UBFormState.SaveFormState(Self);
+  except
+    // Ignore persistence errors on close
+  end;
+  {$ENDIF}
+  
   if Assigned(FScreenShare) then
     FScreenShare.Stop;
   Action := TCloseAction.caFree;

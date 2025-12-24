@@ -108,7 +108,7 @@ type
 implementation
 
 uses
-  System.IOUtils, System.NetEncoding, UniBase.i18n
+  System.IOUtils, System.NetEncoding, UniBase.i18n, uNetworkResilience
   {$IFDEF MSWINDOWS}
   , Winapi.Windows
   {$ENDIF};
@@ -192,41 +192,47 @@ end;
 
 function TSyncthingAPI.DoRequestWithRetry(const AMethod, APath: string; const ABody: string): string;
 var
-  RetryCount: Integer;
-  DelayMs: Integer;
-  LastException: Exception;
+  Breaker: TSimpleCircuitBreaker;
+  CapturedMethod, CapturedPath, CapturedBody: string;
+  CapturedResult: string;
+  Self_: TSyncthingAPI;
 begin
-  Result := '';
-  LastException := nil;
-  DelayMs := FRetryDelayMs;
+  // 获取断路器
+  Breaker := TNetworkResilience.GetSyncthingBreaker;
   
-  for RetryCount := 0 to FMaxRetries do
+  // 检查断路器状态
+  if not Breaker.AllowRequest then
   begin
-    try
-      Result := DoRequest(AMethod, APath, ABody);
-      FLastError := '';
-      Exit;  // 成功，直接返回
-    except
-      on E: Exception do
-      begin
-        FLastError := E.Message;
-        LastException := E;
-        
-        if RetryCount < FMaxRetries then
-        begin
-          // 指数退避延迟
-          Sleep(DelayMs);
-          DelayMs := DelayMs * 2;  // 下次延迟加倍
-          if DelayMs > 10000 then
-            DelayMs := 10000;  // 最大 10 秒
-        end;
-      end;
-    end;
+    FLastError := 'Circuit breaker is open';
+    raise TSyncthingAPIError.Create('Syncthing API circuit breaker is open - service temporarily unavailable');
   end;
   
-  // 所有重试失败
-  if Assigned(LastException) then
-    raise TSyncthingAPIError.CreateFmt(T('Syncthing.RequestFailedRetryFmt'), [FMaxRetries, FLastError]);
+  // 捕获变量以便在匿名方法中使用
+  CapturedMethod := AMethod;
+  CapturedPath := APath;
+  CapturedBody := ABody;
+  Self_ := Self;
+  CapturedResult := '';
+  
+  try
+    // 使用简化的重试策略执行
+    TNetworkResilience.ExecuteWithRetry(
+      procedure
+      begin
+        CapturedResult := Self_.DoRequest(CapturedMethod, CapturedPath, CapturedBody);
+      end,
+      FMaxRetries,
+      Breaker);
+    
+    FLastError := '';
+    Result := CapturedResult;
+  except
+    on E: Exception do
+    begin
+      FLastError := E.Message;
+      raise TSyncthingAPIError.CreateFmt(T('Syncthing.RequestFailedRetryFmt'), [FMaxRetries, FLastError]);
+    end;
+  end;
 end;
 
 function TSyncthingAPI.DoGet(const APath: string): string;

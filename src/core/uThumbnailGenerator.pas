@@ -507,17 +507,18 @@ procedure TThumbnailGenerator.NotifyResult(const AResult: TThumbnailResult);
 var
   LResult: TThumbnailResult;
   LCallback: TThumbnailCallback;
+  LProc: TThreadProcedure;
 begin
   if Assigned(FOnThumbnailReady) then
   begin
     LResult := AResult;
     LCallback := FOnThumbnailReady;
-    TThread.Queue(nil,
-      procedure
+    LProc := procedure
       begin
         if Assigned(LCallback) then
           LCallback(LResult);
-      end);
+      end;
+    TThread.Queue(nil, LProc);
   end
   else
   begin

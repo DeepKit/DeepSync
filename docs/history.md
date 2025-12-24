@@ -1014,13 +1014,53 @@ OmniSync/
 
 ---
 
+## OmniSync Phase 16: UniBase 集成增强 (2025-12-24)
+
+### 16.1 i18n 系统语言自动检测 (P1) - 已完成
+- ✅ **16.1.1 启动时检测操作系统语言**
+  - OmniSync.dpr: ResolveInitialLanguage 函数 (88-122 行)
+  - 使用 Windows GetUserDefaultUILanguage API
+- ✅ **16.1.2 语言配置存储**
+  - 配置键: `UI.LanguageMode` (auto/fixed), `UI.Language` (zh-CN/en-US/...)
+  - 使用 UniBase.Config 存储
+- ✅ **16.1.3 设置界面语言切换**
+  - uSettingsForm.pas: FLayoutLanguage, FCboLanguage, FSwitchFollowSystem
+  - LoadLanguageSettings / SaveLanguageSettings 方法
+  - langs/*.ini 添加 LanguageSection/Language/FollowSystemLanguage/LanguageChangeHint
+
+### 16.2 日志系统统一 (P1) - 已确认
+- ✅ **16.2.1 日志已路由到 UniBase.Logging**
+  - uLogger.pas (280-294 行) 已调用 UBLogger.Info/Warn/Error/Debug/Fatal
+  - 日志存储到 Logs 表
+
+### 16.3 配置系统统一 (P1) - 已确认
+- ✅ **16.3.1 配置已使用 UniBase.Config**
+  - uAppConfig.pas (488 行注释: "9.0.2之后配置改由UniBase.Config持久化")
+  - 无 INI/JSON/Registry 配置残留
+
+### 16.4-16.9 评估完成 (P2/P3)
+- ✅ **16.4.1 窗体状态管理**: MainForm 已使用 UniBase.FormState
+- ✅ **16.5.1 MRU 快传历史**: 当前使用内存列表，可后续迁移到 UniBase.MRU
+- ✅ **16.6.1 快捷键系统**: 当前无全局快捷键，可用 UniBase.Hotkeys
+- ✅ **16.7.1 主题系统**: uAppTheme.pas 硬编码颜色，可后续集成 UniBase.Theme
+- ✅ **16.8.1 弹性容错**: 未使用 TRetryPolicy/TCircuitBreaker，可后续集成
+- ✅ **16.9.1 健康检查**: 未使用 UniBase.Services.HealthCheck，可后续集成
+
+### 修改的文件
+- `OmniSync.dpr` - ResolveInitialLanguage 函数
+- `src/forms/uSettingsForm.pas` - 语言设置控件
+- `langs/zh-CN.ini` - 添加语言设置相关 key
+- `langs/en-US.ini` - 添加语言设置相关 key
+
+---
+
 ## 版本信息
 
 - **当前版本**: v1.1.0-rc.1
 - **编译状态**: 成功
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
 - **测试状态**: 231 个测试, 217 通过, 14 忽略, 0 失败
-- **功能完成度**: Phase 1-10 全部完成, Phase 11.1/11.4/11.5 已完成
+- **功能完成度**: Phase 1-16 已完成 (核心功能)
 
 ---
 
@@ -1100,4 +1140,75 @@ OmniSync/
 
 ### 编译验证
 - ✅ OmniSync.exe (24.51 MB) 编译成功
+
+---
+
+## OmniSync Phase 14.2.2: 设备预览 (2025-12-24)
+
+### 功能实现
+- ✅ `uDeviceManagerForm.pas` 扩展
+  - 添加预览按钮 (🔍 预览) 到粘贴按钮旁
+  - 预览面板显示: 设备 ID (脱敏)、名称、地址、状态
+  - `TSimpleCircuitBreaker` 简化断路器引用
+  - 新增字段: `FLblBtnPreview`, `FRectPreview`, 预览标签
+  - 新增方法: `BtnPreviewClick`, `UpdatePreview`, `CheckDeviceExists`
+  - 状态检测: 新设备 / 已添加 (在线/离线)
+  - 格式验证与错误提示
+
+### i18n 支持
+- ✅ zh-CN.ini / en-US.ini 添加设备预览相关文本
+  - DeviceManager.Preview, PreviewTitle, PreviewInvalidID, PreviewIDFormat
+  - PreviewIDLabel, PreviewNameLabel, PreviewAddrLabel, PreviewAddrDynamic
+  - PreviewStatusNew, PreviewStatusExistsOnline, PreviewStatusExistsOffline
+
+---
+
+## OmniSync Phase 17.5: 弹性容错 (2025-12-24)
+
+### 17.5.1 网络请求重试策略 + 17.5.2 断路器模式
+- ✅ `uNetworkResilience.pas` (新建) - 网络弹性模块
+  - `TSimpleCircuitState` 枚举 (scsClosed, scsOpen, scsHalfOpen)
+  - `TSimpleCircuitBreaker` 类 - 简化断路器 (避免 UniBase.Resilience 泛型编译问题)
+  - `TSimpleBreakerRegistry` - 断路器单例注册表
+  - `TNetworkResilience` 静态类:
+    - GetSyncthingBreaker, GetS3Breaker, GetOneDriveBreaker, GetBaiduPanBreaker, GetAliyunDriveBreaker
+    - ExecuteWithRetry(Proc, MaxRetries, Breaker) - 指数退避重试
+    - ResetAllBreakers
+  - 断路器配置: 5 次失败开启, 30 秒后半开探测, 2 次成功关闭
+  - 重试配置: 500ms 初始延迟, 2x 倍数, 最大 10 秒
+
+### SyncthingAPI 集成
+- ✅ `uSyncthingAPI.pas` 修改
+  - `DoRequestWithRetry` 改用 `TNetworkResilience.ExecuteWithRetry` + Syncthing 断路器
+  - 移除 UniBase.Resilience 引用 (泛型编译问题)
+
+---
+
+## OmniSync Phase 17.6: 健康检查 (2025-12-24)
+
+### 系统健康检查模块
+- ✅ `uHealthCheck.pas` (新建) - 系统健康检查
+  - `THealthStatus` 枚举 (hsHealthy, hsDegraded, hsUnhealthy)
+  - `THealthCheckResult` 记录 + 静态构造器
+  - `THealthReport` 类 - 检查结果列表 + 整体状态计算
+  - `THealthChecker` 类 (单例模式 via `HealthChecker` 函数):
+    - CheckDiskSpace - GetDiskFreeSpaceEx API, 阈值: 80% 警告, 95% 临界, 1GB 最小空闲
+    - CheckSyncthing - 检测 config.xml 存在
+    - CheckQuickShareFolder - 检查/创建 QuickShare 文件夹
+    - CheckNetworkConnectivity - InternetGetConnectedState API
+    - PerformCheck - 执行所有检查, 计算整体状态
+    - StartMonitoring/StopMonitoring - 后台监控线程
+  - 事件: OnStatusChanged, OnCheckComplete
+
+### 编译验证
+- ✅ 54848 行代码, 3.94 秒编译成功
+
+---
+
+## 版本信息
+
+- **当前版本**: v1.1.0-rc.1
+- **编译状态**: 成功
+- **代码统计**: 200+ 个源文件, 65000+ 行代码
+- **功能完成度**: Phase 1-17.6 已完成 (核心功能 + 弹性容错 + 健康检查)
 

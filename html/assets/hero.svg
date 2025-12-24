@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" fill="none">
+  <!-- Laptop -->
+  <rect x="150" y="100" width="300" height="200" rx="10" fill="#1e293b" />
+  <rect x="160" y="110" width="280" height="180" fill="#334155" />
+  <path d="M130 310 L 470 310 L 450 300 L 150 300 Z" fill="#475569" />
+  
+  <!-- Phone -->
+  <rect x="420" y="180" width="80" height="140" rx="8" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+  <rect x="425" y="185" width="70" height="130" rx="4" fill="#334155" />
+  
+  <!-- Tablet -->
+  <rect x="80" y="160" width="120" height="160" rx="8" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+  <rect x="85" y="165" width="110" height="150" rx="4" fill="#334155" />
+
+  <!-- Connection Lines -->
+  <path d="M140 240 Q 300 80 460 250" stroke="#3a7afe" stroke-width="3" stroke-dasharray="10 10" opacity="0.6"/>
+  <path d="M200 240 Q 300 380 400 240" stroke="#8553f4" stroke-width="3" stroke-dasharray="10 10" opacity="0.6"/>
+  
+  <!-- Floating Files -->
+  <rect x="280" y="180" width="40" height="50" rx="4" fill="#3a7afe" opacity="0.9" />
+  <rect x="300" y="150" width="40" height="50" rx="4" fill="#8553f4" opacity="0.8" />
+  <rect x="250" y="220" width="40" height="50" rx="4" fill="#22d3ee" opacity="0.8" />
+</svg>
