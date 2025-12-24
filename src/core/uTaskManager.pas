@@ -82,6 +82,7 @@ type
     function EnsureSyncthingConnected: Boolean;
     procedure HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
     procedure HandleSyncthingError(Sender: TObject; const AError: string);
+    procedure RecordTaskMRU(Task: TOmniTask);
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
@@ -142,6 +143,7 @@ uses
   UniBase.Config,
   UniBase.i18n,
   UniBase.Security,
+  UniBase.MRU,
   uAliyunDriveClient,
   uOneDriveClient,
   uBaiduPanClient,
@@ -614,6 +616,39 @@ end;
 procedure TTaskManager.HandleSyncthingError(Sender: TObject; const AError: string);
 begin
   DoLog(TFmt('TaskManager.Core.SyncthingError2', [AError]), 2);
+end;
+
+procedure TTaskManager.RecordTaskMRU(Task: TOmniTask);
+var
+  UB: TUniBaseManager;
+  Category, ItemKey, DisplayName: string;
+begin
+  if not Assigned(Task) then Exit;
+  
+  UB := UniBase.Manager.UniBase;
+  if not Assigned(UB) or not UB.IsInitialized then Exit;
+  
+  try
+    // Determine category based on task type
+    case Task.TaskType of
+      ottLocal: Category := 'SyncTask.Local';
+      ottRemote: Category := 'SyncTask.Remote';
+      ottCloud: Category := 'SyncTask.Cloud';
+    else
+      Category := 'SyncTask.Other';
+    end;
+    
+    // Use task ID as unique key
+    ItemKey := Task.ID;
+    
+    // Display name shows task name and paths
+    DisplayName := Format('%s (%s -> %s)', [Task.Name, Task.SourcePath, Task.TargetPath]);
+    
+    // Record to MRU (accessed/completed task)
+    UB.MRU.AddMRU(Category, ItemKey, DisplayName, 0);
+  except
+    // MRU recording is non-critical, silently ignore errors
+  end;
 end;
 
 procedure TTaskManager.LoadLocalTasks;
@@ -1308,6 +1343,7 @@ begin
                   LocalTask.FProgress := 100;
                   LocalTask.FLastSync := Now;
                   DoLog(TFmt('TaskManager.Core.CompletedLocalTask', [TaskName]), 0);
+                  RecordTaskMRU(LocalTask);  // Record to MRU history
                   FRunningTaskIDs.Remove(TaskID);
                   // 释放取消令牌
                   if FCancelTokens.TryGetValue(TaskID, Evt) then
@@ -2664,6 +2700,7 @@ begin
                 LocalTask.FProgress := 100;
                 LocalTask.FLastSync := Now;
                 DoLog(TFmt('TaskManager.Core.CompletedCloudTask', [TaskName]), 0);
+                RecordTaskMRU(LocalTask);  // Record to MRU history
               end;
 
               FRunningTaskIDs.Remove(TaskID);

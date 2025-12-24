@@ -44,6 +44,8 @@
 || Phase 14.2.2 | 设备预览 | 2025-12-24 |
 || Phase 17.5 | 弹性容错 (重试策略+断路器) | 2025-12-24 |
 || Phase 17.6 | 健康检查 | 2025-12-24 |
+|| Phase 15.1 | 文档完善 (README/CHANGELOG/CONTRIBUTING) | 2025-12-24 |
+|| Phase 17.7.3 | 同步任务历史 MRU | 2025-12-24 |
 
 ---
 
@@ -236,23 +238,13 @@
 
 ## Phase 15: 文档与运营优化
 
-### 15.1 文档改进
-- [ ] **README 精简版**
-  - 主仓库 README 简化，链接到详细文档
-  - 显式 Roadmap 小节
-  - FAQ 小节
-
-- [ ] **CHANGELOG 规范化**
-  - 参考 CrossPaste 格式: Highlights / Bug Fixes / New Features / UI Improvements
-  - 使用 emoji 前缀
-
-- [ ] **贡献指南**
-  - CONTRIBUTING.md
-  - 多语言翻译贡献流程
-  - 提交规范 (commit message style)
+### 15.1 文档改进 - ✅ 已完成 2025-12-24
+- ✅ **README 精简版** - 简化 README，添加 Roadmap 和 FAQ 小节
+- ✅ **CHANGELOG 规范化** - 使用 Keep a Changelog + emoji 前缀
+- ✅ **贡献指南** - CONTRIBUTING.md，多语言翻译流程，提交规范
 
 ### 15.2 发布流程
-- [ ] **CI/CD 优化**
+- [ ] **CI/CD 优化** (P3 可选)
   - 自动化 changelog 生成
   - Release checksum 计算
   - 多平台构建 (参考 CrossPaste conveyor 配置)
@@ -316,12 +308,13 @@
 ### 17.6 健康检查 (P3) - ✅ 已完成 2025-12-24 - 详见 history.md
 
 ### 17.7 其他延后任务 (P3)
-- [ ] **17.7.1 移除 .ini 语言包依赖**
+- ✅ **17.7.3 同步任务历史** - 已完成 2025-12-24
+  - TaskManager.RecordTaskMRU 记录完成的任务
+  - MRU Category: SyncTask.Local/Remote/Cloud
+- [ ] **17.7.1 移除 .ini 语言包依赖** (P3 可选)
   - 将 langs/*.ini 内容导入 UniBase I18nTexts 表
-- [ ] **17.7.2 异常报告集成**
-  - 使用 UniBase.Exception 和 ExceptionReports 表
-- [ ] **17.7.3 同步任务历史**
-  - 最近同步任务快速访问
+- [ ] **17.7.2 异常报告集成** (P3 可选)
+  - OmniSync 已有完整的 uExceptionHandler.pas
 
 ---
 

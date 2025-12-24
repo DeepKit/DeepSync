@@ -1,63 +1,143 @@
 # OmniSync 全能同步
 
-跨平台多功能同步与协作工具，基于 Delphi FMX 框架开发。
+<p align="center">
+  <img src="resources/icon.png" alt="OmniSync Logo" width="128" height="128">
+</p>
 
-## 🎯 产品定位
+<p align="center">
+  跨平台多功能同步与协作工具，集文件同步 + 快传 + 屏幕协作于一体
+</p>
 
-OmniSync 是一款集 **文件同步 + 快传 + 屏幕协作** 于一体的跨平台工具，让多设备之间的数据流转和协作变得简单高效。
+<p align="center">
+  <a href="#-快速开始">快速开始</a> •
+  <a href="#-核心功能">核心功能</a> •
+  <a href="#-路线图">路线图</a> •
+  <a href="#-faq">常见问题</a> •
+  <a href="docs/User_Manual_EN.md">English</a>
+</p>
 
-## ✨ 核心亮点
+---
 
-### 1. 多层级同步能力
-- 📁 **本地同步**：同一设备内不同目录间的文件同步
-- 🏠 **局域网同步**：家庭/办公室内多设备快速同步，无需互联网
-- 🌐 **WebDAV 同步**：支持标准 WebDAV 协议，对接各类云存储/NAS
-- 🔄 **远程同步**：集成 Syncthing，实现跨网络的端到端加密同步
+## 🚀 快速开始
 
-### 2. 快传功能
-- 📝 **文字快传**：一键发送文本/剪贴板内容到其他设备
-- 🖼️ **图片快传**：快速传输截图、照片等图片文件
-- 📦 **大文件快传**：高效传输大文件，支持断点续传
+1. **下载安装**: 从 [Releases](../../releases) 页面下载最新版本
+2. **运行程序**: 双击 `OmniSync.exe` 启动
+3. **创建任务**: 点击“+ 新建任务”按钮，选择同步源和目标目录
+4. **开始同步**: 点击同步按钮，享受无缝的文件同步体验
 
-### 3. 屏幕协作（特色功能）
-- 🖱️ **多鼠标共享屏幕**：多台设备的鼠标可同时操作同一屏幕
-- 适用场景：远程协助、教学演示、多人协作
+## ✨ 核心功能
+
+| 功能 | 说明 |
+|------|------|
+| 📁 **多层级同步** | 本地 / 局域网 / WebDAV / Syncthing P2P |
+| ☁️ **云存储** | S3 / OneDrive / 百度网盘 / 阿里云盘 |
+| ⚡ **快传** | 文字/图片/文件一键发送，支持 E2E 加密 |
+| 🖥️ **屏幕共享** | 多鼠标共享屏幕，远程协助/教学演示 |
+| 🌐 **多语言** | 支持 20+ 种语言，自动跟随系统语言 |
+| 🎨 **主题** | 浅色 / 深色 / 跟随系统 |
+
+> 📖 详细功能说明请查看 [docs/User_Manual_EN.md](docs/User_Manual_EN.md)
 
 ## 🖥️ 支持平台
 
-- Windows (主力平台)
-- macOS
-- Android
+- ✅ Windows 10/11 (x64)
+- 🚧 macOS (Coming soon)
+- 🚧 Android (Coming soon)
 
-## 🏗️ 项目结构
+## 📌 路线图
 
+### ✅ 已完成
+- [x] Phase 1-13: 核心同步引擎、Syncthing 集成、云存储、快传、屏幕共享
+- [x] Phase 14: 设备预览、E2E 加密、QR 码配对、全局快捷键
+- [x] Phase 16-17: UniBase 集成、主题系统、弹性容错、健康检查
+
+### 🚧 进行中
+- [ ] Phase 15: 文档完善、CI/CD 优化
+- [ ] Phase 17.7: 异常报告集成、同步任务历史 MRU
+
+### 💡 规划中
+- [ ] Google Drive 集成
+- [ ] Linux 平台支持
+
+> 📝 完整任务详情请查看 [docs/tasks.md](docs/tasks.md)
+
+## ❓ FAQ
+
+<details>
+<summary><b>问：如何添加新设备进行同步？</b></summary>
+
+1. 在两台设备上都安装 OmniSync
+2. 打开“设备”页面，点击“显示 QR 码”
+3. 另一台设备扫码或手动输入设备 ID
+4. 两台设备互相确认，即可开始同步
+</details>
+
+<details>
+<summary><b>问：快传功能如何使用？</b></summary>
+
+1. 确保两台设备在同一局域网且已连接 Syncthing
+2. 在“快传”页面选择目标设备
+3. 拖放文件或输入文字，点击“发送”
+4. 接收方自动收到并播放提示音
+</details>
+
+<details>
+<summary><b>问：支持哪些云存储？</b></summary>
+
+- **S3 兼容**: AWS S3、阿里云 OSS、腾讯 COS、MinIO、华为 OBS
+- **国内云盘**: 百度网盘、阿里云盘
+- **国际云盘**: OneDrive (Google Drive 规划中)
+</details>
+
+<details>
+<summary><b>问：如何切换语言？</b></summary>
+
+1. 打开“设置”页面
+2. 在“语言”分组中选择目标语言
+3. 或开启“跟随系统”自动匹配系统语言
+</details>
+
+> 💬 更多问题请查看 [docs/User_Manual_EN.md#troubleshooting](docs/User_Manual_EN.md#troubleshooting) 或提交 [Issue](../../issues)
+
+## 🛠️ 开发
+
+### 技术栈
+- **框架**: Delphi FMX (RAD Studio 12 Athens)
+- **同步**: Syncthing P2P + WebDAV
+- **数据库**: SQLite + UniBase
+- **加密**: AES-256 / DPAPI
+
+### 构建
+```bash
+# 使用 RAD Studio 打开 OmniSync.dproj
+# 或使用命令行编译
+msbuild OmniSync.dproj /p:Configuration=Release /p:Platform=Win64
+```
+
+### 目录结构
 ```
 OmniSync/
-├── OmniSync.dproj          # 主项目文件
-├── OmniSync.dpr            # 项目源文件
 ├── src/
-│   ├── core/               # 核心业务逻辑
-│   │   └── uAppTheme.pas   # 主题/颜色定义
-│   ├── frames/             # 可复用界面帧
-│   │   ├── uTaskCardFrame.pas
-│   │   └── uSidePanelFrame.pas
-│   └── forms/              # 窗体
-│       └── uMainForm.pas
-├── resources/              # 资源文件 (图标/图片)
-└── bin/                    # 编译输出
+│   ├── core/      # 核心业务逻辑
+│   ├── forms/     # 窗体
+│   └── frames/    # 可复用组件
+├── langs/         # 多语言文件
+├── docs/          # 文档
+└── resources/     # 资源文件
 ```
 
-## 🔧 技术依赖
+> 📚 架构详情请查看 [docs/Architecture.md](docs/Architecture.md)
 
-- Delphi FMX 框架
-- Syncthing（集成，用于远程同步）
-- WebDAV 协议支持
+## 🤝 贡献
 
-## 📚 相关项目
+欢迎贡献代码、文档或翻译！请查看 [CONTRIBUTING.md](CONTRIBUTING.md) 了解贡献流程。
 
-- `syncLocal` - VCL 版本 (本地同步)
+## 📄 许可证
 
-## 🎨 设计参考
+本项目采用 MIT 许可证。
 
-- 界面设计稿: `../docs/ui/design-light-fresh.svg`
-- 任务规划: `../docs/tasks.md`
+---
+
+<p align="center">
+  Made with ❤️ by OmniSync Team
+</p>

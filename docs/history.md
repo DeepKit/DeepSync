@@ -1205,10 +1205,57 @@ OmniSync/
 
 ---
 
+## OmniSync Phase 15.1: 文档完善 (2025-12-24)
+
+### 15.1.1 README 精简版
+- ✅ 简化 README.md
+  - 添加快速开始指南
+  - 核心功能表格
+  - Roadmap 路线图
+  - FAQ 常见问题 (collapsible)
+  - 技术栈和目录结构
+
+### 15.1.2 CHANGELOG 规范化
+- ✅ 新建 `CHANGELOG.md`
+  - 采用 Keep a Changelog 格式
+  - 使用 emoji 前缀: 🎉 Highlights / ✨ New Features / 🐛 Bug Fixes / 🔧 Improvements
+  - 记录 v1.0.0 到 v1.1.0-rc.1 所有版本
+
+### 15.1.3 贡献指南
+- ✅ 新建 `CONTRIBUTING.md`
+  - 行为准则
+  - Bug 报告/功能建议流程
+  - 翻译贡献流程 (添加新语言/改进现有翻译)
+  - 提交规范 (Conventional Commits)
+  - 代码规范 (Delphi 命名约定/i18n 要求)
+
+---
+
+## OmniSync Phase 17.7.3: 同步任务历史 MRU (2025-12-24)
+
+### 任务历史记录
+- ✅ `uTaskManager.pas` 扩展
+  - 新增 `RecordTaskMRU(Task: TOmniTask)` 方法
+  - 任务完成时调用，记录到 UniBase.MRU
+  - MRU Category:
+    - `SyncTask.Local` - 本地同步任务
+    - `SyncTask.Remote` - 远程同步任务
+    - `SyncTask.Cloud` - 云存储任务
+  - DisplayName 格式: `任务名 (源路径 -> 目标路径)`
+
+### 集成点
+- ✅ LocalTask 完成时记录 (StartLocalTask 成功后)
+- ✅ CloudTask 完成时记录 (StartCloudTask 成功后)
+
+### 编译验证
+- ✅ 54885 行代码, 3.38 秒编译成功
+
+---
+
 ## 版本信息
 
 - **当前版本**: v1.1.0-rc.1
 - **编译状态**: 成功
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
-- **功能完成度**: Phase 1-17.6 已完成 (核心功能 + 弹性容错 + 健康检查)
+- **功能完成度**: Phase 1-17.7 基本完成 (核心功能 + 文档 + MRU)
 
