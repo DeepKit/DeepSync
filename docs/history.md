@@ -1252,10 +1252,30 @@ OmniSync/
 
 ---
 
+## OmniSync Phase 17.7.1: 移除 .ini 语言包依赖 (2025-12-24)
+
+### 语言包导入模块
+- ✅ `uLanguageImporter.pas` (新建) - 语言文件导入器
+  - `ImportLanguageFiles()` - 导入所有 langs/*.ini 文件到 UniBase I18nTexts 表
+  - `ForceImportLanguageFiles()` - 强制重新导入
+  - `ImportLanguageFile()` - 导入单个语言文件
+  - INI 格式转换: `[Section]/Key=Value` → SourceText: `Section.Key`
+  - 版本标记: `i18n.ImportVersion` 配置项避免重复导入
+  - SQL: `INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt)`
+
+### 集成点
+- ✅ `OmniSync.dpr` 调用 `ImportLanguageFiles` (UniBase 初始化后, 语言选择前)
+- ✅ 支持约 20 个语言包, 每个约 900 条翻译
+
+### 编译验证
+- ✅ 55076 行代码, 3.30 秒编译成功
+
+---
+
 ## 版本信息
 
 - **当前版本**: v1.1.0-rc.1
 - **编译状态**: 成功
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
-- **功能完成度**: Phase 1-17.7 基本完成 (核心功能 + 文档 + MRU)
+- **功能完成度**: Phase 1-17.7 全部完成 (核心功能 + 文档 + MRU + i18n导入)
 

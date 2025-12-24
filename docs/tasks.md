@@ -311,8 +311,9 @@
 - ✅ **17.7.3 同步任务历史** - 已完成 2025-12-24
   - TaskManager.RecordTaskMRU 记录完成的任务
   - MRU Category: SyncTask.Local/Remote/Cloud
-- [ ] **17.7.1 移除 .ini 语言包依赖** (P3 可选)
-  - 将 langs/*.ini 内容导入 UniBase I18nTexts 表
+- ✅ **17.7.1 移除 .ini 语言包依赖** - 已完成 2025-12-24
+  - uLanguageImporter.pas 导入 langs/*.ini 到 UniBase I18nTexts 表
+  - 启动时自动检测版本并导入
 - [ ] **17.7.2 异常报告集成** (P3 可选)
   - OmniSync 已有完整的 uExceptionHandler.pas
 

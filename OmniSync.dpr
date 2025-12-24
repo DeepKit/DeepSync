@@ -50,7 +50,8 @@ uses
   uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
   uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
   uOneDriveClient in 'src\\core\\uOneDriveClient.pas',
-  uBaiduPanClient in 'src\\core\\uBaiduPanClient.pas';
+  uBaiduPanClient in 'src\\core\\uBaiduPanClient.pas',
+  uLanguageImporter in 'src\core\uLanguageImporter.pas';
 
 {$R *.res}
 
@@ -147,6 +148,9 @@ begin
       ShowMessage('UniBase init failed: ' + UB.LastError);
       Exit;
     end;
+
+    // 导入语言包到 UniBase I18nTexts 表（仅首次运行执行）
+    ImportLanguageFiles;
 
     // 使用 UniBase 的 i18n，在启动时根据配置/操作系统语言选择界面语言
     // 优先级：用户配置 (fixed) > 系统语言 (auto)
