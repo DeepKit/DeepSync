@@ -184,53 +184,227 @@ begin
 end;
 
 function TAliyunDriveClient.GetObjectInfo(const ABucket, AKey: string): TCloudObject;
+var
+  Body: TJSONObject;
+  Resp: IHTTPResponse;
+  J: TJSONObject;
+  DriveId: string;
 begin
-  NotImplemented;
+  Result.Clear;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  
+  Body := TJSONObject.Create;
+  try
+    Body.AddPair('drive_id', DriveId);
+    Body.AddPair('file_id', AKey);
+    Resp := PostJson('/v2/file/get', Body.ToJSON);
+    if Assigned(Resp) and (Resp.StatusCode >= 200) and (Resp.StatusCode < 300) then
+    begin
+      J := TJSONObject.ParseJSONValue(Resp.ContentAsString) as TJSONObject;
+      try
+        if Assigned(J) then
+        begin
+          Result.Key := J.GetValue<string>('name', '');
+          Result.DisplayName := Result.Key;
+          Result.Size := J.GetValue<Int64>('size', 0);
+          Result.ETag := J.GetValue<string>('file_id', '');
+          if SameText(J.GetValue<string>('type', ''), 'folder') then
+            Result.ObjectType := cotDirectory
+          else
+            Result.ObjectType := cotFile;
+        end;
+      finally
+        J.Free;
+      end;
+    end;
+  finally
+    Body.Free;
+  end;
 end;
 
 function TAliyunDriveClient.ObjectExists(const ABucket, AKey: string): Boolean;
+var
+  Obj: TCloudObject;
 begin
-  NotImplemented;
+  Obj := GetObjectInfo(ABucket, AKey);
+  Result := Obj.Key <> '';
 end;
 
 function TAliyunDriveClient.DownloadToFile(const ABucket, AKey, ALocalPath: string): TCloudResult;
+var
+  DriveId: string;
 begin
-  NotImplemented;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  Result := DownloadFileById(DriveId, AKey, ALocalPath);
 end;
 
 function TAliyunDriveClient.DownloadToStream(const ABucket, AKey: string; AStream: TStream): TCloudResult;
+var
+  DriveId, Url: string;
+  Resp: IHTTPResponse;
 begin
-  NotImplemented;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  
+  Url := GetDownloadUrl(DriveId, AKey);
+  if Url = '' then
+    Exit(TCloudResult.Fail('NO_URL', 'Failed to obtain download url'));
+    
+  Resp := FHttp.Get(Url, AStream);
+  if Assigned(Resp) and (Resp.StatusCode >= 200) and (Resp.StatusCode < 300) then
+    Result := TCloudResult.OK
+  else if Assigned(Resp) then
+    Result := TCloudResult.Fail('HTTP_' + Resp.StatusCode.ToString, Resp.StatusText)
+  else
+    Result := TCloudResult.Fail('NO_RESPONSE', '');
 end;
 
 function TAliyunDriveClient.UploadFromFile(const ABucket, AKey, ALocalPath: string): TCloudUploadResult;
+var
+  DriveId, ParentId, FileName: string;
 begin
-  NotImplemented;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  
+  // AKey 格式: parent_file_id/filename 或直接 filename (使用 root)
+  if Pos('/', AKey) > 0 then
+  begin
+    ParentId := Copy(AKey, 1, Pos('/', AKey) - 1);
+    FileName := Copy(AKey, Pos('/', AKey) + 1, MaxInt);
+  end
+  else
+  begin
+    ParentId := 'root';
+    FileName := AKey;
+  end;
+  
+  Result := UploadFile(DriveId, ParentId, FileName, ALocalPath);
 end;
 
 function TAliyunDriveClient.UploadFromStream(const ABucket, AKey: string; AStream: TStream): TCloudUploadResult;
+var
+  TempFile: string;
 begin
-  NotImplemented;
+  // 阿里云盘 API 需要文件路径，先保存到临时文件
+  TempFile := TPath.GetTempFileName;
+  try
+    var FS := TFileStream.Create(TempFile, fmCreate);
+    try
+      FS.CopyFrom(AStream, 0);
+    finally
+      FS.Free;
+    end;
+    Result := UploadFromFile(ABucket, AKey, TempFile);
+  finally
+    if TFile.Exists(TempFile) then
+      TFile.Delete(TempFile);
+  end;
 end;
 
 function TAliyunDriveClient.DeleteObject(const ABucket, AKey: string): TCloudResult;
+var
+  Body: TJSONObject;
+  Resp: IHTTPResponse;
+  DriveId: string;
 begin
-  NotImplemented;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  
+  Body := TJSONObject.Create;
+  try
+    Body.AddPair('drive_id', DriveId);
+    Body.AddPair('file_id', AKey);
+    Resp := PostJson('/v2/recyclebin/trash', Body.ToJSON);
+    if Assigned(Resp) and (Resp.StatusCode >= 200) and (Resp.StatusCode < 300) then
+      Result := TCloudResult.OK
+    else if Assigned(Resp) then
+      Result := TCloudResult.Fail('HTTP_' + Resp.StatusCode.ToString, Resp.ContentAsString)
+    else
+      Result := TCloudResult.Fail('NO_RESPONSE', '');
+  finally
+    Body.Free;
+  end;
 end;
 
 function TAliyunDriveClient.DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
+var
+  Key: string;
+  R: TCloudResult;
 begin
-  NotImplemented;
+  Result := TCloudResult.OK;
+  for Key in AKeys do
+  begin
+    R := DeleteObject(ABucket, Key);
+    if not R.Success then
+      Exit(R);
+  end;
 end;
 
 function TAliyunDriveClient.CopyObject(const ASrcBucket, ASrcKey, ADstBucket, ADstKey: string): TCloudResult;
+var
+  Body: TJSONObject;
+  Resp: IHTTPResponse;
+  SrcDriveId, DstDriveId, DstParentId, NewName: string;
 begin
-  NotImplemented;
+  SrcDriveId := ASrcBucket;
+  if SrcDriveId = '' then SrcDriveId := FConfig.DriveId;
+  DstDriveId := ADstBucket;
+  if DstDriveId = '' then DstDriveId := FConfig.DriveId;
+  
+  // 解析目标路径
+  if Pos('/', ADstKey) > 0 then
+  begin
+    DstParentId := Copy(ADstKey, 1, Pos('/', ADstKey) - 1);
+    NewName := Copy(ADstKey, Pos('/', ADstKey) + 1, MaxInt);
+  end
+  else
+  begin
+    DstParentId := 'root';
+    NewName := ADstKey;
+  end;
+  
+  Body := TJSONObject.Create;
+  try
+    Body.AddPair('drive_id', SrcDriveId);
+    Body.AddPair('file_id', ASrcKey);
+    Body.AddPair('to_drive_id', DstDriveId);
+    Body.AddPair('to_parent_file_id', DstParentId);
+    Body.AddPair('new_name', NewName);
+    Body.AddPair('auto_rename', TJSONBool.Create(True));
+    
+    Resp := PostJson('/v2/file/copy', Body.ToJSON);
+    if Assigned(Resp) and (Resp.StatusCode >= 200) and (Resp.StatusCode < 300) then
+      Result := TCloudResult.OK
+    else if Assigned(Resp) then
+      Result := TCloudResult.Fail('HTTP_' + Resp.StatusCode.ToString, Resp.ContentAsString)
+    else
+      Result := TCloudResult.Fail('NO_RESPONSE', '');
+  finally
+    Body.Free;
+  end;
 end;
 
 function TAliyunDriveClient.CreateDirectory(const ABucket, APath: string): TCloudResult;
+var
+  DriveId, ParentId, FolderName: string;
 begin
-  NotImplemented;
+  DriveId := ABucket;
+  if DriveId = '' then DriveId := FConfig.DriveId;
+  
+  if Pos('/', APath) > 0 then
+  begin
+    ParentId := Copy(APath, 1, Pos('/', APath) - 1);
+    FolderName := Copy(APath, Pos('/', APath) + 1, MaxInt);
+  end
+  else
+  begin
+    ParentId := 'root';
+    FolderName := APath;
+  end;
+  
+  Result := CreateFolder(DriveId, ParentId, FolderName);
 end;
 
 function TAliyunDriveClient.ListBuckets: TArray<string>;

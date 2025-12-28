@@ -632,6 +632,159 @@ Common error codes used across modules:
 
 ---
 
+## Cloud Storage Clients
+
+OmniSync supports multiple cloud storage providers through a unified interface.
+
+### Common Interface: `ICloudStorage`
+
+All cloud storage clients implement this interface:
+
+```pascal
+ICloudStorage = interface
+  function GetStorageType: TCloudStorageType;
+  function TestConnection: TCloudResult;
+  function ListObjects(const ABucket, APrefix: string; const AOptions: TCloudListOptions): TCloudListResult;
+  function GetObjectInfo(const ABucket, AKey: string): TCloudObject;
+  function ObjectExists(const ABucket, AKey: string): Boolean;
+  function DownloadToFile(const ABucket, AKey, ALocalPath: string): TCloudResult;
+  function DownloadToStream(const ABucket, AKey: string; AStream: TStream): TCloudResult;
+  function UploadFromFile(const ABucket, AKey, ALocalPath: string): TCloudUploadResult;
+  function UploadFromStream(const ABucket, AKey: string; AStream: TStream): TCloudUploadResult;
+  function DeleteObject(const ABucket, AKey: string): TCloudResult;
+  function CopyObject(const ASrcBucket, ASrcKey, ADstBucket, ADstKey: string): TCloudResult;
+  function CreateDirectory(const ABucket, APath: string): TCloudResult;
+  function ListBuckets: TArray<string>;
+  procedure SetOnProgress(AEvent: TCloudProgressEvent);
+  procedure Cancel;
+  procedure Reset;
+end;
+```
+
+### Unit: `uOneDriveClient`
+
+Microsoft OneDrive client using Microsoft Graph API.
+
+```pascal
+TOneDriveConfig = class(TCloudStorageConfig)
+  property ClientId: string;
+  property RedirectUri: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+  property DriveId: string;
+end;
+
+TOneDriveClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TOneDriveConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth2 helpers
+  class function BuildAuthorizeUrl(const AClientId, ARedirectUri, ACodeChallenge, AState: string;
+    const AScopes: string = 'Files.ReadWrite.All offline_access'): string;
+  function ExchangeCodeForToken(const ACode, ACodeVerifier: string): TCloudResult;
+  function RefreshAccessToken: TCloudResult;
+  
+  // OneDrive specific
+  function ListChildren(const AItemId: string): TArray<TCloudObject>;
+  function GetItemByPath(const APath: string): TCloudObject;
+  function GetDelta(var ADeltaLink: string): TArray<TCloudObject>;
+  function CreateFolder(const AParentId, AFolderName: string): TCloudResult;
+end;
+```
+
+### Unit: `uBaiduPanClient`
+
+Baidu Pan (百度网盘) client using Baidu Open API.
+
+```pascal
+TBaiduPanConfig = class(TCloudStorageConfig)
+  property AppKey: string;
+  property SecretKey: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+  property RemotePath: string;  // Default: /apps/OmniSync
+end;
+
+TBaiduPanClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TBaiduPanConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth2 helpers
+  class function BuildAuthorizeUrl(const AAppKey, ARedirectUri: string;
+    const AScope: string = 'basic,netdisk'): string;
+  function ExchangeCodeForToken(const ACode: string): TCloudResult;
+  function RefreshAccessToken: TCloudResult;
+  
+  // BaiduPan specific
+  function GetUserInfo: TJSONObject;
+  function GetQuota: TJSONObject;
+  function ListFiles(const APath: string; AStart: Integer = 0; ALimit: Integer = 1000): TArray<TCloudObject>;
+  function GetFileMetaByPath(const APath: string): TCloudObject;
+  function CreateRemoteFolder(const APath: string): TCloudResult;
+end;
+```
+
+### Unit: `uAliyunDriveClient`
+
+Aliyun Drive (阿里云盘) client using PDS API.
+
+```pascal
+TAliyunDriveConfig = class(TCloudStorageConfig)
+  property DomainId: string;
+  property DriveId: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+end;
+
+TAliyunDriveClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TAliyunDriveConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth helpers
+  class function BuildAuthorizeUrl(const ADomainId, AClientId, ARedirectURI,
+    ACodeChallenge, AState: string): string;
+  function ExchangeCodeForToken(const ACode, ACodeVerifier, AClientId, ARedirectURI: string): TCloudResult;
+  function RefreshAccessToken(const ARefreshToken, AClientId: string): TCloudResult;
+  
+  // AliyunDrive specific
+  function ListChildren(const ADriveId, AParentFileId: string): TArray<TCloudObject>;
+  function GetDownloadUrl(const ADriveId, AFileId: string): string;
+  function DownloadFileById(const ADriveId, AFileId, ALocalPath: string): TCloudResult;
+  function UploadFile(const ADriveId, AParentFileId, AFileName, ALocalPath: string): TCloudUploadResult;
+  function CreateFolder(const ADriveId, AParentFileId, AFolderName: string): TCloudResult;
+end;
+```
+
+### Unit: `uS3Client`
+
+S3-compatible storage client (AWS S3, Aliyun OSS, Tencent COS, MinIO, Huawei OBS).
+
+```pascal
+TS3Provider = (s3pAWS, s3pAliyunOSS, s3pTencentCOS, s3pMinIO, s3pHuaweiOBS, s3pCustom);
+
+TS3Config = class(TCloudStorageConfig)
+  property Provider: TS3Provider;
+  property AccessKeyId: string;
+  property SecretAccessKey: string;
+  property Endpoint: string;
+  property Region: string;
+  property UseSSL: Boolean;
+  property UsePathStyle: Boolean;
+  property SignatureVersion: Integer;  // 2 or 4
+  
+  class function CreateForProvider(AProvider: TS3Provider; const ARegion: string = ''): TS3Config;
+end;
+
+TS3Client = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TS3Config; AOwnsConfig: Boolean = False);
+  
+  // Implements ICloudStorage and ICloudStorageResumable
+  // Uses AWS Signature V4 for authentication
+end;
+```
+
+---
+
 ## Thread Safety
 
 - `TQuickShareManager`: Thread-safe with internal locking
@@ -639,6 +792,10 @@ Common error codes used across modules:
 - `TParallelDownloader`: Thread-safe, uses worker threads
 - `TChunkBitmap`: Thread-safe with internal locking
 - `TThumbnailGenerator`: Thread-safe, uses worker thread
+- `TOneDriveClient`: Thread-safe with Cancel support
+- `TBaiduPanClient`: Thread-safe with Cancel support
+- `TAliyunDriveClient`: Thread-safe with Cancel support
+- `TS3Client`: Thread-safe with Cancel support
 - Global instances: Thread-safe singleton pattern
 
 ---
@@ -648,3 +805,4 @@ Common error codes used across modules:
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | 2025-12-13 | Initial release |
+| 1.1.0 | 2025-12-28 | Added cloud storage client APIs (OneDrive, BaiduPan, AliyunDrive, S3) |

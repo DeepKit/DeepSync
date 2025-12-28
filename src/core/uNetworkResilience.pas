@@ -322,6 +322,7 @@ var
   RetryCount: Integer;
   DelayMs: Integer;
   LastException: Exception;
+  PrevException: Exception;
   Success: Boolean;
 begin
   // 检查断路器
@@ -341,7 +342,11 @@ begin
     except
       on E: Exception do
       begin
+        // 释放之前的异常对象，避免内存泄漏
+        PrevException := LastException;
         LastException := Exception(AcquireExceptionObject);
+        if Assigned(PrevException) then
+          PrevException.Free;
         
         if RetryCount < MaxRetries then
         begin
@@ -363,8 +368,11 @@ begin
       Breaker.RecordFailure;
   end;
   
-  // 如果失败，抛出最后一个异常
-  if not Success and Assigned(LastException) then
+  // 如果成功但有之前的异常对象，释放它
+  if Success and Assigned(LastException) then
+    LastException.Free
+  // 如果失败，抛出最后一个异常（调用者负责释放）
+  else if not Success and Assigned(LastException) then
     raise LastException;
 end;
 

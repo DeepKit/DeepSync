@@ -46,6 +46,7 @@ type
     OverwriteExisting: Boolean; // 覆盖已存在文件（默认 True）
     AsyncEnabled: Boolean;      // 是否启用异步复制（默认 False）
     CallbackOnMainThread: Boolean; // 回调是否在主线程触发（默认 True）
+    SpeedLimitKBps: Integer;   // 速度限制 KB/s（0 = 无限制）
     class function Default: TFileCopyOptions; static;
   end;
 
@@ -108,6 +109,7 @@ begin
   Result.OverwriteExisting := True;
   Result.AsyncEnabled := False;
   Result.CallbackOnMainThread := True;
+  Result.SpeedLimitKBps := 0; // 默认无限制
 end;
 
 { TFileCopier }
@@ -252,6 +254,15 @@ begin
             // 写入数据块
             DstStream.Write(Buffer[0], BytesRead);
             Inc(BytesCopied, BytesRead);
+            
+            // 限速处理
+            if FOptions.SpeedLimitKBps > 0 then
+            begin
+              var ExpectedMs: Int64 := (BytesCopied * 1000) div (FOptions.SpeedLimitKBps * 1024);
+              var ElapsedMs: Int64 := GetTickCount64 - StartTick;
+              if ExpectedMs > ElapsedMs then
+                Sleep(ExpectedMs - ElapsedMs);
+            end;
             
             // 进度回调
             if Assigned(FOnProgress) then

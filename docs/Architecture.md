@@ -1,7 +1,7 @@
 # OmniSync Architecture Design
 
-**Version**: v1.0.0  
-**Last Updated**: 2025-12-13
+**Version**: v1.1.0-rc.2  
+**Last Updated**: 2025-12-28
 
 ---
 

@@ -61,6 +61,7 @@ function CryptGetHashParam(hHash: HCRYPTHASH; dwParam: DWORD; pbData: PByte;
 type
   TBasicProtection = class
   private
+    class var FMachineKey: string;
     class function GenerateRandomIV: TBytes;
     class function BytesToHex(const ABytes: TBytes): string;
     class function HexToBytes(const AHex: string): TBytes;
@@ -68,27 +69,59 @@ type
     class function UnpadData(const AData: TBytes): TBytes;
     class function CalculateHMACBinary(const AData: TBytes; const AKey: TBytes): TBytes;
     class function GetHashBytes(hHash: HCRYPTHASH): TBytes;
+    class function GetMachineFingerprint: string;
   public
     // 密钥生成
     class function GetDynamicKey: string;
+    class function GetDefaultKey: string;
     // 加密解密
-    class function EncryptSensitiveData(const AData: string; const APassword: string = '@2241114'): string;
-    class function DecryptSensitiveData(const AEncryptedData: string; const APassword: string = '@2241114'): string;
-    class function EncryptBinaryData(const AData: TBytes; const APassword: string = '@2241114'): TBytes;
-    class function DecryptBinaryData(const AEncryptedData: TBytes; const APassword: string = '@2241114'): TBytes;
+    class function EncryptSensitiveData(const AData: string; const APassword: string = ''): string;
+    class function DecryptSensitiveData(const AEncryptedData: string; const APassword: string = ''): string;
+    class function EncryptBinaryData(const AData: TBytes; const APassword: string = ''): TBytes;
+    class function DecryptBinaryData(const AEncryptedData: TBytes; const APassword: string = ''): TBytes;
     // 完整性校验
-    class function CalculateHMAC(const AData: string; const APassword: string = '@2241114'): string;
-    class function VerifyDataIntegrity(const AData, AHMAC: string; const APassword: string = '@2241114'): Boolean;
+    class function CalculateHMAC(const AData: string; const APassword: string = ''): string;
+    class function VerifyDataIntegrity(const AData, AHMAC: string; const APassword: string = ''): Boolean;
     class function CalculateFileHash(const AFileName: string): string;
     class function CalculateDataHash(const AData: TBytes): string;
   end;
 
 implementation
 
-// 动态密钥生成（已废弃，仅保留接口兼容性）
+// 获取机器指纹（基于硬件特征生成唯一标识）
+class function TBasicProtection.GetMachineFingerprint: string;
+var
+  ComputerName: array[0..MAX_COMPUTERNAME_LENGTH] of Char;
+  Size: DWORD;
+  VolumeSerial: DWORD;
+  MaxCompLen, FSFlags: DWORD;
+  Combined: string;
+begin
+  // 获取计算机名
+  Size := MAX_COMPUTERNAME_LENGTH + 1;
+  GetComputerName(ComputerName, Size);
+  
+  // 获取系统盘卷序列号
+  VolumeSerial := 0;
+  GetVolumeInformation('C:\', nil, 0, @VolumeSerial, MaxCompLen, FSFlags, nil, 0);
+  
+  // 组合生成指纹
+  Combined := string(ComputerName) + IntToStr(VolumeSerial) + 'OmniSync_Salt_2024';
+  Result := THashSHA2.GetHashString(Combined, THashSHA2.TSHA2Version.SHA256);
+end;
+
+// 获取默认密钥（基于机器指纹，每台机器唯一）
+class function TBasicProtection.GetDefaultKey: string;
+begin
+  if FMachineKey = '' then
+    FMachineKey := GetMachineFingerprint;
+  Result := FMachineKey;
+end;
+
+// 动态密钥生成（已废弃，保留接口兼容性，返回机器指纹密钥）
 class function TBasicProtection.GetDynamicKey: string;
 begin
-  Result := '';
+  Result := GetDefaultKey;
 end;
 
 // 生成随机IV (使用Windows CryptoAPI)
@@ -153,7 +186,7 @@ begin
 end;
 
 // AES-256-CBC加密 (使用Windows CryptoAPI)
-class function TBasicProtection.EncryptSensitiveData(const AData: string; const APassword: string = '@2241114'): string;
+class function TBasicProtection.EncryptSensitiveData(const AData: string; const APassword: string = ''): string;
 var
   hProv: HCRYPTPROV;
   hKey: HCRYPTKEY;
@@ -161,6 +194,7 @@ var
   DataBytes, EncryptedData, IV, PaddedData: TBytes;
   DataLen: DWORD;
   KeyBytes: TBytes;
+  ActualPassword: string;
 begin
   if AData = '' then
   begin
@@ -168,8 +202,13 @@ begin
     Exit;
   end;
 
-  // 新规则：仅使用固定口令派生密钥（提高各工具之间的一致性）
-  KeyBytes := TEncoding.UTF8.GetBytes(APassword);
+  // 如果密码为空，使用基于机器指纹的默认密钥
+  if APassword = '' then
+    ActualPassword := GetDefaultKey
+  else
+    ActualPassword := APassword;
+
+  KeyBytes := TEncoding.UTF8.GetBytes(ActualPassword);
   DataBytes := TEncoding.UTF8.GetBytes(AData);
   IV := GenerateRandomIV;
   
@@ -231,7 +270,7 @@ begin
 end;
 
 // AES-256-CBC解密
-class function TBasicProtection.DecryptSensitiveData(const AEncryptedData: string; const APassword: string = '@2241114'): string;
+class function TBasicProtection.DecryptSensitiveData(const AEncryptedData: string; const APassword: string = ''): string;
 var
   hProv: HCRYPTPROV;
   hKey: HCRYPTKEY;
@@ -240,6 +279,7 @@ var
   IV, EncryptedBytes, DecryptedData: TBytes;
   DataLen: DWORD;
   KeyBytes: TBytes;
+  ActualPassword: string;
 begin
   Result := '';
   
@@ -254,7 +294,13 @@ begin
   IV := HexToBytes(Parts[0]);
   EncryptedBytes := HexToBytes(Parts[1]);
   
-  KeyBytes := TEncoding.UTF8.GetBytes(APassword + GetDynamicKey);
+  // 如果密码为空，使用基于机器指纹的默认密钥
+  if APassword = '' then
+    ActualPassword := GetDefaultKey
+  else
+    ActualPassword := APassword;
+
+  KeyBytes := TEncoding.UTF8.GetBytes(ActualPassword);
   
   // 获取AES解密上下文
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
@@ -309,7 +355,7 @@ begin
 end;
 
 // 二进制数据加密
-class function TBasicProtection.EncryptBinaryData(const AData: TBytes; const APassword: string = '@2241114'): TBytes;
+class function TBasicProtection.EncryptBinaryData(const AData: TBytes; const APassword: string = ''): TBytes;
 var
   hProv: HCRYPTPROV;
   hKey: HCRYPTKEY;
@@ -317,6 +363,7 @@ var
   EncryptedData, IV, PaddedData: TBytes;
   DataLen: DWORD;
   KeyBytes: TBytes;
+  ActualPassword: string;
 begin
   if Length(AData) = 0 then
   begin
@@ -324,7 +371,13 @@ begin
     Exit;
   end;
 
-  KeyBytes := TEncoding.UTF8.GetBytes(APassword + GetDynamicKey);
+  // 如果密码为空，使用基于机器指纹的默认密钥
+  if APassword = '' then
+    ActualPassword := GetDefaultKey
+  else
+    ActualPassword := APassword;
+
+  KeyBytes := TEncoding.UTF8.GetBytes(ActualPassword);
   IV := GenerateRandomIV;
   
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
@@ -379,7 +432,7 @@ begin
 end;
 
 // 二进制数据解密
-class function TBasicProtection.DecryptBinaryData(const AEncryptedData: TBytes; const APassword: string = '@2241114'): TBytes;
+class function TBasicProtection.DecryptBinaryData(const AEncryptedData: TBytes; const APassword: string = ''): TBytes;
 var
   hProv: HCRYPTPROV;
   hKey: HCRYPTKEY;
@@ -388,6 +441,7 @@ var
   DataLen: DWORD;
   KeyBytes: TBytes;
   Mode: DWORD;
+  ActualPassword: string;
 begin
   SetLength(Result, 0);
   if Length(AEncryptedData) < 16 then Exit;
@@ -398,8 +452,13 @@ begin
   SetLength(EncryptedBytes, Length(AEncryptedData) - 16);
   Move(AEncryptedData[16], EncryptedBytes[0], Length(EncryptedBytes));
 
-  // 尝试新方法（固定口令 + salt + PBKDF2）
-  KeyBytes := TEncoding.UTF8.GetBytes(APassword); // 先尝试旧方法派生密钥
+  // 如果密码为空，使用基于机器指纹的默认密钥
+  if APassword = '' then
+    ActualPassword := GetDefaultKey
+  else
+    ActualPassword := APassword;
+
+  KeyBytes := TEncoding.UTF8.GetBytes(ActualPassword);
   if not CryptAcquireContext(hProv, nil, MS_ENH_RSA_AES_PROV, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) then
     raise Exception.Create(T('Security.AesDecryptContextAcquireFailed'));
 
@@ -464,7 +523,7 @@ begin
 end;
 
 // 数据完整性验证
-class function TBasicProtection.VerifyDataIntegrity(const AData, AHMAC: string; const APassword: string = '@2241114'): Boolean;
+class function TBasicProtection.VerifyDataIntegrity(const AData, AHMAC: string; const APassword: string = ''): Boolean;
 begin
   Result := SameText(CalculateHMAC(AData, APassword), AHMAC);
 end;
@@ -527,12 +586,19 @@ begin
 end;
 
 // 计算HMAC字符串
-class function TBasicProtection.CalculateHMAC(const AData: string; const APassword: string = '@2241114'): string;
+class function TBasicProtection.CalculateHMAC(const AData: string; const APassword: string = ''): string;
 var
   DataBytes, KeyBytes, HMACBytes: TBytes;
+  ActualPassword: string;
 begin
+  // 如果密码为空，使用基于机器指纹的默认密钥
+  if APassword = '' then
+    ActualPassword := GetDefaultKey
+  else
+    ActualPassword := APassword;
+
   DataBytes := TEncoding.UTF8.GetBytes(AData);
-  KeyBytes := TEncoding.UTF8.GetBytes(APassword);
+  KeyBytes := TEncoding.UTF8.GetBytes(ActualPassword);
   HMACBytes := CalculateHMACBinary(DataBytes, KeyBytes);
   Result := BytesToHex(HMACBytes);
 end;

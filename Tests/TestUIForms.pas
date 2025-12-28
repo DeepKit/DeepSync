@@ -81,6 +81,9 @@ end;
 
 procedure TTestUIForms.Test_AppTheme_Colors;
 begin
+  // 确保主题已初始化
+  TAppTheme.Initialize;
+  
   Assert.IsTrue(TAppTheme.Primary <> 0);
   Assert.IsTrue(TAppTheme.BgCard <> 0);
   Assert.IsTrue(TAppTheme.TextPrimary <> 0);

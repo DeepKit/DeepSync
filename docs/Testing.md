@@ -1,0 +1,247 @@
+# OmniSync 测试文档
+
+**版本**: v1.1.0-rc.1  
+**更新时间**: 2025-12-28
+
+---
+
+## 概述
+
+OmniSync 使用 DUnitX 测试框架进行单元测试和集成测试。
+
+---
+
+## 测试统计
+
+| 指标 | 数值 |
+|------|------|
+| 总测试数 | 231 |
+| 通过 | 217 |
+| 忽略 | 14 |
+| 失败 | 0 |
+| 通过率 | 93.9% |
+
+---
+
+## 测试文件清单
+
+| 文件 | 描述 | 测试数 |
+|------|------|--------|
+| `OmniSyncTests.dpr` | 主测试项目 | - |
+| `TestTaskManager.pas` | 任务管理器测试 | 10 |
+| `TestAtomicWrite.pas` | 原子写入测试 | 8 |
+| `TestAsyncLogger.pas` | 异步日志测试 | 6 |
+| `TestTCPTransfer.pas` | TCP 传输测试 | 27 |
+| `TestParallelTransfer.pas` | 并行传输测试 | 24 |
+| `TestThumbnailGenerator.pas` | 缩略图生成测试 | 18 |
+| `TestScreenShare.pas` | 屏幕共享测试 | 24 |
+| `TestScreenCapture.pas` | 屏幕捕获测试 | 24 |
+| `TestQuickShareManager.pas` | 快传管理器测试 | 3 |
+| `TestCloudStorage.pas` | 云存储测试 | 14* |
+| `TestStress.pas` | 压力测试 | 30+ |
+| `TestCompatibility.pas` | 兼容性测试 | 40+ |
+| `TestUIForms.pas` | UI 窗体测试 | - |
+
+*需要外部凭据，默认忽略
+
+---
+
+## 运行测试
+
+### 命令行运行
+
+```batch
+run_tests.bat
+```
+
+### IDE 运行
+
+1. 打开 `tests/OmniSyncTests.dpr`
+2. 编译项目 (Ctrl+F9)
+3. 运行 (F9)
+
+### 单独运行屏幕共享测试
+
+```batch
+cd tests
+dcc64 TestScreenShare_Standalone.dpr
+TestScreenShare_Standalone.exe
+```
+
+---
+
+## 测试分类
+
+### 单元测试
+
+| 模块 | 测试套件 | 覆盖内容 |
+|------|----------|----------|
+| 传输协议 | TTestTransferProtocol | 包头、包类型、CRC32 |
+| TCP 传输 | TTestTCPTransfer | 分块传输、断点续传 |
+| 并行传输 | TTestParallelTransfer | 分片、位图、内存映射 |
+| 缩略图 | TTestThumbnailGenerator | 图片缩略图、文件图标 |
+| 屏幕捕获 | TTestScreenCapture | 增量编码、脏矩形 |
+| 自适应编码 | TTestAdaptiveEncoder | 质量策略、带宽自适应 |
+
+### 压力测试 (TestStress.pas)
+
+| 测试套件 | 测试内容 |
+|----------|----------|
+| TTestMassFileSync | 100/500/1000 小文件同步 |
+| TTestLargeFileTransfer | 10MB/50MB/100MB/500MB 大文件 |
+| TTestConcurrentConnections | 100 设备并发连接 |
+| TTestMemoryPressure | 内存压力测试 |
+| TTestQuickShareStress | 快传压力测试 |
+| TTestFileOperationStress | 文件操作压力测试 |
+
+### 兼容性测试 (TestCompatibility.pas)
+
+| 测试套件 | 测试内容 |
+|----------|----------|
+| TTestNetworkCompatibility | IPv4/IPv6、私有 IP |
+| TTestProtocolCompatibility | 包头、CRC32、边界值 |
+| TTestFileSystemCompatibility | 长路径、Unicode 文件名 |
+| TTestDataFormatCompatibility | UTF-8/UTF-16、BOM、行尾 |
+| TTestCrossplatformPath | 路径分隔符、UNC |
+| TTestTimeCompatibility | UTC、ISO8601、时区 |
+
+---
+
+## 忽略的测试
+
+以下 14 个测试需要外部凭据或特定环境，默认忽略：
+
+| 测试 | 原因 |
+|------|------|
+| S3 上传/下载测试 | 需要 AWS 凭据 |
+| OneDrive 测试 | 需要 OAuth Token |
+| 百度网盘测试 | 需要 OAuth Token |
+| 阿里云盘测试 | 需要 OAuth Token |
+| WebDAV 测试 | 需要 WebDAV 服务器 |
+
+---
+
+## 测试配置
+
+### 环境变量
+
+```ini
+# 云存储测试凭据 (可选)
+S3_ACCESS_KEY=your_access_key
+S3_SECRET_KEY=your_secret_key
+S3_BUCKET=your_bucket
+S3_REGION=us-east-1
+
+# WebDAV 测试 (可选)
+WEBDAV_URL=https://your.webdav.server/
+WEBDAV_USER=username
+WEBDAV_PASS=password
+```
+
+### 测试数据目录
+
+```
+tests/
+├── data/           # 测试数据文件
+├── temp/           # 临时测试文件 (自动清理)
+└── output/         # 测试输出
+```
+
+---
+
+## 编写新测试
+
+### 测试模板
+
+```pascal
+unit TestMyModule;
+
+interface
+
+uses
+  DUnitX.TestFramework;
+
+type
+  [TestFixture]
+  TTestMyModule = class
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+    
+    [Test]
+    procedure TestBasicFunction;
+    
+    [Test]
+    [TestCase('Case1', '1,2,3')]
+    [TestCase('Case2', '4,5,9')]
+    procedure TestWithParams(A, B, Expected: Integer);
+  end;
+
+implementation
+
+procedure TTestMyModule.Setup;
+begin
+  // 初始化
+end;
+
+procedure TTestMyModule.TearDown;
+begin
+  // 清理
+end;
+
+procedure TTestMyModule.TestBasicFunction;
+begin
+  Assert.IsTrue(True);
+end;
+
+procedure TTestMyModule.TestWithParams(A, B, Expected: Integer);
+begin
+  Assert.AreEqual(Expected, A + B);
+end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TTestMyModule);
+
+end.
+```
+
+### 添加到测试项目
+
+1. 在 `OmniSyncTests.dpr` 中添加 uses 引用
+2. 编译并运行
+
+---
+
+## CI/CD 集成
+
+### GitHub Actions (示例)
+
+```yaml
+- name: Run Tests
+  run: |
+    cd tests
+    msbuild OmniSyncTests.dproj /p:Config=Release /p:Platform=Win64
+    .\Win64\Release\OmniSyncTests.exe --format:xml --output:test-results.xml
+```
+
+---
+
+## 故障排除
+
+### 常见问题
+
+| 问题 | 解决方案 |
+|------|----------|
+| 测试超时 | 增加 `[Timeout(60000)]` 属性 |
+| 文件锁定 | 确保 TearDown 释放所有资源 |
+| 内存泄漏 | 使用 ReportMemoryLeaksOnShutdown |
+| 随机失败 | 检查线程安全和资源竞争 |
+
+### 调试测试
+
+```pascal
+// 在测试中添加日志
+TDUnitX.CurrentRunner.Log(TLogLevel.Information, 'Debug info');
+```

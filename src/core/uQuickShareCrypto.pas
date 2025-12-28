@@ -5,16 +5,20 @@ unit uQuickShareCrypto;
   
   基于 AES-256-CBC 的端到端加密模块，用于快传内容加密。
   
-  加密格式:
-  - 文件: [16字节IV][加密数据][原始扩展名加密]
+  加密格式 (v2):
+  - 文件: [16字节IV][原始扩展名长度(1)][加密扩展名长度(1)][AES加密扩展名][加密数据]
   - 文本: [16字节IV][加密JSON]
   
   密钥派生:
   - 使用 PBKDF2-SHA256 从共享密钥派生 AES 密钥
   - 盐值固定为 'OmniSync.QuickShare.E2E.Salt.v1' 以确保同一密钥产生同一派生密钥
   
+  安全改进 (2025-12-28):
+  - 文件扩展名从简单 XOR 改为 AES-256-CBC 加密
+  
   Author: OmniSync Team
   Created: 2025-12-24
+  Updated: 2025-12-28
 *******************************************************************************}
 
 interface
@@ -228,7 +232,7 @@ begin
   IV := GenerateIV;
   FAESCrypto.SetIV(IV);
   
-  // 加密原始扩展名（用于解密时恢复）
+  // 加密原始扩展名（使用 AES 加密，而非简单 XOR）
   OriginalExt := TEncoding.UTF8.GetBytes(TPath.GetExtension(ASourcePath));
   ExtLen := Length(OriginalExt);
   
@@ -238,16 +242,23 @@ begin
     try
       FileSize := SourceStream.Size;
       
-      // 写入头部: [IV(16)][扩展名长度(1)][加密扩展名]
+      // 写入头部: [IV(16)][扩展名长度(1)][AES加密扩展名]
       DestStream.WriteBuffer(IV[0], Length(IV));
       DestStream.WriteBuffer(ExtLen, 1);
       if ExtLen > 0 then
       begin
-        // 简单 XOR 加密扩展名（用 IV 的前几个字节）
-        SetLength(ExtEncrypted, ExtLen);
-        for var I := 0 to ExtLen - 1 do
-          ExtEncrypted[I] := OriginalExt[I] xor IV[I mod Length(IV)];
-        DestStream.WriteBuffer(ExtEncrypted[0], ExtLen);
+        // 使用 AES 加密扩展名（填充到 16 字节块）
+        SetLength(ExtEncrypted, ((ExtLen div 16) + 1) * 16);
+        Move(OriginalExt[0], ExtEncrypted[0], ExtLen);
+        // PKCS7 填充
+        var PadLen := Length(ExtEncrypted) - ExtLen;
+        for var I := ExtLen to Length(ExtEncrypted) - 1 do
+          ExtEncrypted[I] := PadLen;
+        ExtEncrypted := FAESCrypto.Encrypt(ExtEncrypted);
+        // 写入加密后的扩展名长度和数据
+        var EncExtLen: Byte := Length(ExtEncrypted);
+        DestStream.WriteBuffer(EncExtLen, 1);
+        DestStream.WriteBuffer(ExtEncrypted[0], Length(ExtEncrypted));
       end;
       
       // 加密文件内容
@@ -279,11 +290,12 @@ end;
 class function TQuickShareCrypto.DecryptFile(const ASourcePath, ADestDir: string): string;
 var
   SourceStream, DestStream: TFileStream;
-  IV, ExtEncrypted, OriginalExt: TBytes;
+  IV, ExtEncrypted, OriginalExt, DecryptedExt: TBytes;
   EncBuffer, DecBuffer: TBytes;
-  ExtLen: Byte;
+  ExtLen, EncExtLen: Byte;
   OriginalExtStr, BaseFileName: string;
   DataSize: Int64;
+  PadLen: Integer;
 begin
   if not IsKeySet then
     raise Exception.Create('E2E key not set');
@@ -300,17 +312,22 @@ begin
     SourceStream.ReadBuffer(IV[0], E2E_IV_LENGTH);
     FAESCrypto.SetIV(IV);
     
-    // 读取扩展名长度和加密扩展名
+    // 读取原始扩展名长度
     SourceStream.ReadBuffer(ExtLen, 1);
     if ExtLen > 0 then
     begin
-      SetLength(ExtEncrypted, ExtLen);
-      SourceStream.ReadBuffer(ExtEncrypted[0], ExtLen);
+      // 读取加密扩展名长度和数据
+      SourceStream.ReadBuffer(EncExtLen, 1);
+      SetLength(ExtEncrypted, EncExtLen);
+      SourceStream.ReadBuffer(ExtEncrypted[0], EncExtLen);
       
-      // 解密扩展名
+      // AES 解密扩展名
+      DecryptedExt := FAESCrypto.Decrypt(ExtEncrypted);
+      
+      // 移除 PKCS7 填充
+      PadLen := DecryptedExt[Length(DecryptedExt) - 1];
       SetLength(OriginalExt, ExtLen);
-      for var I := 0 to ExtLen - 1 do
-        OriginalExt[I] := ExtEncrypted[I] xor IV[I mod Length(IV)];
+      Move(DecryptedExt[0], OriginalExt[0], ExtLen);
       OriginalExtStr := TEncoding.UTF8.GetString(OriginalExt);
     end
     else
