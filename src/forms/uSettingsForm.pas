@@ -229,7 +229,7 @@ begin
   FLblBtnShowQR := TLabel.Create(Self);
   FLblBtnShowQR.Parent := FBtnShowQR;
   FLblBtnShowQR.Align := TAlignLayout.Client;
-  FLblBtnShowQR.Text := 'QR';
+  FLblBtnShowQR.Text := T('Settings.ShowQR');
   FLblBtnShowQR.StyledSettings := [];
   FLblBtnShowQR.TextSettings.FontColor := TAppTheme.TextPrimary;
   FLblBtnShowQR.TextSettings.HorzAlign := TTextAlign.Center;

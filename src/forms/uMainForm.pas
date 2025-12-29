@@ -255,7 +255,13 @@ begin
   FreeAndNil(FQuickShareForm);
   FreeAndNil(FQuickShareManager);
   FreeAndNil(FTaskManager);
-  FTaskCards.Free;
+  // FTaskCards 的 OwnsObjects=False，卡片由 FlowLayoutCards 管理
+  // 只需清空列表，不释放对象
+  if Assigned(FTaskCards) then
+  begin
+    FTaskCards.Clear;
+    FreeAndNil(FTaskCards);
+  end;
 end;
 
 procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);

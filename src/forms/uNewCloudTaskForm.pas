@@ -11,6 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
+  UniBase.i18n,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
   uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient, uCloudPathBrowserForm
   {$IFDEF MSWINDOWS}
@@ -450,11 +451,11 @@ begin
 
   // 设置标签文本
   if IsS3 then
-    LblRemoteBucketOrDrive.Text := 'Bucket'
+    LblRemoteBucketOrDrive.Text := T('CloudTask.Bucket')
   else if IsOneDrive then
-    LblRemoteBucketOrDrive.Text := 'Drive ID (留空使用默认)'
+    LblRemoteBucketOrDrive.Text := T('CloudTask.OneDriveDriveIdHint')
   else if IsBaiduPan then
-    LblRemoteBucketOrDrive.Text := '远程根目录'
+    LblRemoteBucketOrDrive.Text := T('CloudTask.BaiduPanRoot')
   else
     LblRemoteBucketOrDrive.Text := 'DriveId';
 
@@ -471,13 +472,13 @@ begin
   // 修改标签文本 (BaiduPan 使用 AppKey/SecretKey)
   if IsBaiduPan then
   begin
-    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := 'App Key';
-    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := 'Secret Key';
+    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := T('CloudTask.BaiduPanAppKey');
+    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := T('CloudTask.BaiduPanSecretKey');
   end
   else
   begin
-    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := 'Access Key';
-    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := 'Secret Key';
+    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := T('CloudTask.AccessKey');
+    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := T('CloudTask.SecretKey');
   end;
 
   // Aliyun DomainId 字段可见性
