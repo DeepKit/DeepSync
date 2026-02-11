@@ -232,6 +232,12 @@ begin
   if not FClient.Connected then Exit;
   
   try
+    if Length(AData) > MAX_TRANSFER_PAYLOAD then
+    begin
+      DoError(5, 'Payload too large');
+      Exit;
+    end;
+    
     Header.Magic := TRANSFER_MAGIC;
     Header.Version := TRANSFER_PROTOCOL_VERSION;
     Header.PacketType := Ord(AType);
@@ -278,6 +284,13 @@ begin
     if Header.Magic <> TRANSFER_MAGIC then
     begin
       DoError(2, 'Invalid packet magic');
+      Exit;
+    end;
+    
+    // 校验 payload 大小
+    if Header.PayloadSize > MAX_TRANSFER_PAYLOAD then
+    begin
+      DoError(5, 'Payload too large');
       Exit;
     end;
     
@@ -671,6 +684,13 @@ begin
     
     // 验证魔数
     if Header.Magic <> TRANSFER_MAGIC then Exit;
+    
+    // 校验 payload 大小
+    if Header.PayloadSize > MAX_TRANSFER_PAYLOAD then
+    begin
+      AContext.Connection.Disconnect;
+      Exit;
+    end;
     
     // 读取数据
     SetLength(Data, 0);

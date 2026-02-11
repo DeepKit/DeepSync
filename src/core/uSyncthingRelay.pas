@@ -89,6 +89,7 @@ type
     FConnection: TDirectConnection;
     FServerMode: Boolean;
     FServerRunning: Boolean;  // 用于控制后台线程退出
+    FAcceptThread: TThread;   // 后台接受连接的线程
     FListenPort: Word;
     FTargetDeviceID: string;
     
@@ -693,6 +694,7 @@ begin
   FConnection.OnStateChanged := HandleStateChanged;
   FServerMode := False;
   FServerRunning := False;
+  FAcceptThread := nil;
   FListenPort := SCREEN_SHARE_PORT;
 end;
 
@@ -745,7 +747,7 @@ begin
   begin
     // 在后台线程等待连接
     Bridge := Self;
-    TThread.CreateAnonymousThread(
+    FAcceptThread := TThread.CreateAnonymousThread(
       procedure
       begin
         while Bridge.FServerRunning do
@@ -755,7 +757,9 @@ begin
           else
             Sleep(100);
         end;
-      end).Start;
+      end);
+    FAcceptThread.FreeOnTerminate := False;
+    FAcceptThread.Start;
   end;
 end;
 
@@ -809,7 +813,13 @@ procedure TSyncthingScreenShareBridge.Stop;
 begin
   FServerRunning := False;  // 先通知后台线程退出
   FServerMode := False;
-  Sleep(150);  // 给后台线程一点时间退出
+  // 等待后台接受线程安全退出
+  if Assigned(FAcceptThread) then
+  begin
+    FAcceptThread.Terminate;
+    FAcceptThread.WaitFor;
+    FreeAndNil(FAcceptThread);
+  end;
   FConnection.Disconnect;
 end;
 

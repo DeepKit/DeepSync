@@ -1,8 +1,8 @@
 # OmniSync - User Manual
 
-**Version**: v1.1.0-rc.1  
-**Last Updated**: 2025-12-14  
-**Language**: English | [简体中文](./用户手册.md)
+**Version**: v1.1.0-rc.2  
+**Last Updated**: 2025-12-28  
+**Language**: English
 
 ---
 
@@ -96,15 +96,11 @@ Quick Share is OmniSync's core feature, allowing fast transfers between devices:
    - [Cancel] Delete record
 ```
 
-### Quick Share Limits
+### Quick Share Notes
 
-| Feature | Free | Pro |
-|---------|------|-----|
-| History | Max 10 items | Max 1000 items |
-| File Size | <100MB | Unlimited |
-| Transfer Speed | LAN Priority | LAN Priority |
-
-**Upgrade Tip**: When limits are reached, an "Upgrade" prompt appears.
+- History items are persisted via UniBase MRU
+- Large files (>100MB) use multipart transfer automatically
+- LAN transfers are prioritized for best speed
 
 ---
 
@@ -155,8 +151,7 @@ Screen Sharing displays your desktop on other devices with multi-viewer support:
 
 ### Multi-cursor Feature
 
-**Free Version**: Display up to 1 remote cursor (your own mouse)  
-**Pro Version**: Display up to 3 remote cursors (other viewers' mice)
+Display up to 3 remote cursors (other viewers' mice).
 
 **Cursor Color Meanings**
 - 🔴 **Red**: Device A
@@ -372,7 +367,7 @@ Settings → Remote Sync → Advanced
 
 ### System Requirements
 
-- **OS**: Windows 7/10/11 64-bit
+- **OS**: Windows 10/11 64-bit
 - **CPU**: Intel Core i3 or equivalent
 - **RAM**: 2GB minimum, 4GB recommended
 - **Network**: Any network connection (LAN optimal)

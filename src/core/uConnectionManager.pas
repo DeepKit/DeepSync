@@ -228,7 +228,7 @@ end;
 
 function TConnectionManager.GetDevice(const ADeviceID: string): TDeviceInfo;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result := Default(TDeviceInfo);
   FLock.Enter;
   try
     FDevices.TryGetValue(ADeviceID, Result);
@@ -265,7 +265,7 @@ function TConnectionManager.TestTCPConnection(const AHost: string; APort: Word;
   ATimeout: Integer): Integer;
 var
   Client: TIdTCPClient;
-  StartTime: Cardinal;
+  StartTime: UInt64;
 begin
   Result := -1;
   Client := TIdTCPClient.Create(nil);
@@ -275,12 +275,12 @@ begin
     Client.ConnectTimeout := ATimeout;
     Client.ReadTimeout := ATimeout;
     
-    StartTime := GetTickCount;
+    StartTime := GetTickCount64;
     try
       Client.Connect;
       if Client.Connected then
       begin
-        Result := GetTickCount - StartTime;
+        Result := GetTickCount64 - StartTime;
         Client.Disconnect;
       end;
     except
@@ -321,10 +321,10 @@ function TConnectionManager.Connect(const ADeviceID: string): TConnectionResult;
 var
   Device: TDeviceInfo;
   Client: TIdTCPClient;
-  StartTime: Cardinal;
+  StartTime: UInt64;
   OldType: TConnectionType;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result := Default(TConnectionResult);
   Result.ConnectionType := ctNone;
   
   // 获取设备信息
@@ -344,7 +344,7 @@ begin
     FLock.Leave;
   end;
   
-  StartTime := GetTickCount;
+  StartTime := GetTickCount64;
   
   // 1. 尝试 TCP 直连
   if (Device.IPAddress <> '') and (Device.TCPPort > 0) then
@@ -353,7 +353,7 @@ begin
     begin
       Result.Success := True;
       Result.ConnectionType := ctTCPDirect;
-      Result.ConnectTime := GetTickCount - StartTime;
+      Result.ConnectTime := GetTickCount64 - StartTime;
       Client.Free;
       
       FLock.Enter;
@@ -384,7 +384,7 @@ begin
   begin
     Result.Success := True;
     Result.ConnectionType := ctSyncthing;
-    Result.ConnectTime := GetTickCount - StartTime;
+    Result.ConnectTime := GetTickCount64 - StartTime;
     
     FLock.Enter;
     try
@@ -401,7 +401,7 @@ begin
   
   // 所有方式都失败
   Result.ErrorMessage := 'All connection methods failed';
-  Result.ConnectTime := GetTickCount - StartTime;
+  Result.ConnectTime := GetTickCount64 - StartTime;
 end;
 
 function TConnectionManager.GetConnectionType(const ADeviceID: string): TConnectionType;
@@ -418,18 +418,23 @@ end;
 procedure TConnectionManager.Disconnect(const ADeviceID: string);
 var
   OldType: TConnectionType;
+  Found: Boolean;
 begin
+  Found := False;
+  OldType := ctNone;
   FLock.Enter;
   try
     if FConnections.TryGetValue(ADeviceID, OldType) then
     begin
       FConnections.Remove(ADeviceID);
-      if Assigned(FOnConnectionStateChange) then
-        FOnConnectionStateChange(Self, ADeviceID, OldType, ctNone);
+      Found := True;
     end;
   finally
     FLock.Leave;
   end;
+  // 在锁外触发回调，避免死锁
+  if Found and Assigned(FOnConnectionStateChange) then
+    FOnConnectionStateChange(Self, ADeviceID, OldType, ctNone);
 end;
 
 procedure TConnectionManager.DisconnectAll;

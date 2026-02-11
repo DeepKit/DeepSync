@@ -430,7 +430,7 @@ function TGlobalHotkeyManager.GetHotkeyInfo(Action: THotkeyAction): THotkeyInfo;
 var
   Idx: Integer;
 begin
-  ZeroMemory(@Result, SizeOf(Result));
+  Result := Default(THotkeyInfo);
   Result.Action := Action;
   
   Idx := FindHotkeyByAction(Action);

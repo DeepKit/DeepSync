@@ -402,40 +402,47 @@ begin
     FailedCount := 0;
     TotalBytesCopied := 0;
     
-    // 使用并行循环
-    TParallel.For(0, High(Files),
-      procedure(Index: Integer)
-      var
-        CopyResult: TFileCopyResult;
-        LocalCopier: TFileCopier;
-      begin
-        if IsCancelled then Exit;
-        
-        // 每个线程创建自己的 copier 实例（避免共享状态）
-        LocalCopier := TFileCopier.Create(FOptions);
-        try
-          LocalCopier.FOnProgress := nil; // 并行时不回调进度
-          CopyResult := LocalCopier.CopyWithRetry(Files[Index].Key, Files[Index].Value);
-        finally
-          LocalCopier.Free;
-        end;
-        
-        Lock.Enter;
-        try
-          if CopyResult.Success then
-          begin
-            Inc(SuccessCount);
-            Inc(TotalBytesCopied, CopyResult.BytesCopied);
-          end
-          else
-          begin
-            Inc(FailedCount);
-            FailedList.Add(CopyResult);
+    // 使用并行循环（通过 TThreadPool 限制最大并行数）
+    var Pool := TThreadPool.Create;
+    try
+      Pool.SetMaxWorkerThreads(FOptions.MaxParallel);
+      
+      TParallel.For(0, High(Files),
+        procedure(Index: Integer)
+        var
+          CopyResult: TFileCopyResult;
+          LocalCopier: TFileCopier;
+        begin
+          if IsCancelled then Exit;
+          
+          // 每个线程创建自己的 copier 实例（避免共享状态）
+          LocalCopier := TFileCopier.Create(FOptions);
+          try
+            LocalCopier.FOnProgress := nil; // 并行时不回调进度
+            CopyResult := LocalCopier.CopyWithRetry(Files[Index].Key, Files[Index].Value);
+          finally
+            LocalCopier.Free;
           end;
-        finally
-          Lock.Leave;
-        end;
-      end);
+          
+          Lock.Enter;
+          try
+            if CopyResult.Success then
+            begin
+              Inc(SuccessCount);
+              Inc(TotalBytesCopied, CopyResult.BytesCopied);
+            end
+            else
+            begin
+              Inc(FailedCount);
+              FailedList.Add(CopyResult);
+            end;
+          finally
+            Lock.Leave;
+          end;
+        end, Pool);
+    finally
+      Pool.Free;
+    end;
     
     Result.SuccessCount := SuccessCount;
     Result.FailedCount := FailedCount;

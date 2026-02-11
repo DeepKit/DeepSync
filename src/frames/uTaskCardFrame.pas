@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Graphics, FMX.Controls, FMX.Forms, FMX.Dialogs, FMX.StdCtrls,
-  FMX.Objects, FMX.Layouts, FMX.Effects, FMX.Controls.Presentation,
+  FMX.Objects, FMX.Layouts, FMX.Effects, FMX.Controls.Presentation, FMX.Menus,
   uAppTheme, UniBase.i18n;
 
 type
@@ -23,8 +23,11 @@ type
     LblStatus: TLabel;
     BtnAction: TRectangle;
     LblBtnAction: TLabel;
+    BtnDelete: TRectangle;
+    LblBtnDelete: TLabel;
     procedure FrameResize(Sender: TObject);
     procedure BtnActionClick(Sender: TObject);
+    procedure BtnDeleteClick(Sender: TObject);
   private
     FTaskID: string;
     FTaskName: string;
@@ -36,6 +39,8 @@ type
     FOnStartClick: TNotifyEvent;
     FOnPauseClick: TNotifyEvent;
     FOnDeleteClick: TNotifyEvent;
+    FOnEditClick: TNotifyEvent;
+    FPopupMenu: TPopupMenu;
     procedure SetTaskName(const Value: string);
     procedure SetSourcePath(const Value: string);
     procedure SetTargetPath(const Value: string);
@@ -44,8 +49,16 @@ type
     procedure SetProgress(const Value: Single);
     procedure UpdateStatusAppearance;
     procedure UpdateSyncTypeBadge;
+    procedure CreatePopupMenu;
+    procedure HandleCardMouseUp(Sender: TObject; Button: TMouseButton; 
+      Shift: TShiftState; X, Y: Single);
+    procedure MenuStartClick(Sender: TObject);
+    procedure MenuPauseClick(Sender: TObject);
+    procedure MenuEditClick(Sender: TObject);
+    procedure MenuDeleteClick(Sender: TObject);
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
     procedure ApplyTheme;
     
     property TaskID: string read FTaskID write FTaskID;
@@ -58,6 +71,7 @@ type
     property OnStartClick: TNotifyEvent read FOnStartClick write FOnStartClick;
     property OnPauseClick: TNotifyEvent read FOnPauseClick write FOnPauseClick;
     property OnDeleteClick: TNotifyEvent read FOnDeleteClick write FOnDeleteClick;
+    property OnEditClick: TNotifyEvent read FOnEditClick write FOnEditClick;
   end;
 
 implementation
@@ -70,7 +84,108 @@ begin
   FStatus := ssIdle;
   FSyncType := stLocal;
   FProgress := 0;
+  FPopupMenu := nil;
+  CreatePopupMenu;
   ApplyTheme;
+  
+  // 绑定右键事件
+  CardRect.OnMouseUp := HandleCardMouseUp;
+end;
+
+destructor TTaskCardFrame.Destroy;
+begin
+  FreeAndNil(FPopupMenu);
+  inherited;
+end;
+
+procedure TTaskCardFrame.CreatePopupMenu;
+var
+  MenuItem: TMenuItem;
+begin
+  FPopupMenu := TPopupMenu.Create(Self);
+  
+  // 开始/继续
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := T('TaskCard.MenuStart');
+  MenuItem.OnClick := MenuStartClick;
+  FPopupMenu.AddObject(MenuItem);
+  
+  // 暂停
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := T('TaskCard.MenuPause');
+  MenuItem.OnClick := MenuPauseClick;
+  FPopupMenu.AddObject(MenuItem);
+  
+  // 分隔线
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := '-';
+  FPopupMenu.AddObject(MenuItem);
+  
+  // 编辑
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := T('TaskCard.MenuEdit');
+  MenuItem.OnClick := MenuEditClick;
+  FPopupMenu.AddObject(MenuItem);
+  
+  // 分隔线
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := '-';
+  FPopupMenu.AddObject(MenuItem);
+  
+  // 删除
+  MenuItem := TMenuItem.Create(FPopupMenu);
+  MenuItem.Text := T('TaskCard.MenuDelete');
+  MenuItem.OnClick := MenuDeleteClick;
+  FPopupMenu.AddObject(MenuItem);
+end;
+
+procedure TTaskCardFrame.HandleCardMouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Single);
+var
+  ScreenPos: TPointF;
+begin
+  if Button = TMouseButton.mbRight then
+  begin
+    // 更新菜单项状态
+    if FPopupMenu.ItemsCount >= 2 then
+    begin
+      // 根据当前状态启用/禁用菜单项
+      FPopupMenu.Items[0].Enabled := (FStatus <> ssRunning); // 开始
+      FPopupMenu.Items[1].Enabled := (FStatus = ssRunning);  // 暂停
+    end;
+    
+    // 计算屏幕坐标
+    ScreenPos := CardRect.LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(Self.Scene) then
+      ScreenPos := Self.Scene.LocalToScreen(ScreenPos);
+    
+    // 显示右键菜单
+    FPopupMenu.Popup(ScreenPos.X, ScreenPos.Y);
+  end;
+end;
+
+procedure TTaskCardFrame.MenuStartClick(Sender: TObject);
+begin
+  if Assigned(FOnStartClick) then
+    FOnStartClick(Self);
+end;
+
+procedure TTaskCardFrame.MenuPauseClick(Sender: TObject);
+begin
+  if Assigned(FOnPauseClick) then
+    FOnPauseClick(Self);
+end;
+
+procedure TTaskCardFrame.MenuEditClick(Sender: TObject);
+begin
+  if Assigned(FOnEditClick) then
+    FOnEditClick(Self);
+end;
+
+procedure TTaskCardFrame.MenuDeleteClick(Sender: TObject);
+begin
+  if Assigned(FOnDeleteClick) then
+    FOnDeleteClick(Self);
 end;
 
 procedure TTaskCardFrame.ApplyTheme;
@@ -157,11 +272,8 @@ end;
 
 procedure TTaskCardFrame.UpdateSyncTypeBadge;
 begin
-  // 更新标题前缀显示同步类型
-  if FSyncType = stLocal then
-    LblTitle.Text := '🏠 ' + FTaskName   // 局域网用房子图标
-  else
-    LblTitle.Text := '🌐 ' + FTaskName;  // 远程用地球图标
+  // 更新标题显示（避免 emoji 在部分字体下显示为 "??"）
+  LblTitle.Text := FTaskName;
 end;
 
 procedure TTaskCardFrame.SetProgress(const Value: Single);
@@ -253,6 +365,12 @@ begin
     ssIdle, ssPaused, ssComplete, ssError:
       if Assigned(FOnStartClick) then FOnStartClick(Self);
   end;
+end;
+
+procedure TTaskCardFrame.BtnDeleteClick(Sender: TObject);
+begin
+  if Assigned(FOnDeleteClick) then
+    FOnDeleteClick(Self);
 end;
 
 end.

@@ -3,14 +3,9 @@ unit uOmniSyncUnlock;
 { ============================================================================
   OmniSync 解锁功能边界管理
   
-  基于 UniBase.Unlock 模块实现免费/解锁功能限制：
-  - 快传：历史记录数量限制、文件大小限制
-  - 屏幕共享：远程光标数量限制
-  
-  解锁等级：
-  - ulFree:   免费版（默认）
-  - ulFollow: 关注解锁
-  - ulShare:  分享解锁
+  基于 UniBase.Unlock 模块实现功能边界接口。
+  当前策略：默认全功能解锁，所有用户均享受完整功能。
+  接口保留以备后续恢复分级需求。
   ============================================================================ }
 
 interface
@@ -135,12 +130,14 @@ end;
 
 function TOmniSyncUnlock.IsUnlocked: Boolean;
 begin
-  Result := FUnlock.StoredLevel >= ulFollow;
+  // 默认全功能解锁
+  Result := True;
 end;
 
 function TOmniSyncUnlock.IsFullyUnlocked: Boolean;
 begin
-  Result := FUnlock.StoredLevel = ulShare;
+  // 默认全功能解锁
+  Result := True;
 end;
 
 function TOmniSyncUnlock.ApplyUnlockCode(const Code: string; out ErrorMsg: string): Boolean;
@@ -161,37 +158,26 @@ end;
 
 function TOmniSyncUnlock.GetHistoryLimit: Integer;
 begin
-  if IsUnlocked then
-    Result := QUICKSHARE_UNLOCKED_HISTORY_LIMIT
-  else
-    Result := QUICKSHARE_FREE_HISTORY_LIMIT;
+  // 默认全功能解锁
+  Result := QUICKSHARE_UNLOCKED_HISTORY_LIMIT;
 end;
 
 function TOmniSyncUnlock.GetFileSizeLimit: Int64;
 begin
-  if IsUnlocked then
-    Result := QUICKSHARE_UNLOCKED_FILESIZE_LIMIT  // 0 = 无限制
-  else
-    Result := QUICKSHARE_FREE_FILESIZE_LIMIT;     // 100MB
+  // 默认无限制
+  Result := QUICKSHARE_UNLOCKED_FILESIZE_LIMIT;  // 0 = 无限制
 end;
 
 function TOmniSyncUnlock.IsFileSizeExceeded(FileSize: Int64): Boolean;
-var
-  Limit: Int64;
 begin
-  Limit := GetFileSizeLimit;
-  if Limit = 0 then
-    Result := False  // 无限制
-  else
-    Result := FileSize > Limit;
+  // 默认无限制，永远返回 False
+  Result := False;
 end;
 
 function TOmniSyncUnlock.GetCursorLimit: Integer;
 begin
-  if IsUnlocked then
-    Result := SCREENSHARE_UNLOCKED_CURSOR_LIMIT
-  else
-    Result := SCREENSHARE_FREE_CURSOR_LIMIT;
+  // 默认全功能解锁
+  Result := SCREENSHARE_UNLOCKED_CURSOR_LIMIT;
 end;
 
 function TOmniSyncUnlock.IsCursorLimitExceeded(CurrentCount: Integer): Boolean;

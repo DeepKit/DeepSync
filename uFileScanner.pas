@@ -19,7 +19,7 @@ type
     FCacheInitialized: Boolean;
     
     function ShouldIgnore(const FilePath: string): Boolean;
-    procedure EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer);
+    function EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer): Boolean;
   public
     constructor Create(const ARootPath: string; ABatchSize: Integer = 1000);
     
@@ -86,8 +86,8 @@ begin
   end;
 end;
 
-procedure TFileScanner.EnumerateDirectoryBatch(const DirPath: string; 
-  Callback: TFileEnumeratorCallback; var TotalProcessed: Integer);
+function TFileScanner.EnumerateDirectoryBatch(const DirPath: string; 
+  Callback: TFileEnumeratorCallback; var TotalProcessed: Integer): Boolean;
 var
   SearchRec: TSearchRec;
   FullPath: string;
@@ -95,6 +95,7 @@ var
   SubDirs: TList<string>;
   SubDir: string;
 begin
+  Result := True;  // True = 继续扫描
   if not TDirectory.Exists(DirPath) then Exit;
   
   SubDirs := TList<string>.Create;
@@ -117,7 +118,11 @@ begin
               begin
                 Inc(TotalProcessed);
                 Callback(FullPath, Continue);
-                if not Continue then Exit;
+                if not Continue then
+                begin
+                  Result := False;
+                  Exit;
+                end;
               end;
             end
             else
@@ -133,12 +138,12 @@ begin
     end;
     
     // 递归处理子目录
-    if Continue then
+    for SubDir in SubDirs do
     begin
-      for SubDir in SubDirs do
+      if not EnumerateDirectoryBatch(SubDir, Callback, TotalProcessed) then
       begin
-        EnumerateDirectoryBatch(SubDir, Callback, TotalProcessed);
-        if not Continue then Break;
+        Result := False;
+        Exit;
       end;
     end;
   finally

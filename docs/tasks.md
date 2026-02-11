@@ -1,19 +1,20 @@
 ﻿# OmniSync 全能同步 - 任务规划
 
 **创建日期**: 2025-12-05
-**更新日期**: 2025-12-24
-**状态**: ✅ 所有必要任务已完成，仅剩 P3 可选优化项
+**更新日期**: 2026-02-11
+**状态**: Phase 20 优化进行中（已完成全功能树深度审计）
 
 ### 项目信息
 - **英文名**: OmniSync
 - **中文名**: 全能同步
 - **项目目录**: `OmniSync/`
-- **当前版本**: v1.0.0 (master) / v1.1.0-rc.1 (dev)
+- **当前版本**: v1.0.0 (master) / v1.1.0-rc.2 (dev)
+- **测试状态**: 266 个测试, 252 通过, 14 忽略, 0 失败
 
 ### 分支策略
 - **master**: 稳定发布版本，仅合并已验证的功能
 - **dev**: 新功能开发分支（当前）
-- **版本标签**: v1.0.0 (master), v1.1.0-rc.1 (dev)
+- **版本标签**: v1.0.0 (master), v1.1.0-rc.2 (dev)
 
 ---
 
@@ -40,12 +41,60 @@
 | i18n 扩展 | 20 个语言包 | 2025-12-15 |
 | Phase 12 | 性能优化与稳定性增强 | 2025-12-16 |
 | Phase 13 | 安全增强 (凭据加密) | 2025-12-16 |
-|| Phase 16 | UniBase 集成增强 (i18n/日志/配置) | 2025-12-24 |
-|| Phase 14.2.2 | 设备预览 | 2025-12-24 |
-|| Phase 17.5 | 弹性容错 (重试策略+断路器) | 2025-12-24 |
-|| Phase 17.6 | 健康检查 | 2025-12-24 |
-|| Phase 15.1 | 文档完善 (README/CHANGELOG/CONTRIBUTING) | 2025-12-24 |
-|| Phase 17.7.3 | 同步任务历史 MRU | 2025-12-24 |
+| Phase 16 | UniBase 集成增强 (i18n/日志/配置) | 2025-12-24 |
+| Phase 14.2.2 | 设备预览 | 2025-12-24 |
+| Phase 17.5 | 弹性容错 (重试策略+断路器) | 2025-12-24 |
+| Phase 17.6 | 健康检查 | 2025-12-24 |
+| Phase 15.1 | 文档完善 (README/CHANGELOG/CONTRIBUTING) | 2025-12-24 |
+| Phase 17.7.3 | 同步任务历史 MRU | 2025-12-24 |
+| Phase 18 | 文档审计 + 代码审查 + 12 Bug 修复 | 2026-02-11 |
+
+---
+
+## Phase 18: 文档审计与代码审查 - ✅ 已完成 2026-02-11
+
+### 18.1 文档审计
+- ✅ 交叉验证 docs/ 与源码，修复 7 项失配
+- ✅ 更新 10 个文档文件
+- ✅ 删除 9 个冗余文件，移动 3 个脚本到 scripts/
+
+### 18.2 代码审查
+- ✅ 全量审查 55 个 .pas 文件
+- ✅ 发现并修复 12 个 bug (4×P0 + 4×P1 + 4×P2)
+- ✅ 详见 [bugfix.md](bugfix.md)
+
+---
+
+## Phase 19: 功能补全 - ✅ 已完成 2026-02-11
+- ✅ 解锁模块
+- ✅ 剪贴板快捷键
+- ✅ 屏幕共享增量编码
+- ✅ 同步开关快捷键
+
+---
+
+## Phase 20: 功能树深度审计与优化 - 🔄 进行中 (启动 2026-02-11)
+
+### 20.1 全功能树深度审计
+- ✅ 覆盖 10 个分支（文件操作/数据库/云存储/快传/屏幕共享/连接/任务/安全/基础设施/UI）
+- ✅ 修复 3 个问题（详见 [bugfix.md](bugfix.md)）
+
+### 20.2 稳定性与性能优化
+- ✅ 传输协议 payload size 上限防护（`MAX_TRANSFER_PAYLOAD`）
+- ⬜ 传输协议端序显式化（统一网络字节序）
+- ⬜ 屏幕共享协议统一/去重
+- ⬜ 传输层异常包/超时测试用例补齐
+
+### 20.3 核心同步引擎优化
+- ✅ 目录创建缓存（避免重复 CreateDirectory 调用）
+- ✅ TFileCopier/TFailedFileRetryManager 复用（减少对象创建开销）
+- ✅ DB增量跳过优化（file_states 表记录已同步文件状态，下次扫描跳过未变化文件）
+- ✅ 源文件信息预读（减少每个文件 2-4 次磁盘 I/O）
+- ✅ 修复 file_states UNIQUE 约束（INSERT OR REPLACE 现在正确更新而非重复插入）
+- ✅ BatchUpdateFileStates 事务批量更新（减少 DB 开销）
+- ✅ 同步历史记录（Execute 现在调用 CreateSyncHistory 记录每次同步的时间/状态/统计）
+- ✅ ExecuteIncremental ToLower 缓存（双向同步循环内避免重复字符串转换）
+- ✅ SafeCopyWithRetry 等待时间优化（10s/120s → 2s/30s，防抖已在调用方处理）
 
 ---
 
@@ -266,56 +315,39 @@
 
 ---
 
-## Phase 17: UniBase 深度集成 (待开发)
+## Phase 17: UniBase 深度集成 - ✅ 已完成 2025-12-24 - 详见 history.md
 
-> 优先级: P2/P3
-> 目标: 进一步集成 UniBase 剩余能力
+---
 
-### 17.1 全局快捷键 (P2) - ✅ 已完成 2025-12-24
-- ✅ **17.1.1 使用 UniBase.Hotkeys**
-  - uGlobalHotkeys.pas - Windows API 快捷键注册
-  - 集成 UniBase.Hotkeys 配置存储
-  - 默认快捷键: Ctrl+Shift+V / Ctrl+Shift+O
+## Phase 19: 功能补全与优化 (当前)
 
-### 17.2 浮动窗口状态保存 (P2) - ✅ 已完成 2025-12-24
-- ✅ **17.2.1 ScreenViewerForm FormState**
-  - 使用 UniBase.FormState 保存窗口位置
-  - 关闭时保存，启动时恢复
+### 19.1 Unlock 模块解锁 (P1) - ✅ 已完成 2026-02-11
+- ✅ **默认全功能解锁** — uOmniSyncUnlock.pas
+  - 所有边界检查直接返回解锁版值，接口保留
 
-### 17.3 快传历史持久化 (P2) - ✅ 已完成 2025-12-24
-- ✅ **17.3.1 使用 UniBase.MRU**
-  - TQuickShareManager 集成 MRU 持久化
-  - MRU Category: QuickShare.Received / QuickShare.Sent
-  - JSON 序列化历史项存储到 DisplayName
-  - 启动时加载、发送/接收时保存、删除/清空时同步
-  - 无效文件自动清理
+### 19.2 剪贴板快捷键 (P1) - ✅ 已完成 2026-02-11
+- ✅ **实现 haQuickSendClipboard** — uMainForm.pas
+  - WinAPI 读取剪贴板 (CF_HDROP/CF_UNICODETEXT)
+  - 自动调用 SendFiles/SendText 发送
+  - i18n 支持 (zh-CN/en-US)
 
-### 17.4 主题系统 (P3) - ✅ 已完成 2025-12-24
-- ✅ **17.4.1 深色/浅色主题切换**
-  - 重构 uAppTheme.pas 为动态主题系统
-  - TThemeMode 枚举: tmLight, tmDark, tmSystem
-  - 类变量支持运行时切换颜色
-  - DetectSystemTheme 读取 Windows 注册表 AppsUseLightTheme
-  - OnThemeChanged 事件通知
-  - UniBase.Config 持久化主题设置
-- ✅ **17.4.2 设置页面主题选项**
-  - uSettingsForm 添加主题选择 ComboBox
-  - 支持跟随系统/浅色/深色三种模式
-  - i18n 支持 (ThemeSection/ThemeMode/ThemeSystem/ThemeLight/ThemeDark)
+### 19.3 屏幕共享差分编码 (P2) - ✅ 已完成 2026-02-11
+- ✅ **CaptureLoop 使用 CaptureFrame** — uSyncScreenShare.pas
+  - 广播端：使用 TScreenCapture.CaptureFrame 自动判断关键帧/增量帧
+  - 增量帧通过 BuildDeltaFrame 发送脏矩形区域
+  - 观看端：ProcessPacket 分离处理 ftKeyFrame/ftDeltaFrame，增量帧绘制到对应区域
 
-### 17.5 弹性容错 (P3) - ✅ 已完成 2025-12-24 - 详见 history.md
+### 19.4 同步切换快捷键 (P3) - ✅ 已完成 2026-02-11
+- ✅ **实现 haToggleSync** — uMainForm.pas
+  - 有运行任务则全部暂停，否则全部启动
+  - 复用已有的 HandleTrayStartAllClick / HandleTrayPauseAllClick
 
-### 17.6 健康检查 (P3) - ✅ 已完成 2025-12-24 - 详见 history.md
-
-### 17.7 其他延后任务 (P3)
-- ✅ **17.7.3 同步任务历史** - 已完成 2025-12-24
-  - TaskManager.RecordTaskMRU 记录完成的任务
-  - MRU Category: SyncTask.Local/Remote/Cloud
-- ✅ **17.7.1 移除 .ini 语言包依赖** - 已完成 2025-12-24
-  - uLanguageImporter.pas 导入 langs/*.ini 到 UniBase I18nTexts 表
-  - 启动时自动检测版本并导入
-- [ ] **17.7.2 异常报告集成** (P3 可选)
-  - OmniSync 已有完整的 uExceptionHandler.pas
+### 19.5 可选优化 (P3)
+- [ ] **WebRTC 连接** — uConnectionManager.pas:379
+- [ ] **Relay 协议支持** — uSyncthingRelay.pas:792
+- [ ] **Google Drive API** — Phase 11.3.2
+- [ ] **CI/CD 优化** — Phase 15.2
+- [ ] **异常报告集成** — Phase 17.7.2
 
 ---
 

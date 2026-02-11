@@ -1,7 +1,7 @@
 # OmniSync API Reference
 
-**Version**: v1.1.0-rc.1  
-**Last Updated**: 2025-12-14
+**Version**: v1.1.0-rc.2  
+**Last Updated**: 2025-12-28
 
 ---
 
@@ -131,63 +131,88 @@ property OnLog: TOnQuickShareLog;            // Log message
 
 ### Unit: `uScreenShareProtocol`
 
-Defines the screen sharing communication protocol.
+Defines the screen sharing communication protocol (OSSP).
 
 ### Constants
 
 ```pascal
-SCREEN_SHARE_MAGIC = $53534850;  // 'SSHP'
-SCREEN_SHARE_VERSION = 1;
-MAX_FRAME_SIZE = 10 * 1024 * 1024;  // 10MB max frame
-DEFAULT_FPS = 30;
-DEFAULT_QUALITY = 75;
+PACKET_MAGIC = $4F53;              // 'OS' for OmniSync
+PACKET_VERSION = 1;
+MAX_PACKET_SIZE = 1024 * 1024;     // 1MB max packet
 ```
 
 ### Types
 
 ```pascal
-TScreenShareCommand = (
-  sscStartShare,      // Start sharing
-  sscStopShare,       // Stop sharing
-  sscFrame,           // Frame data
-  sscCursorUpdate,    // Cursor position
-  sscViewerJoin,      // Viewer joined
-  sscViewerLeave,     // Viewer left
-  sscRequestControl,  // Request control
-  sscGrantControl,    // Grant control
-  sscDenyControl      // Deny control
+TFrameType = (
+  ftKeyFrame,      // Full JPEG key frame
+  ftDeltaFrame,    // Delta frame (changed region only)
+  ftAudio,         // Audio data
+  ftCursor,        // Multi-cursor data (normalized coords + device/nickname)
+  ftControl,       // Control message
+  ftHeartbeat      // Heartbeat keepalive
 );
 
-TScreenShareHeader = packed record
-  Magic: UInt32;
-  Version: Byte;
-  Command: Byte;
-  Flags: UInt16;
-  Timestamp: UInt32;
-  PayloadSize: UInt32;
-end;
+TControlCommand = (
+  ccRequestKeyFrame,  // Request key frame
+  ccPause,            // Pause
+  ccResume,           // Resume
+  ccSetQuality,       // Set quality
+  ccSetFrameRate,     // Set frame rate
+  ccDisconnect        // Disconnect
+);
 
-TCursorInfo = packed record
-  X, Y: Int16;
-  CursorType: Byte;
-  Visible: Boolean;
-  DeviceID: array[0..31] of AnsiChar;
+TScreenSharePacket = record
+  FrameType: TFrameType;
+  Timestamp: UInt64;
+  SequenceNum: UInt32;
+  DataSize: UInt32;
+  Data: TBytes;
+  // Delta frame only:
+  RegionX, RegionY: UInt16;
+  RegionW, RegionH: UInt16;
+
+  function Serialize: TBytes;
+  class function Deserialize(const AData: TBytes;
+    out APacket: TScreenSharePacket): Boolean; static;
 end;
 ```
 
-### Helper Functions
+### TPacketBuilder
+
+Builds protocol packets for transmission.
 
 ```pascal
-function CreateFramePacket(const AFrameData: TBytes; 
-  AWidth, AHeight: Integer; AQuality: Byte): TBytes;
+function BuildKeyFrame(const AJpegData: TBytes): TBytes;
+function BuildDeltaFrame(const AJpegData: TBytes; X, Y, W, H: Integer): TBytes;
+function BuildAudioPacket(const AAudioData: TBytes): TBytes;
+function BuildCursorPacket(const ADeviceID, ANickname: string; AXNorm, AYNorm: Single): TBytes;
+function BuildControlPacket(ACommand: TControlCommand; AValue: Integer = 0): TBytes;
+function BuildHeartbeat: TBytes;
 ```
-Creates a frame packet for transmission.
+
+### TPacketParser
+
+Parses incoming protocol data.
 
 ```pascal
-function ParseFramePacket(const AData: TBytes; 
-  out AWidth, AHeight: Integer; out AQuality: Byte): TBytes;
+procedure AddData(const AData: TBytes);
+function TryParsePacket(out APacket: TScreenSharePacket): Boolean;
+procedure Clear;
 ```
-Parses received frame packet.
+
+### TDeltaEncoder
+
+Delta encoding — only transmits changed screen regions.
+
+```pascal
+function DetectChangedRegions(const ACurrentFrame: TBytes;
+  AWidth, AHeight: Integer): TArray<TRect>;
+procedure UpdateLastFrame(const AFrame: TBytes; AWidth, AHeight: Integer);
+procedure Reset;
+property BlockSize: Integer;
+property ChangeThreshold: Integer;
+```
 
 ---
 

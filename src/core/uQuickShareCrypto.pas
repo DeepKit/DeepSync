@@ -6,7 +6,7 @@ unit uQuickShareCrypto;
   基于 AES-256-CBC 的端到端加密模块，用于快传内容加密。
   
   加密格式 (v2):
-  - 文件: [16字节IV][原始扩展名长度(1)][加密扩展名长度(1)][AES加密扩展名][加密数据]
+  - 文件: [IV_ext(16)][原始扩展名长度(1)][加密扩展名长度(1)][AES加密扩展名][IV_data(16)][加密数据]
   - 文本: [16字节IV][加密JSON]
   
   密钥派生:
@@ -261,6 +261,11 @@ begin
         DestStream.WriteBuffer(ExtEncrypted[0], Length(ExtEncrypted));
       end;
       
+      // 为文件内容生成独立 IV，避免与扩展名加密复用同一 IV
+      var ContentIV := GenerateIV;
+      FAESCrypto.SetIV(ContentIV);
+      DestStream.WriteBuffer(ContentIV[0], Length(ContentIV));
+      
       // 加密文件内容
       if FileSize <= MAX_MEMORY_ENCRYPT_SIZE then
       begin
@@ -332,6 +337,12 @@ begin
     end
     else
       OriginalExtStr := '';
+    
+    // 读取文件内容独立 IV
+    var ContentIV: TBytes;
+    SetLength(ContentIV, E2E_IV_LENGTH);
+    SourceStream.ReadBuffer(ContentIV[0], E2E_IV_LENGTH);
+    FAESCrypto.SetIV(ContentIV);
     
     // 读取加密数据
     DataSize := SourceStream.Size - SourceStream.Position;

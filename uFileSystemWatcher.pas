@@ -283,8 +283,11 @@ begin
       begin
         Converted[I].Path := AChanges[I].Path;
         case AChanges[I].Action of
-          nfaAdded:    Converted[I].Action := faAdded;
-          nfaDeleted:  Converted[I].Action := faDeleted;
+          nfaAdded:      Converted[I].Action := faAdded;
+          nfaDeleted:    Converted[I].Action := faDeleted;
+          nfaModified:   Converted[I].Action := faModified;
+          nfaRenamedOld: Converted[I].Action := faDeleted;  // 旧路径视为删除
+          nfaRenamedNew: Converted[I].Action := faAdded;    // 新路径视为新增
         else
           Converted[I].Action := faModified;
         end;

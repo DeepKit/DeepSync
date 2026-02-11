@@ -392,6 +392,7 @@ procedure TPacketParser.AddData(const AData: TBytes);
 var
   OldLen: Integer;
 begin
+  if Length(AData) = 0 then Exit;
   OldLen := Length(FBuffer);
   SetLength(FBuffer, OldLen + Length(AData));
   Move(AData[0], FBuffer[OldLen], Length(AData));

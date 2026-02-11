@@ -24,6 +24,7 @@ type
     FTargetPath: string;
     FStatus: TOmniTaskStatus;
     FProgress: Single;
+    FCurrentFile: string;
     FEnabled: Boolean;
     FLastSync: TDateTime;
     FLocalTaskData: TLocalTaskData;
@@ -37,6 +38,7 @@ type
     property TargetPath: string read FTargetPath write FTargetPath;
     property Status: TOmniTaskStatus read FStatus write FStatus;
     property Progress: Single read FProgress write FProgress;
+    property CurrentFile: string read FCurrentFile write FCurrentFile;
     property Enabled: Boolean read FEnabled write FEnabled;
     property LastSync: TDateTime read FLastSync write FLastSync;
     property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
@@ -47,6 +49,29 @@ type
   TTaskChangeEvent = procedure(Sender: TObject; Task: TOmniTask) of object;
   TTaskProgressEvent = procedure(Sender: TObject; Task: TOmniTask; Progress: Single; const CurrentFile: string) of object;
   TLogEvent = procedure(Sender: TObject; const Message: string; Level: Integer) of object;
+  
+  // 进度回调辅助类 - 用于将匿名过程包装为 TSyncProgressEvent
+  TSyncProgressHelper = class
+  private
+    FTaskManager: TObject;  // TTaskManager
+    FTaskID: string;
+    FLastUpdateTime: Cardinal;  // 上次更新时间
+    FLastPercent: Single;       // 上次进度百分比
+    procedure HandleProgress(const P: uSyncEngine.TSyncProgress);
+  public
+    constructor Create(ATaskManager: TObject; const ATaskID: string);
+  end;
+  
+  // 完成回调辅助类 - 用于将同步完成事件转发到 UI 日志
+  TSyncCompleteHelper = class
+  private
+    FTaskManager: TObject;  // TTaskManager
+    FTaskID: string;
+    FTaskName: string;
+    procedure HandleComplete(Success: Boolean; const Msg: string);
+  public
+    constructor Create(ATaskManager: TObject; const ATaskID, ATaskName: string);
+  end;
   
   TTaskManager = class
   private
@@ -62,6 +87,8 @@ type
     FCancelTokens: TDictionary<string, TEvent>;  // 取消令牌
     FRealtimeEngines: TDictionary<string, uSyncEngine.TSyncTask>;  // 实时同步引擎
     FRealtimeDatabases: TDictionary<string, TSyncDatabase>;  // 实时同步数据库连接
+    FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
+    FCompleteHelpers: TObjectDictionary<string, TSyncCompleteHelper>;  // 完成回调辅助类
     FIsDestroying: Boolean;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
@@ -135,6 +162,9 @@ type
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows,
+  {$ENDIF}
   System.DateUtils,
   System.Hash,
   System.NetEncoding,
@@ -151,6 +181,85 @@ uses
   uS3Client,
   uS3SyncProvider,
   uConflictResolveForm;
+
+{ TSyncProgressHelper }
+
+constructor TSyncProgressHelper.Create(ATaskManager: TObject; const ATaskID: string);
+begin
+  inherited Create;
+  FTaskManager := ATaskManager;
+  FTaskID := ATaskID;
+  FLastUpdateTime := 0;
+  FLastPercent := -1;
+end;
+
+procedure TSyncProgressHelper.HandleProgress(const P: uSyncEngine.TSyncProgress);
+var
+  Mgr: TTaskManager;
+  ProgressTask: TOmniTask;
+  CurrentTime: Cardinal;
+  ShouldUpdate: Boolean;
+begin
+  Mgr := TTaskManager(FTaskManager);
+  if Mgr.FIsDestroying then Exit;
+  
+  // 节流：每 200ms 或进度变化超过 2% 才更新 UI
+  CurrentTime := GetTickCount;
+  ShouldUpdate := (CurrentTime - FLastUpdateTime >= 200) or  // 时间间隔
+                  (Abs(P.Percent - FLastPercent) >= 2) or    // 进度变化
+                  (P.Percent >= 100);                        // 完成时必须更新
+  
+  if not ShouldUpdate then Exit;
+  
+  FLastUpdateTime := CurrentTime;
+  FLastPercent := P.Percent;
+  
+  TThread.Queue(nil,
+    procedure
+    begin
+      if Mgr.FIsDestroying then Exit;
+      ProgressTask := Mgr.GetTaskByID(FTaskID);
+      if Assigned(ProgressTask) then
+      begin
+        ProgressTask.FProgress := P.Percent;
+        ProgressTask.FCurrentFile := P.CurrentFile;
+        if Assigned(Mgr.FOnTaskUpdated) then
+          Mgr.FOnTaskUpdated(Mgr, ProgressTask);
+      end;
+    end);
+end;
+
+{ TSyncCompleteHelper }
+
+constructor TSyncCompleteHelper.Create(ATaskManager: TObject; const ATaskID, ATaskName: string);
+begin
+  inherited Create;
+  FTaskManager := ATaskManager;
+  FTaskID := ATaskID;
+  FTaskName := ATaskName;
+end;
+
+procedure TSyncCompleteHelper.HandleComplete(Success: Boolean; const Msg: string);
+var
+  Mgr: TTaskManager;
+  LogLevel: Integer;
+begin
+  Mgr := TTaskManager(FTaskManager);
+  if Mgr.FIsDestroying then Exit;
+  
+  if Success then
+    LogLevel := 0
+  else
+    LogLevel := 2;
+  
+  // 记录同步结果到 UI 日志
+  if Msg <> '' then
+    Mgr.DoLog(Format('[%s] %s', [FTaskName, Msg]), LogLevel)
+  else if Success then
+    Mgr.DoLog(TFmt('TaskManager.Core.SyncCompleted', [FTaskName]), 0)
+  else
+    Mgr.DoLog(TFmt('TaskManager.Core.SyncFailed', [FTaskName]), 2);
+end;
 
 function IsPathNested(const Path1, Path2: string): Boolean;
 var
@@ -297,6 +406,8 @@ begin
   FCancelTokens := TDictionary<string, TEvent>.Create;
   FRealtimeEngines := TDictionary<string, uSyncEngine.TSyncTask>.Create;
   FRealtimeDatabases := TDictionary<string, TSyncDatabase>.Create;
+  FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
+  FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
   FIsDestroying := False;
   
   // 使用 UniBase.Config 管理 DB2 路径，默认 data\omnisync.db（相对 RootPath）
@@ -363,6 +474,8 @@ begin
     end;
   end;
   FreeAndNil(FRealtimeDatabases);
+  FreeAndNil(FProgressHelpers);
+  FreeAndNil(FCompleteHelpers);
   
   SaveLocalTasks;
   SaveCloudTasks;
@@ -1149,6 +1262,12 @@ begin
     if FLocalTasks[I].ID = TaskID then
     begin
       Task := FLocalTasks[I];
+
+      // 删除前先停止任务（尤其是实时同步），避免后台引擎继续运行
+      try
+        StopLocalTask(Task.ID);
+      except
+      end;
       
       // 先尝试删除数据库记录
       if TryStrToInt(Task.ID, DbID) then
@@ -1163,8 +1282,11 @@ begin
       end;
       
       DoLog(TFmt('TaskManager.Core.DeletedLocalTask', [Task.Name]), 0);
+      
+      // 触发 UI 事件
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
+        
       FLocalTasks.Delete(I);
       Result := True;
       Break;
@@ -1277,6 +1399,16 @@ begin
           // 设置取消令牌供引擎检查
           EngineTask.CancelEvent := CancelEvent;
           
+          // 设置进度回调
+          var ProgressHelper := TSyncProgressHelper.Create(Self, TaskID);
+          FProgressHelpers.AddOrSetValue(TaskID, ProgressHelper);
+          EngineTask.OnProgress := ProgressHelper.HandleProgress;
+          
+          // 设置完成回调（用于记录同步结果到 UI 日志）
+          var CompleteHelper := TSyncCompleteHelper.Create(Self, TaskID, TaskName);
+          FCompleteHelpers.AddOrSetValue(TaskID, CompleteHelper);
+          EngineTask.OnComplete := CompleteHelper.HandleComplete;
+          
           // 先执行一次完整同步
           EngineTask.Execute;
           
@@ -1310,9 +1442,13 @@ begin
             procedure
             var
               Evt: TEvent;
+              IsActiveRealtime: Boolean;
             begin
-              if FIsDestroying then Exit;
-              
+              // NOTE: 这里不要在 FIsDestroying 时直接 Exit；
+              // 否则删除任务/退出应用时容易留下 CancelToken/RunningIDs，导致状态卡死。
+
+              IsActiveRealtime := IsRealtimeMode and KeepAlive and FRealtimeEngines.ContainsKey(TaskID);
+
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
               begin
@@ -1320,21 +1456,18 @@ begin
                 begin
                   LocalTask.FStatus := otsPaused;
                   DoLog(TFmt('TaskManager.Core.CancelledLocalTask', [TaskName]), 1);
-                  FRunningTaskIDs.Remove(TaskID);
-                  // 释放取消令牌
-                  if FCancelTokens.TryGetValue(TaskID, Evt) then
-                  begin
-                    FCancelTokens.Remove(TaskID);
-                    Evt.Free;
-                  end;
                 end
-                else if IsRealtimeMode and KeepAlive then
+                else if IsActiveRealtime then
                 begin
-                  // 实时模式：保持运行状态
+                  // 实时模式：保持运行状态（仅当仍处于实时运行）
                   LocalTask.FStatus := otsRunning;
                   LocalTask.FLastSync := Now;
                   DoLog(TFmt('TaskManager.Core.StartedRealtimeSync', [TaskName]), 0);
-                  // 不移除 FRunningTaskIDs，不释放取消令牌
+                end
+                else if IsRealtimeMode then
+                begin
+                  // 实时任务已被停止/删除（避免队列回调把状态改回 Running）
+                  LocalTask.FStatus := otsPaused;
                 end
                 else
                 begin
@@ -1344,16 +1477,26 @@ begin
                   LocalTask.FLastSync := Now;
                   DoLog(TFmt('TaskManager.Core.CompletedLocalTask', [TaskName]), 0);
                   RecordTaskMRU(LocalTask);  // Record to MRU history
-                  FRunningTaskIDs.Remove(TaskID);
-                  // 释放取消令牌
-                  if FCancelTokens.TryGetValue(TaskID, Evt) then
-                  begin
-                    FCancelTokens.Remove(TaskID);
-                    Evt.Free;
-                  end;
                 end;
+
                 if Assigned(FOnTaskUpdated) then
                   FOnTaskUpdated(Self, LocalTask);
+              end;
+
+              // 非实时保活（或已取消/停止/删除）：清理运行标记与令牌
+              if WasCancelled or (not IsActiveRealtime) then
+              begin
+                FRunningTaskIDs.Remove(TaskID);
+
+                if FCancelTokens.TryGetValue(TaskID, Evt) then
+                begin
+                  FCancelTokens.Remove(TaskID);
+                  Evt.Free;
+                end;
+
+                // 清理 helper（字典拥有对象）
+                FProgressHelpers.Remove(TaskID);
+                FCompleteHelpers.Remove(TaskID);
               end;
             end);
         except
@@ -1364,23 +1507,27 @@ begin
               var
                 Evt: TEvent;
               begin
-                if FIsDestroying then Exit;
-                
+                // 同上：不要因为 FIsDestroying 直接 Exit，至少做清理
+
                 LocalTask := GetTaskByID(TaskID);
                 if Assigned(LocalTask) then
                 begin
                   LocalTask.FStatus := otsError;
-                  FRunningTaskIDs.Remove(TaskID);
-                  // 释放取消令符
-                  if FCancelTokens.TryGetValue(TaskID, Evt) then
-                  begin
-                    FCancelTokens.Remove(TaskID);
-                    Evt.Free;
-                  end;
                   DoLog(TFmt('TaskManager.Core.FailedLocalTask', [TaskName, E.Message]), 2);
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
                 end;
+
+                FRunningTaskIDs.Remove(TaskID);
+
+                if FCancelTokens.TryGetValue(TaskID, Evt) then
+                begin
+                  FCancelTokens.Remove(TaskID);
+                  Evt.Free;
+                end;
+
+                FProgressHelpers.Remove(TaskID);
+                FCompleteHelpers.Remove(TaskID);
               end);
           end;
         end;
@@ -1432,6 +1579,10 @@ begin
       FCancelTokens.Remove(TaskID);
       CancelEvent.Free;
     end;
+
+    // 清理 helper（字典拥有对象）
+    FProgressHelpers.Remove(TaskID);
+    FCompleteHelpers.Remove(TaskID);
     
     FRunningTaskIDs.Remove(TaskID);
     Task.FStatus := otsPaused;
@@ -1443,7 +1594,11 @@ begin
   else if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
   begin
     CancelEvent.SetEvent;
+    // 立即更新状态为暂停，不等待线程响应
+    Task.FStatus := otsPaused;
     DoLog(TFmt('TaskManager.Core.SendingCancelSignal', [Task.Name]), 1);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
   end
   else
   begin
@@ -2755,7 +2910,11 @@ begin
   if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
   begin
     CancelEvent.SetEvent;
+    // 立即更新状态为暂停，不等待线程响应
+    Task.FStatus := otsPaused;
     DoLog(TFmt('TaskManager.Core.SendingCancelSignalCloud', [Task.Name]), 1);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
   end
   else
   begin

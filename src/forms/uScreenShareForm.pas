@@ -105,7 +105,13 @@ begin
   
   ApplyTheme;
   InitializeUI;
-  RefreshCaptureSources;
+  
+  // 延迟加载捕获源，避免阻塞UI
+  TThread.ForceQueue(nil,
+    procedure
+    begin
+      RefreshCaptureSources;
+    end);
 end;
 
 procedure TScreenShareForm.FormDestroy(Sender: TObject);

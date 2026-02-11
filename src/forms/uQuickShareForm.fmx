@@ -4,7 +4,7 @@ object QuickShareForm: TQuickShareForm
   Caption = #24555#20256
   ClientHeight = 600
   ClientWidth = 800
-  Position = MainScreenCenter
+  Position = ScreenCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]

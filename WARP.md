@@ -23,7 +23,7 @@ High-level architecture:
   - `uFileCopyUtils` handles high-performance, resumable file copying with chunking and parallelism.
   - `uDelayedDelete`, `uRecycleManager*`, and the `recycle_items` table manage recycle-bin-style delayed deletes.
   - `uWebDAVClient` and `uWebDAVSyncProvider` implement WebDAV as an alternative remote backend, including resumable transfers.
-  - Cross-cutting concerns: `uLogger` (async structured logging), `uPerformanceMonitor`, `uExceptionHandler` (centralized exception taxonomy and handling), `uAppConfig` (JSON configuration), `uI18N` (multi-language support), `uPathSecurity` and `uAntiTamperPackage` (safety checks), `uSecureString` and `uCredentialManager` (secure credential storage and in-memory protection), `uNetworkRecovery` (network reconnect logic).
+  - Cross-cutting concerns: `uExceptionHandler` (centralized exception taxonomy and handling), `uAppConfig` (configuration), `uPathSecurity` and `uAntiTamperPackage` (safety checks), `uBasicProtection` (AES-256 encryption, machine fingerprint key, credential storage), `uNetworkResilience` (retry + circuit breaker).
 - **Legacy Windows UI (`syncLocal.dpr` and related forms)**
   - Classic Win32/VCL UI (e.g. `uSyncLocalMain.pas`, `uSyncSettings*`, `uSyncTaskEdit*`, `uSyncHistory*`, WebDAV dialogs) built directly on the sync engine. Still provides many dialogs and flows referenced in documentation and tests.
 - **FMX OmniSync UI layer (`OmniSync.dpr` + `src/*` at root)**
@@ -48,9 +48,10 @@ The `docs/history.md` file documents each development phase in detail and is the
 
 ## Version and branching
 
-- **v1.0.0** (tag on master): First stable release with LAN sync, Syncthing remote sync, QuickShare, screen sharing, WebDAV support, and comprehensive tests (231 tests).
+- **v1.0.0** (tag on master): First stable release with LAN sync, Syncthing remote sync, QuickShare, screen sharing, WebDAV support.
+- **v1.1.0-rc.2** (dev): Cloud storage, E2E encryption, resilience, themes. 266 tests (252 passed, 14 ignored).
 - **master branch**: Stable release branch. Only merge verified features.
-- **dev branch**: Active development for Phase 11 (cloud storage integration).
+- **dev branch**: Active development.
 
 ### Phase 11 focus: Cloud storage integration
 Planned cloud storage backends:
@@ -141,15 +142,15 @@ Typical development steps:
 - **Fast file/text/image transfer** between connected devices
 - **Floating dock window** that can be docked to main window or floating independently
 - **Transfer modes**: Auto-select (local TCP for LAN, WebRTC for remote)
-- **History tracking**: JSON-based history (10 free / 1000 unlocked)
-- **File size limits**: <100MB free, unlimited with unlock
+- **History tracking**: Persisted via UniBase MRU
+- **E2E encryption**: AES-256-CBC with PBKDF2-derived shared key
 - **Implementation**: `UtilsQuickshare.pas` (mixed TCP + Syncthing transfer)
 
 ### Screen sharing with multi-cursor collaboration
 - **Dual implementation**:
   - Delphi TCP: GDI + JPEG for LAN (primary, simple)
   - WebRTC: Browser-based for remote (secondary, advanced)
-- **Multi-cursor system**: Up to 1+1 (free) or 1+3 (unlocked) remote cursors
+- **Multi-cursor system**: Up to 1+3 remote cursors
   - Auto-colored cursors with device names
   - Fade-out animation after idle
   - Broadcaster controls which viewers can show cursors

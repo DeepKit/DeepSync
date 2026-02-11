@@ -80,6 +80,18 @@ begin
   FStorageUsed := 0;
   FStorageTotal := 0;
   FDriveLetter := '';
+
+  // i18n: override design-time texts (avoid emoji glyphs rendering as "??")
+  LblLogo.Text := T('App.Name');
+  LblNavLocalTasks.Text := T('Nav.LocalTasks');
+  LblNavRemoteTasks.Text := T('Nav.RemoteTasks');
+  LblNavQuickShare.Text := T('Nav.QuickShare');
+  LblNavScreenShare.Text := T('Nav.ScreenShare');
+  LblNavStats.Text := T('Nav.Stats');
+  LblNavLogs.Text := T('Nav.Logs');
+  LblNavSettings.Text := T('Nav.Settings');
+  LblNavDevices.Text := T('Nav.Devices');
+
   ApplyTheme;
 end;
 

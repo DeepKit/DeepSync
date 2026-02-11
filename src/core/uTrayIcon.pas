@@ -24,6 +24,8 @@ const
   IDM_EXIT = 1005;
 
 type
+  TQueryTooltipEvent = procedure(Sender: TObject; var ATooltip: string) of object;
+  
   TTrayIcon = class
   private
     FHandle: HWND;
@@ -39,9 +41,11 @@ type
     FOnExitClick: TNotifyEvent;
     FOnStartAllClick: TNotifyEvent;
     FOnPauseAllClick: TNotifyEvent;
+    FOnQueryTooltip: TQueryTooltipEvent;
     procedure CreateTrayMenu;
     procedure DestroyTrayMenu;
     procedure ShowTrayMenu;
+    procedure RefreshTooltip;
   public
     constructor Create(AOwnerForm: TCommonCustomForm);
     destructor Destroy; override;
@@ -58,6 +62,7 @@ type
     property OnExitClick: TNotifyEvent read FOnExitClick write FOnExitClick;
     property OnStartAllClick: TNotifyEvent read FOnStartAllClick write FOnStartAllClick;
     property OnPauseAllClick: TNotifyEvent read FOnPauseAllClick write FOnPauseAllClick;
+    property OnQueryTooltip: TQueryTooltipEvent read FOnQueryTooltip write FOnQueryTooltip;
   end;
 
 var
@@ -77,6 +82,10 @@ begin
   if Msg = WM_TRAYICON then
   begin
     case lParam of
+      WM_MOUSEMOVE:
+        // 鼠标悬停时刷新 tooltip
+        if Assigned(TrayIconInstance) then
+          TrayIconInstance.RefreshTooltip;
       WM_LBUTTONUP:
         if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnClick) then
           TrayIconInstance.FOnClick(TrayIconInstance);
@@ -231,10 +240,22 @@ end;
 
 procedure TTrayIcon.UpdateTooltip(const AText: string);
 begin
+  if FTooltip = AText then Exit;  // 无变化时不更新
   FTooltip := AText;
   StrPLCopy(FNotifyData.szTip, FTooltip, Length(FNotifyData.szTip) - 1);
   if FVisible then
     Shell_NotifyIcon(NIM_MODIFY, @FNotifyData);
+end;
+
+procedure TTrayIcon.RefreshTooltip;
+var
+  NewTooltip: string;
+begin
+  if not Assigned(FOnQueryTooltip) then Exit;
+  
+  NewTooltip := FTooltip;
+  FOnQueryTooltip(Self, NewTooltip);
+  UpdateTooltip(NewTooltip);
 end;
 
 procedure TTrayIcon.ShowBalloon(const ATitle, AText: string; AInfoFlags: DWORD);

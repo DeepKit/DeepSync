@@ -3,8 +3,8 @@ object DeviceManagerForm: TDeviceManagerForm
   Top = 0
   BorderStyle = None
   Caption = 'DeviceManagerForm'
-  ClientHeight = 600
-  ClientWidth = 500
+  ClientHeight = 850
+  ClientWidth = 560
   Position = ScreenCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
@@ -14,20 +14,20 @@ object DeviceManagerForm: TDeviceManagerForm
   object RectBackground: TRectangle
     Align = Client
     Fill.Color = x80000000
-    Size.Width = 500.000000000000000000
-    Size.Height = 600.000000000000000000
+    Size.Width = 560.000000000000000000
+    Size.Height = 850.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
     object LayoutContent: TLayout
       Align = Center
-      Size.Width = 460.000000000000000000
-      Size.Height = 560.000000000000000000
+      Size.Width = 520.000000000000000000
+      Size.Height = 810.000000000000000000
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
         Fill.Color = claWhite
-        Size.Width = 460.000000000000000000
-        Size.Height = 560.000000000000000000
+        Size.Width = 520.000000000000000000
+        Size.Height = 810.000000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         XRadius = 12.000000000000000000
@@ -57,8 +57,8 @@ object DeviceManagerForm: TDeviceManagerForm
         object LayoutDeviceList: TLayout
           Align = Top
           Position.Y = 50.000000000000000000
-          Size.Width = 460.000000000000000000
-          Size.Height = 200.000000000000000000
+          Size.Width = 520.000000000000000000
+          Size.Height = 220.000000000000000000
           Size.PlatformDefault = False
           object LblDeviceListTitle: TLabel
             Align = Top
@@ -67,7 +67,7 @@ object DeviceManagerForm: TDeviceManagerForm
             Margins.Right = 24.000000000000000000
             Position.X = 24.000000000000000000
             Position.Y = 8.000000000000000000
-            Size.Width = 412.000000000000000000
+            Size.Width = 472.000000000000000000
             Size.Height = 22.000000000000000000
             Size.PlatformDefault = False
             Text = #24050#36830#25509#35774#22791
@@ -78,21 +78,21 @@ object DeviceManagerForm: TDeviceManagerForm
             Margins.Top = 8.000000000000000000
             Margins.Right = 24.000000000000000000
             Margins.Bottom = 8.000000000000000000
-            Size.Width = 412.000000000000000000
-            Size.Height = 162.000000000000000000
+            Size.Width = 472.000000000000000000
+            Size.Height = 182.000000000000000000
             Size.PlatformDefault = False
             TabOrder = 0
             DisableFocusEffect = True
             OnChange = ListDevicesChange
-            Viewport.Width = 408.000000000000000000
-            Viewport.Height = 158.000000000000000000
+            Viewport.Width = 468.000000000000000000
+            Viewport.Height = 178.000000000000000000
           end
         end
         object LayoutAddDevice: TLayout
           Align = Top
-          Position.Y = 250.000000000000000000
-          Size.Width = 460.000000000000000000
-          Size.Height = 230.000000000000000000
+          Position.Y = 270.000000000000000000
+          Size.Width = 520.000000000000000000
+          Size.Height = 250.000000000000000000
           Size.PlatformDefault = False
           object LblAddDeviceTitle: TLabel
             Align = Top
@@ -101,7 +101,7 @@ object DeviceManagerForm: TDeviceManagerForm
             Margins.Right = 24.000000000000000000
             Position.X = 24.000000000000000000
             Position.Y = 8.000000000000000000
-            Size.Width = 412.000000000000000000
+            Size.Width = 472.000000000000000000
             Size.Height = 22.000000000000000000
             Size.PlatformDefault = False
             Text = #28155#21152#26032#35774#22791
@@ -119,13 +119,13 @@ object DeviceManagerForm: TDeviceManagerForm
             TabOrder = 1
             Position.X = 24.000000000000000000
             Position.Y = 60.000000000000000000
-            Size.Width = 330.000000000000000000
+            Size.Width = 390.000000000000000000
             Size.Height = 32.000000000000000000
             Size.PlatformDefault = False
             TextPrompt = #31896#36148' Syncthing '#35774#22791' ID...'
           end
           object BtnPaste: TRectangle
-            Position.X = 362.000000000000000000
+            Position.X = 422.000000000000000000
             Position.Y = 60.000000000000000000
             Size.Width = 74.000000000000000000
             Size.Height = 32.000000000000000000
@@ -154,7 +154,7 @@ object DeviceManagerForm: TDeviceManagerForm
             TabOrder = 2
             Position.X = 24.000000000000000000
             Position.Y = 122.000000000000000000
-            Size.Width = 412.000000000000000000
+            Size.Width = 472.000000000000000000
             Size.Height = 32.000000000000000000
             Size.PlatformDefault = False
             TextPrompt = #36755#20837#35774#22791#21517#31216'...'
@@ -172,7 +172,7 @@ object DeviceManagerForm: TDeviceManagerForm
             TabOrder = 3
             Position.X = 24.000000000000000000
             Position.Y = 184.000000000000000000
-            Size.Width = 412.000000000000000000
+            Size.Width = 472.000000000000000000
             Size.Height = 32.000000000000000000
             Size.PlatformDefault = False
             TextPrompt = 'dynamic, tcp://192.168.1.x:22000'
@@ -180,14 +180,14 @@ object DeviceManagerForm: TDeviceManagerForm
         end
         object LayoutButtons: TLayout
           Align = Bottom
-          Position.Y = 500.000000000000000000
-          Size.Width = 460.000000000000000000
+          Position.Y = 580.000000000000000000
+          Size.Width = 520.000000000000000000
           Size.Height = 60.000000000000000000
           Size.PlatformDefault = False
           object BtnAdd: TRectangle
             Position.X = 24.000000000000000000
             Position.Y = 10.000000000000000000
-            Size.Width = 120.000000000000000000
+            Size.Width = 130.000000000000000000
             Size.Height = 40.000000000000000000
             Size.PlatformDefault = False
             XRadius = 8.000000000000000000
@@ -196,7 +196,7 @@ object DeviceManagerForm: TDeviceManagerForm
             object LblBtnAdd: TLabel
               Align = Client
               StyledSettings = [Family, Size, FontColor]
-              Size.Width = 120.000000000000000000
+              Size.Width = 130.000000000000000000
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
@@ -204,9 +204,9 @@ object DeviceManagerForm: TDeviceManagerForm
             end
           end
           object BtnRemove: TRectangle
-            Position.X = 156.000000000000000000
+            Position.X = 166.000000000000000000
             Position.Y = 10.000000000000000000
-            Size.Width = 120.000000000000000000
+            Size.Width = 130.000000000000000000
             Size.Height = 40.000000000000000000
             Size.PlatformDefault = False
             XRadius = 8.000000000000000000
@@ -215,7 +215,7 @@ object DeviceManagerForm: TDeviceManagerForm
             object LblBtnRemove: TLabel
               Align = Client
               StyledSettings = [Family, Size, FontColor]
-              Size.Width = 120.000000000000000000
+              Size.Width = 130.000000000000000000
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
@@ -223,7 +223,7 @@ object DeviceManagerForm: TDeviceManagerForm
             end
           end
           object BtnClose: TRectangle
-            Position.X = 340.000000000000000000
+            Position.X = 400.000000000000000000
             Position.Y = 10.000000000000000000
             Size.Width = 96.000000000000000000
             Size.Height = 40.000000000000000000

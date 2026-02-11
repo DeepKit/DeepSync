@@ -2,8 +2,8 @@ object SettingsForm: TSettingsForm
   Left = 0
   Top = 0
   Caption = 'Settings'
-  ClientHeight = 600
-  ClientWidth = 500
+  ClientHeight = 750
+  ClientWidth = 540
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -12,20 +12,20 @@ object SettingsForm: TSettingsForm
   object RectBackground: TRectangle
     Align = Client
     Fill.Color = x80000000
-    Size.Width = 500.000000000000000000
-    Size.Height = 600.000000000000000000
+    Size.Width = 540.000000000000000000
+    Size.Height = 750.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
     object LayoutContent: TLayout
       Align = Center
-      Size.Width = 460.000000000000000000
-      Size.Height = 560.000000000000000000
+      Size.Width = 500.000000000000000000
+      Size.Height = 710.000000000000000000
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
         Fill.Color = claWhite
-        Size.Width = 460.000000000000000000
-        Size.Height = 560.000000000000000000
+        Size.Width = 500.000000000000000000
+        Size.Height = 710.000000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         XRadius = 12.000000000000000000

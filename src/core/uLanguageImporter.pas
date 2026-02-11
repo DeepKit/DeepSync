@@ -15,7 +15,7 @@ unit uLanguageImporter;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Types, System.IniFiles, System.IOUtils;
+  System.SysUtils, System.Classes, System.Types, System.IOUtils;
 
 /// <summary>
 /// Import all language .ini files from the langs/ directory into UniBase I18nTexts table.
@@ -44,86 +44,165 @@ uses
   UniBase.Config;
 
 const
-  LANG_IMPORT_VERSION = '1.0';  // Increment this to force re-import after schema changes
+  LANG_IMPORT_VERSION = '1.4';  // Incremented to force re-import
   CONFIG_KEY_LANG_VERSION = 'i18n.ImportVersion';
 
-function GetLangsDirectory: string;
+function IsValidLangsDir(const ADir: string): Boolean;
+var
+  Files: TStringDynArray;
 begin
-  // langs/ directory is relative to EXE path
-  Result := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'langs');
+  Result := False;
+  if (ADir = '') or (not TDirectory.Exists(ADir)) then
+    Exit;
+  Files := TDirectory.GetFiles(ADir, '*.ini');
+  Result := Length(Files) > 0;
+end;
+
+function FindLangsDirUpwards(const StartDir: string; MaxDepth: Integer = 6): string;
+var
+  Dir: string;
+  I: Integer;
+  Candidate: string;
+begin
+  Result := '';
+  Dir := ExcludeTrailingPathDelimiter(StartDir);
+  if Dir = '' then Exit;
+
+  for I := 0 to MaxDepth do
+  begin
+    Candidate := TPath.Combine(Dir, 'langs');
+    if IsValidLangsDir(Candidate) then
+      Exit(Candidate);
+
+    // Move to parent
+    if Dir = ExtractFileDrive(Dir) + PathDelim then
+      Break;
+    Dir := ExtractFileDir(Dir);
+    if Dir = '' then
+      Break;
+  end;
+end;
+
+function GetLangsDirectory: string;
+var
+  ExeDir: string;
+  Candidate: string;
+  UB: TUniBaseManager;
+begin
+  // 1) Prefer EXE-relative langs folder (release mode)
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
+  Candidate := TPath.Combine(ExeDir, 'langs');
+  if IsValidLangsDir(Candidate) then
+    Exit(Candidate);
+
+  // 2) Try UniBase RootPath (if available)
+  UB := UniBase.Manager.UniBase;
+  if Assigned(UB) and UB.IsInitialized then
+  begin
+    Candidate := TPath.Combine(UB.RootPath, 'langs');
+    if IsValidLangsDir(Candidate) then
+      Exit(Candidate);
+
+    Candidate := FindLangsDirUpwards(UB.RootPath);
+    if Candidate <> '' then
+      Exit(Candidate);
+  end;
+
+  // 3) Dev fallback: search upwards from EXE dir (bin\Win64\Debug -> project root)
+  Candidate := FindLangsDirUpwards(ExeDir);
+  if Candidate <> '' then
+    Exit(Candidate);
+
+  Result := '';
 end;
 
 function ImportLanguageFile(const AIniPath, ALangCode: string): Integer;
 var
-  Ini: TIniFile;
-  Sections: TStringList;
-  Keys: TStringList;
-  I, J: Integer;
-  Section, Key, SourceText, TranslatedText: string;
+  Lines: TStringList;
+  Line: string;
+  Section: string;
+  Key: string;
+  SourceText: string;
+  TranslatedText: string;
+  P: Integer;
   Query: TFDQuery;
   UB: TUniBaseManager;
   NowStr: string;
 begin
   Result := 0;
-  
+
   if not FileExists(AIniPath) then
     Exit;
-    
+
   UB := UniBase.Manager.UniBase;
   if not Assigned(UB) or not UB.IsInitialized then
     Exit;
-    
+
   NowStr := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now);
-  
-  Ini := TIniFile.Create(AIniPath);
-  Sections := TStringList.Create;
-  Keys := TStringList.Create;
+
+  // NOTE: Do NOT use TIniFile on Windows for UTF-8 ini; parse as UTF-8 text directly.
+  Lines := TStringList.Create;
   try
-    // Read all sections
-    Ini.ReadSections(Sections);
-    
+    Lines.LoadFromFile(AIniPath, TEncoding.UTF8);
+
     Query := TFDQuery.Create(nil);
     try
       Query.Connection := UB.ConfigDB;
-      
-      // Prepare INSERT OR REPLACE statement
-      Query.SQL.Text := 
+      Query.SQL.Text :=
         'INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) ' +
         'VALUES (:SourceText, :LangCode, :TranslatedText, :LastUsedAt)';
-      
-      for I := 0 to Sections.Count - 1 do
+
+      Section := '';
+      for var I := 0 to Lines.Count - 1 do
       begin
-        Section := Sections[I];
-        Keys.Clear;
-        Ini.ReadSection(Section, Keys);
-        
-        for J := 0 to Keys.Count - 1 do
+        Line := Trim(Lines[I]);
+        if Line = '' then
+          Continue;
+
+        // Comments
+        if (Line[1] = ';') or (Line[1] = '#') then
+          Continue;
+
+        // Section header
+        if (Line[1] = '[') and Line.EndsWith(']') then
         begin
-          Key := Keys[J];
-          // SourceText format: Section.Key (e.g., "App.Name", "Nav.LocalTasks")
-          SourceText := Section + '.' + Key;
-          TranslatedText := Ini.ReadString(Section, Key, '');
-          
-          // Skip empty values
-          if TranslatedText = '' then
-            Continue;
-            
-          Query.ParamByName('SourceText').AsString := SourceText;
-          Query.ParamByName('LangCode').AsString := ALangCode;
-          Query.ParamByName('TranslatedText').AsString := TranslatedText;
-          Query.ParamByName('LastUsedAt').AsString := NowStr;
-          Query.ExecSQL;
-          
-          Inc(Result);
+          Section := Trim(Copy(Line, 2, Length(Line) - 2));
+          Continue;
         end;
+
+        if Section = '' then
+          Continue;
+
+        // Key=Value
+        P := Line.IndexOf('=');
+        if P < 0 then
+          Continue;
+
+        Key := Trim(Copy(Line, 1, P));
+        TranslatedText := Copy(Line, P + 2, MaxInt); // keep value as-is (no TrimLeft)
+
+        // Remove surrounding quotes (optional)
+        if (Length(TranslatedText) >= 2) and (TranslatedText[1] = '"') and (TranslatedText[Length(TranslatedText)] = '"') then
+          TranslatedText := Copy(TranslatedText, 2, Length(TranslatedText) - 2);
+
+        if (Key = '') or (TranslatedText = '') then
+          Continue;
+
+        SourceText := Section + '.' + Key;
+
+        Query.ParamByName('SourceText').AsString := SourceText;
+        Query.ParamByName('LangCode').AsString := ALangCode;
+        Query.ParamByName('TranslatedText').AsString := TranslatedText;
+        Query.ParamByName('LastUsedAt').AsString := NowStr;
+        Query.ExecSQL;
+
+        Inc(Result);
       end;
     finally
       Query.Free;
     end;
   finally
-    Keys.Free;
-    Sections.Free;
-    Ini.Free;
+    Lines.Free;
   end;
 end;
 

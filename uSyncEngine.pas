@@ -74,6 +74,9 @@ type
     FParallelCopyThreads: Integer;
     // Cancellation support
     FCancelEvent: TEvent;
+    // Debounce thread safe stop
+    FDebounceStopping: Boolean;
+    FDebounceFinished: TEvent;
     procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
     procedure StartRealtime;
@@ -179,6 +182,8 @@ begin
   FDebounceLock := TCriticalSection.Create;
   FDebounceIntervalMs := 2000;
   FChangeBuffer := TList<TFileChange>.Create;
+  FDebounceStopping := False;
+  FDebounceFinished := TEvent.Create(nil, True, True, ''); // 初始为有信号（无线程运行）
   FRealtimeIntervalMs := 500;
   FRealtimeRecursive := True;
   FWatchMode := uFileSystemWatcher.wmNative;
@@ -216,6 +221,7 @@ begin
   FreeAndNil(FWatcher2);
   FreeAndNil(FDebounceLock);
   FreeAndNil(FChangeBuffer);
+  FreeAndNil(FDebounceFinished);
   FreeAndNil(FIgnoreRegexList);
   inherited Destroy;
 end;
@@ -245,6 +251,16 @@ var
   FailedResult: TFileCopyResult;
   IsFromSource: Boolean;
   Cancelled: Boolean;
+  // 优化：目录创建缓存
+  CreatedDirs: TDictionary<string, Boolean>;
+  // 失败重试管理器（批量复用）
+  RetryMgr: TFailedFileRetryManager;
+  // DB增量跳过优化
+  FileStateMap: TDictionary<string, TFileState>;
+  PendingStateUpdates: TList<TFileState>;
+  StoredState: TFileState;
+  SrcSize: Int64;
+  SkippedByDB: Integer;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
   if IsCancelled then Exit;
@@ -255,7 +271,27 @@ begin
   LocalInfo := Info;
   
   FilesToCopy := TList<TPair<string, string>>.Create;
+  CreatedDirs := TDictionary<string, Boolean>.Create;
+  FileStateMap := nil;
+  PendingStateUpdates := TList<TFileState>.Create;
+  SkippedByDB := 0;
   try
+    // 加载已有文件状态（用于增量跳过优化）
+    if Assigned(FDatabase) and (FTaskID > 0) then
+    begin
+      try
+        FileStateMap := FDatabase.GetFileStateMap(FTaskID);
+        if FileStateMap.Count > 0 then
+          Logger.LogInfo('SyncTask', Format('Loaded %d file states for incremental skip', [FileStateMap.Count]));
+      except
+        on E: Exception do
+        begin
+          Logger.LogWarning('SyncTask', 'Failed to load file states: ' + E.Message);
+          FreeAndNil(FileStateMap);
+        end;
+      end;
+    end;
+    
     // 判断本次方向是否为 源->目标，用于冲突策略
     IsFromSource := SameText(FromPath, FSourcePath);
     Scanner := TFileScanner.Create(FromPath, 500);
@@ -279,25 +315,70 @@ begin
           if ShouldIgnore(Src) then Exit;
       
           Rel := Src.Substring(Length(FromPath));
-          if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
+          if (Length(Rel) > 0) and ((Rel[1] = '\\') or (Rel[1] = '/')) then
             Rel := Rel.Substring(1);
           Dst := TPath.Combine(ToPath, Rel);
           Dir := TPath.GetDirectoryName(Dst);
-          if (Dir <> '') and (not TDirectory.Exists(Dir)) then
-            TDirectory.CreateDirectory(Dir);
+          if Dir <> '' then
+          begin
+            var DirKey := Dir.ToLower;
+            if not CreatedDirs.ContainsKey(DirKey) then
+            begin
+              if not TDirectory.Exists(Dir) then
+                TDirectory.CreateDirectory(Dir);
+              CreatedDirs.Add(DirKey, True);
+            end;
+          end;
 
-          // 确定是否需要复制
+          // 预读源文件信息（用于DB跳过检查和后续比较，减少重复I/O）
+          try
+            SrcSize := TFile.GetSize(Src);
+            SrcTime := TFile.GetLastWriteTime(Src);
+          except
+            on E: Exception do
+            begin
+              LocalSuccess := False;
+              LocalErrMsg := E.Message;
+              Logger.LogError('SyncTask', Format('File stat failed [%s]: %s', [Src, E.Message]));
+              Inc(LocalFilesProcessed);
+              LocalInfo.CurrentFile := Src;
+              LocalInfo.FilesProcessed := LocalFilesProcessed;
+              LocalInfo.Percent := (99.0 * LocalFilesProcessed) / (LocalFilesProcessed + 50);
+              if LocalInfo.Percent > 99 then LocalInfo.Percent := 99;
+              if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+              Exit;  // 跳过此文件
+            end;
+          end;
+
+          // DB增量跳过：源文件大小+时间戳未变化且目标存在则跳过
+          if Assigned(FileStateMap) and (FileStateMap.Count > 0) and
+             FileStateMap.TryGetValue(Rel.ToLower, StoredState) and
+             (StoredState.SyncStatus = 'synced') and
+             (SrcSize = StoredState.FileSize) and
+             (Abs(SrcTime - StoredState.ModifiedTime) < (1/86400)) and
+             TFile.Exists(Dst) then
+          begin
+            Inc(SkippedByDB);
+            Inc(LocalFilesProcessed);
+            LocalInfo.CurrentFile := Src;
+            LocalInfo.FilesProcessed := LocalFilesProcessed;
+            LocalInfo.Percent := (99.0 * LocalFilesProcessed) / (LocalFilesProcessed + 50);
+            if LocalInfo.Percent > 99 then LocalInfo.Percent := 99;
+            if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+            Exit;  // 继续下一个文件
+          end;
+
+          // 确定是否需要复制（使用预读的 SrcSize/SrcTime 减少I/O）
           NeedCopy := False;
           try
             if not TFile.Exists(Dst) then
               NeedCopy := True  // 目标不存在，复制
             else
             begin
-              // 首先检查文件大小
-              if TFile.GetSize(Src) <> TFile.GetSize(Dst) then
+              // 首先检查文件大小（使用预读值）
+              if SrcSize <> TFile.GetSize(Dst) then
               begin
                 // 大小不同，需要复制
-                SrcTime := TFile.GetLastWriteTime(Src);
                 DstTime := TFile.GetLastWriteTime(Dst);
                 NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
                 // 双向同步下按冲突策略强制方向（当文件确实不同）
@@ -306,7 +387,6 @@ begin
                   case FConflictStrategy of
                     uSyncDatabase.csSourcePriority:
                       begin
-                        // 源优先：仅在 源->目标 方向强制复制
                         if IsFromSource then
                           NeedCopy := True
                         else
@@ -314,7 +394,6 @@ begin
                       end;
                     uSyncDatabase.csTargetPriority:
                       begin
-                        // 目标优先：仅在 目标->源 方向强制复制
                         if not IsFromSource then
                           NeedCopy := True
                         else
@@ -333,7 +412,6 @@ begin
                   if not TFileHasher.CompareFiles(Src, Dst, FHashOption) then
                   begin
                     // 哈希不同，需要复制
-                    SrcTime := TFile.GetLastWriteTime(Src);
                     DstTime := TFile.GetLastWriteTime(Dst);
                     NeedCopy := (SrcTime > DstTime);  // 新的覆盖旧的
                     // 双向同步下按冲突策略强制方向
@@ -363,8 +441,7 @@ begin
                 end
                 else
                 begin
-                  // 使用时间戳比较
-                  SrcTime := TFile.GetLastWriteTime(Src);
+                  // 使用时间戳比较（使用预读值）
                   DstTime := TFile.GetLastWriteTime(Dst);
                   if SrcTime > DstTime then
                     NeedCopy := True;  // 源更新
@@ -373,7 +450,22 @@ begin
             end;
             
             if NeedCopy then
-              FilesToCopy.Add(TPair<string, string>.Create(Src, Dst));
+              FilesToCopy.Add(TPair<string, string>.Create(Src, Dst))
+            else if Assigned(FDatabase) and (FTaskID > 0) then
+            begin
+              // 文件已确认同步，记录状态用于下次增量跳过
+              var NewState: TFileState;
+              NewState.TaskID := FTaskID;
+              NewState.FilePath := Rel;
+              NewState.FileHash := '';
+              NewState.FileSize := SrcSize;
+              NewState.ModifiedTime := SrcTime;
+              NewState.LastSyncTime := Now;
+              NewState.SyncStatus := 'synced';
+              NewState.ExistsInSource := True;
+              NewState.ExistsInTarget := True;
+              PendingStateUpdates.Add(NewState);
+            end;
           except
             on E: Exception do
             begin
@@ -386,6 +478,13 @@ begin
           Inc(LocalFilesProcessed);
           LocalInfo.CurrentFile := Src;
           LocalInfo.FilesProcessed := LocalFilesProcessed;
+
+          // 进度：扫描阶段（0-99%）。不预先计算总文件数时只能估算，
+          // 这里用渐进逼近避免长时间卡在 50%。
+          LocalInfo.Percent := (99.0 * LocalFilesProcessed) / (LocalFilesProcessed + 50);
+          if LocalInfo.Percent > 99 then
+            LocalInfo.Percent := 99;
+
           if Assigned(FOnProgress) then FOnProgress(LocalInfo);
         end);
     finally
@@ -404,6 +503,8 @@ begin
       if FUseParallelCopy and (FilesToCopy.Count > 1) then
       begin
         // 并行复制
+        // 进度：并行复制阶段无法逐文件回调，这里不强行把百分比拉回到 50%。
+
         Opts := TFileCopyOptions.Default;
         Opts.MaxParallel := FParallelCopyThreads;
         Opts.RetryCount := 3;
@@ -419,29 +520,32 @@ begin
             LocalSuccess := False;
             LocalErrMsg := TFmt('SyncEngine.CopyFailedCountFmt', [Integer(BatchResult.FailedCount)]);
             
-            // 记录失败的文件
-            for I := 0 to High(BatchResult.FailedFiles) do
-            begin
-              FailedResult := BatchResult.FailedFiles[I];
-              Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
-                [FailedResult.SourcePath, FailedResult.ErrorMessage]));
-              
-              // 记录到重试表
-              if Assigned(FDatabase) then
+            // 记录失败的文件（复用 RetryMgr）
+            RetryMgr := nil;
+            if Assigned(FDatabase) then
+              RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+            try
+              for I := 0 to High(BatchResult.FailedFiles) do
               begin
-                var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
-                try
+                FailedResult := BatchResult.FailedFiles[I];
+                Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
+                  [FailedResult.SourcePath, FailedResult.ErrorMessage]));
+                
+                if Assigned(RetryMgr) then
                   RetryMgr.RecordFailure(FTaskID, FailedResult.SourcePath, 
                     FailedResult.DestPath, ffoCopy, FailedResult.ErrorMessage, 5);
-                finally
-                  RetryMgr.Free;
-                end;
               end;
+            finally
+              RetryMgr.Free;
             end;
           end;
           
           Logger.LogInfo('SyncTask', TFmt('SyncEngine.CopyBatchCompletedFmt',
             [BatchResult.SuccessCount, BatchResult.FailedCount, BatchResult.ElapsedMs]));
+
+          // 进度：批量复制完成（100%）
+          LocalInfo.Percent := 100;
+          if Assigned(FOnProgress) then FOnProgress(LocalInfo);
         finally
           Copier.Free;
         end;
@@ -449,20 +553,22 @@ begin
       else
       begin
         // 顺序复制（单文件或禁用并行）
-        for I := 0 to FilesToCopy.Count - 1 do
-        begin
-          // 检查取消
-          if IsCancelled then
+        Opts := TFileCopyOptions.Default;
+        Opts.RetryCount := 3;
+        Opts.RetryDelayMs := 5000;
+        Copier := TFileCopier.Create(Opts);
+        RetryMgr := nil;
+        if Assigned(FDatabase) then
+          RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+        try
+          for I := 0 to FilesToCopy.Count - 1 do
           begin
-            Logger.LogInfo('SyncTask', T('SyncEngine.CopyStoppedCancelled'));
-            Break;
-          end;
-          try
-            Opts := TFileCopyOptions.Default;
-            Opts.RetryCount := 3;
-            Opts.RetryDelayMs := 5000;
-            
-            Copier := TFileCopier.Create(Opts);
+            // 检查取消
+            if IsCancelled then
+            begin
+              Logger.LogInfo('SyncTask', T('SyncEngine.CopyStoppedCancelled'));
+              Break;
+            end;
             try
               var CopyResult := Copier.CopyFile(FilesToCopy[I].Key, FilesToCopy[I].Value);
               if not CopyResult.Success then
@@ -473,38 +579,53 @@ begin
                   [FilesToCopy[I].Key, CopyResult.ErrorMessage]));
                 
                 // 记录到重试表
-                if Assigned(FDatabase) then
-                begin
-                  var RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
-                  try
-                    RetryMgr.RecordFailure(FTaskID, FilesToCopy[I].Key, 
-                      FilesToCopy[I].Value, ffoCopy, CopyResult.ErrorMessage, 5);
-                  finally
-                    RetryMgr.Free;
-                  end;
-                end;
+                if Assigned(RetryMgr) then
+                  RetryMgr.RecordFailure(FTaskID, FilesToCopy[I].Key, 
+                    FilesToCopy[I].Value, ffoCopy, CopyResult.ErrorMessage, 5);
               end;
-            finally
-              Copier.Free;
+            except
+              on E: Exception do
+              begin
+                LocalSuccess := False;
+                LocalErrMsg := E.Message;
+                Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
+                  [FilesToCopy[I].Key, E.Message]));
+              end;
             end;
-          except
-            on E: Exception do
-            begin
-              LocalSuccess := False;
-              LocalErrMsg := E.Message;
-              Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
-                [FilesToCopy[I].Key, E.Message]));
-            end;
+            
+            // 更新进度（复制阶段 99-100%）
+            LocalInfo.CurrentFile := FilesToCopy[I].Key;
+            if FilesToCopy.Count > 0 then
+              LocalInfo.Percent := 99 + ((I + 1) / FilesToCopy.Count) * 1
+            else
+              LocalInfo.Percent := 100;
+            if Assigned(FOnProgress) then FOnProgress(LocalInfo);
           end;
-          
-          // 更新进度
-          LocalInfo.CurrentFile := FilesToCopy[I].Key;
-          if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+        finally
+          RetryMgr.Free;
+          Copier.Free;
         end;
       end;
     end;
+    
+    // 批量更新文件状态（用于下次增量跳过）
+    if (PendingStateUpdates.Count > 0) and Assigned(FDatabase) and (FTaskID > 0) then
+    begin
+      try
+        FDatabase.BatchUpdateFileStates(PendingStateUpdates.ToArray);
+      except
+        on E: Exception do
+          Logger.LogWarning('SyncTask', 'Failed to batch update file states: ' + E.Message);
+      end;
+    end;
+    
+    if SkippedByDB > 0 then
+      Logger.LogInfo('SyncTask', Format('Incremental skip: %d files unchanged (DB cache hit)', [SkippedByDB]));
   finally
+    CreatedDirs.Free;
     FilesToCopy.Free;
+    FileStateMap.Free;
+    PendingStateUpdates.Free;
   end;
   
   Success := LocalSuccess;
@@ -520,10 +641,13 @@ var
   ErrMsg: string;
   FilesProcessed, TotalFiles: Integer;
   ValidationResult: TPathValidationResult;
+  StartTime: TDateTime;
+  History: TSyncHistory;
 begin
   Success := True;
   ErrMsg := '';
   FilesProcessed := 0;
+  StartTime := Now;
   
   ValidationResult := TPathSecurity.ValidatePath(FSourcePath);
   if ValidationResult <> pvrValid then
@@ -673,6 +797,28 @@ begin
     FStatus := uSyncDatabase.ssCompleted
   else
     FStatus := uSyncDatabase.ssError;
+
+  // 记录同步历史
+  if Assigned(FDatabase) and (FTaskID > 0) then
+  begin
+    try
+      FillChar(History, SizeOf(History), 0);
+      History.TaskID := FTaskID;
+      History.SyncType := 'manual';
+      History.StartTime := StartTime;
+      History.EndTime := Now;
+      History.FilesScanned := FilesProcessed;
+      if Success then
+        History.Status := 'success'
+      else
+        History.Status := 'error';
+      History.ErrorMessage := ErrMsg;
+      FDatabase.CreateSyncHistory(History);
+    except
+      on E: Exception do
+        Logger.LogWarning('SyncTask', 'Failed to record sync history: ' + E.Message);
+    end;
+  end;
 
   if Assigned(FOnComplete) then FOnComplete(Success, ErrMsg);
 end;
@@ -841,10 +987,30 @@ end;
 
 procedure TSyncTask.Pause;
 begin
+  if FMode = uSyncDatabase.smRealtime then
+  begin
+    // 暂停文件监控器（不销毁，保留实例以便恢复）
+    if Assigned(FWatcher) and FWatcher.Active then
+      FWatcher.Stop;
+    if Assigned(FWatcher2) and FWatcher2.Active then
+      FWatcher2.Stop;
+    FStatus := uSyncDatabase.ssPaused;
+    Logger.LogInfo('SyncTask', 'Task paused: ' + FName);
+  end;
 end;
 
 procedure TSyncTask.Resume;
 begin
+  if (FMode = uSyncDatabase.smRealtime) and (FStatus = uSyncDatabase.ssPaused) then
+  begin
+    // 重新启动文件监控器
+    if Assigned(FWatcher) and (FWatcher.Path <> '') then
+      FWatcher.Start;
+    if Assigned(FWatcher2) and (FWatcher2.Path <> '') then
+      FWatcher2.Start;
+    FStatus := uSyncDatabase.ssRunning;
+    Logger.LogInfo('SyncTask', 'Task resumed: ' + FName);
+  end;
 end;
 
 procedure TSyncTask.Save;
@@ -965,49 +1131,64 @@ begin
     FPendingChange := True;
     if not Assigned(FDebounceThread) then
     begin
+      FDebounceStopping := False;
+      FDebounceFinished.ResetEvent;
       FDebounceThread := TThread.CreateAnonymousThread(
         procedure
         var
           LocalPending: Boolean;
-          LocalChanges: TArray<TFileChange>;
+          LocalStopping: Boolean;
+          AccumulatedChanges: TList<TFileChange>;
+          FinalChanges: TArray<TFileChange>;
         begin
-          while True do
-          begin
-            // 等待一段时间，若期间无新变更，则触发一次完整同步
-            TThread.Sleep(FDebounceIntervalMs);
-            FDebounceLock.Enter;
-            try
-              LocalPending := FPendingChange;
-              FPendingChange := False;
-              if FChangeBuffer.Count > 0 then
-              begin
-                SetLength(LocalChanges, FChangeBuffer.Count);
-                for var I := 0 to FChangeBuffer.Count - 1 do
-                  LocalChanges[I] := FChangeBuffer[I];
-                FChangeBuffer.Clear;
-              end
-              else
-                SetLength(LocalChanges, 0);
-            finally
-              FDebounceLock.Leave;
-            end;
-            if not LocalPending then
+          AccumulatedChanges := TList<TFileChange>.Create;
+          try
+            while True do
             begin
-              // 没有新增事件，应用增量同步并退出线程
-              if Length(LocalChanges) > 0 then
-                ExecuteIncremental(LocalChanges)
-              else
-                Execute; // 容错：极少数情况下无变化集则执行一次
-              Break;
+              // 等待一段时间，若期间无新变更，则触发一次完整同步
+              TThread.Sleep(FDebounceIntervalMs);
+              FDebounceLock.Enter;
+              try
+                LocalStopping := FDebounceStopping;
+                LocalPending := FPendingChange;
+                FPendingChange := False;
+                // 累加缓冲区中的变更到累积列表（而非覆盖）
+                if FChangeBuffer.Count > 0 then
+                begin
+                  for var I := 0 to FChangeBuffer.Count - 1 do
+                    AccumulatedChanges.Add(FChangeBuffer[I]);
+                  FChangeBuffer.Clear;
+                end;
+              finally
+                FDebounceLock.Leave;
+              end;
+              // 收到停止信号时立即退出，不执行同步
+              if LocalStopping then
+                Break;
+              if not LocalPending then
+              begin
+                // 没有新增事件，应用累积的所有变更并退出线程
+                if AccumulatedChanges.Count > 0 then
+                begin
+                  FinalChanges := AccumulatedChanges.ToArray;
+                  ExecuteIncremental(FinalChanges);
+                end
+                else
+                  Execute; // 容错：极少数情况下无变化集则执行一次
+                Break;
+              end;
             end;
+          finally
+            AccumulatedChanges.Free;
           end;
-          // 退出时将线程句柄清空
+          // 退出时将线程句柄清空并发信号
           FDebounceLock.Enter;
           try
             FDebounceThread := nil;
           finally
             FDebounceLock.Leave;
           end;
+          FDebounceFinished.SetEvent;
         end);
       FDebounceThread.FreeOnTerminate := True;
       FDebounceThread.Start;
@@ -1085,16 +1266,20 @@ begin
     
   FStatus := uSyncDatabase.ssIdle;
   
-  // 若仍有防抖线程在等待，设置标志让其尽快退出
-  // 注意：FDebounceThread 是 FreeOnTerminate=True，不能调用 WaitFor
-  // 否则可能导致访问已释放内存
+  // 通知防抖线程停止并等待它完成
   FDebounceLock.Enter;
   try
-    FPendingChange := False;  // 促使线程尽快退出
-    FChangeBuffer.Clear;      // 清空缓冲区
+    FDebounceStopping := True;  // 通知防抖线程退出
+    FPendingChange := False;
+    FChangeBuffer.Clear;
   finally
     FDebounceLock.Leave;
   end;
+  
+  // 等待防抖线程完成（通过事件而非 WaitFor，因为 FreeOnTerminate=True）
+  // 最多等待 FDebounceIntervalMs + 5秒的余量
+  if Assigned(FDebounceFinished) then
+    FDebounceFinished.WaitFor(FDebounceIntervalMs + 5000);
 end;
 
 procedure TSyncTask.ExecuteIncremental(const Changes: TArray<TFileChange>);
@@ -1102,9 +1287,14 @@ var
   PathLower, WatchRootLower, Rel, SrcPath, DstPath, Dir: string;
   C: TFileChange;
   WatchPath, SyncToPath: string;
+  SourcePathLower, TargetPathLower: string;
 begin
   if (FSourcePath = '') or (FTargetPath = '') then Exit;
   ParseIgnoreRules;
+  
+  // 缓存 ToLower 结果，避免循环内重复计算
+  SourcePathLower := FSourcePath.ToLower;
+  TargetPathLower := FTargetPath.ToLower;
   
   // 根据同步方向确定监控路径和同步目标路径
   case FSyncDirection of
@@ -1112,23 +1302,24 @@ begin
       begin
         WatchPath := FSourcePath;
         SyncToPath := FTargetPath;
+        WatchRootLower := SourcePathLower;
       end;
     uSyncDatabase.sdTargetToSource:
       begin
         WatchPath := FTargetPath;
         SyncToPath := FSourcePath;
+        WatchRootLower := TargetPathLower;
       end;
     uSyncDatabase.sdBidirectional:
       begin
-        // 双向同步：需要判断变化来自哪个目录
-        // 如果变化来自源目录，同步到目标目录
-        // 如果变化来自目标目录，同步到源目录
         WatchPath := '';
         SyncToPath := '';
+        WatchRootLower := '';
       end;
   else
     WatchPath := FSourcePath;
     SyncToPath := FTargetPath;
+    WatchRootLower := SourcePathLower;
   end;
   
   for C in Changes do
@@ -1139,24 +1330,24 @@ begin
       
     PathLower := C.Path.ToLower;
     
-    // 双向同步：动态判断变化来自哪个目录
+    // 双向同步：动态判断变化来自哪个目录（使用缓存的 ToLower 值）
     if FSyncDirection = uSyncDatabase.sdBidirectional then
     begin
-      if PathLower.StartsWith(FSourcePath.ToLower) then
+      if PathLower.StartsWith(SourcePathLower) then
       begin
         WatchPath := FSourcePath;
         SyncToPath := FTargetPath;
+        WatchRootLower := SourcePathLower;
       end
-      else if PathLower.StartsWith(FTargetPath.ToLower) then
+      else if PathLower.StartsWith(TargetPathLower) then
       begin
         WatchPath := FTargetPath;
         SyncToPath := FSourcePath;
+        WatchRootLower := TargetPathLower;
       end
       else
-        Continue;  // 路径不属于任何监控目录
+        Continue;
     end;
-    
-    WatchRootLower := WatchPath.ToLower;
     
     // 计算相对路径（保留原始大小写）
     if PathLower.StartsWith(WatchRootLower) then
@@ -1764,8 +1955,8 @@ var
   Opts: TFileCopyOptions;
   CopyResult: TFileCopyResult;
 begin
-  // 等待文件稳定（大文件或被占用的文件）
-  WaitUntilStable(Src, 10000, 120000);
+  // 等待文件稳定（降低等待时间以提升增量同步响应速度，防抖已在调用方处理）
+  WaitUntilStable(Src, 2000, 30000);
   
   // 使用新的分块复制器
   Opts := TFileCopyOptions.Default;

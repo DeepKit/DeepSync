@@ -107,19 +107,23 @@ begin
   begin
     // 用户已经显式选过某个语言
     Result := Lang;
-    Exit;
-  end;
-
-  // 3. 其余情况都按系统语言自动决定
-  Result := DetectSystemLanguage;
-
-  // 4. 第一次运行时，把自动选择结果存一份，作为默认值
-  if Lang = '' then
+  end
+  else
   begin
-    SetConfig('UI.Language', Result);
-    // 保持 auto 模式，后续用户可在设置中切换为 fixed
-    SetConfig('UI.LanguageMode', 'auto');
+    // 3. 其余情况都按系统语言自动决定
+    Result := DetectSystemLanguage;
+
+    // 4. 第一次运行时，把自动选择结果存一份，作为默认值
+    if Lang = '' then
+    begin
+      SetConfig('UI.Language', Result);
+      // 保持 auto 模式，后续用户可在设置中切换为 fixed
+      SetConfig('UI.LanguageMode', 'auto');
+    end;
   end;
+  
+  // 5. 同步更新 App.Language (UniBase 使用此键)
+  SetConfig('App.Language', Result);
 end;
 
 begin

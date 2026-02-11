@@ -276,73 +276,76 @@ var
   Overlapped: TOverlapped;
   BytesReturned: DWORD;
   WaitResult: DWORD;
+  PendingIO: Boolean;
 begin
   FillChar(Overlapped, SizeOf(Overlapped), 0);
   Overlapped.hEvent := CreateEvent(nil, True, False, nil);
+  PendingIO := False;
   
   try
     while FActive and not FCancelled do
     begin
-      // 重置事件
-      ResetEvent(Overlapped.hEvent);
-      
-      // 开始读取变更
-      if ReadDirectoryChangesW(
-        FDirectoryHandle,
-        FBuffer,
-        FWatchConfig.BufferSize,
-        FWatchConfig.WatchSubtree,
-        FWatchConfig.NotifyFilter,
-        @BytesReturned,
-        @Overlapped,
-        nil
-      ) then
+      // 仅在没有挂起的异步操作时才发起新的读取
+      if not PendingIO then
       begin
-        // 等待操作完成
-        WaitResult := WaitForSingleObject(Overlapped.hEvent, FWatchConfig.ReadInterval);
+        ResetEvent(Overlapped.hEvent);
         
-        case WaitResult of
-          WAIT_OBJECT_0:
-            begin
-              // 有变更发生
-              if GetOverlappedResult(FDirectoryHandle, Overlapped, BytesReturned, False) then
-              begin
-                if BytesReturned > 0 then
-                begin
-                  ProcessNotification(FBuffer, BytesReturned);
-                end;
-              end
-              else
-              begin
-                Inc(FErrorCount);
-              end;
-            end;
-          
-          WAIT_TIMEOUT:
-            begin
-              // 超时，继续等待
-              Continue;
-            end;
-          
-          WAIT_FAILED:
-            begin
-              Inc(FErrorCount);
-              Break;
-            end;
+        if not ReadDirectoryChangesW(
+          FDirectoryHandle,
+          FBuffer,
+          FWatchConfig.BufferSize,
+          FWatchConfig.WatchSubtree,
+          FWatchConfig.NotifyFilter,
+          @BytesReturned,
+          @Overlapped,
+          nil
+        ) then
+        begin
+          Inc(FErrorCount);
+          Sleep(FWatchConfig.ReadInterval);
+          Continue;
         end;
-      end
-      else
-      begin
-        Inc(FErrorCount);
-        Sleep(FWatchConfig.ReadInterval);
+        PendingIO := True;
       end;
       
-      // 检查是否需要暂停（快速变更检测）
-      if FWatchConfig.EnableRapidChangeDetection and DetectRapidChanges then
-      begin
-        Sleep(1000); // 暂停1秒以避免过度处理
+      // 等待当前异步操作完成（无论是新发起的还是上次超时后继续等待的）
+      WaitResult := WaitForSingleObject(Overlapped.hEvent, FWatchConfig.ReadInterval);
+      
+      case WaitResult of
+        WAIT_OBJECT_0:
+          begin
+            PendingIO := False;  // 异步操作已完成
+            if GetOverlappedResult(FDirectoryHandle, Overlapped, BytesReturned, False) then
+            begin
+              if BytesReturned > 0 then
+                ProcessNotification(FBuffer, BytesReturned);
+            end
+            else
+              Inc(FErrorCount);
+            
+            // 检查是否需要暂停（快速变更检测）
+            if FWatchConfig.EnableRapidChangeDetection and DetectRapidChanges then
+              Sleep(1000);
+          end;
+        
+        WAIT_TIMEOUT:
+          begin
+            // 异步操作尚未完成，继续等待（不重新发起 ReadDirectoryChangesW）
+            Continue;
+          end;
+        
+        WAIT_FAILED:
+          begin
+            PendingIO := False;
+            Inc(FErrorCount);
+            Break;
+          end;
       end;
     end;
+    
+    // 退出前取消挂起的异步操作
+    if PendingIO then
+      CancelIo(FDirectoryHandle);
   finally
     CloseHandle(Overlapped.hEvent);
   end;

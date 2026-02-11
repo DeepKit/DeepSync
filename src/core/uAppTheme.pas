@@ -74,7 +74,8 @@ type
     
     // 字体
     FontFamily    = 'Segoe UI';
-    FontFamilyLog = 'Consolas';
+    // Log area needs to display CJK reliably; keep it consistent with UI font.
+    FontFamilyLog = 'Segoe UI';
     FontSizeTitle = 22;
     FontSizeNormal = 14;
     FontSizeSmall = 12;

@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
+  System.Net.HttpClient, System.Net.URLClient,
   Winapi.Windows, Winapi.ShellAPI, Winapi.TlHelp32;
 
 type
@@ -31,6 +32,7 @@ type
     procedure MonitorProcess;
     function FindSyncthingProcess: DWORD;
     function GetDefaultSyncthingPath: string;
+    function TryGracefulShutdown: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -264,7 +266,71 @@ begin
   end;
 end;
 
+function TSyncthingProcess.TryGracefulShutdown: Boolean;
+var
+  Http: THTTPClient;
+  ApiKey, ConfigFile, Line: string;
+  ConfigXml: TStringList;
+  I: Integer;
+  Response: IHTTPResponse;
+  Headers: TArray<TNameValuePair>;
+begin
+  Result := False;
+  
+  // 从 config.xml 读取 API key
+  ConfigFile := TPath.Combine(FConfigPath, 'config.xml');
+  if not TFile.Exists(ConfigFile) then
+    Exit;
+  
+  ApiKey := '';
+  ConfigXml := TStringList.Create;
+  try
+    ConfigXml.LoadFromFile(ConfigFile);
+    for I := 0 to ConfigXml.Count - 1 do
+    begin
+      Line := ConfigXml[I];
+      if Pos('<apikey>', Line) > 0 then
+      begin
+        ApiKey := Copy(Line, Pos('<apikey>', Line) + 8,
+                       Pos('</apikey>', Line) - Pos('<apikey>', Line) - 8);
+        Break;
+      end;
+    end;
+  finally
+    ConfigXml.Free;
+  end;
+  
+  if ApiKey = '' then
+    Exit;
+  
+  // POST /rest/system/shutdown
+  Http := THTTPClient.Create;
+  try
+    Http.ConnectionTimeout := 3000;
+    Http.ResponseTimeout := 5000;
+    
+    SetLength(Headers, 1);
+    Headers[0] := TNameValuePair.Create('X-API-Key', ApiKey);
+    
+    try
+      var EmptyStream := TStringStream.Create('');
+      try
+        Response := Http.Post('http://localhost:8384/rest/system/shutdown', EmptyStream, nil, Headers);
+        Result := (Response.StatusCode < 400);
+      finally
+        EmptyStream.Free;
+      end;
+    except
+      // REST 请求失败，将回退到 TerminateProcess
+    end;
+  finally
+    Http.Free;
+  end;
+end;
+
 function TSyncthingProcess.Stop: Boolean;
+var
+  WaitResult: DWORD;
 begin
   Result := False;
   
@@ -274,7 +340,22 @@ begin
     
     if FProcessHandle <> 0 then
     begin
-      // 尝试优雅关闭
+      // 先尝试通过 REST API 优雅关闭
+      if TryGracefulShutdown then
+      begin
+        WaitResult := WaitForSingleObject(FProcessHandle, 8000);
+        if WaitResult = WAIT_OBJECT_0 then
+        begin
+          CloseHandle(FProcessHandle);
+          FProcessHandle := 0;
+          FProcessID := 0;
+          SetState(spsStopped);
+          Result := True;
+          Exit;
+        end;
+      end;
+      
+      // REST API 失败或超时，强制终止
       TerminateProcess(FProcessHandle, 0);
       WaitForSingleObject(FProcessHandle, 5000);
       CloseHandle(FProcessHandle);
@@ -289,9 +370,24 @@ begin
       FProcessID := FindSyncthingProcess;
       if FProcessID > 0 then
       begin
-        FProcessHandle := OpenProcess(PROCESS_TERMINATE, False, FProcessID);
+        FProcessHandle := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, FProcessID);
         if FProcessHandle <> 0 then
         begin
+          // 先尝试 REST API 优雅关闭
+          if TryGracefulShutdown then
+          begin
+            WaitResult := WaitForSingleObject(FProcessHandle, 8000);
+            if WaitResult = WAIT_OBJECT_0 then
+            begin
+              CloseHandle(FProcessHandle);
+              FProcessHandle := 0;
+              FProcessID := 0;
+              SetState(spsStopped);
+              Result := True;
+              Exit;
+            end;
+          end;
+          
           TerminateProcess(FProcessHandle, 0);
           CloseHandle(FProcessHandle);
           FProcessHandle := 0;

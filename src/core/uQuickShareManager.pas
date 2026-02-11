@@ -1273,8 +1273,7 @@ begin
             LItem.Free;
             // 从 MRU 中移除无效项
             MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, LMRUItem.ItemKey);
-            LJSON.Free;
-            Continue;
+            Continue;  // LJSON 由 finally 释放
           end;
           
           FLock.Enter;

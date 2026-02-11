@@ -66,6 +66,8 @@ const
   PROTOCOL_MAGIC = $53534852;
   CMD_AUTH = 1;
   CMD_FRAME = 2;
+  CMD_AUDIO = 3;
+  CMD_DELTA_FRAME = 4;
   CMD_AUTH_OK = 10;
   CMD_AUTH_FAIL = 11;
 
@@ -266,6 +268,10 @@ var
   Stream: TMemoryStream;
   Bitmap: TBitmap;
   SecondsPassed: Double;
+  LEBuf: TIdBytes;
+  DeltaRectCount: Word;
+  DeltaDataLen: Cardinal;
+  DeltaI: Integer;
 begin
   Stream := TMemoryStream.Create;
   Bitmap := TBitmap.Create;
@@ -299,6 +305,38 @@ begin
             end;
             
             DoFrameReceived(Bitmap);
+          end;
+          
+          CMD_DELTA_FRAME:
+          begin
+            // 增量帧：服务器以原生字节序(LE)写入 TMemoryStream
+            // 读取并丢弃数据以保持协议同步
+            // 跳过: Timestamp(8) + FullWidth(4) + FullHeight(4) = 16 bytes
+            FTCPClient.IOHandler.Discard(16);
+            
+            // RectCount: 2 bytes LE
+            FTCPClient.IOHandler.ReadBytes(LEBuf, 2, False);
+            DeltaRectCount := Word(LEBuf[0]) or (Word(LEBuf[1]) shl 8);
+            
+            for DeltaI := 0 to DeltaRectCount - 1 do
+            begin
+              // TRect = 4 x Integer = 16 bytes (跳过)
+              FTCPClient.IOHandler.Discard(16);
+              // DataLen: 4 bytes LE
+              FTCPClient.IOHandler.ReadBytes(LEBuf, 4, False);
+              DeltaDataLen := Cardinal(LEBuf[0]) or (Cardinal(LEBuf[1]) shl 8) or
+                              (Cardinal(LEBuf[2]) shl 16) or (Cardinal(LEBuf[3]) shl 24);
+              if DeltaDataLen > 0 then
+                FTCPClient.IOHandler.Discard(DeltaDataLen);
+            end;
+          end;
+          
+          CMD_AUDIO:
+          begin
+            // 音频数据：服务器以大端序写入，可直接用 ReadUInt32
+            FrameSize := FTCPClient.IOHandler.ReadUInt32;
+            if FrameSize > 0 then
+              FTCPClient.IOHandler.Discard(FrameSize);
           end;
         end;
       except

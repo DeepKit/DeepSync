@@ -149,7 +149,9 @@ type
     
     // 文件状态管理
     function UpdateFileState(const AFileState: TFileState): Boolean;
+    function BatchUpdateFileStates(const AStates: TArray<TFileState>): Boolean;
     function GetFileStates(const ATaskID: Integer): TArray<TFileState>;
+    function GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileState>;
     function DeleteFileStates(const ATaskID: Integer): Boolean;
     function GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
     function GetConflictFiles(const ATaskID: Integer): TArray<TFileState>;
@@ -434,6 +436,16 @@ begin
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_file_states_path ON file_states(task_id, file_path)';
     FQuery.ExecSQL;
+    // 清理可能的重复记录并添加唯一约束（修复 INSERT OR REPLACE 需要唯一索引）
+    try
+      FQuery.SQL.Text := 'DELETE FROM file_states WHERE id NOT IN ' +
+        '(SELECT MAX(id) FROM file_states GROUP BY task_id, file_path)';
+      FQuery.ExecSQL;
+      FQuery.SQL.Text := 'CREATE UNIQUE INDEX IF NOT EXISTS idx_file_states_unique_path ON file_states(task_id, file_path)';
+      FQuery.ExecSQL;
+    except
+      // 首次创建数据库时无需清理
+    end;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_task_id ON recycle_items(task_id)';
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_purged ON recycle_items(is_purged, scheduled_purge)';
@@ -1287,6 +1299,106 @@ begin
     Result := List.ToArray;
   finally
     List.Free;
+  end;
+end;
+
+function TSyncDatabase.BatchUpdateFileStates(const AStates: TArray<TFileState>): Boolean;
+var
+  I: Integer;
+  Q: TFDQuery;
+begin
+  Result := False;
+  if Length(AStates) = 0 then Exit(True);
+  
+  FDatabaseLock.Enter;
+  try
+    try
+      Q := TFDQuery.Create(nil);
+      try
+        Q.Connection := FConnection;
+        FConnection.StartTransaction;
+        try
+          Q.SQL.Text :=
+            'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
+            'file_size, modified_time, last_sync_time, sync_status, ' +
+            'exists_in_source, exists_in_target, updated_at) ' +
+            'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
+            ':modified_time, :last_sync_time, :sync_status, ' +
+            ':exists_in_source, :exists_in_target, CURRENT_TIMESTAMP)';
+          Q.Prepare;
+          
+          for I := 0 to High(AStates) do
+          begin
+            Q.ParamByName('task_id').AsInteger := AStates[I].TaskID;
+            Q.ParamByName('file_path').AsString := AStates[I].FilePath;
+            Q.ParamByName('file_hash').AsString := AStates[I].FileHash;
+            Q.ParamByName('file_size').AsLargeInt := AStates[I].FileSize;
+            Q.ParamByName('modified_time').AsDateTime := AStates[I].ModifiedTime;
+            Q.ParamByName('last_sync_time').AsDateTime := AStates[I].LastSyncTime;
+            Q.ParamByName('sync_status').AsString := AStates[I].SyncStatus;
+            Q.ParamByName('exists_in_source').AsBoolean := AStates[I].ExistsInSource;
+            Q.ParamByName('exists_in_target').AsBoolean := AStates[I].ExistsInTarget;
+            Q.ExecSQL;
+          end;
+          
+          FConnection.Commit;
+          Result := True;
+          LogInfo(Format('BatchUpdateFileStates: Updated %d records', [Length(AStates)]));
+        except
+          FConnection.Rollback;
+          raise;
+        end;
+      finally
+        Q.Free;
+      end;
+    except
+      on E: Exception do
+        LogError('BatchUpdateFileStates failed: ' + E.Message);
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileState>;
+var
+  FileState: TFileState;
+begin
+  Result := TDictionary<string, TFileState>.Create;
+  try
+    FQuery.SQL.Text := 
+      'SELECT id, task_id, file_path, file_hash, file_size, ' +
+      'modified_time, last_sync_time, sync_status, ' +
+      'exists_in_source, exists_in_target ' +
+      'FROM file_states WHERE task_id = :task_id';
+    
+    FQuery.ParamByName('task_id').AsInteger := ATaskID;
+    FQuery.Open;
+    
+    while not FQuery.Eof do
+    begin
+      FileState.ID := FQuery.FieldByName('id').AsInteger;
+      FileState.TaskID := FQuery.FieldByName('task_id').AsInteger;
+      FileState.FilePath := FQuery.FieldByName('file_path').AsString;
+      FileState.FileHash := FQuery.FieldByName('file_hash').AsString;
+      FileState.FileSize := FQuery.FieldByName('file_size').AsLargeInt;
+      FileState.ModifiedTime := FQuery.FieldByName('modified_time').AsDateTime;
+      FileState.LastSyncTime := FQuery.FieldByName('last_sync_time').AsDateTime;
+      FileState.SyncStatus := FQuery.FieldByName('sync_status').AsString;
+      FileState.ExistsInSource := FQuery.FieldByName('exists_in_source').AsBoolean;
+      FileState.ExistsInTarget := FQuery.FieldByName('exists_in_target').AsBoolean;
+      
+      Result.AddOrSetValue(FileState.FilePath.ToLower, FileState);
+      FQuery.Next;
+    end;
+    FQuery.Close;
+  except
+    on E: Exception do
+    begin
+      LogError('GetFileStateMap failed: ' + E.Message);
+      FreeAndNil(Result);
+      Result := TDictionary<string, TFileState>.Create;
+    end;
   end;
 end;
 

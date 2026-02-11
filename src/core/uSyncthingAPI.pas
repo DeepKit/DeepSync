@@ -661,34 +661,50 @@ end;
 
 function TSyncthingAPI.PauseFolder(const AFolderID: string): Boolean;
 var
-  Folder: TSTFolder;
+  Folder, TargetFolder: TSTFolder;
 begin
   Result := False;
-  for Folder in FFolders do
-  begin
-    if Folder.FolderID = AFolderID then
+  TargetFolder := nil;
+  FLock.Enter;
+  try
+    for Folder in FFolders do
     begin
-      Folder.Paused := True;
-      Result := UpdateFolder(Folder);
-      Break;
+      if Folder.FolderID = AFolderID then
+      begin
+        Folder.Paused := True;
+        TargetFolder := Folder;
+        Break;
+      end;
     end;
+  finally
+    FLock.Leave;
   end;
+  if Assigned(TargetFolder) then
+    Result := UpdateFolder(TargetFolder);
 end;
 
 function TSyncthingAPI.ResumeFolder(const AFolderID: string): Boolean;
 var
-  Folder: TSTFolder;
+  Folder, TargetFolder: TSTFolder;
 begin
   Result := False;
-  for Folder in FFolders do
-  begin
-    if Folder.FolderID = AFolderID then
+  TargetFolder := nil;
+  FLock.Enter;
+  try
+    for Folder in FFolders do
     begin
-      Folder.Paused := False;
-      Result := UpdateFolder(Folder);
-      Break;
+      if Folder.FolderID = AFolderID then
+      begin
+        Folder.Paused := False;
+        TargetFolder := Folder;
+        Break;
+      end;
     end;
+  finally
+    FLock.Leave;
   end;
+  if Assigned(TargetFolder) then
+    Result := UpdateFolder(TargetFolder);
 end;
 
 procedure TSyncthingAPI.StartEventListener;
@@ -710,7 +726,17 @@ begin
           on E: Exception do
           begin
             if not FStopEvents and Assigned(FOnError) then
-              TThread.Queue(nil, procedure begin FOnError(Self, E.Message); end);
+            begin
+              // 捕获局部变量避免 Self 被释放后 UAF
+              var LCallback := FOnError;
+              var LMsg := E.Message;
+              var LSelf := Self;
+              TThread.Queue(nil, procedure
+              begin
+                if Assigned(LCallback) then
+                  LCallback(LSelf, LMsg);
+              end);
+            end;
             Sleep(5000);  // 出错后等待重试
           end;
         end;

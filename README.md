@@ -41,19 +41,20 @@
 ## 🖥️ 支持平台
 
 - ✅ Windows 10/11 (x64)
-- 🚧 macOS (Coming soon)
-- 🚧 Android (Coming soon)
+- 🚧 macOS (Planned)
+- 🚧 Android (Planned)
 
 ## 📌 路线图
 
 ### ✅ 已完成
 - [x] Phase 1-13: 核心同步引擎、Syncthing 集成、云存储、快传、屏幕共享
 - [x] Phase 14: 设备预览、E2E 加密、QR 码配对、全局快捷键
-- [x] Phase 16-17: UniBase 集成、主题系统、弹性容错、健康检查
+- [x] Phase 15.1: 文档完善 (README/CHANGELOG/CONTRIBUTING)
+- [x] Phase 16-17: UniBase 集成、主题系统、弹性容错、健康检查、同步任务历史 MRU
 
-### 🚧 进行中
-- [ ] Phase 15: 文档完善、CI/CD 优化
-- [ ] Phase 17.7: 异常报告集成、同步任务历史 MRU
+### 🚧 可选优化
+- [ ] CI/CD 自动化 (P3)
+- [ ] 异常报告集成 (P3)
 
 ### 💡 规划中
 - [ ] Google Drive 集成

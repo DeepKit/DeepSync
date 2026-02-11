@@ -60,39 +60,42 @@ OmniSync is a cross-device synchronization application built with Delphi FMX, de
 
 ### Directory Layout
 
+All source files use a flat layout with `u` prefix. Classification is by directory, not subdirectories.
+
 ```
 OmniSync/
 ├── src/
-│   ├── core/           # Core business logic
-│   │   ├── uQuickShareManager.pas
-│   │   ├── uScreenShareProtocol.pas
-│   │   ├── uScreenShareServer.pas
-│   │   ├── uScreenShareClient.pas
-│   │   ├── uTransferProtocol.pas
-│   │   ├── uTCPTransfer.pas
-│   │   ├── uParallelTransfer.pas
-│   │   ├── uConnectionManager.pas
-│   │   ├── uAdaptiveEncoder.pas
-│   │   ├── uScreenCapture.pas
-│   │   ├── uScreenCursorOverlay.pas
-│   │   └── uThumbnailGenerator.pas
-│   ├── forms/          # UI forms
-│   │   ├── uMainForm.pas
-│   │   ├── uQuickShareForm.pas
-│   │   ├── uScreenShareForm.pas
-│   │   ├── uSettingsForm.pas
-│   │   └── ...
-│   ├── api/            # External API wrappers
-│   │   ├── uSyncthingAPI.pas
-│   │   └── uSyncthingModels.pas
-│   └── utils/          # Utility modules
-│       ├── uAsyncLogger.pas
-│       ├── uAtomicWrite.pas
-│       └── uSingleInstance.pas
+│   ├── core/           # All core logic (flat, prefix-based classification)
+│   │   ├── uQuickShare*.pas      # Quick Share (Manager, Crypto)
+│   │   ├── uScreenShare*.pas     # Screen Share (Protocol, Server, Client)
+│   │   ├── uScreenCapture.pas    # Screen capture & delta encoding
+│   │   ├── uAdaptiveEncoder.pas  # Adaptive quality encoder
+│   │   ├── uTransferProtocol.pas # TCP transfer protocol (OSFT)
+│   │   ├── uTCPTransfer.pas      # TCP transfer implementation
+│   │   ├── uParallelTransfer.pas # Multi-threaded parallel download
+│   │   ├── uConnectionManager.pas# Device connection management
+│   │   ├── uTaskManager.pas      # Sync task management
+│   │   ├── uConflictManager.pas  # Sync conflict detection & resolution
+│   │   ├── uS3Client.pas         # S3-compatible cloud storage
+│   │   ├── uOneDriveClient.pas   # OneDrive API client
+│   │   ├── uBaiduPanClient.pas   # BaiduPan API client
+│   │   ├── uAliyunDriveClient.pas# AliyunDrive API client
+│   │   ├── uCloudStorageInterface.pas  # Unified ICloudStorage
+│   │   ├── uSyncthingAPI.pas     # Syncthing REST API
+│   │   ├── uNetworkResilience.pas# Retry + circuit breaker
+│   │   ├── uHealthCheck.pas      # System health monitoring
+│   │   ├── uGlobalHotkeys.pas    # Global hotkey registration
+│   │   ├── uAppTheme.pas         # Light/Dark/System theme
+│   │   ├── uLanguageImporter.pas # i18n import to UniBase
+│   │   ├── uThumbnailGenerator.pas
+│   │   ├── uAtomicWrite.pas      # Atomic file write
+│   │   ├── uSingleInstance.pas   # Single instance enforcement
+│   │   └── ...                   # ~39 units total
+│   ├── forms/          # UI forms (uMainForm, uSettingsForm, ...)
+│   └── frames/         # Reusable UI frames (uSidePanelFrame, uTaskCardFrame)
 ├── docs/               # Documentation
-├── Tests/              # Unit tests
-├── langs/              # i18n language files
-└── config/             # Configuration files
+├── tests/              # DUnitX unit tests
+└── langs/              # i18n language files (.ini, auto-imported to UniBase)
 ```
 
 ---
@@ -155,7 +158,7 @@ User Action → Manager → Priority Queue → Transfer Thread → Syncthing Fol
 
 **Protocol Stack:**
 ```
-Application Layer: Screen Share Protocol (SSHP)
+Application Layer: OmniSync Screen Share Protocol (OSSP)
                        │
 Transport Layer:   TCP Direct / WebRTC / Syncthing Relay
                        │
@@ -234,29 +237,31 @@ Network Layer:     IPv4 / IPv6
 
 ## Communication Protocols
 
-### 1. Screen Share Protocol (SSHP)
+### 1. Screen Share Protocol (OSSP)
 
-**Message Types:**
-| Type | Value | Direction | Description |
-|------|-------|-----------|-------------|
-| StartShare | 0x01 | C→S | Start screen sharing |
-| StopShare | 0x02 | C→S | Stop sharing |
-| Frame | 0x10 | S→C | Screen frame data |
-| CursorUpdate | 0x11 | S→C | Mouse cursor position |
-| ViewerJoin | 0x20 | S→C | New viewer connected |
-| ViewerLeave | 0x21 | S→C | Viewer disconnected |
+**Frame Types (`TFrameType`):**
+| Type | Value | Description |
+|------|-------|-------------|
+| ftKeyFrame | 0 | Full JPEG key frame |
+| ftDeltaFrame | 1 | Delta frame (changed region only) |
+| ftAudio | 2 | Audio data |
+| ftCursor | 3 | Multi-cursor data (normalized coords + device/nickname) |
+| ftControl | 4 | Control message (RequestKeyFrame, Pause, Resume, SetQuality, etc.) |
+| ftHeartbeat | 5 | Heartbeat keepalive |
 
-**Frame Packet:**
+**Packet Header (20 bytes, 28 bytes for delta frames):**
 ```
-┌──────────────────────────────────────────────────────────┐
-│ Frame Header (16 bytes)                                   │
-├───────────┬───────────┬───────────┬───────────┬─────────┤
-│ Width     │ Height    │ Quality   │ Timestamp │ DataLen │
-│ (4 bytes) │ (4 bytes) │ (1 byte)  │ (4 bytes) │(4 bytes)│
-├───────────┴───────────┴───────────┴───────────┴─────────┤
-│ JPEG Compressed Frame Data                               │
-└──────────────────────────────────────────────────────────┘
++-------+-----+-----------+-----------+--------+----------+
+| Magic | Ver | FrameType | Timestamp | SeqNum | DataSize |
+| 2 bytes| 1B  | 1 byte    | 8 bytes   | 4 bytes| 4 bytes  |
++-------+-----+-----------+-----------+--------+----------+
+| [RegionX | RegionY | RegionW | RegionH]  (delta only, +8 bytes)
++---------------------------------------------------+
+| Frame Data (JPEG / audio / cursor / control)       |
++---------------------------------------------------+
 ```
+
+**Constants:** Magic = `$4F53` ('OS'), Version = 1, MaxPacketSize = 1MB
 
 ### 2. File Transfer Protocol (OSFT)
 
@@ -468,18 +473,22 @@ end;
 ## Security Considerations
 
 ### Data Protection
-- All transfers use CRC32 checksum verification
+- CRC32 checksum for transport error detection (not cryptographic)
+- AES-256-CBC E2E encryption for QuickShare content
+- Cloud credentials encrypted via DPAPI/AES-256
 - File integrity verified after transfer
 - Sensitive data not logged
 
 ### Network Security
+- Syncthing provides TLS 1.2+ end-to-end encryption
 - TCP connections use configured ports
-- Syncthing provides end-to-end encryption
 - Private IP detection for LAN optimization
 
 ### Access Control
 - Viewer permission system for screen sharing
 - Device authorization via Syncthing
+
+> See [Security.md](Security.md) for full security architecture.
 
 ---
 
@@ -504,35 +513,19 @@ end;
 
 ## Configuration
 
-### Config File Structure (config.json)
+### Storage: UniBase ConfigDB (SQLite)
 
-```json
-{
-  "device": {
-    "name": "My Device",
-    "id": "auto-generated"
-  },
-  "quickshare": {
-    "storagePath": "%APPDATA%/OmniSync/QuickShare",
-    "maxHistoryItems": 100,
-    "maxFileSizeMB": 100
-  },
-  "screenshare": {
-    "defaultFPS": 30,
-    "defaultQuality": 75,
-    "maxViewers": 5
-  },
-  "transfer": {
-    "chunkSizeKB": 64,
-    "parallelThreads": 4,
-    "timeout": 30000
-  },
-  "syncthing": {
-    "apiPort": 8384,
-    "syncPort": 22000
-  }
-}
-```
+All configuration is persisted via UniBase ConfigDB. Key configuration groups:
+
+| Group | Key Examples | Description |
+|-------|-------------|-------------|
+| device | name, id | Device identity |
+| quickshare | storagePath, maxHistoryItems, maxFileSizeMB | QuickShare settings |
+| screenshare | defaultFPS, defaultQuality, maxViewers | Screen share defaults |
+| transfer | chunkSizeKB, parallelThreads, timeout | Transfer tuning |
+| syncthing | apiPort, syncPort | Syncthing ports |
+| theme | mode (light/dark/system) | UI theme |
+| e2e | enabled, sharedKey (DPAPI encrypted) | E2E encryption |
 
 ---
 
@@ -546,7 +539,8 @@ end;
 | JPEG Codec | System.JPEG | Image compression |
 | Compression | System.ZLib | Data compression |
 | HTTP Client | Indy | Syncthing API |
-| Regular Expressions | System.RegularExpressions | Pattern matching |
+| Config/i18n/Logging | UniBase | Unified app framework |
+| Encryption | UniBase.Crypto, Windows CryptoAPI | AES-256, PBKDF2, DPAPI |
 
 ---
 

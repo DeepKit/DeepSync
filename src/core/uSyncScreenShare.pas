@@ -4,7 +4,8 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.SyncObjs, System.Generics.Collections,
-  FMX.Graphics,
+  System.Types,
+  FMX.Graphics, FMX.Types,
   uSyncthingAPI, uSyncthingRelay, uScreenShareProtocol, uScreenCapture, uAudioCapture;
 
 type
@@ -53,7 +54,8 @@ type
     
     // 状态
     FRunning: Boolean;
-    FFrameCount: Integer;
+    FFrameCount: Integer;       // 用于关键帧间隔计数
+    FStatFrameCount: Integer;   // 用于 FPS 统计
     FBytesSent: Int64;
     FBytesReceived: Int64;
     FCursorEnabled: Boolean;  // 是否发送本机光标（主播端权限开关）
@@ -337,6 +339,7 @@ begin
   
   FRunning := True;
   FFrameCount := 0;
+  FStatFrameCount := 0;
   FBytesSent := 0;
   FLastStatsTime := GetTickCount64;
   
@@ -410,16 +413,18 @@ end;
 
 procedure TSyncScreenShare.CaptureLoop;
 var
-  Stream: TMemoryStream;
+  Frame: TCaptureFrameData;
   Packet: TBytes;
   FrameInterval: Integer;
-  IsKeyFrame: Boolean;
   CursorPos: TPoint;
   ScreenRect: TRect;
   XNorm, YNorm: Single;
+  I: Integer;
 begin
   FrameInterval := 1000 div FFrameRate;
   FScreenCapture.JPEGQuality := FJPEGQuality;
+  FScreenCapture.EnableDelta := FUseDeltaEncoding;
+  FScreenCapture.KeyFrameInterval := FKeyFrameInterval;
   
   while FRunning do
   begin
@@ -431,55 +436,58 @@ begin
         Continue;
       end;
       
-      // 捕获屏幕
-      Stream := FScreenCapture.CaptureToJPEG;
-      if Stream = nil then
-      begin
-        Sleep(FrameInterval);
-        Continue;
-      end;
+      // 捕获帧（自动处理关键帧/增量帧判断）
+      Frame := FScreenCapture.CaptureFrame;
       
-      try
-        Inc(FFrameCount);
-        
-        // 决定是否发送关键帧
-        IsKeyFrame := (FFrameCount mod FKeyFrameInterval = 0) or not FUseDeltaEncoding;
-        
-        // 构建数据包
-        Stream.Position := 0;
-        var JpegData: TBytes;
-        SetLength(JpegData, Stream.Size);
-        Stream.ReadBuffer(JpegData[0], Stream.Size);
-        
-        if IsKeyFrame then
-          Packet := FPacketBuilder.BuildKeyFrame(JpegData)
-        else
-          Packet := FPacketBuilder.BuildKeyFrame(JpegData); // TODO: 实现差分编码
-        
-        // 发送
-        if FBridge.Send(Packet) then
-          FBytesSent := FBytesSent + Length(Packet);
-        
-        // 发送当前光标位置（仅广播端）
-        if FBridge.Connected then
+      Inc(FFrameCount);
+      Inc(FStatFrameCount);
+      
+      if Frame.FrameType = cftKeyFrame then
+      begin
+        // 关键帧：发送完整 JPEG
+        if Length(Frame.FullData) > 0 then
         begin
-          ScreenRect := FScreenCapture.CaptureRect;
-          if (ScreenRect.Width > 0) and (ScreenRect.Height > 0) then
+          Packet := FPacketBuilder.BuildKeyFrame(Frame.FullData);
+          if FBridge.Send(Packet) then
+            FBytesSent := FBytesSent + Length(Packet);
+        end;
+      end
+      else
+      begin
+        // 增量帧：逐个脏矩形发送
+        for I := 0 to High(Frame.DirtyRects) do
+        begin
+          if Length(Frame.DirtyRects[I].Data) > 0 then
           begin
-            if GetCursorPos(CursorPos) then
-            begin
-              XNorm := (CursorPos.X - ScreenRect.Left) / ScreenRect.Width;
-              YNorm := (CursorPos.Y - ScreenRect.Top) / ScreenRect.Height;
-              SendCursor(XNorm, YNorm);
-            end;
+            Packet := FPacketBuilder.BuildDeltaFrame(
+              Frame.DirtyRects[I].Data,
+              Frame.DirtyRects[I].Rect.Left,
+              Frame.DirtyRects[I].Rect.Top,
+              Frame.DirtyRects[I].Rect.Width,
+              Frame.DirtyRects[I].Rect.Height);
+            if FBridge.Send(Packet) then
+              FBytesSent := FBytesSent + Length(Packet);
           end;
         end;
-        
-        // 更新统计
-        UpdateStats;
-      finally
-        Stream.Free;
       end;
+      
+      // 发送当前光标位置（仅广播端）
+      if FBridge.Connected then
+      begin
+        ScreenRect := FScreenCapture.CaptureRect;
+        if (ScreenRect.Width > 0) and (ScreenRect.Height > 0) then
+        begin
+          if GetCursorPos(CursorPos) then
+          begin
+            XNorm := (CursorPos.X - ScreenRect.Left) / ScreenRect.Width;
+            YNorm := (CursorPos.Y - ScreenRect.Top) / ScreenRect.Height;
+            SendCursor(XNorm, YNorm);
+          end;
+        end;
+      end;
+      
+      // 更新统计
+      UpdateStats;
       
       Sleep(FrameInterval);
     except
@@ -499,9 +507,9 @@ var
   DevBytes, NickBytes: TBytes;
 begin
   case APacket.FrameType of
-    ftKeyFrame, ftDeltaFrame:
+    ftKeyFrame:
     begin
-      // 解码视频帧
+      // 关键帧：加载完整 JPEG
       Stream := TMemoryStream.Create;
       try
         Stream.WriteBuffer(APacket.Data[0], Length(APacket.Data));
@@ -512,10 +520,50 @@ begin
         if Assigned(FOnFrame) then
           FOnFrame(Self, FDisplayBitmap);
           
-        Inc(FFrameCount);
+        Inc(FStatFrameCount);
         UpdateStats;
       finally
         Stream.Free;
+      end;
+    end;
+    
+    ftDeltaFrame:
+    begin
+      // 增量帧：解码区域 JPEG 并绘制到对应位置
+      if (Length(APacket.Data) > 0) and (APacket.RegionW > 0) and (APacket.RegionH > 0) then
+      begin
+        var RegionBmp := FMX.Graphics.TBitmap.Create;
+        try
+          Stream := TMemoryStream.Create;
+          try
+            Stream.WriteBuffer(APacket.Data[0], Length(APacket.Data));
+            Stream.Position := 0;
+            RegionBmp.LoadFromStream(Stream);
+          finally
+            Stream.Free;
+          end;
+          
+          // 绘制到显示位图的对应位置
+          if FDisplayBitmap.Canvas.BeginScene then
+          try
+            FDisplayBitmap.Canvas.DrawBitmap(RegionBmp,
+              RectF(0, 0, RegionBmp.Width, RegionBmp.Height),
+              RectF(APacket.RegionX, APacket.RegionY,
+                    APacket.RegionX + APacket.RegionW,
+                    APacket.RegionY + APacket.RegionH),
+              1.0);
+          finally
+            FDisplayBitmap.Canvas.EndScene;
+          end;
+        finally
+          RegionBmp.Free;
+        end;
+        
+        if Assigned(FOnFrame) then
+          FOnFrame(Self, FDisplayBitmap);
+          
+        Inc(FStatFrameCount);
+        UpdateStats;
       end;
     end;
     
@@ -632,7 +680,7 @@ begin
   if Elapsed >= 1000 then
   begin
     // 计算 FPS
-    FCurrentFPS := FFrameCount * 1000 / Elapsed;
+    FCurrentFPS := FStatFrameCount * 1000 / Elapsed;
     
     // 计算比特率
     if FMode = ssmBroadcaster then
@@ -646,8 +694,8 @@ begin
     if Assigned(FOnStats) then
       FOnStats(Self, FCurrentFPS, FCurrentBitrate, 0);
     
-    // 重置计数器
-    FFrameCount := 0;
+    // 重置统计计数器（不重置 FFrameCount，关键帧间隔依赖它）
+    FStatFrameCount := 0;
     FBytesSent := 0;
     FBytesReceived := 0;
     FLastStatsTime := Now;

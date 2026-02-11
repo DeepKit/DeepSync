@@ -34,6 +34,9 @@ const
   CONNECT_TIMEOUT_MS = 5000;
   READ_TIMEOUT_MS = 30000;
   WRITE_TIMEOUT_MS = 30000;
+  
+  // 最大单包负载大小(防止异常包导致内存暴涨)
+  MAX_TRANSFER_PAYLOAD = 16 * 1024 * 1024; // 16MB
 
 type
   // 传输包类型

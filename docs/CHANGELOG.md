@@ -150,6 +150,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| 1.1.0-rc.2 | 2025-12-28 | Machine Fingerprint Key, Conflict Manager, Speed Limiting |
 | 1.1.0-rc.1 | 2025-12-24 | Device Preview, Resilience, Health Check, Themes |
 | 1.1.0-beta.2 | 2025-12-16 | UniBase Integration, BaiduPan, OneDrive |
 | 1.1.0-beta.1 | 2025-12-15 | S3 Cloud Storage, i18n 20 Languages |
@@ -157,6 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+[1.1.0-rc.2]: https://github.com/user/OmniSync/compare/v1.1.0-rc.1...v1.1.0-rc.2
 [1.1.0-rc.1]: https://github.com/user/OmniSync/compare/v1.1.0-beta.2...v1.1.0-rc.1
 [1.1.0-beta.2]: https://github.com/user/OmniSync/compare/v1.1.0-beta.1...v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/user/OmniSync/compare/v1.0.0...v1.1.0-beta.1

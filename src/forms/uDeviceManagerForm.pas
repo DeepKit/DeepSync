@@ -107,10 +107,10 @@ begin
   FLblHelpTitle.Position.Y := LayoutAddDevice.Position.Y + LayoutAddDevice.Height + 10;
   FLblHelpTitle.Width := 450;
   FLblHelpTitle.Height := 20;
-  FLblHelpTitle.Text := '💡 如何获取对方设备 ID？';
   FLblHelpTitle.StyledSettings := [];
   FLblHelpTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblHelpTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  // 文本在 InitializeUI 中设置
   
   // 帮助内容
   FLblHelpText := TLabel.Create(Self);
@@ -123,15 +123,9 @@ begin
   FLblHelpText.StyledSettings := [];
   FLblHelpText.TextSettings.Font.Size := 11;
   FLblHelpText.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblHelpText.Text := 
-    '1. 在对方电脑上打开 OmniSync → 设置 → 复制本机设备 ID' + sLineBreak +
-    '2. 或访问对方的 Syncthing 界面 (http://localhost:8384)' + sLineBreak +
-    '3. 将对方的设备 ID 粘贴到上方输入框' + sLineBreak +
-    '4. 注意：双方都需要添加对方的设备 ID 才能建立连接';
+  // 文本在 InitializeUI 中设置
   
-  // 调整面板高度
-  RectPanel.Height := RectPanel.Height + 95;
-  LayoutContent.Height := LayoutContent.Height + 95;
+  // 面板高度已在 FMX 中预设足够大
 end;
 
 procedure TDeviceManagerForm.CreatePreviewSection;
@@ -218,9 +212,7 @@ begin
   FLblPreviewStatus.StyledSettings := [];
   FLblPreviewStatus.TextSettings.Font.Size := 11;
   
-  // 额外增加面板高度以容纳预览区
-  RectPanel.Height := RectPanel.Height + 115;
-  LayoutContent.Height := LayoutContent.Height + 115;
+  // 面板高度已在 FMX 中预设足够大
 end;
 
 procedure TDeviceManagerForm.ApplyTheme;
@@ -299,22 +291,26 @@ end;
 
 procedure TDeviceManagerForm.InitializeUI;
 begin
-  LblTitle.Text := '📱 设备管理';
-  LblDeviceListTitle.Text := '已连接设备';
-  LblAddDeviceTitle.Text := '添加新设备';
-  LblDeviceID.Text := '设备 ID';
-  LblDeviceName.Text := '设备名称';
-  LblAddresses.Text := '地址 (可选)';
-  LblBtnPaste.Text := '📋 粘贴';
-  LblBtnAdd.Text := '➕ 添加设备';
-  LblBtnRemove.Text := '🗑️ 移除选中';
-  LblBtnClose.Text := '关闭';
+  LblTitle.Text := '📱 ' + T('DeviceManager.Title');
+  LblDeviceListTitle.Text := T('DeviceManager.ConnectedDevices');
+  LblAddDeviceTitle.Text := T('DeviceManager.AddDevice');
+  LblDeviceID.Text := T('DeviceManager.DeviceID');
+  LblDeviceName.Text := T('DeviceManager.DeviceName');
+  LblAddresses.Text := T('DeviceManager.Addresses');
+  LblBtnPaste.Text := '📋 ' + T('Common.Paste');
+  LblBtnAdd.Text := '➕ ' + T('DeviceManager.AddButton');
+  LblBtnRemove.Text := '🗑️ ' + T('DeviceManager.RemoveButton');
+  LblBtnClose.Text := T('Common.Close');
   
-  EditDeviceID.TextPrompt := '粘贴 Syncthing 设备 ID...';
-  EditDeviceName.TextPrompt := '输入设备名称...';
+  EditDeviceID.TextPrompt := T('DeviceManager.PasteDeviceIDPrompt');
+  EditDeviceName.TextPrompt := T('DeviceManager.DeviceNamePrompt');
   EditAddresses.TextPrompt := 'dynamic, tcp://192.168.1.x:22000';
   
   BtnRemove.Enabled := False;
+  
+  // 帮助文本使用i18n
+  FLblHelpTitle.Text := '💡 ' + T('DeviceManager.HelpTitle');
+  FLblHelpText.Text := T('DeviceManager.HelpText');
   
   // 预览默认隐藏
   FRectPreview.Visible := False;
@@ -483,21 +479,20 @@ begin
   
   if DevID = '' then
   begin
-    ShowMessage('请输入设备 ID');
+    ShowMessage(T('DeviceManager.ErrorEnterDeviceID'));
     EditDeviceID.SetFocus;
     Exit;
   end;
   
   if not ValidateDeviceID(DevID) then
   begin
-    ShowMessage('设备 ID 格式无效。' + sLineBreak + 
-                '正确格式: XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX');
+    ShowMessage(T('DeviceManager.ErrorInvalidDeviceID'));
     EditDeviceID.SetFocus;
     Exit;
   end;
   
   if DevName = '' then
-    DevName := '设备 ' + Copy(DevID, 1, 7);
+    DevName := TFmt('DeviceManager.DeviceDefaultNameFmt', [Copy(DevID, 1, 7)]);
   
   if Assigned(FOnDeviceAdded) then
     FOnDeviceAdded(Self);
@@ -512,7 +507,7 @@ procedure TDeviceManagerForm.BtnRemoveClick(Sender: TObject);
 begin
   if ListDevices.ItemIndex < 0 then Exit;
   
-  TDialogService.MessageDialog('确定要移除选中的设备吗？', 
+  TDialogService.MessageDialog(T('DeviceManager.ConfirmRemove'), 
     TMsgDlgType.mtConfirmation, [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo], 
     TMsgDlgBtn.mbNo, 0,
     procedure(const AResult: TModalResult)
@@ -542,7 +537,7 @@ begin
   Result.Name := Trim(EditDeviceName.Text);
   
   if Result.Name = '' then
-    Result.Name := '设备 ' + Copy(Result.DeviceID, 1, 7);
+    Result.Name := TFmt('DeviceManager.DeviceDefaultNameFmt', [Copy(Result.DeviceID, 1, 7)]);
   
   AddrStr := Trim(EditAddresses.Text);
   if AddrStr <> '' then

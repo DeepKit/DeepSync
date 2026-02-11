@@ -68,6 +68,8 @@ type
   private
     FSidePanel: TSidePanelFrame;
     FTaskCards: TObjectList<TTaskCardFrame>;
+    FLogBuffer: TStringList;
+    FCenterMemo: TMemo;
     FCurrentFilter: TSyncType;
     FShowAllTasks: Boolean;
     FTaskManager: TTaskManager;
@@ -78,6 +80,8 @@ type
     FQuickShareDockMode: TQuickShareDockMode;
     FScreenShareForm: TScreenShareForm;
     FForceClose: Boolean;
+    FIsDestroying: Boolean;
+    FLastTrayStatus: string;      // 上次托盘状态
     {$IFDEF MSWINDOWS}
     FTrayIcon: TTrayIcon;
     procedure InitializeTrayIcon;
@@ -87,15 +91,18 @@ type
     procedure HandleTrayExitClick(Sender: TObject);
     procedure HandleTrayStartAllClick(Sender: TObject);
     procedure HandleTrayPauseAllClick(Sender: TObject);
+    procedure HandleTrayQueryTooltip(Sender: TObject; var ATooltip: string);
     {$ENDIF}
-    procedure InitializeSidePanel;
+  procedure InitializeSidePanel;
     procedure InitializeTaskManager;
+    procedure InitializeLanguage;
     procedure InitializeUI;
     procedure ApplyTheme;
     procedure HandleNavItemClick(Sender: TObject; NavItem: TNavItemType);
     procedure HandleTaskStartClick(Sender: TObject);
     procedure HandleTaskPauseClick(Sender: TObject);
     procedure HandleTaskDeleteClick(Sender: TObject);
+    procedure HandleTaskEditClick(Sender: TObject);
     procedure HandleTaskCardClick(Sender: TObject);
     procedure HandleTaskAdded(Sender: TObject; Task: TOmniTask);
     procedure HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
@@ -111,6 +118,7 @@ type
     procedure ShowNewLocalTaskDialog;
     procedure ShowNewRemoteTaskDialog;
     procedure ShowStatsInfo;
+    procedure BuildStatsLines(ALines: TStrings);
     procedure ShowSettingsInfo;
     procedure ShowDevicesInfo;
     procedure ShowQuickShareInfo;
@@ -127,6 +135,7 @@ type
     procedure AutoStartRealtimeTasks;
     procedure InitializeGlobalHotkeys;
     procedure HandleGlobalHotkey(Action: THotkeyAction);
+    procedure QuickSendClipboard;
   public
     procedure UpdateStatusBar;
     procedure ShowQuickShareWindow;
@@ -142,7 +151,8 @@ implementation
 
 uses
   System.DateUtils, uSyncthingModels, uAtomicWrite,
-  FMX.DialogService, UniBase.FormState, UniBase.i18n, UniBase.Manager
+  FMX.DialogService, UniBase.FormState, UniBase.i18n, UniBase.Manager, UniBase.Config,
+  uLanguageImporter
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.ShellAPI, FMX.Platform.Win
   {$ENDIF};
@@ -180,16 +190,33 @@ var
   StartMinimized: Boolean;
   I: Integer;
 begin
+  // Prevent children (e.g., embedded forms) from painting outside the task area
+  LayoutCards.ClipChildren := True;
+  
   FTaskCards := TObjectList<TTaskCardFrame>.Create(False);
+  FLogBuffer := TStringList.Create;
+  FCenterMemo := TMemo.Create(Self);
+  FCenterMemo.Parent := LayoutCards;
+  FCenterMemo.Align := TAlignLayout.Client;
+  FCenterMemo.ReadOnly := True;
+  FCenterMemo.Visible := False;
+  FCenterMemo.StyledSettings := [];
+  FCenterMemo.TextSettings.Assign(MemoLog.TextSettings);
+
   FCurrentFilter := stLocal;
   FShowAllTasks := False;
   FForceClose := False;
+  FIsDestroying := False;
+  FLastTrayStatus := '';
   FQuickShareForm := nil;
   FQuickShareFloatingForm := nil;
   FQuickShareDockMode := qsdDocked;
   
   // 清理残留的临时文件
   TAtomicWrite.CleanupAppTempFiles;
+  
+  // 语言初始化（强制导入并设置当前语言）
+  InitializeLanguage;
   
   // 检查是否以最小化模式启动
   StartMinimized := False;
@@ -216,6 +243,10 @@ begin
   LoadTasksFromManager;
   FilterTasksByType(stLocal);  // 默认显示局域网任务
   UpdateStatusBar;
+
+  // Ensure the client area does not overlap the bottom log panel
+  LayoutLog.Visible := True;
+  LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
   
   Log(T('App.Started'), 0);
   Log(T('App.StartedFMX'), 0);
@@ -245,16 +276,118 @@ begin
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
+{$IFDEF MSWINDOWS}
+var
+  HK: TGlobalHotkeyManager;
+{$ENDIF}
 begin
+  // 立即设置标志，阻止所有后续事件回调
+  FIsDestroying := True;
+  
+  // 清除所有事件回调，避免在释放过程中被调用
+  if Assigned(FTaskManager) then
+  begin
+    FTaskManager.OnTaskAdded := nil;
+    FTaskManager.OnTaskRemoved := nil;
+    FTaskManager.OnTaskUpdated := nil;
+    FTaskManager.OnLog := nil;
+  end;
+  
+  if Assigned(FSidePanel) then
+    FSidePanel.OnNavItemClick := nil;
+  
   SaveWindowPosition;
+  
+  // 清除全局热键回调
   {$IFDEF MSWINDOWS}
-  FreeAndNil(FTrayIcon);
+  HK := GlobalHotkeys;
+  if Assigned(HK) then
+  begin
+    HK.OnHotkey := nil;
+    HK.UnregisterAll;
+  end;
   {$ENDIF}
-  FreeAndNil(FScreenShareForm);
-  FreeAndNil(FQuickShareFloatingForm);
-  FreeAndNil(FQuickShareForm);
-  FreeAndNil(FQuickShareManager);
-  FreeAndNil(FTaskManager);
+  
+  // 先释放 TaskManager，确保后台任务停止
+  // 这样可以避免后台线程访问已释放的资源
+  try
+    FreeAndNil(FTaskManager);
+  except
+    // 忽略释放异常
+  end;
+  
+  {$IFDEF MSWINDOWS}
+  // 清除托盘图标回调后再释放
+  if Assigned(FTrayIcon) then
+  begin
+    FTrayIcon.OnClick := nil;
+    FTrayIcon.OnDblClick := nil;
+    FTrayIcon.OnShowClick := nil;
+    FTrayIcon.OnExitClick := nil;
+    FTrayIcon.OnStartAllClick := nil;
+    FTrayIcon.OnPauseAllClick := nil;
+    try
+      FreeAndNil(FTrayIcon);
+    except
+    end;
+  end;
+  {$ENDIF}
+  
+  // 先将嵌入的窗体从父控件移除，避免释放时的 Access Violation
+  if Assigned(FScreenShareForm) then
+  begin
+    FScreenShareForm.Parent := nil;
+    try
+      FreeAndNil(FScreenShareForm);
+    except
+    end;
+  end;
+  
+  if Assigned(FQuickShareFloatingForm) then
+  begin
+    FQuickShareFloatingForm.Parent := nil;
+    try
+      FreeAndNil(FQuickShareFloatingForm);
+    except
+    end;
+  end;
+  
+  if Assigned(FQuickShareForm) then
+  begin
+    FQuickShareForm.Parent := nil;
+    try
+      FreeAndNil(FQuickShareForm);
+    except
+    end;
+  end;
+  
+  try
+    FreeAndNil(FQuickShareManager);
+  except
+  end;
+  
+  // 释放设备管理窗体
+  if Assigned(FDeviceManagerForm) then
+  begin
+    try
+      FreeAndNil(FDeviceManagerForm);
+    except
+    end;
+  end;
+  
+  // 释放侧边栏
+  if Assigned(FSidePanel) then
+  begin
+    FSidePanel.Parent := nil;
+    try
+      FreeAndNil(FSidePanel);
+    except
+    end;
+  end;
+
+  FreeAndNil(FLogBuffer);
+  FreeAndNil(FCenterMemo);
+  
   // FTaskCards 的 OwnsObjects=False，卡片由 FlowLayoutCards 管理
   // 只需清空列表，不释放对象
   if Assigned(FTaskCards) then
@@ -300,12 +433,14 @@ begin
   FTrayIcon.OnExitClick := HandleTrayExitClick;
   FTrayIcon.OnStartAllClick := HandleTrayStartAllClick;
   FTrayIcon.OnPauseAllClick := HandleTrayPauseAllClick;
+  FTrayIcon.OnQueryTooltip := HandleTrayQueryTooltip;
   FTrayIcon.UpdateTooltip(T('App.Name'));
   FTrayIcon.Show;
 end;
 
 procedure TMainForm.HandleTrayClick(Sender: TObject);
 begin
+  if FIsDestroying then Exit;
   // 单击显示窗口
   Self.Show;
   Self.BringToFront;
@@ -313,6 +448,7 @@ end;
 
 procedure TMainForm.HandleTrayDblClick(Sender: TObject);
 begin
+  if FIsDestroying then Exit;
   // 双击显示窗口
   Self.Show;
   Self.BringToFront;
@@ -320,6 +456,7 @@ end;
 
 procedure TMainForm.HandleTrayShowClick(Sender: TObject);
 begin
+  if FIsDestroying then Exit;
   Self.Show;
   Self.BringToFront;
 end;
@@ -329,6 +466,7 @@ var
   RunningCount: Integer;
   Card: TTaskCardFrame;
 begin
+  if FIsDestroying then Exit;
   // 检查是否有运行中的任务
   RunningCount := 0;
   for Card in FTaskCards do
@@ -367,6 +505,8 @@ var
   Tasks: TArray<TOmniTask>;
   Task: TOmniTask;
 begin
+  if FIsDestroying then Exit;
+  if not Assigned(FTaskManager) then Exit;
   Tasks := FTaskManager.GetAllTasks;
   for Task in Tasks do
   begin
@@ -385,6 +525,8 @@ var
   Tasks: TArray<TOmniTask>;
   Task: TOmniTask;
 begin
+  if FIsDestroying then Exit;
+  if not Assigned(FTaskManager) then Exit;
   Tasks := FTaskManager.GetAllTasks;
   for Task in Tasks do
   begin
@@ -396,6 +538,41 @@ begin
   Log(T('App.AllTasksPaused'), 0);
   if Assigned(FTrayIcon) then
     FTrayIcon.ShowBalloon(T('App.Name'), T('App.AllTasksPaused'));
+end;
+
+procedure TMainForm.HandleTrayQueryTooltip(Sender: TObject; var ATooltip: string);
+var
+  RunningCount, PausedCount, ErrorCount: Integer;
+  Card: TTaskCardFrame;
+  AppName: string;
+begin
+  if FIsDestroying then Exit;
+  if not Assigned(FTaskCards) then Exit;
+  
+  RunningCount := 0;
+  PausedCount := 0;
+  ErrorCount := 0;
+  
+  for Card in FTaskCards do
+  begin
+    case Card.Status of
+      ssRunning: Inc(RunningCount);
+      ssPaused: Inc(PausedCount);
+      ssError: Inc(ErrorCount);
+    end;
+  end;
+  
+  AppName := T('App.Name');
+  if ErrorCount > 0 then
+    ATooltip := TFmt('Main.TrayStatusErrorFmt', [AppName, ErrorCount])
+  else if RunningCount > 0 then
+    ATooltip := TFmt('Main.TrayStatusSyncingFmt', [AppName, RunningCount])
+  else if PausedCount > 0 then
+    ATooltip := TFmt('Main.TrayStatusPausedFmt', [AppName, PausedCount])
+  else if FTaskCards.Count > 0 then
+    ATooltip := TFmt('Main.TrayStatusReadyFmt', [AppName, FTaskCards.Count])
+  else
+    ATooltip := TFmt('Main.TrayStatusIdleFmt', [AppName]);
 end;
 {$ENDIF}
 
@@ -409,6 +586,30 @@ begin
   FTaskManager.OnTaskRemoved := HandleTaskRemoved;
   FTaskManager.OnTaskUpdated := HandleTaskUpdated;
   FTaskManager.OnLog := HandleTaskLog;
+end;
+
+procedure TMainForm.InitializeLanguage;
+var
+  UB: TUniBaseManager;
+  Lang: string;
+begin
+  UB := UniBase.Manager.UniBase;
+  if not Assigned(UB) or not UB.IsInitialized then
+    Exit;
+
+  // 导入语言文件到数据库（带版本控制，不会每次都重复导入）
+  ImportLanguageFiles;
+
+  // 读取用户配置语言或系统语言
+  Lang := GetConfig('UI.Language', '');
+  if Lang = '' then
+    Lang := GetSystemLanguageCode;
+
+  SetConfig('UI.Language', Lang);
+  SetConfig('App.Language', Lang);
+
+  // 设置当前语言
+  UB.I18n.CurrentLanguage := Lang;
 end;
 
 procedure TMainForm.InitializeSidePanel;
@@ -523,9 +724,9 @@ begin
   Caption := TFmt('Main.WindowCaptionFmt', [T('App.Name')]);
   LblPageTitle.Text := T('Nav.LocalTasks');
   LblPageSubtitle.Text := T('Nav.LocalTasksDesc');
-  LblSearchPlaceholder.Text := '🔍 ' + T('Common.Search') + '...';
+  LblSearchPlaceholder.Text := T('Common.Search') + '...';
   LblBtnNewTask.Text := T('Buttons.NewLocalTask');
-  LblLogTitle.Text := '📝 ' + T('Nav.Logs');
+  LblLogTitle.Text := T('Nav.Logs');
   LblBtnClearLog.Text := T('Common.Clear');
   LblBtnExportLog.Text := T('Common.Export');
 end;
@@ -536,10 +737,25 @@ var
 begin
   ShowTaskUI := NavItem in [navLocalTasks, navRemoteTasks];
   
-  // 显示/隐藏任务相关 UI
+  // 显示/隐藏任务相关 UI（任务卡片只在本地/远程任务页显示）
   BtnNewTask.Visible := ShowTaskUI;
   SearchBox.Visible := ShowTaskUI;
   ScrollBoxCards.Visible := ShowTaskUI;
+  LayoutEmptyState.Visible := ShowTaskUI and (FTaskCards.Count = 0);
+  
+  // 统计/同步日志：使用中间 Memo 全屏显示内容，并隐藏底部日志面板
+  if NavItem in [navStats, navLogs] then
+  begin
+    FCenterMemo.Visible := True;
+    LayoutLog.Visible := False;
+    LayoutCards.Margins.Bottom := 0;
+  end
+  else
+  begin
+    FCenterMemo.Visible := False;
+    LayoutLog.Visible := True;
+    LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
+  end;
   
   // 隐藏快传界面（如果不在快传页）
   if (NavItem <> navQuickShare) and Assigned(FQuickShareForm) then
@@ -549,6 +765,10 @@ begin
   if (NavItem <> navScreenShare) and Assigned(FScreenShareForm) then
     FScreenShareForm.Visible := False;
   
+  // Ensure the client area does not overlap the bottom log panel
+  LayoutLog.Visible := True;
+  LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
+
   case NavItem of
     navLocalTasks:
       begin
@@ -556,6 +776,18 @@ begin
         LblPageSubtitle.Text := T('Nav.LocalTasksDesc');
         LblBtnNewTask.Text := T('Buttons.NewLocalTask');
         FilterTasksByType(stLocal);
+
+        // 从“统计”回到任务页面时，恢复日志显示
+        if Assigned(FLogBuffer) then
+        begin
+          MemoLog.Lines.BeginUpdate;
+          try
+            MemoLog.Lines.Assign(FLogBuffer);
+          finally
+            MemoLog.Lines.EndUpdate;
+          end;
+          MemoLog.GoToTextEnd;
+        end;
       end;
     navRemoteTasks:
       begin
@@ -563,6 +795,18 @@ begin
         LblPageSubtitle.Text := T('Nav.RemoteTasksDesc');
         LblBtnNewTask.Text := T('Buttons.NewRemoteTask');
         FilterTasksByType(stRemote);
+
+        // 从“统计”回到任务页面时，恢复日志显示
+        if Assigned(FLogBuffer) then
+        begin
+          MemoLog.Lines.BeginUpdate;
+          try
+            MemoLog.Lines.Assign(FLogBuffer);
+          finally
+            MemoLog.Lines.EndUpdate;
+          end;
+          MemoLog.GoToTextEnd;
+        end;
       end;
     navQuickShare:
       begin
@@ -580,12 +824,24 @@ begin
       begin
         LblPageTitle.Text := T('Nav.Stats');
         LblPageSubtitle.Text := T('Nav.StatsDesc');
-        ShowStatsInfo;
+        // 在中间区域显示统计信息
+        BuildStatsLines(FCenterMemo.Lines);
       end;
     navLogs:
       begin
         LblPageTitle.Text := T('Nav.Logs');
         LblPageSubtitle.Text := T('Nav.LogsDesc');
+        // 在中间区域显示同步日志
+        if Assigned(FLogBuffer) then
+        begin
+          FCenterMemo.Lines.BeginUpdate;
+          try
+            FCenterMemo.Lines.Assign(FLogBuffer);
+          finally
+            FCenterMemo.Lines.EndUpdate;
+          end;
+          FCenterMemo.GoToTextEnd;
+        end;
       end;
     navSettings:
       begin
@@ -621,12 +877,15 @@ procedure TMainForm.LoadTasksFromManager;
 var
   Tasks: TArray<TOmniTask>;
   Task: TOmniTask;
+  Card: TTaskCardFrame;
 begin
   // 清空现有卡片
   while FTaskCards.Count > 0 do
   begin
-    FTaskCards[0].Free;
+    Card := FTaskCards[0];
     FTaskCards.Delete(0);
+    Card.Parent := nil;
+    Card.Free;
   end;
   
   // 加载局域网任务
@@ -655,7 +914,12 @@ procedure TMainForm.CreateTaskCard(Task: TOmniTask);
 var
   Card: TTaskCardFrame;
   CardStatus: TSyncStatus;
+  NewHeight: Single;
 begin
+  // 检查是否已存在相同任务的卡片
+  if FindCardByTaskID(Task.ID) <> nil then
+    Exit;
+    
   Card := TTaskCardFrame.Create(Self);
   Card.Name := '';  // 清除名称避免冲突
   Card.Parent := FlowLayoutCards;
@@ -694,9 +958,16 @@ begin
   Card.OnStartClick := HandleTaskStartClick;
   Card.OnPauseClick := HandleTaskPauseClick;
   Card.OnDeleteClick := HandleTaskDeleteClick;
+  Card.OnEditClick := HandleTaskEditClick;
   Card.OnClick := HandleTaskCardClick;
   
   FTaskCards.Add(Card);
+  
+  // 动态调整 FlowLayoutCards 高度以支持滚动
+  // 每行可放2个卡片(310+20=330px)，每个卡片高度155+15=170px
+  NewHeight := ((FTaskCards.Count + 1) div 2) * 170 + 20;
+  if NewHeight < 340 then NewHeight := 340;
+  FlowLayoutCards.Height := NewHeight;
 end;
 
 function TMainForm.FindCardByTaskID(const TaskID: string): TTaskCardFrame;
@@ -742,34 +1013,66 @@ end;
 procedure TMainForm.HandleTaskDeleteClick(Sender: TObject);
 var
   Card: TTaskCardFrame;
-  TaskID: string;
+  TaskID, TaskName: string;
   TaskSyncType: TSyncType;
 begin
-  if Sender is TTaskCardFrame then
-  begin
-    Card := TTaskCardFrame(Sender);
-    TaskID := Card.TaskID;
-    TaskSyncType := Card.SyncType;
-    
-    // 二次确认删除
-    TDialogService.MessageDialog(
-      TFmt('Main.Tasks.DeleteConfirm', [Card.TaskName]),
-      TMsgDlgType.mtConfirmation,
-      [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
-      TMsgDlgBtn.mbNo,
-      0,
-      procedure(const AResult: TModalResult)
+  if FIsDestroying then Exit;
+  if not (Sender is TTaskCardFrame) then Exit;
+  
+  Card := TTaskCardFrame(Sender);
+  TaskID := Card.TaskID;
+  TaskName := Card.TaskName;
+  TaskSyncType := Card.SyncType;
+  
+  Log(TFmt('Main.Tasks.DeleteRequest', [TaskName, TaskID]), 0);
+  
+  // 二次确认删除
+  TDialogService.MessageDialog(
+    TFmt('Main.Tasks.DeleteConfirm', [TaskName]),
+    TMsgDlgType.mtConfirmation,
+    [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
+    TMsgDlgBtn.mbNo,
+    0,
+    procedure(const AResult: TModalResult)
+    var
+      DeleteResult: Boolean;
+    begin
+      // 检查是否正在销毁
+      if FIsDestroying then Exit;
+      if not Assigned(FTaskManager) then Exit;
+      
+      if AResult = mrYes then
       begin
-        if AResult = mrYes then
-        begin
+        Log(TFmt('Main.Tasks.DeletingTask', [TaskName]), 0);
+        DeleteResult := False;
+        try
           case TaskSyncType of
-            stLocal: FTaskManager.DeleteLocalTask(TaskID);
-            stRemote: FTaskManager.DeleteRemoteTask(TaskID);
-            stCloud: FTaskManager.DeleteCloudTask(TaskID);
+            stLocal: DeleteResult := FTaskManager.DeleteLocalTask(TaskID);
+            stRemote: DeleteResult := FTaskManager.DeleteRemoteTask(TaskID);
+            stCloud: DeleteResult := FTaskManager.DeleteCloudTask(TaskID);
+          end;
+        except
+          on E: Exception do
+          begin
+            Log('Delete exception: ' + E.Message, 2);
+            DeleteResult := False;
           end;
         end;
-      end);
-  end;
+        
+        if DeleteResult then
+          Log(TFmt('Main.Tasks.TaskDeleted', [TaskName]), 0)
+        else
+          Log(TFmt('Main.Tasks.DeleteFailed', [TaskName]), 2);
+      end
+      else
+        Log(T('Main.Tasks.DeleteCancelled'), 0);
+    end);
+end;
+
+procedure TMainForm.HandleTaskEditClick(Sender: TObject);
+begin
+  // 右键菜单编辑功能，复用卡片点击的编辑逻辑
+  HandleTaskCardClick(Sender);
 end;
 
 procedure TMainForm.HandleTaskCardClick(Sender: TObject);
@@ -849,6 +1152,10 @@ end;
 
 procedure TMainForm.HandleTaskAdded(Sender: TObject; Task: TOmniTask);
 begin
+  if FIsDestroying then Exit;
+  // 检查是否已存在相同任务的卡片，避免重复创建
+  if FindCardByTaskID(Task.ID) <> nil then
+    Exit;
   CreateTaskCard(Task);
   FilterTasksByType(FCurrentFilter);
   UpdateStatusBar;
@@ -857,21 +1164,27 @@ end;
 
 procedure TMainForm.HandleTaskRemoved(Sender: TObject; Task: TOmniTask);
 var
-  Card: TTaskCardFrame;
-  I: Integer;
+  RemovedName: string;
 begin
-  for I := FTaskCards.Count - 1 downto 0 do
-  begin
-    if FTaskCards[I].TaskID = Task.ID then
+  if FIsDestroying then Exit;
+
+  RemovedName := '';
+  if Assigned(Task) then
+    RemovedName := Task.Name;
+
+  // Rebuild UI on the main thread.
+  // NOTE: TaskManager may free the Task object shortly after this callback.
+  TThread.Queue(nil,
+    procedure
     begin
-      Card := FTaskCards[I];
-      FTaskCards.Delete(I);
-      Card.Free;
-      Break;
-    end;
-  end;
-  UpdateStatusBar;
-  UpdateEmptyState;
+      if FIsDestroying then Exit;
+      LoadTasksFromManager;
+      FilterTasksByType(FCurrentFilter);
+      UpdateStatusBar;
+      UpdateEmptyState;
+      if RemovedName <> '' then
+        Log(TFmt('Main.Tasks.CardRemoved', [RemovedName, IntToStr(FTaskCards.Count)]), 0);
+    end);
 end;
 
 procedure TMainForm.HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
@@ -880,6 +1193,7 @@ var
   CardStatus: TSyncStatus;
   OldStatus: TSyncStatus;
 begin
+  if FIsDestroying then Exit;
   Card := FindCardByTaskID(Task.ID);
   if not Assigned(Card) then Exit;
   
@@ -922,6 +1236,7 @@ end;
 
 procedure TMainForm.HandleTaskLog(Sender: TObject; const Message: string; Level: Integer);
 begin
+  if FIsDestroying then Exit;
   Log(Message, Level);
 end;
 
@@ -933,6 +1248,16 @@ var
   Prefix: string;
   Msg: string;
 begin
+  // 在销毁过程中跳过 UI 日志，但仍继续记录到文件
+  if FIsDestroying then
+  begin
+    try
+      UBLogger.Info(AMessage, 'OmniSync.MainForm');
+    except
+    end;
+    Exit;
+  end;
+  
   TimeStr := FormatDateTime('hh:nn:ss', Now);
   
   case AType of
@@ -945,21 +1270,49 @@ begin
   
   Msg := Format('[%s] %s %s', [TimeStr, Prefix, AMessage]);
   
-  // 限制日志行数防止内存溢出
-  if MemoLog.Lines.Count >= MAX_LOG_LINES then
+  // 缓存到内存日志（用于在“统计”/“同步日志”页面集中展示）
+  if Assigned(FLogBuffer) then
   begin
-    MemoLog.Lines.BeginUpdate;
-    try
-      // 一次性删除多行以减少UI刷新（例如删除最旧的100行）
-      while MemoLog.Lines.Count > (MAX_LOG_LINES - 100) do
-        MemoLog.Lines.Delete(0);
-    finally
-      MemoLog.Lines.EndUpdate;
-    end;
+    if FLogBuffer.Count >= MAX_LOG_LINES then
+      while FLogBuffer.Count > (MAX_LOG_LINES - 100) do
+        FLogBuffer.Delete(0);
+    FLogBuffer.Add(Msg);
   end;
-  
-  MemoLog.Lines.Add(Msg);
-  MemoLog.GoToTextEnd;
+
+  // 底部日志区域：除“统计信息”外始终实时输出
+  if (not Assigned(FSidePanel)) or (FSidePanel.SelectedNav <> navStats) then
+  begin
+    if MemoLog.Lines.Count >= MAX_LOG_LINES then
+    begin
+      MemoLog.Lines.BeginUpdate;
+      try
+        while MemoLog.Lines.Count > (MAX_LOG_LINES - 100) do
+          MemoLog.Lines.Delete(0);
+      finally
+        MemoLog.Lines.EndUpdate;
+      end;
+    end;
+
+    MemoLog.Lines.Add(Msg);
+    MemoLog.GoToTextEnd;
+  end;
+
+  // 中间“同步日志”视图：在 navLogs 时实时滚动显示
+  if Assigned(FCenterMemo) and Assigned(FSidePanel) and (FSidePanel.SelectedNav = navLogs) then
+  begin
+    if FCenterMemo.Lines.Count >= MAX_LOG_LINES then
+    begin
+      FCenterMemo.Lines.BeginUpdate;
+      try
+        while FCenterMemo.Lines.Count > (MAX_LOG_LINES - 100) do
+          FCenterMemo.Lines.Delete(0);
+      finally
+        FCenterMemo.Lines.EndUpdate;
+      end;
+    end;
+    FCenterMemo.Lines.Add(Msg);
+    FCenterMemo.GoToTextEnd;
+  end;
   
   // Forward logs to UniBase logger (if available)
   try
@@ -983,6 +1336,9 @@ var
   Dev: TSTDevice;
   TrayStatus: string;
 begin
+  if FIsDestroying then Exit;
+  if not Assigned(FTaskCards) then Exit;
+  
   RunningCount := 0;
   PausedCount := 0;
   ErrorCount := 0;
@@ -1015,7 +1371,7 @@ begin
     [FTaskCards.Count, RunningCount, OnlineDevices]);
   
   {$IFDEF MSWINDOWS}
-  // 更新托盘图标状态提示
+  // 更新托盘图标状态提示（仅在状态变化时更新）
   if Assigned(FTrayIcon) then
   begin
     var AppName := T('App.Name');
@@ -1029,7 +1385,12 @@ begin
       TrayStatus := TFmt('Main.TrayStatusReadyFmt', [AppName, FTaskCards.Count])
     else
       TrayStatus := TFmt('Main.TrayStatusIdleFmt', [AppName]);
-    FTrayIcon.UpdateTooltip(TrayStatus);
+    // 仅在状态真正变化时更新托盘图标
+    if TrayStatus <> FLastTrayStatus then
+    begin
+      FLastTrayStatus := TrayStatus;
+      FTrayIcon.UpdateTooltip(TrayStatus);
+    end;
   end;
   {$ENDIF}
 end;
@@ -1096,6 +1457,8 @@ end;
 
 procedure TMainForm.BtnClearLogClick(Sender: TObject);
 begin
+  if Assigned(FLogBuffer) then
+    FLogBuffer.Clear;
   MemoLog.Lines.Clear;
   Log(T('Common.LogCleared'), 0);
 end;
@@ -1143,7 +1506,7 @@ begin
   end;
 end;
 
-procedure TMainForm.ShowStatsInfo;
+procedure TMainForm.BuildStatsLines(ALines: TStrings);
 var
   TotalTasks, RunningCount, PausedCount, IdleCount, CompleteCount, ErrorCount: Integer;
   LocalCount, RemoteCount: Integer;
@@ -1158,6 +1521,8 @@ var
   UsedPercent: Double;
   {$ENDIF}
 begin
+  if not Assigned(ALines) then Exit;
+
   TotalTasks := FTaskCards.Count;
   RunningCount := 0;
   PausedCount := 0;
@@ -1196,55 +1561,60 @@ begin
     if Devices[I].Connected then
       Inc(OnlineDevices);
   
-  // 在日志区域显示统计信息
-  MemoLog.Lines.Clear;
-  MemoLog.Lines.Add(T('Main.Logs.Header'));
-  MemoLog.Lines.Add('               📊 ' + T('Main.Stats.Title'));
-  MemoLog.Lines.Add(T('Main.Logs.Header'));
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(TFmt('Main.Stats.TotalTasks', [TotalTasks]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.LocalTasks', [LocalCount]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.RemoteTasks', [RemoteCount]));
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add('  ' + T('Main.Stats.TaskStatusHeader'));
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add(TFmt('Main.Stats.StatusRunning', [RunningCount]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.StatusComplete', [CompleteCount]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.StatusPaused', [PausedCount]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.StatusIdle', [IdleCount]));
+  // 构建统计信息
+  ALines.Clear;
+  ALines.Add(T('Main.Logs.Header'));
+  ALines.Add('               ' + T('Main.Stats.Title'));
+  ALines.Add(T('Main.Logs.Header'));
+  ALines.Add('');
+  ALines.Add(TFmt('Main.Stats.TotalTasks', [TotalTasks]));
+  ALines.Add(TFmt('Main.Stats.LocalTasks', [LocalCount]));
+  ALines.Add(TFmt('Main.Stats.RemoteTasks', [RemoteCount]));
+  ALines.Add('');
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add('  ' + T('Main.Stats.TaskStatusHeader'));
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add(TFmt('Main.Stats.StatusRunning', [RunningCount]));
+  ALines.Add(TFmt('Main.Stats.StatusComplete', [CompleteCount]));
+  ALines.Add(TFmt('Main.Stats.StatusPaused', [PausedCount]));
+  ALines.Add(TFmt('Main.Stats.StatusIdle', [IdleCount]));
   if ErrorCount > 0 then
-    MemoLog.Lines.Add(TFmt('Main.Stats.StatusError', [ErrorCount]));
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add('  ' + T('Main.Stats.SyncthingHeader'));
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add(TFmt('Main.Stats.TotalDevices', [Length(Devices)]));
-  MemoLog.Lines.Add(TFmt('Main.Stats.OnlineDevices', [OnlineDevices]));
-  MemoLog.Lines.Add('');
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add('  ' + T('Main.Stats.ProgressHeader'));
-  MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-  MemoLog.Lines.Add(TFmt('Main.Stats.AvgProgress', [AvgProgress]));
-  MemoLog.Lines.Add('');
+    ALines.Add(TFmt('Main.Stats.StatusError', [ErrorCount]));
+  ALines.Add('');
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add('  ' + T('Main.Stats.SyncthingHeader'));
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add(TFmt('Main.Stats.TotalDevices', [Length(Devices)]));
+  ALines.Add(TFmt('Main.Stats.OnlineDevices', [OnlineDevices]));
+  ALines.Add('');
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add('  ' + T('Main.Stats.ProgressHeader'));
+  ALines.Add(T('Main.Logs.ExportSeparator'));
+  ALines.Add(TFmt('Main.Stats.AvgProgress', [AvgProgress]));
+  ALines.Add('');
   
   {$IFDEF MSWINDOWS}
   // 磁盘空间信息
   DriveLetter := System.IOUtils.TPath.GetDocumentsPath[1];
-  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
+  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
   begin
     UsedPercent := ((TotalBytes - FreeBytes) / TotalBytes) * 100;
-    MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-    MemoLog.Lines.Add(TFmt('Main.Stats.DiskSpaceHeader', [DriveLetter]));
-    MemoLog.Lines.Add(T('Main.Logs.ExportSeparator'));
-    MemoLog.Lines.Add(TFmt('Main.Stats.TotalCapacity', [TotalBytes / (1024*1024*1024)]));
-    MemoLog.Lines.Add(TFmt('Main.Stats.FreeSpace', [FreeBytes / (1024*1024*1024)]));
-    MemoLog.Lines.Add(TFmt('Main.Stats.UsagePercent', [UsedPercent]));
-    MemoLog.Lines.Add('');
+    ALines.Add(T('Main.Logs.ExportSeparator'));
+    ALines.Add(TFmt('Main.Stats.DiskSpaceHeader', [DriveLetter]));
+    ALines.Add(T('Main.Logs.ExportSeparator'));
+    ALines.Add(TFmt('Main.Stats.TotalCapacity', [TotalBytes / (1024*1024*1024)]));
+    ALines.Add(TFmt('Main.Stats.FreeSpace', [FreeBytes / (1024*1024*1024)]));
+    ALines.Add(TFmt('Main.Stats.UsagePercent', [UsedPercent]));
+    ALines.Add('');
   end;
   {$ENDIF}
   
-  MemoLog.Lines.Add(T('Main.Logs.Header'));
+  ALines.Add(T('Main.Logs.Header'));
+end;
+
+procedure TMainForm.ShowStatsInfo;
+begin
+  BuildStatsLines(MemoLog.Lines);
 end;
 
 procedure TMainForm.ShowSettingsInfo;
@@ -1682,16 +2052,17 @@ begin
     haShowMainWindow:
       ToggleMainWindow;
     haQuickSendClipboard:
-      begin
-        // TODO: 实现快速发送剪贴板内容
-      end;
+      QuickSendClipboard;
     haStartScreenShare:
       begin
         ShowScreenShareInfo;
       end;
     haToggleSync:
       begin
-        // TODO: 切换同步状态
+        if FTaskManager.GetRunningCount > 0 then
+          HandleTrayPauseAllClick(nil)
+        else
+          HandleTrayStartAllClick(nil);
       end;
   end;
 end;
@@ -1724,6 +2095,78 @@ begin
   FSidePanel.SelectedNav := navQuickShare;
   HandleNavItemClick(FSidePanel, navQuickShare);
 end;
+
+procedure TMainForm.QuickSendClipboard;
+{$IFDEF MSWINDOWS}
+var
+  DropHandle: THandle;
+  FileCount, I: Integer;
+  FilePaths: TArray<string>;
+  ClipText: string;
+  Buf: array[0..MAX_PATH] of Char;
+begin
+  // 确保快传已初始化
+  if not Assigned(FQuickShareManager) then
+    InitializeQuickShare;
+
+  if not OpenClipboard(0) then
+  begin
+    Log(T('QuickShare.ClipboardAccessFailed'), 2);
+    Exit;
+  end;
+  try
+    // 1. 检查是否有文件
+    if IsClipboardFormatAvailable(CF_HDROP) then
+    begin
+      DropHandle := GetClipboardData(CF_HDROP);
+      if DropHandle <> 0 then
+      begin
+        FileCount := DragQueryFile(DropHandle, $FFFFFFFF, nil, 0);
+        SetLength(FilePaths, FileCount);
+        for I := 0 to FileCount - 1 do
+        begin
+          DragQueryFile(DropHandle, I, Buf, MAX_PATH);
+          FilePaths[I] := Buf;
+        end;
+      end;
+    end
+    // 2. 检查是否有文本
+    else if IsClipboardFormatAvailable(CF_UNICODETEXT) then
+    begin
+      var DataHandle := GetClipboardData(CF_UNICODETEXT);
+      if DataHandle <> 0 then
+      begin
+        var TextPtr := GlobalLock(DataHandle);
+        if TextPtr <> nil then
+        begin
+          ClipText := PWideChar(TextPtr);
+          GlobalUnlock(DataHandle);
+        end;
+      end;
+    end;
+  finally
+    CloseClipboard;
+  end;
+
+  // 发送
+  if Length(FilePaths) > 0 then
+  begin
+    FQuickShareManager.SendFiles(FilePaths);
+    Log(TFmt('QuickShare.ClipboardFilesSentFmt', [Length(FilePaths)]), 0);
+  end
+  else if ClipText <> '' then
+  begin
+    FQuickShareManager.SendText(ClipText);
+    Log(T('QuickShare.ClipboardTextSent'), 0);
+  end
+  else
+    Log(T('QuickShare.ClipboardEmpty'), 1);
+end;
+{$ELSE}
+begin
+  Log(T('QuickShare.ClipboardNotSupported'), 1);
+end;
+{$ENDIF}
 
 procedure TMainForm.ToggleMainWindow;
 begin

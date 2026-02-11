@@ -90,12 +90,7 @@ IV 长度: 128 位 (16 字节)
 
 **存储位置**: Windows Credential Manager
 
-**模块**: `uCredentialManager.pas`
-
-**API**:
-- `CredWriteW` - 保存凭据
-- `CredReadW` - 读取凭据
-- `CredDeleteW` - 删除凭据
+通过 Windows `CredWriteW`/`CredReadW`/`CredDeleteW` API 直接调用（封装在 `uBasicProtection.pas` 中）。
 
 ---
 
