@@ -38,6 +38,15 @@ type
     procedure Test_PacketParser_HandleIncompleteData;
     
     [Test]
+    procedure Test_PacketParser_ParseGarbage;
+    
+    [Test]
+    procedure Test_PacketParser_ParseInvalidVersion;
+    
+    [Test]
+    procedure Test_PacketParser_ParsePacketTooLarge;
+    
+    [Test]
     procedure Test_Packet_SerializeDeserialize;
   end;
 
@@ -150,7 +159,9 @@ begin
     Packet := Builder.BuildKeyFrame(JpegData);
     
     Assert.IsTrue(Length(Packet) > 100, 'Packet should include header + data');
-    Assert.AreEqual(Word($4F53), PWord(@Packet[0])^, 'Magic should be OS');
+    // Magic check (Big Endian)
+    Assert.AreEqual(Byte($4F), Packet[0], 'Magic[0] should be 0x4F (O)');
+    Assert.AreEqual(Byte($53), Packet[1], 'Magic[1] should be 0x53 (S)');
     Assert.AreEqual(Byte(Ord(ftKeyFrame)), Packet[3], 'FrameType should be KeyFrame');
   finally
     Builder.Free;
@@ -198,11 +209,13 @@ begin
     Assert.IsTrue(Length(ParsedPacket.Data) >= 6, 'Cursor packet data should have minimal length');
 
     // Parse payload (same format as uSyncScreenShare.ProcessPacket)
-    XNorm := PWord(@ParsedPacket.Data[0])^ / 65535.0;
-    YNorm := PWord(@ParsedPacket.Data[2])^ / 65535.0;
+    var RawX: Word := NetworkToHost(PWord(@ParsedPacket.Data[0])^);
+    XNorm := RawX / 65535.0;
+    var RawY: Word := NetworkToHost(PWord(@ParsedPacket.Data[2])^);
+    YNorm := RawY / 65535.0;
 
-    Assert.IsTrue(Abs(XNorm - 0.25) < 0.01, 'XNorm should be close to 0.25');
-    Assert.IsTrue(Abs(YNorm - 0.75) < 0.01, 'YNorm should be close to 0.75');
+    Assert.AreEqual(0.25, XNorm, 0.01, 'XNorm should be close to 0.25');
+    Assert.AreEqual(0.75, YNorm, 0.01, 'YNorm should be close to 0.75');
 
     Offset := 4;
     DevLen := ParsedPacket.Data[Offset];
@@ -311,6 +324,87 @@ begin
   finally
     Parser.Free;
     Builder.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_ParseGarbage;
+var
+  Parser: TPacketParser;
+  Garbage, Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+  Builder: TPacketBuilder;
+begin
+  Parser := TPacketParser.Create;
+  Builder := TPacketBuilder.Create;
+  try
+    SetLength(Garbage, 10);
+    FillChar(Garbage[0], 10, $FF); // Invalid magic
+    
+    Parser.AddData(Garbage);
+    Assert.IsFalse(Parser.TryParsePacket(ParsedPacket), 'Should not parse garbage');
+    
+    // Add valid packet after garbage
+    SetLength(Packet, 10);
+    Packet := Builder.BuildHeartbeat;
+    Parser.AddData(Packet);
+    
+    Assert.IsTrue(Parser.TryParsePacket(ParsedPacket), 'Should recover and parse valid packet');
+    Assert.AreEqual(ftHeartbeat, ParsedPacket.FrameType, 'Should match valid packet');
+  finally
+    Builder.Free;
+    Parser.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_ParseInvalidVersion;
+var
+  Parser: TPacketParser;
+  Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+  Builder: TPacketBuilder;
+begin
+  Parser := TPacketParser.Create;
+  Builder := TPacketBuilder.Create;
+  try
+    Packet := Builder.BuildHeartbeat;
+    Packet[2] := 99; // Invalid version
+    
+    Parser.AddData(Packet);
+    Assert.IsFalse(Parser.TryParsePacket(ParsedPacket), 'Should not parse invalid version');
+  finally
+    Builder.Free;
+    Parser.Free;
+  end;
+end;
+
+procedure TTestScreenShareProtocol.Test_PacketParser_ParsePacketTooLarge;
+var
+  Parser: TPacketParser;
+  Packet: TBytes;
+  ParsedPacket: TScreenSharePacket;
+  Header: array[0..19] of Byte;
+begin
+  Parser := TPacketParser.Create;
+  try
+    // Manually construct header with huge size
+    Header[0] := $4F; Header[1] := $53; // Magic
+    Header[2] := 1; // Version
+    Header[3] := Ord(ftKeyFrame);
+    // DataSize = MAX_PACKET_SIZE + 1 (Big Endian)
+    // MAX_PACKET_SIZE = 1MB (1048576) = 0x100000
+    // 0x100001 = 00 10 00 01
+    Header[16] := $00;
+    Header[17] := $10;
+    Header[18] := $00;
+    Header[19] := $01;
+    
+    SetLength(Packet, 20);
+    Move(Header[0], Packet[0], 20);
+    
+    Parser.AddData(Packet);
+    Assert.IsFalse(Parser.TryParsePacket(ParsedPacket), 'Should reject oversized packet');
+  finally
+    Parser.Free;
   end;
 end;
 
