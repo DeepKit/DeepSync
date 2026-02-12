@@ -10,7 +10,7 @@ uses
   System.Diagnostics,
   Winapi.Windows,
   IdContext, IdTCPServer, IdGlobal, IdIOHandler,
-  uScreenCapture, uAudioCapture, uAdaptiveEncoder;
+  uScreenCapture, uAudioCapture, uAdaptiveEncoder, uScreenShareProtocol;
 
 type
   // 观众权限类型
@@ -85,6 +85,7 @@ type
     FAuthorizedDevices: TList<string>;
     FLock: TCriticalSection;
     FCaptureThread: TThread;
+    FPacketBuilder: TPacketBuilder;
     FRunning: Boolean;
     FPort: Word;
     FFrameRate: Integer;
@@ -176,9 +177,7 @@ const
   SCREEN_SHARE_PORT = 9527;
   PROTOCOL_MAGIC = $53534852;  // 'SSHR' - Screen Share
   CMD_AUTH = 1;
-  CMD_FRAME = 2;
-  CMD_AUDIO = 3;
-  CMD_DELTA_FRAME = 4;  // 增量帧
+  // CMD_FRAME, CMD_AUDIO, CMD_DELTA_FRAME removed (use Protocol unit)
   CMD_AUTH_OK = 10;
   CMD_AUTH_FAIL = 11;
   
@@ -190,24 +189,6 @@ implementation
 uses
   UniBase.i18n;
 
-function HostToNetwork(const AValue: UInt16): UInt16; overload;
-begin
-  Result := (AValue shr 8) or (AValue shl 8);
-end;
-
-function HostToNetwork(const AValue: UInt32): UInt32; overload;
-begin
-  Result := ((AValue and $FF) shl 24) or ((AValue and $FF00) shl 8) or
-            ((AValue and $FF0000) shr 8) or ((AValue and $FF000000) shr 24);
-end;
-
-function HostToNetwork(const AValue: UInt64): UInt64; overload;
-begin
-  Result := ((AValue and $FF) shl 56) or ((AValue and $FF00) shl 40) or
-            ((AValue and $FF0000) shl 24) or ((AValue and $FF000000) shl 8) or
-            ((AValue and $FF00000000) shr 8) or ((AValue and $FF0000000000) shr 24) or
-            ((AValue and $FF000000000000) shr 40) or ((AValue and $FF00000000000000) shr 56);
-end;
 
 { TScreenShareClient }
 
@@ -246,6 +227,7 @@ begin
   FAudioCapture := TAudioCapture.Create;
   FAudioCapture.OnAudioData := HandleAudioData;
   FAdaptiveEncoder := TAdaptiveEncoder.Create;
+  FPacketBuilder := TPacketBuilder.Create;
   
   FTCPServer := TIdTCPServer.Create(nil);
   FTCPServer.OnConnect := TCPServerConnect;
@@ -275,6 +257,7 @@ begin
   FreeAndNil(FAudioCapture);
   FreeAndNil(FScreenCapture);
   FreeAndNil(FAdaptiveEncoder);
+  FreeAndNil(FPacketBuilder);
   FreeAndNil(FAuthorizedDevices);
   FreeAndNil(FClients);
   FreeAndNil(FLock);
@@ -485,11 +468,17 @@ end;
 procedure TScreenShareServer.BroadcastFrame(AStream: TMemoryStream);
 var
   Client: TScreenShareClient;
-  FrameSize: Cardinal;
-  Cmd: Byte;
+  Bytes: TBytes;
   SentCount: Integer;
 begin
   SentCount := 0;
+  
+  // 转换为 KeyFrame 包
+  SetLength(Bytes, AStream.Size);
+  AStream.Position := 0;
+  AStream.ReadBuffer(Bytes[0], AStream.Size);
+  Bytes := FPacketBuilder.BuildKeyFrame(Bytes);
+  
   FLock.Enter;
   try
     for Client in FClients.Values do
@@ -500,16 +489,10 @@ begin
       if not Client.Context.Connection.Connected then Continue;
       
       try
-        AStream.Position := 0;
-        FrameSize := AStream.Size;
-        Cmd := CMD_FRAME;
-        
+        // FrameSize/Cmd removed
         Inc(FCurrentQueueDepth);
         try
-        Client.Context.Connection.IOHandler.Write(Cmd);
-          // FrameSize is Cardinal, Write(Cardinal) is BE
-          Client.Context.Connection.IOHandler.Write(FrameSize);
-          Client.Context.Connection.IOHandler.Write(AStream, FrameSize);
+          Client.Context.Connection.IOHandler.Write(TIdBytes(Bytes));
           Inc(SentCount);
         finally
           Dec(FCurrentQueueDepth);
@@ -525,76 +508,37 @@ end;
 procedure TScreenShareServer.BroadcastFrameData(const AFrameData: TCaptureFrameData);
 var
   Client: TScreenShareClient;
-  Stream: TMemoryStream;
-  Cmd: Byte;
-  FrameSize: Cardinal;
-  RectCount: Word;
+  Packets: TList<TBytes>;
   I: Integer;
-  R: TRect;
-  DataLen: Cardinal;
-  // Temp vars for BE conversion
-  TempInt64: Int64;
-  TempInt32: Integer;
-  TempWord: Word;
-  TempCardinal: Cardinal;
-  TempRect: TRect;
+  Packet: TBytes;
 begin
-  // 构建帧数据流
-  Stream := TMemoryStream.Create;
+  Packets := TList<TBytes>.Create;
   try
+    // 构建数据包列表
     if AFrameData.FrameType = cftKeyFrame then
     begin
-      // 关键帧：简单格式
-      Cmd := CMD_FRAME;
-      // FrameSize is Cardinal
-      FrameSize := Length(AFrameData.FullData);
-      TempCardinal := HostToNetwork(Cardinal(FrameSize)); // Explicit BE
-      
-      Stream.WriteBuffer(Cmd, 1);
-      Stream.WriteBuffer(TempCardinal, SizeOf(Cardinal));
-      if FrameSize > 0 then
-        Stream.WriteBuffer(AFrameData.FullData[0], FrameSize);
+      // 关键帧
+      Packets.Add(FPacketBuilder.BuildKeyFrame(AFrameData.FullData));
     end
     else
     begin
-      // 增量帧：带脏矩形列表
-      Cmd := CMD_DELTA_FRAME;
-      Stream.WriteBuffer(Cmd, 1);
-      
-      // Timestamp (BE)
-      TempInt64 := HostToNetwork(AFrameData.Timestamp);
-      Stream.WriteBuffer(TempInt64, SizeOf(Int64));
-      
-      // FullWidth (BE)
-      TempInt32 := Integer(HostToNetwork(Cardinal(AFrameData.FullWidth)));
-      Stream.WriteBuffer(TempInt32, SizeOf(Integer));
-      
-      // FullHeight (BE)
-      TempInt32 := Integer(HostToNetwork(Cardinal(AFrameData.FullHeight)));
-      Stream.WriteBuffer(TempInt32, SizeOf(Integer));
-      
-      RectCount := Length(AFrameData.DirtyRects);
-      TempWord := HostToNetwork(RectCount);
-      Stream.WriteBuffer(TempWord, SizeOf(Word));
-      
-      for I := 0 to RectCount - 1 do
+      // 增量帧：拆分为多个矩形包
+      for I := 0 to Length(AFrameData.DirtyRects) - 1 do
       begin
-        R := AFrameData.DirtyRects[I].Rect;
-        // Rect (4x Integer BE)
-        TempRect.Left := Integer(HostToNetwork(Cardinal(R.Left)));
-        TempRect.Top := Integer(HostToNetwork(Cardinal(R.Top)));
-        TempRect.Right := Integer(HostToNetwork(Cardinal(R.Right)));
-        TempRect.Bottom := Integer(HostToNetwork(Cardinal(R.Bottom)));
-        Stream.WriteBuffer(TempRect, SizeOf(TRect));
-        
-        DataLen := Length(AFrameData.DirtyRects[I].Data);
-        TempCardinal := HostToNetwork(DataLen);
-        Stream.WriteBuffer(TempCardinal, SizeOf(Cardinal));
-        
-        if DataLen > 0 then
-          Stream.WriteBuffer(AFrameData.DirtyRects[I].Data[0], DataLen);
+        if Length(AFrameData.DirtyRects[I].Data) > 0 then
+        begin
+          Packets.Add(FPacketBuilder.BuildDeltaFrame(
+            AFrameData.DirtyRects[I].Data,
+            AFrameData.DirtyRects[I].Rect.Left,
+            AFrameData.DirtyRects[I].Rect.Top,
+            AFrameData.DirtyRects[I].Rect.Width,
+            AFrameData.DirtyRects[I].Rect.Height
+          ));
+        end;
       end;
     end;
+    
+    if Packets.Count = 0 then Exit;
     
     // 广播给所有客户端
     FLock.Enter;
@@ -607,10 +551,10 @@ begin
         if not Client.Context.Connection.Connected then Continue;
         
         try
-          Stream.Position := 0;
           Inc(FCurrentQueueDepth);
           try
-            Client.Context.Connection.IOHandler.Write(Stream, Stream.Size);
+            for Packet in Packets do
+              Client.Context.Connection.IOHandler.Write(TIdBytes(Packet));
           finally
             Dec(FCurrentQueueDepth);
           end;
@@ -621,7 +565,7 @@ begin
       FLock.Leave;
     end;
   finally
-    Stream.Free;
+    Packets.Free;
   end;
 end;
 
@@ -823,18 +767,15 @@ end;
 procedure TScreenShareServer.BroadcastAudio(Data: Pointer; Size: Integer);
 var
   Client: TScreenShareClient;
-  AudioData: TIdBytes;
+  AudioPacket: TBytes;
+  AudioData: TBytes;
 begin
   if (Data = nil) or (Size <= 0) then Exit;
   
   // 构建音频数据包
-  SetLength(AudioData, Size + 5);  // 1 byte cmd + 4 bytes size + data
-  AudioData[0] := CMD_AUDIO;
-  AudioData[1] := (Size shr 24) and $FF;
-  AudioData[2] := (Size shr 16) and $FF;
-  AudioData[3] := (Size shr 8) and $FF;
-  AudioData[4] := Size and $FF;
-  Move(Data^, AudioData[5], Size);
+  SetLength(AudioData, Size);
+  Move(Data^, AudioData[0], Size);
+  AudioPacket := FPacketBuilder.BuildAudioPacket(AudioData);
   
   FLock.Enter;
   try
@@ -846,7 +787,7 @@ begin
       if not Client.Context.Connection.Connected then Continue;
       
       try
-        Client.Context.Connection.IOHandler.Write(AudioData);
+        Client.Context.Connection.IOHandler.Write(TIdBytes(AudioPacket));
       except
         // 忽略单个客户端的发送错误
       end;

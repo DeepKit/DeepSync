@@ -583,8 +583,8 @@ begin
       if Length(APacket.Data) < 6 then
         Exit;
       
-      XWord := PUInt16(@APacket.Data[0])^;
-      YWord := PUInt16(@APacket.Data[2])^;
+      XWord := NetworkToHost(PUInt16(@APacket.Data[0])^);
+      YWord := NetworkToHost(PUInt16(@APacket.Data[2])^);
       Info.XNorm := XWord / 65535.0;
       Info.YNorm := YWord / 65535.0;
       

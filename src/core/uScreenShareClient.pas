@@ -6,9 +6,9 @@ unit uScreenShareClient;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.SyncObjs,
+  System.SysUtils, System.Classes, System.SyncObjs, System.Types,
   IdTCPClient, IdGlobal,
-  FMX.Graphics;
+  FMX.Graphics, uScreenShareProtocol;
 
 type
   TOnFrameReceived = procedure(Sender: TObject; ABitmap: TBitmap) of object;
@@ -18,6 +18,7 @@ type
   TScreenShareClientViewer = class
   private
     FTCPClient: TIdTCPClient;
+    FPacketParser: TPacketParser;
     FReceiveThread: TThread;
     FRunning: Boolean;
     FConnected: Boolean;
@@ -37,7 +38,7 @@ type
     FOnConnectionStateChanged: TOnConnectionStateChanged;
     
     procedure DoLog(const Msg: string);
-    procedure DoFrameReceived(ABitmap: TBitmap);
+    procedure NotifyUIUpdate;
     procedure DoConnectionStateChanged(AConnected: Boolean);
     procedure ReceiveLoop;
     function SendAuth: Boolean;
@@ -83,6 +84,7 @@ begin
   FTCPClient := TIdTCPClient.Create(nil);
   FTCPClient.ConnectTimeout := 5000;
   FTCPClient.ReadTimeout := 30000;
+  FPacketParser := TPacketParser.Create;
   FLastFrameBitmap := TBitmap.Create;
   FRunning := False;
   FConnected := False;
@@ -95,6 +97,7 @@ end;
 destructor TScreenShareClientViewer.Destroy;
 begin
   Disconnect;
+  FreeAndNil(FPacketParser);
   FreeAndNil(FLastFrameBitmap);
   FreeAndNil(FTCPClient);
   FreeAndNil(FLock);
@@ -110,18 +113,10 @@ begin
     end);
 end;
 
-procedure TScreenShareClientViewer.DoFrameReceived(ABitmap: TBitmap);
+procedure TScreenShareClientViewer.NotifyUIUpdate;
 begin
   if not Assigned(FOnFrameReceived) then
     Exit;
-
-  // Snapshot latest frame into shared buffer
-  FLock.Enter;
-  try
-    FLastFrameBitmap.Assign(ABitmap);
-  finally
-    FLock.Leave;
-  end;
 
   // Throttle: only one queued UI update at a time (drops intermediate frames)
   if TInterlocked.CompareExchange(FFrameQueued, 1, 0) = 0 then
@@ -263,76 +258,100 @@ end;
 
 procedure TScreenShareClientViewer.ReceiveLoop;
 var
-  Cmd: Byte;
-  FrameSize: Cardinal;
+  Packet: TScreenSharePacket;
   Stream: TMemoryStream;
-  Bitmap: TBitmap;
+  TempBmp: TBitmap;
+  ReadBuf: TIdBytes;
+  InputLen: Integer;
   SecondsPassed: Double;
-  DeltaRectCount: Word;
-  DeltaDataLen: Cardinal;
-  DeltaI: Integer;
 begin
   Stream := TMemoryStream.Create;
-  Bitmap := TBitmap.Create;
+  TempBmp := TBitmap.Create;
   try
     while FRunning and FTCPClient.Connected do
     begin
       try
-        Cmd := FTCPClient.IOHandler.ReadByte;
+        FTCPClient.IOHandler.CheckForDataOnSource(10);
+        if FTCPClient.IOHandler.InputBufferIsEmpty then Continue;
         
-        case Cmd of
-          CMD_FRAME:
-          begin
-            FrameSize := FTCPClient.IOHandler.ReadUInt32;
-            
-            Stream.Clear;
-            FTCPClient.IOHandler.ReadStream(Stream, FrameSize, False);
-            Stream.Position := 0;
-            
-            // 解码 JPEG
-            Bitmap.LoadFromStream(Stream);
-            
-            Inc(FFrameCount);
-            
-            // 计算 FPS
-            SecondsPassed := SecondSpan(Now, FLastFPSTime);
-            if SecondsPassed >= 1.0 then
-            begin
-              FCurrentFPS := Round(FFrameCount / SecondsPassed);
-              FFrameCount := 0;
-              FLastFPSTime := Now;
-            end;
-            
-            DoFrameReceived(Bitmap);
-          end;
+        InputLen := FTCPClient.IOHandler.InputBuffer.Size;
+        if InputLen > 0 then
+        begin
+          FTCPClient.IOHandler.ReadBytes(ReadBuf, InputLen, False);
+          FPacketParser.AddData(TBytes(ReadBuf));
           
-          CMD_DELTA_FRAME:
+          while FPacketParser.TryParsePacket(Packet) do
           begin
-            // 增量帧：服务器以网络字节序(BE)写入
-            // 读取并丢弃数据以保持协议同步
-            // 跳过: Timestamp(8) + FullWidth(4) + FullHeight(4) = 16 bytes
-            FTCPClient.IOHandler.Discard(16);
-            
-            // RectCount: 2 bytes BE
-            DeltaRectCount := FTCPClient.IOHandler.ReadUInt16;
-            
-            for DeltaI := 0 to DeltaRectCount - 1 do
-            begin
-              // TRect = 4 x Integer = 16 bytes (跳过)
-              FTCPClient.IOHandler.Discard(16);
-              // DataLen: 4 bytes BE
-              DeltaDataLen := FTCPClient.IOHandler.ReadUInt32;
-              if DeltaDataLen > 0 then
-                FTCPClient.IOHandler.Discard(DeltaDataLen);
+            case Packet.FrameType of
+              ftKeyFrame:
+              begin
+                if Length(Packet.Data) > 0 then
+                begin
+                  Stream.Clear;
+                  Stream.WriteBuffer(Packet.Data[0], Length(Packet.Data));
+                  Stream.Position := 0;
+                  TempBmp.LoadFromStream(Stream);
+                  
+                  FLock.Enter;
+                  try
+                    FLastFrameBitmap.Assign(TempBmp);
+                  finally
+                    FLock.Leave;
+                  end;
+                  NotifyUIUpdate;
+                  
+                  // Stats
+                  Inc(FFrameCount);
+                  SecondsPassed := SecondSpan(Now, FLastFPSTime);
+                  if SecondsPassed >= 1.0 then
+                  begin
+                    FCurrentFPS := Round(FFrameCount / SecondsPassed);
+                    FFrameCount := 0;
+                    FLastFPSTime := Now;
+                  end;
+                end;
+              end;
+              
+              ftDeltaFrame:
+              begin
+                if (Length(Packet.Data) > 0) and (Packet.RegionW > 0) and (Packet.RegionH > 0) then
+                begin
+                  Stream.Clear;
+                  Stream.WriteBuffer(Packet.Data[0], Length(Packet.Data));
+                  Stream.Position := 0;
+                  TempBmp.LoadFromStream(Stream);
+                  
+                  FLock.Enter;
+                  try
+                    // Draw delta frame on top of last frame
+                    if FLastFrameBitmap.Canvas.BeginScene then
+                    try
+                      FLastFrameBitmap.Canvas.DrawBitmap(TempBmp,
+                        RectF(0, 0, TempBmp.Width, TempBmp.Height),
+                        RectF(Packet.RegionX, Packet.RegionY,
+                              Packet.RegionX + Packet.RegionW,
+                              Packet.RegionY + Packet.RegionH),
+                        1.0);
+                    finally
+                      FLastFrameBitmap.Canvas.EndScene;
+                    end;
+                  finally
+                    FLock.Leave;
+                  end;
+                  NotifyUIUpdate;
+                  // Note: We don't increment FFrameCount for Delta to match previous behavior?
+                  // Or we should? uSyncScreenShare increments it.
+                  // For TCP mode, we might receive many small packets.
+                  // Let's increment it to be consistent with uSyncScreenShare.
+                  Inc(FFrameCount);
+                end;
+              end;
+              
+              ftAudio:
+              begin
+                // Audio not implemented in Viewer yet
+              end;
             end;
-          end;
-          
-          CMD_AUDIO:
-          begin
-            // 音频数据：服务器以大端序写入，可直接用 ReadUInt32
-            FrameSize := FTCPClient.IOHandler.ReadUInt32;
-            if FrameSize > 0 then
-              FTCPClient.IOHandler.Discard(FrameSize);
           end;
         end;
       except
@@ -347,7 +366,7 @@ begin
       end;
     end;
   finally
-    Bitmap.Free;
+    TempBmp.Free;
     Stream.Free;
   end;
   

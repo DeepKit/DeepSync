@@ -58,8 +58,8 @@
 ### 20.2 稳定性与性能优化
 - ✅ 传输协议 payload size 上限防护（`MAX_TRANSFER_PAYLOAD`）
 - ✅ 传输协议端序显式化（统一网络字节序 BE）
-- ⬜ 屏幕共享协议统一/去重
-- ⬜ 传输层异常包/超时测试用例补齐
+- ✅ 屏幕共享协议统一/去重（TCP 直连与 P2P 统一使用 uScreenShareProtocol）
+- ✅ 传输层异常包/超时测试用例补齐（TestScreenShare 增加 Garbage/InvalidVersion/Oversized 测试）
 
 ### 19.5 可选优化 (P3)
 - [ ] **WebRTC 连接** — uConnectionManager.pas:379
