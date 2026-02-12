@@ -268,7 +268,6 @@ var
   Stream: TMemoryStream;
   Bitmap: TBitmap;
   SecondsPassed: Double;
-  LEBuf: TIdBytes;
   DeltaRectCount: Word;
   DeltaDataLen: Cardinal;
   DeltaI: Integer;
@@ -309,23 +308,20 @@ begin
           
           CMD_DELTA_FRAME:
           begin
-            // 增量帧：服务器以原生字节序(LE)写入 TMemoryStream
+            // 增量帧：服务器以网络字节序(BE)写入
             // 读取并丢弃数据以保持协议同步
             // 跳过: Timestamp(8) + FullWidth(4) + FullHeight(4) = 16 bytes
             FTCPClient.IOHandler.Discard(16);
             
-            // RectCount: 2 bytes LE
-            FTCPClient.IOHandler.ReadBytes(LEBuf, 2, False);
-            DeltaRectCount := Word(LEBuf[0]) or (Word(LEBuf[1]) shl 8);
+            // RectCount: 2 bytes BE
+            DeltaRectCount := FTCPClient.IOHandler.ReadUInt16;
             
             for DeltaI := 0 to DeltaRectCount - 1 do
             begin
               // TRect = 4 x Integer = 16 bytes (跳过)
               FTCPClient.IOHandler.Discard(16);
-              // DataLen: 4 bytes LE
-              FTCPClient.IOHandler.ReadBytes(LEBuf, 4, False);
-              DeltaDataLen := Cardinal(LEBuf[0]) or (Cardinal(LEBuf[1]) shl 8) or
-                              (Cardinal(LEBuf[2]) shl 16) or (Cardinal(LEBuf[3]) shl 24);
+              // DataLen: 4 bytes BE
+              DeltaDataLen := FTCPClient.IOHandler.ReadUInt32;
               if DeltaDataLen > 0 then
                 FTCPClient.IOHandler.Discard(DeltaDataLen);
             end;

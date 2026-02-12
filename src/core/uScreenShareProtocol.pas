@@ -103,10 +103,51 @@ const
   PACKET_VERSION = 1;
   MAX_PACKET_SIZE = 1024 * 1024; // 1MB
 
+function HostToNetwork(const AValue: UInt16): UInt16; overload;
+function HostToNetwork(const AValue: UInt32): UInt32; overload;
+function HostToNetwork(const AValue: UInt64): UInt64; overload;
+function NetworkToHost(const AValue: UInt16): UInt16; overload;
+function NetworkToHost(const AValue: UInt32): UInt32; overload;
+function NetworkToHost(const AValue: UInt64): UInt64; overload;
+
 implementation
 
 uses
   Winapi.Windows;
+
+function HostToNetwork(const AValue: UInt16): UInt16; overload;
+begin
+  Result := (AValue shr 8) or (AValue shl 8);
+end;
+
+function HostToNetwork(const AValue: UInt32): UInt32; overload;
+begin
+  Result := ((AValue and $FF) shl 24) or ((AValue and $FF00) shl 8) or
+            ((AValue and $FF0000) shr 8) or ((AValue and $FF000000) shr 24);
+end;
+
+function HostToNetwork(const AValue: UInt64): UInt64; overload;
+begin
+  Result := ((AValue and $FF) shl 56) or ((AValue and $FF00) shl 40) or
+            ((AValue and $FF0000) shl 24) or ((AValue and $FF000000) shl 8) or
+            ((AValue and $FF00000000) shr 8) or ((AValue and $FF0000000000) shr 24) or
+            ((AValue and $FF000000000000) shr 40) or ((AValue and $FF00000000000000) shr 56);
+end;
+
+function NetworkToHost(const AValue: UInt16): UInt16; overload;
+begin
+  Result := HostToNetwork(AValue);
+end;
+
+function NetworkToHost(const AValue: UInt32): UInt32; overload;
+begin
+  Result := HostToNetwork(AValue);
+end;
+
+function NetworkToHost(const AValue: UInt64): UInt64; overload;
+begin
+  Result := HostToNetwork(AValue);
+end;
 
 { TScreenSharePacket }
 
@@ -129,8 +170,8 @@ begin
     HeaderSize := 28;
   
   // Magic
-  Header[0] := PACKET_MAGIC and $FF;
-  Header[1] := (PACKET_MAGIC shr 8) and $FF;
+  Header[0] := (PACKET_MAGIC shr 8) and $FF;
+  Header[1] := PACKET_MAGIC and $FF;
   
   // Version
   Header[2] := PACKET_VERSION;
@@ -138,22 +179,22 @@ begin
   // FrameType
   Header[3] := Ord(FrameType);
   
-  // Timestamp (Little Endian)
-  PUInt64(@Header[4])^ := Timestamp;
+  // Timestamp (Big Endian)
+  PUInt64(@Header[4])^ := HostToNetwork(Timestamp);
   
   // SequenceNum
-  PUInt32(@Header[12])^ := SequenceNum;
+  PUInt32(@Header[12])^ := HostToNetwork(SequenceNum);
   
   // DataSize
-  PUInt32(@Header[16])^ := DataSize;
+  PUInt32(@Header[16])^ := HostToNetwork(DataSize);
   
   // Region (差分帧)
   if FrameType = ftDeltaFrame then
   begin
-    PUInt16(@Header[20])^ := RegionX;
-    PUInt16(@Header[22])^ := RegionY;
-    PUInt16(@Header[24])^ := RegionW;
-    PUInt16(@Header[26])^ := RegionH;
+    PUInt16(@Header[20])^ := HostToNetwork(RegionX);
+    PUInt16(@Header[22])^ := HostToNetwork(RegionY);
+    PUInt16(@Header[24])^ := HostToNetwork(RegionW);
+    PUInt16(@Header[26])^ := HostToNetwork(RegionH);
   end;
   
   // 组装完整数据包
@@ -176,7 +217,8 @@ begin
   
   // 检查 Magic
   Magic := PWord(@AData[0])^;
-  if Magic <> PACKET_MAGIC then Exit;
+  // Magic is bytes, check bytes directly or swap
+  if (AData[0] <> (PACKET_MAGIC shr 8)) or (AData[1] <> (PACKET_MAGIC and $FF)) then Exit;
   
   // 检查版本
   Version := AData[2];
@@ -184,9 +226,9 @@ begin
   
   // 解析头部
   APacket.FrameType := TFrameType(AData[3]);
-  APacket.Timestamp := PUInt64(@AData[4])^;
-  APacket.SequenceNum := PUInt32(@AData[12])^;
-  APacket.DataSize := PUInt32(@AData[16])^;
+  APacket.Timestamp := NetworkToHost(PUInt64(@AData[4])^);
+  APacket.SequenceNum := NetworkToHost(PUInt32(@AData[12])^);
+  APacket.DataSize := NetworkToHost(PUInt32(@AData[16])^);
   
   HeaderSize := 20;
   
@@ -194,10 +236,10 @@ begin
   if APacket.FrameType = ftDeltaFrame then
   begin
     if Length(AData) < 28 then Exit;
-    APacket.RegionX := PUInt16(@AData[20])^;
-    APacket.RegionY := PUInt16(@AData[22])^;
-    APacket.RegionW := PUInt16(@AData[24])^;
-    APacket.RegionH := PUInt16(@AData[26])^;
+    APacket.RegionX := NetworkToHost(PUInt16(@AData[20])^);
+    APacket.RegionY := NetworkToHost(PUInt16(@AData[22])^);
+    APacket.RegionW := NetworkToHost(PUInt16(@AData[24])^);
+    APacket.RegionH := NetworkToHost(PUInt16(@AData[26])^);
     HeaderSize := 28;
   end;
   
@@ -316,8 +358,8 @@ begin
   SetLength(Data, 2 + 2 + 1 + Length(DevBytes) + 1 + Length(NameBytes));
   
   // 写入坐标
-  PUInt16(@Data[0])^ := XWord;
-  PUInt16(@Data[2])^ := YWord;
+  PUInt16(@Data[0])^ := HostToNetwork(XWord);
+  PUInt16(@Data[2])^ := HostToNetwork(YWord);
   
   // 写入 DeviceID
   Offset := 4;
@@ -360,7 +402,7 @@ begin
   
   SetLength(Packet.Data, 5);
   Packet.Data[0] := Ord(ACommand);
-  PInteger(@Packet.Data[1])^ := AValue;
+  PInteger(@Packet.Data[1])^ := HostToNetwork(Integer(AValue));
   Packet.DataSize := 5;
   
   Result := Packet.Serialize;
@@ -413,8 +455,9 @@ begin
   // 查找 Magic
   while FBufferPos < Length(FBuffer) - 1 do
   begin
-    Magic := PWord(@FBuffer[FBufferPos])^;
-    if Magic = PACKET_MAGIC then
+    // Magic check (Big Endian)
+    if (FBuffer[FBufferPos] = (PACKET_MAGIC shr 8)) and 
+       (FBuffer[FBufferPos + 1] = (PACKET_MAGIC and $FF)) then
       Break;
     Inc(FBufferPos);
   end;
@@ -430,8 +473,8 @@ begin
   
   if Length(FBuffer) - FBufferPos < HeaderSize then Exit;
   
-  // 读取数据大小
-  DataSize := PUInt32(@FBuffer[FBufferPos + 16])^;
+  // 读取数据大小 (Big Endian)
+  DataSize := NetworkToHost(PUInt32(@FBuffer[FBufferPos + 16])^);
   
   // 检查数据大小合法性
   if DataSize > MAX_PACKET_SIZE then

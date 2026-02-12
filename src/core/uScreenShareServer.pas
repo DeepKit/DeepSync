@@ -190,6 +190,25 @@ implementation
 uses
   UniBase.i18n;
 
+function HostToNetwork(const AValue: UInt16): UInt16; overload;
+begin
+  Result := (AValue shr 8) or (AValue shl 8);
+end;
+
+function HostToNetwork(const AValue: UInt32): UInt32; overload;
+begin
+  Result := ((AValue and $FF) shl 24) or ((AValue and $FF00) shl 8) or
+            ((AValue and $FF0000) shr 8) or ((AValue and $FF000000) shr 24);
+end;
+
+function HostToNetwork(const AValue: UInt64): UInt64; overload;
+begin
+  Result := ((AValue and $FF) shl 56) or ((AValue and $FF00) shl 40) or
+            ((AValue and $FF0000) shl 24) or ((AValue and $FF000000) shl 8) or
+            ((AValue and $FF00000000) shr 8) or ((AValue and $FF0000000000) shr 24) or
+            ((AValue and $FF000000000000) shr 40) or ((AValue and $FF00000000000000) shr 56);
+end;
+
 { TScreenShareClient }
 
 constructor TScreenShareClient.Create;
@@ -487,7 +506,8 @@ begin
         
         Inc(FCurrentQueueDepth);
         try
-          Client.Context.Connection.IOHandler.Write(Cmd);
+        Client.Context.Connection.IOHandler.Write(Cmd);
+          // FrameSize is Cardinal, Write(Cardinal) is BE
           Client.Context.Connection.IOHandler.Write(FrameSize);
           Client.Context.Connection.IOHandler.Write(AStream, FrameSize);
           Inc(SentCount);
@@ -512,6 +532,12 @@ var
   I: Integer;
   R: TRect;
   DataLen: Cardinal;
+  // Temp vars for BE conversion
+  TempInt64: Int64;
+  TempInt32: Integer;
+  TempWord: Word;
+  TempCardinal: Cardinal;
+  TempRect: TRect;
 begin
   // 构建帧数据流
   Stream := TMemoryStream.Create;
@@ -520,9 +546,12 @@ begin
     begin
       // 关键帧：简单格式
       Cmd := CMD_FRAME;
+      // FrameSize is Cardinal
       FrameSize := Length(AFrameData.FullData);
+      TempCardinal := HostToNetwork(Cardinal(FrameSize)); // Explicit BE
+      
       Stream.WriteBuffer(Cmd, 1);
-      Stream.WriteBuffer(FrameSize, SizeOf(Cardinal));
+      Stream.WriteBuffer(TempCardinal, SizeOf(Cardinal));
       if FrameSize > 0 then
         Stream.WriteBuffer(AFrameData.FullData[0], FrameSize);
     end
@@ -531,19 +560,37 @@ begin
       // 增量帧：带脏矩形列表
       Cmd := CMD_DELTA_FRAME;
       Stream.WriteBuffer(Cmd, 1);
-      Stream.WriteBuffer(AFrameData.Timestamp, SizeOf(Int64));
-      Stream.WriteBuffer(AFrameData.FullWidth, SizeOf(Integer));
-      Stream.WriteBuffer(AFrameData.FullHeight, SizeOf(Integer));
+      
+      // Timestamp (BE)
+      TempInt64 := HostToNetwork(AFrameData.Timestamp);
+      Stream.WriteBuffer(TempInt64, SizeOf(Int64));
+      
+      // FullWidth (BE)
+      TempInt32 := Integer(HostToNetwork(Cardinal(AFrameData.FullWidth)));
+      Stream.WriteBuffer(TempInt32, SizeOf(Integer));
+      
+      // FullHeight (BE)
+      TempInt32 := Integer(HostToNetwork(Cardinal(AFrameData.FullHeight)));
+      Stream.WriteBuffer(TempInt32, SizeOf(Integer));
       
       RectCount := Length(AFrameData.DirtyRects);
-      Stream.WriteBuffer(RectCount, SizeOf(Word));
+      TempWord := HostToNetwork(RectCount);
+      Stream.WriteBuffer(TempWord, SizeOf(Word));
       
       for I := 0 to RectCount - 1 do
       begin
         R := AFrameData.DirtyRects[I].Rect;
-        Stream.WriteBuffer(R, SizeOf(TRect));
+        // Rect (4x Integer BE)
+        TempRect.Left := Integer(HostToNetwork(Cardinal(R.Left)));
+        TempRect.Top := Integer(HostToNetwork(Cardinal(R.Top)));
+        TempRect.Right := Integer(HostToNetwork(Cardinal(R.Right)));
+        TempRect.Bottom := Integer(HostToNetwork(Cardinal(R.Bottom)));
+        Stream.WriteBuffer(TempRect, SizeOf(TRect));
+        
         DataLen := Length(AFrameData.DirtyRects[I].Data);
-        Stream.WriteBuffer(DataLen, SizeOf(Cardinal));
+        TempCardinal := HostToNetwork(DataLen);
+        Stream.WriteBuffer(TempCardinal, SizeOf(Cardinal));
+        
         if DataLen > 0 then
           Stream.WriteBuffer(AFrameData.DirtyRects[I].Data[0], DataLen);
       end;
