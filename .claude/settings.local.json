@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dir \"D:\\\\Progs\\\\02Business\\\\OmniSync\" /b)",
+      "Bash(findstr /i \"uSyncEngine\\\\|uTaskManager\")",
+      "Bash(dir \"D:\\\\Progs\" /b)"
+    ]
+  }
+}

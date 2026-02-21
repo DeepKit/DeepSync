@@ -720,7 +720,9 @@ begin
       while not FStopEvents do
       begin
         try
-          Response := DoGet('/rest/events?since=' + IntToStr(FLastEventID) + '&timeout=60');
+          // 降低长轮询超时，确保退出时 StopEventListener 能在几秒内结束线程
+          // 降低长轮询超时，确保退出时 StopEventListener 能更快结束
+          Response := DoGet('/rest/events?since=' + IntToStr(FLastEventID) + '&timeout=2');
           ProcessEvents(Response);
         except
           on E: Exception do
@@ -762,9 +764,16 @@ begin
     if WaitResult = WAIT_TIMEOUT then
     begin
       // 线程未在预期时间内结束（可能被 HTTP 请求阻塞）
-      // 不强制终止，但也不等待，设置为 FreeOnTerminate 让其自然结束
-      FEventThread.FreeOnTerminate := True;
-      FEventThread := nil; // 放弃引用
+      // 兜底强制终止，避免进程退出时被后台线程拖住
+      try
+        TerminateThread(FEventThread.Handle, 0);
+      except
+      end;
+      try
+        FreeAndNil(FEventThread);
+      except
+        FEventThread := nil;
+      end;
     end
     else
     begin

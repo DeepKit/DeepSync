@@ -14,6 +14,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Net.HttpClient,
   System.Net.URLClient, System.NetEncoding, System.Generics.Collections,
   System.Hash, System.DateUtils, Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows,
+  UniBase.Crypto, UniBase.Config,
   uCloudStorageInterface, uLogger;
 
 type
@@ -32,19 +33,21 @@ type
   private
     FProvider: TS3Provider;
     FAccessKeyId: string;
-    FSecretAccessKeyEnc: TBytes; // DPAPI/AES 加密后的密钥
+    FSecretAccessKeyEnc: TBytes;
     FEndpoint: string;
     FRegion: string;
     FUseSSL: Boolean;
-    FUsePathStyle: Boolean;  // True: endpoint/bucket/key, False: bucket.endpoint/key
-    FSignatureVersion: Integer;  // 2 or 4
+    FUsePathStyle: Boolean;
+    FSignatureVersion: Integer;
+    FUsePortableEncryption: Boolean;
+    FEncryptionKey: string;
 
     function GetSecretAccessKey: string;
     procedure SetSecretAccessKey(const Value: string);
+    function GetEncryptionKey: string;
   public
     constructor Create; reintroduce;
     
-    /// <summary>从预设创建配置</summary>
     class function CreateForProvider(AProvider: TS3Provider; const ARegion: string = ''): TS3Config;
     
     property Provider: TS3Provider read FProvider write FProvider;
@@ -55,6 +58,8 @@ type
     property UseSSL: Boolean read FUseSSL write FUseSSL;
     property UsePathStyle: Boolean read FUsePathStyle write FUsePathStyle;
     property SignatureVersion: Integer read FSignatureVersion write FSignatureVersion;
+    property UsePortableEncryption: Boolean read FUsePortableEncryption write FUsePortableEncryption;
+    property EncryptionKey: string read GetEncryptionKey write FEncryptionKey;
   end;
 
   /// <summary>S3 客户端</summary>
@@ -196,6 +201,61 @@ begin
   end;
 end;
 
+{ AES-256 portable encryption helpers using UniBase.Crypto }
+
+function AesEncryptString(const APlaintext, AKey: string): TBytes;
+var
+  AES: TAESCrypto;
+  KeyBytes, IV: TBytes;
+  Encrypted: TBytes;
+begin
+  SetLength(Result, 0);
+  if APlaintext.IsEmpty or AKey.IsEmpty then Exit;
+  
+  AES := TAESCrypto.Create(aes256, aesCBC);
+  try
+    KeyBytes := THashSHA2.GetHashBytes(AKey, THashSHA2.TSHA2Version.SHA256);
+    AES.SetKey(KeyBytes);
+    AES.GenerateIV;
+    IV := AES.IV;
+    
+    Encrypted := AES.Encrypt(TEncoding.UTF8.GetBytes(APlaintext));
+    
+    SetLength(Result, 16 + Length(Encrypted));
+    Move(IV[0], Result[0], 16);
+    Move(Encrypted[0], Result[16], Length(Encrypted));
+  finally
+    AES.Free;
+  end;
+end;
+
+function AesDecryptString(const ACiphertext: TBytes; const AKey: string): string;
+var
+  AES: TAESCrypto;
+  KeyBytes, IV, Encrypted, Decrypted: TBytes;
+begin
+  Result := '';
+  if Length(ACiphertext) < 17 then Exit;
+  
+  AES := TAESCrypto.Create(aes256, aesCBC);
+  try
+    KeyBytes := THashSHA2.GetHashBytes(AKey, THashSHA2.TSHA2Version.SHA256);
+    AES.SetKey(KeyBytes);
+    
+    SetLength(IV, 16);
+    Move(ACiphertext[0], IV[0], 16);
+    AES.SetIV(IV);
+    
+    SetLength(Encrypted, Length(ACiphertext) - 16);
+    Move(ACiphertext[16], Encrypted[0], Length(Encrypted));
+    
+    Decrypted := AES.Decrypt(Encrypted);
+    Result := TEncoding.UTF8.GetString(Decrypted);
+  finally
+    AES.Free;
+  end;
+end;
+
 { TS3Config }
 
 constructor TS3Config.Create;
@@ -209,6 +269,8 @@ begin
   FUseSSL := True;
   FUsePathStyle := False;
   FSignatureVersion := 4;
+  FUsePortableEncryption := False;
+  FEncryptionKey := '';
 end;
 
 class function TS3Config.CreateForProvider(AProvider: TS3Provider; const ARegion: string): TS3Config;
@@ -237,7 +299,7 @@ begin
       end;
     s3pMinIO:
       begin
-        Result.Region := 'us-east-1';  // MinIO 默认
+        Result.Region := 'us-east-1';
         Result.Endpoint := 'localhost:9000';
         Result.UsePathStyle := True;
         Result.UseSSL := False;
@@ -251,14 +313,48 @@ begin
   end;
 end;
 
-function TS3Config.GetSecretAccessKey: string;
+function TS3Config.GetEncryptionKey: string;
 begin
-  Result := UnprotectStringDpapi(FSecretAccessKeyEnc);
+  if FEncryptionKey.IsEmpty then
+    FEncryptionKey := GetConfig('S3.EncryptionKey', '');
+  Result := FEncryptionKey;
+end;
+
+function TS3Config.GetSecretAccessKey: string;
+var
+  Key: string;
+begin
+  Result := '';
+  if Length(FSecretAccessKeyEnc) = 0 then Exit;
+  
+  if FUsePortableEncryption then
+  begin
+    Key := EncryptionKey;
+    if Key.IsEmpty then
+      raise ECloudStorageException.Create('NO_KEY', 'AES encryption key not configured');
+    Result := AesDecryptString(FSecretAccessKeyEnc, Key);
+  end
+  else
+    Result := UnprotectStringDpapi(FSecretAccessKeyEnc);
 end;
 
 procedure TS3Config.SetSecretAccessKey(const Value: string);
+var
+  Key: string;
 begin
-  FSecretAccessKeyEnc := ProtectStringDpapi(Value);
+  if FUsePortableEncryption then
+  begin
+    Key := EncryptionKey;
+    if Key.IsEmpty then
+    begin
+      Key := TGUID.NewGuid.ToString;
+      SetConfig('S3.EncryptionKey', Key);
+      FEncryptionKey := Key;
+    end;
+    FSecretAccessKeyEnc := AesEncryptString(Value, Key);
+  end
+  else
+    FSecretAccessKeyEnc := ProtectStringDpapi(Value);
 end;
 
 { TS3Client }
@@ -575,28 +671,70 @@ begin
   end;
 end;
 
+function SafeParseXML(const AXml: string; out Doc: IXMLDocument; out ErrorMsg: string): Boolean;
+const
+  MAX_XML_SIZE = 10 * 1024 * 1024; // 10MB max XML size
+  MAX_NODE_DEPTH = 20;
+  MAX_CHILD_NODES = 10000;
+begin
+  Result := False;
+  ErrorMsg := '';
+  Doc := nil;
+  
+  // Size check
+  if Length(AXml) > MAX_XML_SIZE then
+  begin
+    ErrorMsg := 'XML response exceeds maximum allowed size';
+    Exit;
+  end;
+  
+  try
+    Doc := TXMLDocument.Create(nil);
+    Doc.Active := True;
+    Doc.LoadFromXML(AXml);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ErrorMsg := 'Failed to parse XML: ' + E.Message;
+      Doc := nil;
+    end;
+  end;
+end;
+
 function TS3Client.ParseListBucketResult(const AXml: string): TCloudListResult;
+const
+  MAX_CONTENTS = 10000;
+  MAX_PREFIXES = 1000;
 var
   Doc: IXMLDocument;
   Root, Node, Child: IXMLNode;
   Obj: TCloudObject;
   ObjList: TList<TCloudObject>;
   PrefixList: TList<string>;
-  I, J: Integer;
+  I, J, ContentCount, PrefixCount: Integer;
+  ErrorMsg: string;
 begin
   Result.IsTruncated := False;
   Result.NextContinuationToken := '';
   Result.TotalCount := 0;
   
+  if not SafeParseXML(AXml, Doc, ErrorMsg) then
+  begin
+    Logger.LogError('S3Client', 'ParseListBucketResult: ' + ErrorMsg);
+    Exit;
+  end;
+  
   ObjList := TList<TCloudObject>.Create;
   PrefixList := TList<string>.Create;
+  ContentCount := 0;
+  PrefixCount := 0;
   try
-    Doc := TXMLDocument.Create(nil);
-    Doc.Active := True;
-    Doc.LoadFromXML(AXml);
     Root := Doc.DocumentElement;
+    if Root = nil then Exit;
     
-    for I := 0 to Root.ChildNodes.Count - 1 do
+    // Limit iteration to prevent DoS
+    for I := 0 to Min(Root.ChildNodes.Count - 1, MAX_CONTENTS + MAX_PREFIXES) do
     begin
       Node := Root.ChildNodes[I];
       
@@ -606,13 +744,14 @@ begin
         Result.NextContinuationToken := Node.Text
       else if Node.NodeName = 'KeyCount' then
         Result.TotalCount := StrToIntDef(Node.Text, 0)
-      else if Node.NodeName = 'Contents' then
+      else if (Node.NodeName = 'Contents') and (ContentCount < MAX_CONTENTS) then
       begin
+        Inc(ContentCount);
         Obj.Clear;
         Obj.ObjectType := cotFile;
         Obj.Metadata := nil;
         
-        for J := 0 to Node.ChildNodes.Count - 1 do
+        for J := 0 to Min(Node.ChildNodes.Count - 1, 50) do
         begin
           Child := Node.ChildNodes[J];
           if Child.NodeName = 'Key' then
@@ -633,13 +772,16 @@ begin
           
         ObjList.Add(Obj);
       end
-      else if Node.NodeName = 'CommonPrefixes' then
+      else if (Node.NodeName = 'CommonPrefixes') and (PrefixCount < MAX_PREFIXES) then
       begin
-        for J := 0 to Node.ChildNodes.Count - 1 do
+        for J := 0 to Min(Node.ChildNodes.Count - 1, 100) do
         begin
           Child := Node.ChildNodes[J];
           if Child.NodeName = 'Prefix' then
+          begin
             PrefixList.Add(Child.Text);
+            Inc(PrefixCount);
+          end;
         end;
       end;
     end;
@@ -653,35 +795,44 @@ begin
 end;
 
 function TS3Client.ParseListAllMyBucketsResult(const AXml: string): TArray<string>;
+const
+  MAX_BUCKETS = 1000;
 var
   Doc: IXMLDocument;
   Root, Buckets, Node, Child: IXMLNode;
   BucketList: TList<string>;
-  I, J, K: Integer;
+  I, J, K, BucketCount: Integer;
+  ErrorMsg: string;
 begin
   BucketList := TList<string>.Create;
   try
-    Doc := TXMLDocument.Create(nil);
-    Doc.Active := True;
-    Doc.LoadFromXML(AXml);
-    Root := Doc.DocumentElement;
+    if not SafeParseXML(AXml, Doc, ErrorMsg) then
+    begin
+      Logger.LogError('S3Client', 'ParseListAllMyBucketsResult: ' + ErrorMsg);
+      Exit;
+    end;
     
-    for I := 0 to Root.ChildNodes.Count - 1 do
+    Root := Doc.DocumentElement;
+    if Root = nil then Exit;
+    
+    BucketCount := 0;
+    for I := 0 to Min(Root.ChildNodes.Count - 1, 10) do
     begin
       if Root.ChildNodes[I].NodeName = 'Buckets' then
       begin
         Buckets := Root.ChildNodes[I];
-        for J := 0 to Buckets.ChildNodes.Count - 1 do
+        for J := 0 to Min(Buckets.ChildNodes.Count - 1, MAX_BUCKETS) do
         begin
           Node := Buckets.ChildNodes[J];
           if Node.NodeName = 'Bucket' then
           begin
-            for K := 0 to Node.ChildNodes.Count - 1 do
+            for K := 0 to Min(Node.ChildNodes.Count - 1, 10) do
             begin
               Child := Node.ChildNodes[K];
               if Child.NodeName = 'Name' then
               begin
                 BucketList.Add(Child.Text);
+                Inc(BucketCount);
                 Break;
               end;
             end;
@@ -702,34 +853,35 @@ var
   Doc: IXMLDocument;
   Root, Node: IXMLNode;
   I: Integer;
+  ErrorMsg: string;
 begin
   Result := False;
   ACode := '';
   AMessage := '';
   ARequestId := '';
   
-  try
-    Doc := TXMLDocument.Create(nil);
-    Doc.Active := True;
-    Doc.LoadFromXML(AXml);
-    Root := Doc.DocumentElement;
-    
-    if Root.NodeName = 'Error' then
+  if not SafeParseXML(AXml, Doc, ErrorMsg) then
+  begin
+    Logger.LogDebug('S3Client', 'ParseError: ' + ErrorMsg);
+    Exit;
+  end;
+  
+  Root := Doc.DocumentElement;
+  if Root = nil then Exit;
+  
+  if Root.NodeName = 'Error' then
+  begin
+    Result := True;
+    for I := 0 to Min(Root.ChildNodes.Count - 1, 20) do
     begin
-      Result := True;
-      for I := 0 to Root.ChildNodes.Count - 1 do
-      begin
-        Node := Root.ChildNodes[I];
-        if Node.NodeName = 'Code' then
-          ACode := Node.Text
-        else if Node.NodeName = 'Message' then
-          AMessage := Node.Text
-        else if Node.NodeName = 'RequestId' then
-          ARequestId := Node.Text;
-      end;
+      Node := Root.ChildNodes[I];
+      if Node.NodeName = 'Code' then
+        ACode := Node.Text
+      else if Node.NodeName = 'Message' then
+        AMessage := Node.Text
+      else if Node.NodeName = 'RequestId' then
+        ARequestId := Node.Text;
     end;
-  except
-    // 忽略解析错误
   end;
 end;
 
@@ -738,14 +890,19 @@ var
   Doc: IXMLDocument;
   Root, Node: IXMLNode;
   I: Integer;
+  ErrorMsg: string;
 begin
   Result := '';
-  Doc := TXMLDocument.Create(nil);
-  Doc.Active := True;
-  Doc.LoadFromXML(AXml);
-  Root := Doc.DocumentElement;
+  if not SafeParseXML(AXml, Doc, ErrorMsg) then
+  begin
+    Logger.LogDebug('S3Client', 'ParseInitiateMultipartUploadResult: ' + ErrorMsg);
+    Exit;
+  end;
   
-  for I := 0 to Root.ChildNodes.Count - 1 do
+  Root := Doc.DocumentElement;
+  if Root = nil then Exit;
+  
+  for I := 0 to Min(Root.ChildNodes.Count - 1, 10) do
   begin
     Node := Root.ChildNodes[I];
     if Node.NodeName = 'UploadId' then
@@ -761,19 +918,24 @@ var
   Doc: IXMLDocument;
   Root, Node: IXMLNode;
   I: Integer;
+  ErrorMsg: string;
 begin
   Result := False;
   AETag := '';
   
-  Doc := TXMLDocument.Create(nil);
-  Doc.Active := True;
-  Doc.LoadFromXML(AXml);
+  if not SafeParseXML(AXml, Doc, ErrorMsg) then
+  begin
+    Logger.LogDebug('S3Client', 'ParseCompleteMultipartUploadResult: ' + ErrorMsg);
+    Exit;
+  end;
+  
   Root := Doc.DocumentElement;
+  if Root = nil then Exit;
   
   if Root.NodeName = 'CompleteMultipartUploadResult' then
   begin
     Result := True;
-    for I := 0 to Root.ChildNodes.Count - 1 do
+    for I := 0 to Min(Root.ChildNodes.Count - 1, 10) do
     begin
       Node := Root.ChildNodes[I];
       if Node.NodeName = 'ETag' then

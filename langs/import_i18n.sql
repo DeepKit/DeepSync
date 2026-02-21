@@ -363,6 +363,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.LogSection', 'ar-SA', 'سجل', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.DebugOutput', 'ar-SA', 'إخراج التصحيح', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.FileLogging', 'ar-SA', 'سجل الملف', '2025-12-28T23:32:30');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.LogInterval', 'ar-SA', 'Log display interval (files)', '2026-02-12T12:37:00');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.ResetDefaults', 'ar-SA', 'استعادة الافتراضي', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.RemoteSection', 'ar-SA', 'المزامنة عن بعد', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.MyDeviceID', 'ar-SA', 'معرف الجهاز الأصلي', '2025-12-28T23:32:30');
@@ -16092,6 +16093,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.LogSection', 'zh-CN', '日志', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.DebugOutput', 'zh-CN', '调试输出', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.FileLogging', 'zh-CN', '文件日志', '2025-12-28T23:32:30');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.LogInterval', 'zh-CN', '日志显示间隔 (文件)', '2026-02-12T12:37:00');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.ResetDefaults', 'zh-CN', '恢复默认', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.RemoteSection', 'zh-CN', '远程同步', '2025-12-28T23:32:30');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Settings.MyDeviceID', 'zh-CN', '本机设备 ID', '2025-12-28T23:32:30');

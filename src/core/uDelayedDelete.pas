@@ -84,7 +84,7 @@ end;
 
 class function TDelayedDeleteManager.GetRetentionDays: Integer;
 const
-  LegacyRegPath = 'Software\\MoveC\\syncLocal';
+  LegacyRegPath = 'Software\MoveC\syncLocal';
   LegacyRegValue = 'RecycleRetentionDays';
 var
   LDays: Integer;
@@ -174,7 +174,7 @@ begin
     if RelPath.StartsWith(BasePath, True) then
     begin
       RelPath := RelPath.Substring(Length(BasePath));
-      if (Length(RelPath) > 0) and ((RelPath[1] = '\\') or (RelPath[1] = '/')) then
+      if (Length(RelPath) > 0) and ((RelPath[1] = '\') or (RelPath[1] = '/')) then
         RelPath := RelPath.Substring(1);
     end;
     

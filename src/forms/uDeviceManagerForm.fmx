@@ -52,7 +52,7 @@ object DeviceManagerForm: TDeviceManagerForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #128241' '#35774#22791#31649#29702
+          Text = #55357#56561' '#35774#22791#31649#29702
         end
         object LayoutDeviceList: TLayout
           Align = Top
@@ -138,7 +138,7 @@ object DeviceManagerForm: TDeviceManagerForm
               Size.Height = 32.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #128203' '#31896#36148
+              Text = #55357#56523' '#31896#36148
             end
           end
           object LblDeviceName: TLabel
@@ -219,7 +219,7 @@ object DeviceManagerForm: TDeviceManagerForm
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #128465#65039' '#31227#38500#36873#20013
+              Text = #55357#56785#65039' '#31227#38500#36873#20013
             end
           end
           object BtnClose: TRectangle

@@ -90,24 +90,86 @@ end;
 
 function TFileSystemWatcher.TakeSnapshot: TDictionary<string, TSnapshotItem>;
 var
-  Files: TArray<string>;
-  F: string;
+  PendingDirs: TList<string>;
+  SearchRec: TSearchRec;
+  CurrentDir: string;
+  FullPath: string;
+  SearchPath: string;
   Key: string;
   Item: TSnapshotItem;
+
+  function StopRequested: Boolean;
+  begin
+    Result := (not FActive) or (Assigned(FStopEvent) and (FStopEvent.WaitFor(0) = wrSignaled));
+  end;
+
+  function BuildSearchPath(const Dir: string): string;
+  begin
+    if (Dir <> '') and not Dir.EndsWith('\') then
+      Result := Dir + '\*'
+    else
+      Result := Dir + '*';
+  end;
+
+  function CombinePath(const Dir, Name: string): string;
+  begin
+    if Dir.EndsWith('\') then
+      Result := Dir + Name
+    else
+      Result := Dir + '\' + Name;
+  end;
+
 begin
   Result := TDictionary<string, TSnapshotItem>.Create;
   if (FPath = '') or (not TDirectory.Exists(FPath)) then Exit;
-  // 使用高效文件枚举
-  Files := TFastFileEnumerator.GetFiles(FPath, FRecursive);
-  for F in Files do
-  begin
-    try
-      Key := F.ToLower;
-      Item.Hash := GetUtcTicks(TFile.GetLastWriteTimeUtc(F)) xor TFile.GetSize(F);
-      Item.OriginalPath := F;  // 保留原始路径
-      Result.AddOrSetValue(Key, Item);
-    except
+
+  PendingDirs := TList<string>.Create;
+  try
+    PendingDirs.Add(FPath);
+
+    while PendingDirs.Count > 0 do
+    begin
+      if StopRequested then Exit;
+
+      // FIFO/栈都可，这里用栈减少 Delete(0) 的移动开销
+      CurrentDir := PendingDirs[PendingDirs.Count - 1];
+      PendingDirs.Delete(PendingDirs.Count - 1);
+
+      SearchPath := BuildSearchPath(CurrentDir);
+      if FindFirst(SearchPath, faAnyFile, SearchRec) = 0 then
+      begin
+        try
+          repeat
+            if StopRequested then Break;
+
+            if (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
+            begin
+              FullPath := CombinePath(CurrentDir, SearchRec.Name);
+
+              if (SearchRec.Attr and faDirectory) <> 0 then
+              begin
+                if FRecursive then
+                  PendingDirs.Add(FullPath);
+              end
+              else
+              begin
+                try
+                  Key := FullPath.ToLower;
+                  Item.Hash := GetUtcTicks(TFile.GetLastWriteTimeUtc(FullPath)) xor TFile.GetSize(FullPath);
+                  Item.OriginalPath := FullPath;  // 保留原始路径
+                  Result.AddOrSetValue(Key, Item);
+                except
+                end;
+              end;
+            end;
+          until FindNext(SearchRec) <> 0;
+        finally
+          System.SysUtils.FindClose(SearchRec);
+        end;
+      end;
     end;
+  finally
+    PendingDirs.Free;
   end;
 end;
 
@@ -189,19 +251,32 @@ begin
 end;
 
 procedure TFileSystemWatcher.Stop;
+const
+  MAX_WAIT_MS = 5000;
 var
   ThreadRef: TThread;
+  WaitResult: DWORD;
 begin
   if not FActive then Exit;
   FActive := False;
   if Assigned(FStopEvent) then
     FStopEvent.SetEvent;
+
   // 先获取线程引用再等待和释放
   ThreadRef := FThread;
   FThread := nil;
   if Assigned(ThreadRef) then
   begin
-    ThreadRef.WaitFor;
+    // 正常情况下应能很快退出；若异常卡住，兜底强制终止，避免退出时主线程卡死
+    WaitResult := WaitForSingleObject(ThreadRef.Handle, MAX_WAIT_MS);
+    if WaitResult = WAIT_TIMEOUT then
+    begin
+      try
+        TerminateThread(ThreadRef.Handle, 0);
+      except
+      end;
+      WaitForSingleObject(ThreadRef.Handle, 1000);
+    end;
     ThreadRef.Free;
   end;
 end;
@@ -209,28 +284,52 @@ end;
 procedure TFileSystemWatcher.RunPolling;
 var
   OldSnap, NewSnap: TDictionary<string, TSnapshotItem>;
+  StopNow: Boolean;
 begin
   while FActive do
   begin
-    if FStopEvent.WaitFor(FIntervalMs) = wrSignaled then
+    if Assigned(FStopEvent) and (FStopEvent.WaitFor(FIntervalMs) = wrSignaled) then
       Break;
-    
-    FLock.Enter;
+
+    // 先复制旧快照（短锁）
+    OldSnap := TDictionary<string, TSnapshotItem>.Create;
     try
-      OldSnap := TDictionary<string, TSnapshotItem>.Create;
-      // 手动拷贝快照
-      for var Pair in FSnapshot do
-        OldSnap.AddOrSetValue(Pair.Key, Pair.Value);
+      FLock.Enter;
+      try
+        for var Pair in FSnapshot do
+          OldSnap.AddOrSetValue(Pair.Key, Pair.Value);
+      finally
+        FLock.Leave;
+      end;
+
+      // 如果收到停止信号，不再进行差分/回调
+      StopNow := (not FActive) or (Assigned(FStopEvent) and (FStopEvent.WaitFor(0) = wrSignaled));
+      if StopNow then
+        Break;
+
+      // 生成新快照（可能耗时，避免持锁）
       NewSnap := TakeSnapshot;
       try
+        StopNow := (not FActive) or (Assigned(FStopEvent) and (FStopEvent.WaitFor(0) = wrSignaled));
+        if StopNow then
+          Break;
+
         DiffAndNotify(OldSnap, NewSnap);
-        FreeAndNil(FSnapshot);
-        FSnapshot := NewSnap;
+
+        // 写回快照（短锁）
+        FLock.Enter;
+        try
+          FreeAndNil(FSnapshot);
+          FSnapshot := NewSnap;
+          NewSnap := nil;
+        finally
+          FLock.Leave;
+        end;
       finally
-        OldSnap.Free;
+        NewSnap.Free;
       end;
     finally
-      FLock.Leave;
+      OldSnap.Free;
     end;
   end;
 end;

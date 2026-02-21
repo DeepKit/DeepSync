@@ -9,6 +9,9 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.DateUtils, System.SyncObjs, System.Types, System.StrUtils,
   System.NetEncoding,
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows,
+  {$ENDIF}
   UniBase.i18n, UniBase.Manager, UniBase.MRU, UniBase.Types,
   uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock, uSoundNotification, uAppConfig,
   uQuickShareCrypto;
@@ -552,13 +555,22 @@ begin
 end;
 
 procedure TQuickShareManager.StopQueueProcessor;
+const
+  MAX_WAIT_MS = 8000;
+var
+  ThreadRef: TThread;
 begin
   FStopQueue := True;
   FQueueEvent.SetEvent;  // 唤醒线程
-  if Assigned(FQueueThread) then
+
+  ThreadRef := FQueueThread;
+  FQueueThread := nil;
+
+  if Assigned(ThreadRef) then
   begin
-    FQueueThread.WaitFor;
-    FreeAndNil(FQueueThread);
+    // 等待线程自行退出（优雅关闭，不强制终止）
+    ThreadRef.WaitFor;
+    ThreadRef.Free;
   end;
 end;
 
@@ -790,12 +802,21 @@ begin
 end;
 
 procedure TQuickShareManager.StopWatching;
+const
+  MAX_WAIT_MS = 8000;
+var
+  ThreadRef: TThread;
 begin
   FStopWatch := True;
-  if Assigned(FWatchThread) then
+
+  ThreadRef := FWatchThread;
+  FWatchThread := nil;
+
+  if Assigned(ThreadRef) then
   begin
-    FWatchThread.WaitFor;
-    FreeAndNil(FWatchThread);
+    // 等待线程自行退出（优雅关闭，不强制终止）
+    ThreadRef.WaitFor;
+    ThreadRef.Free;
   end;
 end;
 
@@ -1240,99 +1261,104 @@ begin
     
     // 加载接收的历史
     MRUItems := MRU.GetMRUItems(MRU_CATEGORY_RECEIVED, Limit);
-    for I := 0 to High(MRUItems) do
+    if Length(MRUItems) > 0 then
     begin
-      LMRUItem := MRUItems[I];
-      if LMRUItem.DisplayName = '' then Continue;
-      
-      try
-        LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
-        if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
-        begin
-          LJSONValue.Free;
-          Continue;
-        end;
-        LJSON := TJSONObject(LJSONValue);
+      for I := 0 to High(MRUItems) do
+      begin
+        LMRUItem := MRUItems[I];
+        if LMRUItem.DisplayName = '' then Continue;
+        
         try
-          LItem := TQuickShareItem.Create;
-          LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
-          LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
-          LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
-          LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
-          LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
-          LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
-          LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
-          LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
-          LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', True);
-          LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
-          LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
-          
-          // 验证文件是否仍然存在（对于文件类型）
-          if (LItem.ShareType = qstFile) and (not TFile.Exists(LItem.FilePath)) then
+          LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
+          if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
           begin
-            LItem.Free;
-            // 从 MRU 中移除无效项
-            MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, LMRUItem.ItemKey);
-            Continue;  // LJSON 由 finally 释放
+            LJSONValue.Free;
+            Continue;
           end;
-          
-          FLock.Enter;
+          LJSON := TJSONObject(LJSONValue);
           try
-            FReceivedItems.Add(LItem);
-            // 记录文件名以避免重复扫描
-            if LItem.FileName <> '' then
-              FLastScanFiles.AddOrSetValue(LItem.FileName, LItem.Timestamp);
+            LItem := TQuickShareItem.Create;
+            LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
+            LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
+            LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
+            LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
+            LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
+            LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
+            LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
+            LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
+            LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', True);
+            LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
+            LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
+            
+            // 验证文件是否仍然存在（对于文件类型）
+            if (LItem.ShareType = qstFile) and (not TFile.Exists(LItem.FilePath)) then
+            begin
+              LItem.Free;
+              // 从 MRU 中移除无效项
+              MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, LMRUItem.ItemKey);
+              Continue;  // LJSON 由 finally 释放
+            end;
+            
+            FLock.Enter;
+            try
+              FReceivedItems.Add(LItem);
+              // 记录文件名以避免重复扫描
+              if LItem.FileName <> '' then
+                FLastScanFiles.AddOrSetValue(LItem.FileName, LItem.Timestamp);
+            finally
+              FLock.Leave;
+            end;
           finally
-            FLock.Leave;
+            LJSON.Free;
           end;
-        finally
-          LJSON.Free;
+        except
         end;
-      except
-        // 忽略解析失败的项
       end;
     end;
     
     // 加载发送的历史
     MRUItems := MRU.GetMRUItems(MRU_CATEGORY_SENT, Limit);
-    for I := 0 to High(MRUItems) do
+    if Length(MRUItems) > 0 then
     begin
-      LMRUItem := MRUItems[I];
-      if LMRUItem.DisplayName = '' then Continue;
-      
-      try
-        LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
-        if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
-        begin
-          LJSONValue.Free;
-          Continue;
-        end;
-        LJSON := TJSONObject(LJSONValue);
+      for I := 0 to High(MRUItems) do
+      begin
+        LMRUItem := MRUItems[I];
+        if LMRUItem.DisplayName = '' then Continue;
+        
         try
-          LItem := TQuickShareItem.Create;
-          LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
-          LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
-          LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
-          LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
-          LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
-          LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
-          LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
-          LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
-          LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', False);
-          LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
-          LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
-          
-          FLock.Enter;
-          try
-            FSentItems.Add(LItem);
-          finally
-            FLock.Leave;
+          LJSONValue := TJSONObject.ParseJSONValue(LMRUItem.DisplayName);
+          if (LJSONValue = nil) or (not (LJSONValue is TJSONObject)) then
+          begin
+            LJSONValue.Free;
+            Continue;
           end;
-        finally
-          LJSON.Free;
+          LJSON := TJSONObject(LJSONValue);
+          try
+            LItem := TQuickShareItem.Create;
+            LItem.ID := GetJSONStr(LJSON, 'id', LMRUItem.ItemKey);
+            LItem.ShareType := TQuickShareType(GetJSONInt(LJSON, 'type', 0));
+            LItem.FileName := GetJSONStr(LJSON, 'fileName', '');
+            LItem.FilePath := GetJSONStr(LJSON, 'filePath', '');
+            LItem.TextContent := GetJSONStr(LJSON, 'textContent', '');
+            LItem.SenderDevice := GetJSONStr(LJSON, 'senderDevice', '');
+            LItem.Timestamp := StrToDateTimeDef(GetJSONStr(LJSON, 'timestamp', ''), Now);
+            LItem.FileSize := GetJSONInt64(LJSON, 'fileSize', 0);
+            LItem.IsReceived := GetJSONBool(LJSON, 'isReceived', False);
+            LItem.Priority := TQuickSharePriority(GetJSONInt(LJSON, 'priority', 0));
+            LItem.Status := TQuickShareStatus(GetJSONInt(LJSON, 'status', 2));
+            
+            FLock.Enter;
+            try
+              FSentItems.Add(LItem);
+            finally
+              FLock.Leave;
+            end;
+          finally
+            LJSON.Free;
+          end;
+        except
+          // 忽略解析失败的项
         end;
-      except
-        // 忽略解析失败的项
       end;
     end;
     

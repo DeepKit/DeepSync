@@ -1,4 +1,4 @@
-﻿unit uTaskManager;
+unit uTaskManager;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -73,6 +73,16 @@ type
     constructor Create(ATaskManager: TObject; const ATaskID, ATaskName: string);
   end;
   
+  // 日志回调辅助类 - 用于将同步引擎文件级日志转发到 UI
+  TSyncLogHelper = class
+  private
+    FTaskManager: TObject;  // TTaskManager
+    FTaskName: string;
+    procedure HandleLog(const Msg: string; Level: Integer);
+  public
+    constructor Create(ATaskManager: TObject; const ATaskName: string);
+  end;
+  
   TTaskManager = class
   private
     FLocalTasks: TObjectList<TOmniTask>;
@@ -89,6 +99,7 @@ type
     FRealtimeDatabases: TDictionary<string, TSyncDatabase>;  // 实时同步数据库连接
     FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
     FCompleteHelpers: TObjectDictionary<string, TSyncCompleteHelper>;  // 完成回调辅助类
+    FLogHelpers: TObjectDictionary<string, TSyncLogHelper>;  // 日志回调辅助类
     FIsDestroying: Boolean;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
@@ -174,6 +185,7 @@ uses
   UniBase.i18n,
   UniBase.Security,
   UniBase.MRU,
+  uAppConfig,
   uAliyunDriveClient,
   uOneDriveClient,
   uBaiduPanClient,
@@ -259,6 +271,25 @@ begin
     Mgr.DoLog(TFmt('TaskManager.Core.SyncCompleted', [FTaskName]), 0)
   else
     Mgr.DoLog(TFmt('TaskManager.Core.SyncFailed', [FTaskName]), 2);
+end;
+
+{ TSyncLogHelper }
+
+constructor TSyncLogHelper.Create(ATaskManager: TObject; const ATaskName: string);
+begin
+  inherited Create;
+  FTaskManager := ATaskManager;
+  FTaskName := ATaskName;
+end;
+
+procedure TSyncLogHelper.HandleLog(const Msg: string; Level: Integer);
+var
+  Mgr: TTaskManager;
+begin
+  Mgr := TTaskManager(FTaskManager);
+  if Mgr.FIsDestroying then Exit;
+  // OnLog 从后台线程调用，需要转发到主线程
+  Mgr.DoLogSync(Format('[%s] %s', [FTaskName, Msg]), Level);
 end;
 
 function IsPathNested(const Path1, Path2: string): Boolean;
@@ -408,6 +439,7 @@ begin
   FRealtimeDatabases := TDictionary<string, TSyncDatabase>.Create;
   FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
   FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
+  FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
   FIsDestroying := False;
   
   // 使用 UniBase.Config 管理 DB2 路径，默认 data\omnisync.db（相对 RootPath）
@@ -446,24 +478,70 @@ var
   CancelEvent: TEvent;
   RealtimeEngine: uSyncEngine.TSyncTask;
   RealtimeDb: TSyncDatabase;
+  {$IFDEF MSWINDOWS}
+  T0: UInt64;
+  {$ENDIF}
 begin
+  {$IFDEF MSWINDOWS}
+  T0 := GetTickCount64;
+  try
+    UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
+      [FRunningTaskIDs.Count, FRealtimeEngines.Count, FCancelTokens.Count]), 'OmniSync.TaskManager');
+  except
+  end;
+  {$ENDIF}
+
   FIsDestroying := True;
   
-  // 清理所有取消令牌
-  for CancelEvent in FCancelTokens.Values do
-    CancelEvent.Free;
-  FreeAndNil(FCancelTokens);
+  // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
+  try
+    if Assigned(FCancelTokens) then
+      for CancelEvent in FCancelTokens.Values do
+        CancelEvent.SetEvent;
+  except
+    on E: Exception do
+      UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
+  end;
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
+  except
+    on E: Exception do
+      UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
+  end;
+  {$ENDIF}
   
-  // 清理所有实时同步引擎
+  // 清理所有实时同步引擎（先 Stop，再 Free）
   for RealtimeEngine in FRealtimeEngines.Values do
   begin
+    {$IFDEF MSWINDOWS}
+    var LName := '';
+    try 
+      LName := RealtimeEngine.Name; 
+    except
+      on E: Exception do
+        LName := '(error)';
+    end;
+    try 
+      UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager'); 
+    except
+    end;
+    {$ENDIF}
     try
       RealtimeEngine.Stop;
       RealtimeEngine.Free;
     except
+      on E: Exception do
+        UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
     end;
   end;
   FreeAndNil(FRealtimeEngines);
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
+  except
+  end;
+  {$ENDIF}
   
   // 清理所有实时同步数据库连接
   for RealtimeDb in FRealtimeDatabases.Values do
@@ -471,11 +549,41 @@ begin
     try
       RealtimeDb.Free;
     except
+      on E: Exception do
+        UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
     end;
   end;
   FreeAndNil(FRealtimeDatabases);
+  
+  // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
+  // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
   FreeAndNil(FProgressHelpers);
   FreeAndNil(FCompleteHelpers);
+  FreeAndNil(FLogHelpers);
+  
+  // 最后清理取消令牌（已在前面 SetEvent）
+  try
+    if Assigned(FCancelTokens) then
+      for CancelEvent in FCancelTokens.Values do
+        CancelEvent.Free;
+  except
+    on E: Exception do
+      UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+  end;
+  FreeAndNil(FCancelTokens);
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
+  except
+  end;
+  {$ENDIF}
+  
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
+  except
+  end;
+  {$ENDIF}
   
   SaveLocalTasks;
   SaveCloudTasks;
@@ -487,6 +595,14 @@ begin
   FreeAndNil(FLocalTasks);
   FreeAndNil(FRemoteTasks);
   FreeAndNil(FCloudTasks);
+
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('Destroy end (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
+  except
+  end;
+  {$ENDIF}
+
   inherited;
 end;
 
@@ -1391,6 +1507,14 @@ begin
           end;
           EngineTask.Enabled := True;
           
+          // 应用全局同步默认参数（来自设置）
+          var Defaults := AppConfig.SyncTaskDefaults;
+          EngineTask.UseParallelCopy := Defaults.UseParallelCopy;
+          EngineTask.ParallelCopyThreads := Defaults.ParallelCopyThreads;
+          EngineTask.UseHashComparison := Defaults.UseHashComparison;
+          EngineTask.LogIntervalFiles := Defaults.LogIntervalFiles;
+          EngineTask.RealtimeIntervalMs := Defaults.RealtimeIntervalMs;
+          
           // 设置文件类型过滤规则
           var IgnoreRules := GetFileCategoryIgnore(TaskFileCategory);
           if IgnoreRules <> '' then
@@ -1409,32 +1533,52 @@ begin
           FCompleteHelpers.AddOrSetValue(TaskID, CompleteHelper);
           EngineTask.OnComplete := CompleteHelper.HandleComplete;
           
-          // 先执行一次完整同步
-          EngineTask.Execute;
-          
-          // 检查是否被取消
-          if CancelEvent.WaitFor(0) = wrSignaled then
-            WasCancelled := True;
-          
-          // 如果是实时同步模式且未取消，启动文件监控
-          if IsRealtimeMode and (not WasCancelled) then
-          begin
-            // 实时模式：保持 EngineTask/LocalDatabase 存活，并启动文件监控
-            KeepAlive := not FIsDestroying;
-            if KeepAlive then
-            begin
-              EngineTask.Start;  // Start 会调用 StartRealtime
+          // 设置日志回调（用于转发文件级日志到 UI）
+          var LogHelper := TSyncLogHelper.Create(Self, TaskName);
+          FLogHelpers.AddOrSetValue(TaskID, LogHelper);
+          EngineTask.OnLog := LogHelper.HandleLog;
 
-              // Register engine/db on main thread (no Synchronize)
-              TThread.Queue(nil,
-                procedure
-                begin
-                  if FIsDestroying then Exit;
-                  FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
-                  FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
-                  DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
-                end);
+          // 实时模式：先启动 Watcher 立即捕获新变化，再后台节流补偿扫描
+          // 手动模式：保持原有全速扫描行为
+          if IsRealtimeMode then
+          begin
+            // 检查是否被取消
+            if CancelEvent.WaitFor(0) = wrSignaled then
+              WasCancelled := True;
+
+            if not WasCancelled then
+            begin
+              // 实时模式：保持 EngineTask/LocalDatabase 存活，并启动文件监控
+              KeepAlive := not FIsDestroying;
+              if KeepAlive then
+              begin
+                EngineTask.Start;  // 先启动 Watcher，立即捕获新变化
+
+                // Register engine/db on main thread (no Synchronize)
+                TThread.Queue(nil,
+                  procedure
+                  begin
+                    if FIsDestroying then Exit;
+                    var IsNew := not FRealtimeEngines.ContainsKey(TaskID);
+                    FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
+                    FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                    if IsNew then
+                      DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
+                  end);
+
+                // 后台节流补偿扫描（降低磁盘 IO 压力）
+                EngineTask.ExecuteThrottled;
+              end;
             end;
+          end
+          else
+          begin
+            // 手动模式：全速执行一次完整同步
+            EngineTask.Execute;
+
+            // 检查是否被取消
+            if CancelEvent.WaitFor(0) = wrSignaled then
+              WasCancelled := True;
           end;
           
           // 同步完成（禁止 Synchronize）
@@ -1447,7 +1591,19 @@ begin
               // NOTE: 这里不要在 FIsDestroying 时直接 Exit；
               // 否则删除任务/退出应用时容易留下 CancelToken/RunningIDs，导致状态卡死。
 
-              IsActiveRealtime := IsRealtimeMode and KeepAlive and FRealtimeEngines.ContainsKey(TaskID);
+              // NOTE: 由于 TThread.Queue 的执行顺序在复杂 UI 场景下可能被其它队列任务打断，
+              // 这里不依赖“提前注册”的队列回调；在完成回调里做一次兜底注册，避免实时任务被误判为单次同步。
+              if IsRealtimeMode and KeepAlive and (not WasCancelled) and (not FIsDestroying) then
+              begin
+                if not FRealtimeEngines.ContainsKey(TaskID) then
+                begin
+                  FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
+                  FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                  DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
+                end;
+              end;
+
+              IsActiveRealtime := IsRealtimeMode and KeepAlive and (not WasCancelled) and FRealtimeEngines.ContainsKey(TaskID);
 
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
@@ -1497,6 +1653,7 @@ begin
                 // 清理 helper（字典拥有对象）
                 FProgressHelpers.Remove(TaskID);
                 FCompleteHelpers.Remove(TaskID);
+                FLogHelpers.Remove(TaskID);
               end;
             end);
         except
@@ -1528,6 +1685,7 @@ begin
 
                 FProgressHelpers.Remove(TaskID);
                 FCompleteHelpers.Remove(TaskID);
+                FLogHelpers.Remove(TaskID);
               end);
           end;
         end;
@@ -1556,6 +1714,11 @@ begin
   if FRealtimeEngines.TryGetValue(TaskID, RealtimeEngine) then
   begin
     DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 1);
+
+    // 先发出取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来
+    if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+      CancelEvent.SetEvent;
+
     try
       RealtimeEngine.Stop;
       RealtimeEngine.Free;
@@ -1583,6 +1746,7 @@ begin
     // 清理 helper（字典拥有对象）
     FProgressHelpers.Remove(TaskID);
     FCompleteHelpers.Remove(TaskID);
+    FLogHelpers.Remove(TaskID);
     
     FRunningTaskIDs.Remove(TaskID);
     Task.FStatus := otsPaused;

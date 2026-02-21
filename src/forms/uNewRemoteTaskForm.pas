@@ -58,6 +58,9 @@ type
   private
     FTaskData: TRemoteTaskData;
     FIsEdit: Boolean;
+    FDragging: Boolean;
+    FDragStart: TPointF;
+    LblFolderIDHint: TLabel;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure CreateDynamicControls;
@@ -65,6 +68,12 @@ type
     procedure ComboVersioningChange(Sender: TObject);
     function ValidateInput: Boolean;
     function GenerateFolderID: string;
+    procedure HandleTitleMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure HandleTitleMouseMove(Sender: TObject; Shift: TShiftState;
+      X, Y: Single);
+    procedure HandleTitleMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
   public
     property TaskData: TRemoteTaskData read FTaskData write FTaskData;
     property IsEdit: Boolean read FIsEdit write FIsEdit;
@@ -97,14 +106,70 @@ end;
 procedure TNewRemoteTaskForm.FormCreate(Sender: TObject);
 begin
   FIsEdit := False;
+  FDragging := False;
   FTaskData.Enabled := True;
   CreateDynamicControls;
   ApplyTheme;
   InitializeUI;
+  
+  // 标题栏拖动支持
+  LblTitle.Cursor := crSizeAll;
+  LblTitle.HitTest := True;
+  LblTitle.OnMouseDown := HandleTitleMouseDown;
+  LblTitle.OnMouseMove := HandleTitleMouseMove;
+  LblTitle.OnMouseUp := HandleTitleMouseUp;
+end;
+
+procedure TNewRemoteTaskForm.HandleTitleMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if Button = TMouseButton.mbLeft then
+  begin
+    FDragging := True;
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewRemoteTaskForm.HandleTitleMouseMove(Sender: TObject;
+  Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if FDragging then
+  begin
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    Left := Left + Round(Pt.X - FDragStart.X);
+    Top := Top + Round(Pt.Y - FDragStart.Y);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewRemoteTaskForm.HandleTitleMouseUp(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  if Button = TMouseButton.mbLeft then
+    FDragging := False;
 end;
 
 procedure TNewRemoteTaskForm.CreateDynamicControls;
 begin
+  // 文件夹ID说明
+  LblFolderIDHint := TLabel.Create(Self);
+  LblFolderIDHint.Parent := RectPanel;
+  LblFolderIDHint.Position.X := EditFolderID.Position.X;
+  LblFolderIDHint.Position.Y := EditFolderID.Position.Y + EditFolderID.Height + 2;
+  LblFolderIDHint.Width := 432;
+  LblFolderIDHint.Height := 32;
+  LblFolderIDHint.WordWrap := True;
+  LblFolderIDHint.StyledSettings := [];
+
   // 同步类型说明
   LblSyncTypeHint := TLabel.Create(Self);
   LblSyncTypeHint.Parent := RectPanel;
@@ -177,6 +242,10 @@ begin
   LblDevices.TextSettings.FontColor := TAppTheme.TextPrimary;
   
   // 说明标签样式
+  LblFolderIDHint.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblFolderIDHint.TextSettings.Font.Size := 11;
+  LblFolderIDHint.TextSettings.FontColor := TAppTheme.TextMuted;
+
   LblSyncTypeHint.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblSyncTypeHint.TextSettings.Font.Size := 11;
   LblSyncTypeHint.TextSettings.FontColor := TAppTheme.TextMuted;
@@ -220,6 +289,7 @@ begin
   
   // 生成默认ID
   EditFolderID.Text := GenerateFolderID;
+  LblFolderIDHint.Text := T('RemoteTask.FolderIDHintNew');
   
   // 同步类型
   ComboSyncType.Items.Clear;
@@ -248,6 +318,7 @@ begin
   EditFolderLabel.Text := AData.FolderLabel;
   EditFolderID.Text := AData.FolderID;
   EditFolderID.ReadOnly := True; // 编辑时不可修改ID
+  LblFolderIDHint.Text := T('RemoteTask.FolderIDHintEdit');
   EditLocalPath.Text := AData.LocalPath;
   ComboSyncType.ItemIndex := AData.SyncType;
   ComboVersioning.ItemIndex := AData.VersioningMode;

@@ -366,9 +366,9 @@ begin
   // 移除引号
   Result := StringReplace(Result, '"', '', [rfReplaceAll]);
   Result := Result.ToLower;
-  // 分片上传的 ETag 包含 "-"，不能直接与 MD5 比较
-  if Pos('-', Result) > 0 then
-    Result := '';  // 无法比较
+  // 分片上传的 ETag 包含 "-"，虽然不能直接与 MD5 比较，但仍需保留供参考
+  // if Pos('-', Result) > 0 then
+  //   Result := '';  // 无法比较
 end;
 
 function TS3SyncProvider.ScanLocalFiles: TDictionary<string, TS3SyncItem>;

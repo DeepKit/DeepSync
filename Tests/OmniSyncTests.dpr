@@ -15,6 +15,8 @@ uses
   DUnitX.Loggers.Xml.NUnit,
   {$ENDIF }
   DUnitX.TestFramework,
+  // FireDAC console mode - prevents VCL dialog popups in console test runner
+  FireDAC.ConsoleUI.Wait,
   TestTaskManager in 'TestTaskManager.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',
@@ -27,7 +29,9 @@ uses
   TestParallelTransfer in 'TestParallelTransfer.pas',
   TestStress in 'TestStress.pas',
   TestCompatibility in 'TestCompatibility.pas',
-  TestCloudStorage in 'TestCloudStorage.pas';
+  TestCloudStorage in 'TestCloudStorage.pas',
+  TestSyncIntegration in 'TestSyncIntegration.pas',
+  TestUserBehavior in 'TestUserBehavior.pas';
 
 {$IFNDEF TESTINSIGHT}
 var
@@ -38,7 +42,8 @@ var
 {$ENDIF}
 
 begin
-  ReportMemoryLeaksOnShutdown := True;
+  // Disabled: MessageBox dialog blocks console test runner on exit
+  ReportMemoryLeaksOnShutdown := False;
 {$IFDEF TESTINSIGHT}
   TestInsight.DUnitX.RunRegisteredTests;
 {$ELSE}

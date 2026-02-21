@@ -3,9 +3,9 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
   Top = 0
   BorderStyle = None
   Caption = ''
-  ClientHeight = 540
+  ClientHeight = 700
   ClientWidth = 600
-  Position = ScreenCenter
+  Position = OwnerFormCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -14,18 +14,18 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
   object RectBackground: TRectangle
     Align = Client
     Size.Width = 600.000000000000000000
-    Size.Height = 540.000000000000000000
+    Size.Height = 700.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
     object LayoutContent: TLayout
       Align = Center
       Size.Width = 480.000000000000000000
-      Size.Height = 500.000000000000000000
+      Size.Height = 660.000000000000000000
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
         Size.Width = 480.000000000000000000
-        Size.Height = 500.000000000000000000
+        Size.Height = 660.000000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         object ShadowEffect: TShadowEffect
@@ -46,7 +46,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #127760' '#26032#24314#36828#31243#21516#27493#20219#21153
+          Text = #55356#57104' '#26032#24314#36828#31243#21516#27493#20219#21153
         end
         object LblFolderLabel: TLabel
           Position.X = 24.000000000000000000
@@ -167,7 +167,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Position.X = 24.000000000000000000
           Position.Y = 372.000000000000000000
           Size.Width = 432.000000000000000000
-          Size.Height = 76.000000000000000000
+          Size.Height = 120.000000000000000000
           Size.PlatformDefault = False
           TabOrder = 5
           DisableFocusEffect = True
@@ -181,7 +181,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Margins.Left = 24.000000000000000000
           Margins.Right = 24.000000000000000000
           Margins.Bottom = 24.000000000000000000
-          Position.Y = 436.000000000000000000
+          Position.Y = 596.000000000000000000
           Size.Width = 432.000000000000000000
           Size.Height = 40.000000000000000000
           Size.PlatformDefault = False

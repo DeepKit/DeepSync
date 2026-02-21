@@ -50,7 +50,8 @@ type
     procedure UpdateStatusAppearance;
     procedure UpdateSyncTypeBadge;
     procedure CreatePopupMenu;
-    procedure HandleCardMouseUp(Sender: TObject; Button: TMouseButton; 
+    procedure HandlePopupMenuPopup(Sender: TObject);
+    procedure HandleCardMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Single);
     procedure MenuStartClick(Sender: TObject);
     procedure MenuPauseClick(Sender: TObject);
@@ -88,8 +89,15 @@ begin
   CreatePopupMenu;
   ApplyTheme;
   
-  // 绑定右键事件
-  CardRect.OnMouseUp := HandleCardMouseUp;
+  // 绑定右键菜单（FMX 原生 PopupMenu 行为在部分场景下可能不触发，
+  // 这里同时绑定 MouseDown 做兜底）
+  CardRect.PopupMenu := FPopupMenu;
+  LayoutContent.PopupMenu := FPopupMenu;
+  BtnAction.PopupMenu := FPopupMenu;
+  BtnDelete.PopupMenu := FPopupMenu;
+
+  CardRect.OnMouseDown := HandleCardMouseDown;
+  LayoutContent.OnMouseDown := HandleCardMouseDown;
 end;
 
 destructor TTaskCardFrame.Destroy;
@@ -103,6 +111,7 @@ var
   MenuItem: TMenuItem;
 begin
   FPopupMenu := TPopupMenu.Create(Self);
+  FPopupMenu.OnPopup := HandlePopupMenuPopup;
   
   // 开始/继续
   MenuItem := TMenuItem.Create(FPopupMenu);
@@ -139,29 +148,31 @@ begin
   FPopupMenu.AddObject(MenuItem);
 end;
 
-procedure TTaskCardFrame.HandleCardMouseUp(Sender: TObject; Button: TMouseButton;
+procedure TTaskCardFrame.HandlePopupMenuPopup(Sender: TObject);
+begin
+  // 在菜单弹出前刷新可用项（避免依赖鼠标事件是否触发）
+  if Assigned(FPopupMenu) and (FPopupMenu.ItemsCount >= 2) then
+  begin
+    FPopupMenu.Items[0].Enabled := (FStatus <> ssRunning); // 开始
+    FPopupMenu.Items[1].Enabled := (FStatus = ssRunning);  // 暂停
+  end;
+end;
+
+procedure TTaskCardFrame.HandleCardMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Single);
 var
   ScreenPos: TPointF;
 begin
-  if Button = TMouseButton.mbRight then
-  begin
-    // 更新菜单项状态
-    if FPopupMenu.ItemsCount >= 2 then
-    begin
-      // 根据当前状态启用/禁用菜单项
-      FPopupMenu.Items[0].Enabled := (FStatus <> ssRunning); // 开始
-      FPopupMenu.Items[1].Enabled := (FStatus = ssRunning);  // 暂停
-    end;
-    
-    // 计算屏幕坐标
-    ScreenPos := CardRect.LocalToAbsolute(TPointF.Create(X, Y));
-    if Assigned(Self.Scene) then
-      ScreenPos := Self.Scene.LocalToScreen(ScreenPos);
-    
-    // 显示右键菜单
-    FPopupMenu.Popup(ScreenPos.X, ScreenPos.Y);
-  end;
+  if Button <> TMouseButton.mbRight then Exit;
+  if not Assigned(FPopupMenu) then Exit;
+
+  HandlePopupMenuPopup(nil);
+
+  ScreenPos := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+  if Assigned(Self.Scene) then
+    ScreenPos := Self.Scene.LocalToScreen(ScreenPos);
+
+  FPopupMenu.Popup(ScreenPos.X, ScreenPos.Y);
 end;
 
 procedure TTaskCardFrame.MenuStartClick(Sender: TObject);

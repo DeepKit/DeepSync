@@ -244,9 +244,9 @@ begin
   FilterTasksByType(stLocal);  // 默认显示局域网任务
   UpdateStatusBar;
 
-  // Ensure the client area does not overlap the bottom log panel
+  // 任务区与底部日志均使用 Align 布局，不需要再额外用 Margins.Bottom 预留空间
   LayoutLog.Visible := True;
-  LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
+  LayoutCards.Margins.Bottom := 0;
   
   Log(T('App.Started'), 0);
   Log(T('App.StartedFMX'), 0);
@@ -279,8 +279,17 @@ procedure TMainForm.FormDestroy(Sender: TObject);
 {$IFDEF MSWINDOWS}
 var
   HK: TGlobalHotkeyManager;
+  T0: UInt64;
 {$ENDIF}
 begin
+  {$IFDEF MSWINDOWS}
+  T0 := GetTickCount64;
+  try
+    UBLogger.Info('MainForm.FormDestroy begin', 'OmniSync.MainForm');
+  except
+  end;
+  {$ENDIF}
+
   // 立即设置标志，阻止所有后续事件回调
   FIsDestroying := True;
   
@@ -308,13 +317,18 @@ begin
   end;
   {$ENDIF}
   
-  // 先释放 TaskManager，确保后台任务停止
-  // 这样可以避免后台线程访问已释放的资源
+  // 释放 TaskManager（内部已尽量避免无限等待）
   try
     FreeAndNil(FTaskManager);
   except
     // 忽略释放异常
   end;
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('MainForm.FormDestroy after TaskManager freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.MainForm');
+  except
+  end;
+  {$ENDIF}
   
   {$IFDEF MSWINDOWS}
   // 清除托盘图标回调后再释放
@@ -395,6 +409,13 @@ begin
     FTaskCards.Clear;
     FreeAndNil(FTaskCards);
   end;
+
+  {$IFDEF MSWINDOWS}
+  try
+    UBLogger.Info(Format('MainForm.FormDestroy end (%dms)', [GetTickCount64 - T0]), 'OmniSync.MainForm');
+  except
+  end;
+  {$ENDIF}
 end;
 
 procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);
@@ -420,7 +441,15 @@ begin
     Log(T('App.Minimized'), 0);
   end
   else
+  begin
+    // 立即隐藏窗口，让用户感觉已退出，后台继续清理
+    {$IFDEF MSWINDOWS}
+    ShowWindow(FMX.Platform.Win.FormToHWND(Self), SW_HIDE);
+    {$ELSE}
+    Self.Hide;
+    {$ENDIF}
     Action := TCloseAction.caFree;
+  end;
 end;
 
 {$IFDEF MSWINDOWS}
@@ -748,13 +777,11 @@ begin
   begin
     FCenterMemo.Visible := True;
     LayoutLog.Visible := False;
-    LayoutCards.Margins.Bottom := 0;
   end
   else
   begin
     FCenterMemo.Visible := False;
     LayoutLog.Visible := True;
-    LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
   end;
   
   // 隐藏快传界面（如果不在快传页）
@@ -765,10 +792,6 @@ begin
   if (NavItem <> navScreenShare) and Assigned(FScreenShareForm) then
     FScreenShareForm.Visible := False;
   
-  // Ensure the client area does not overlap the bottom log panel
-  LayoutLog.Visible := True;
-  LayoutCards.Margins.Bottom := LayoutLog.Height + LayoutLog.Margins.Bottom;
-
   case NavItem of
     navLocalTasks:
       begin
@@ -959,7 +982,6 @@ begin
   Card.OnPauseClick := HandleTaskPauseClick;
   Card.OnDeleteClick := HandleTaskDeleteClick;
   Card.OnEditClick := HandleTaskEditClick;
-  Card.OnClick := HandleTaskCardClick;
   
   FTaskCards.Add(Card);
   
@@ -1060,7 +1082,14 @@ begin
         end;
         
         if DeleteResult then
-          Log(TFmt('Main.Tasks.TaskDeleted', [TaskName]), 0)
+        begin
+          Log(TFmt('Main.Tasks.TaskDeleted', [TaskName]), 0);
+          // 立刻刷新列表，避免 UI 事件/队列未及时执行导致卡片残留
+          LoadTasksFromManager;
+          FilterTasksByType(FCurrentFilter);
+          UpdateStatusBar;
+          UpdateEmptyState;
+        end
         else
           Log(TFmt('Main.Tasks.DeleteFailed', [TaskName]), 2);
       end
@@ -1172,19 +1201,30 @@ begin
   if Assigned(Task) then
     RemovedName := Task.Name;
 
-  // Rebuild UI on the main thread.
-  // NOTE: TaskManager may free the Task object shortly after this callback.
-  TThread.Queue(nil,
-    procedure
-    begin
-      if FIsDestroying then Exit;
-      LoadTasksFromManager;
-      FilterTasksByType(FCurrentFilter);
-      UpdateStatusBar;
-      UpdateEmptyState;
-      if RemovedName <> '' then
-        Log(TFmt('Main.Tasks.CardRemoved', [RemovedName, IntToStr(FTaskCards.Count)]), 0);
-    end);
+  // 若回调本就在主线程，直接刷新 UI，避免队列积压导致“删了但卡片还在”。
+  if TThread.Current.ThreadID = MainThreadID then
+  begin
+    LoadTasksFromManager;
+    FilterTasksByType(FCurrentFilter);
+    UpdateStatusBar;
+    UpdateEmptyState;
+    if RemovedName <> '' then
+      Log(TFmt('Main.Tasks.CardRemoved', [RemovedName, IntToStr(FTaskCards.Count)]), 0);
+  end
+  else
+  begin
+    TThread.Queue(nil,
+      procedure
+      begin
+        if FIsDestroying then Exit;
+        LoadTasksFromManager;
+        FilterTasksByType(FCurrentFilter);
+        UpdateStatusBar;
+        UpdateEmptyState;
+        if RemovedName <> '' then
+          Log(TFmt('Main.Tasks.CardRemoved', [RemovedName, IntToStr(FTaskCards.Count)]), 0);
+      end);
+  end;
 end;
 
 procedure TMainForm.HandleTaskUpdated(Sender: TObject; Task: TOmniTask);
@@ -1596,7 +1636,7 @@ begin
   {$IFDEF MSWINDOWS}
   // 磁盘空间信息
   DriveLetter := System.IOUtils.TPath.GetDocumentsPath[1];
-  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
+  if GetDiskFreeSpaceEx(PChar(DriveLetter + ':\'), FreeBytes, TotalBytes, @TotalFreeBytes) then
   begin
     UsedPercent := ((TotalBytes - FreeBytes) / TotalBytes) * 100;
     ALines.Add(T('Main.Logs.ExportSeparator'));

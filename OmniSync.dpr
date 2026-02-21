@@ -49,8 +49,8 @@ uses
   uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
   uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
   uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
-  uOneDriveClient in 'src\\core\\uOneDriveClient.pas',
-  uBaiduPanClient in 'src\\core\\uBaiduPanClient.pas',
+  uOneDriveClient in 'src\core\uOneDriveClient.pas',
+  uBaiduPanClient in 'src\core\uBaiduPanClient.pas',
   uLanguageImporter in 'src\core\uLanguageImporter.pas';
 
 {$R *.res}

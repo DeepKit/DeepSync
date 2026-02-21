@@ -46,6 +46,8 @@ type
     SwitchDebugOutput: TSwitch;
     LblFileLogging: TLabel;
     SwitchFileLogging: TSwitch;
+    LblLogInterval: TLabel;
+    SpinLogInterval: TSpinBox;
     LayoutButtons: TLayout;
     BtnSave: TRectangle;
     LblBtnSave: TLabel;
@@ -685,6 +687,7 @@ begin
   LblCleanupInterval.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblDebugOutput.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblFileLogging.TextSettings.FontColor := TAppTheme.TextPrimary;
+  LblLogInterval.TextSettings.FontColor := TAppTheme.TextPrimary;
   
   // 保存按钮
   BtnSave.Fill.Color := TAppTheme.Primary;
@@ -731,6 +734,7 @@ begin
   LblLogTitle.Text := '📝 ' + T('Settings.LogSection');
   LblDebugOutput.Text := T('Settings.DebugOutput');
   LblFileLogging.Text := T('Settings.FileLogging');
+  LblLogInterval.Text := T('Settings.LogInterval');
   
   // 按钮
   LblBtnSave.Text := '💾 ' + T('Common.Save');
@@ -748,6 +752,8 @@ begin
   SpinRetentionDays.Max := 90;
   SpinCleanupInterval.Min := 1;
   SpinCleanupInterval.Max := 168;  // 7 days
+  SpinLogInterval.Min := 1;
+  SpinLogInterval.Max := 1000;
 end;
 
 procedure TSettingsForm.LoadSettings;
@@ -772,6 +778,7 @@ begin
   // 日志设置
   SwitchDebugOutput.IsChecked := Config.Log.EnableDebugOutput;
   SwitchFileLogging.IsChecked := Config.Log.EnableFileLogging;
+  SpinLogInterval.Value := Config.SyncTaskDefaults.LogIntervalFiles;
   
   // 快传设置
   if Assigned(FSwitchSoundNotification) then
@@ -851,6 +858,7 @@ begin
   SyncDefaults.UseParallelCopy := SwitchParallelCopy.IsChecked;
   SyncDefaults.ParallelCopyThreads := Trunc(SpinParallelThreads.Value);
   SyncDefaults.UseHashComparison := SwitchHashCompare.IsChecked;
+  SyncDefaults.LogIntervalFiles := Trunc(SpinLogInterval.Value);
   Config.SyncTaskDefaults := SyncDefaults;
   
   // 文件复制设置

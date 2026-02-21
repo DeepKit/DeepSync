@@ -1,4 +1,4 @@
-﻿unit uPathSecurity;
+unit uPathSecurity;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils, Winapi.Windows,
+  System.SysUtils, System.IOUtils, System.NetEncoding, Winapi.Windows,
   UniBase.i18n;
 
 type
@@ -16,10 +16,14 @@ type
     pvrAbsolutePathOutsideRoot,
     pvrContainsInvalidChars,
     pvrSymlinkDetected,
-    pvrEmpty
+    pvrEmpty,
+    pvrInvalidEncoding
   );
 
   TPathSecurity = class
+  private
+    class function DecodeUrlEncoding(const APath: string): string;
+    class function HasUrlEncodedTraversal(const APath: string): Boolean;
   public
     class function ValidatePath(const APath: string; const ARootPath: string = ''): TPathValidationResult;
     class function IsPathTraversalAttempt(const APath: string): Boolean;
@@ -28,9 +32,37 @@ type
     class function NormalizePath(const APath: string): string;
     class function IsPathWithinRoot(const APath: string; const ARootPath: string): Boolean;
     class function GetValidationErrorMessage(AResult: TPathValidationResult): string;
+    class function SanitizePath(const APath: string): string;
   end;
 
 implementation
+
+class function TPathSecurity.DecodeUrlEncoding(const APath: string): string;
+begin
+  try
+    Result := TNetEncoding.URL.Decode(APath);
+  except
+    Result := APath;
+  end;
+end;
+
+class function TPathSecurity.HasUrlEncodedTraversal(const APath: string): Boolean;
+var
+  DecodedPath: string;
+  UpperPath: string;
+begin
+  Result := False;
+  UpperPath := APath.ToUpper;
+  
+  // Check for URL-encoded traversal patterns
+  // %2e = '.', %2E = '.', %5c = '\', %5C = '\', %2f = '/', %2F = '/'
+  if UpperPath.Contains('%2E') or UpperPath.Contains('%5C') or UpperPath.Contains('%2F') then
+  begin
+    DecodedPath := DecodeUrlEncoding(APath);
+    if IsPathTraversalAttempt(DecodedPath) then
+      Result := True;
+  end;
+end;
 
 class function TPathSecurity.IsPathTraversalAttempt(const APath: string): Boolean;
 var
@@ -41,6 +73,7 @@ begin
   
   NormalizedPath := APath.Replace('/', '\');
   
+  // Standard traversal patterns
   if NormalizedPath.Contains('..\') or 
      NormalizedPath.Contains('\..\') or
      NormalizedPath.EndsWith('\..') or
@@ -105,25 +138,36 @@ end;
 
 class function TPathSecurity.ValidatePath(const APath: string; const ARootPath: string = ''): TPathValidationResult;
 var
-  S: string;
+  S, DecodedPath: string;
 begin
-  // 统一在此处做 Trim，避免出现纯空白路径被当作有效路径
+  // Trim whitespace
   S := APath.Trim;
   if S.IsEmpty then
     Exit(pvrEmpty);
   
-  if IsPathTraversalAttempt(S) then
+  // Check for URL-encoded traversal attacks
+  if HasUrlEncodedTraversal(S) then
     Exit(pvrContainsTraversal);
   
-  if ContainsInvalidPathChars(S) then
+  // Decode URL encoding for further checks
+  DecodedPath := DecodeUrlEncoding(S);
+  
+  // Check for standard traversal patterns
+  if IsPathTraversalAttempt(DecodedPath) then
+    Exit(pvrContainsTraversal);
+  
+  // Check for invalid characters in decoded path
+  if ContainsInvalidPathChars(DecodedPath) then
     Exit(pvrContainsInvalidChars);
   
-  if TFile.Exists(S) or TDirectory.Exists(S) then
-    if IsSymbolicLink(S) then
+  // Check for symbolic links
+  if TFile.Exists(DecodedPath) or TDirectory.Exists(DecodedPath) then
+    if IsSymbolicLink(DecodedPath) then
       Exit(pvrSymlinkDetected);
   
+  // Check if within root
   if not ARootPath.IsEmpty then
-    if not IsPathWithinRoot(S, ARootPath) then
+    if not IsPathWithinRoot(DecodedPath, ARootPath) then
       Exit(pvrAbsolutePathOutsideRoot);
   
   Result := pvrValid;
@@ -138,9 +182,24 @@ begin
     pvrContainsInvalidChars: Result := T('PathSecurity.InvalidChars');
     pvrSymlinkDetected: Result := T('PathSecurity.SymlinkDetected');
     pvrEmpty: Result := T('PathSecurity.Empty');
+    pvrInvalidEncoding: Result := T('PathSecurity.InvalidEncoding');
   else
     Result := T('PathSecurity.UnknownError');
   end;
+end;
+
+class function TPathSecurity.SanitizePath(const APath: string): string;
+begin
+  Result := APath.Trim;
+  // Remove any null bytes
+  Result := Result.Replace(#0, '');
+  // Decode URL encoding
+  Result := DecodeUrlEncoding(Result);
+  // Normalize path separators
+  Result := Result.Replace('/', '\');
+  // Remove leading/trailing path separators for relative paths
+  while Result.StartsWith('\') do
+    Result := Result.Remove(0, 1);
 end;
 
 end.

@@ -1,4 +1,4 @@
-﻿unit uSyncDatabase;
+unit uSyncDatabase;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -9,7 +9,7 @@ uses
   Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, Data.DB, System.Generics.Collections,
   System.SyncObjs,
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Stan.Async,
-  FireDAC.DApt, FireDAC.UI.Intf, FireDAC.VCLUI.Wait, FireDAC.Comp.UI,
+  FireDAC.DApt, FireDAC.UI.Intf,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
   FireDAC.Stan.Param, System.Hash, UniBase.i18n, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
@@ -1306,54 +1306,56 @@ function TSyncDatabase.BatchUpdateFileStates(const AStates: TArray<TFileState>):
 var
   I: Integer;
   Q: TFDQuery;
+  ErrorMsg: string;
 begin
   Result := False;
   if Length(AStates) = 0 then Exit(True);
   
   FDatabaseLock.Enter;
   try
+    Q := TFDQuery.Create(nil);
     try
-      Q := TFDQuery.Create(nil);
+      Q.Connection := FConnection;
+      FConnection.StartTransaction;
       try
-        Q.Connection := FConnection;
-        FConnection.StartTransaction;
-        try
-          Q.SQL.Text :=
-            'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
-            'file_size, modified_time, last_sync_time, sync_status, ' +
-            'exists_in_source, exists_in_target, updated_at) ' +
-            'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
-            ':modified_time, :last_sync_time, :sync_status, ' +
-            ':exists_in_source, :exists_in_target, CURRENT_TIMESTAMP)';
-          Q.Prepare;
-          
-          for I := 0 to High(AStates) do
-          begin
-            Q.ParamByName('task_id').AsInteger := AStates[I].TaskID;
-            Q.ParamByName('file_path').AsString := AStates[I].FilePath;
-            Q.ParamByName('file_hash').AsString := AStates[I].FileHash;
-            Q.ParamByName('file_size').AsLargeInt := AStates[I].FileSize;
-            Q.ParamByName('modified_time').AsDateTime := AStates[I].ModifiedTime;
-            Q.ParamByName('last_sync_time').AsDateTime := AStates[I].LastSyncTime;
-            Q.ParamByName('sync_status').AsString := AStates[I].SyncStatus;
-            Q.ParamByName('exists_in_source').AsBoolean := AStates[I].ExistsInSource;
-            Q.ParamByName('exists_in_target').AsBoolean := AStates[I].ExistsInTarget;
-            Q.ExecSQL;
-          end;
-          
-          FConnection.Commit;
-          Result := True;
-          LogInfo(Format('BatchUpdateFileStates: Updated %d records', [Length(AStates)]));
-        except
-          FConnection.Rollback;
-          raise;
+        Q.SQL.Text :=
+          'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
+          'file_size, modified_time, last_sync_time, sync_status, ' +
+          'exists_in_source, exists_in_target, updated_at) ' +
+          'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
+          ':modified_time, :last_sync_time, :sync_status, ' +
+          ':exists_in_source, :exists_in_target, CURRENT_TIMESTAMP)';
+        Q.Prepare;
+        
+        for I := 0 to High(AStates) do
+        begin
+          Q.ParamByName('task_id').AsInteger := AStates[I].TaskID;
+          Q.ParamByName('file_path').AsString := AStates[I].FilePath;
+          Q.ParamByName('file_hash').AsString := AStates[I].FileHash;
+          Q.ParamByName('file_size').AsLargeInt := AStates[I].FileSize;
+          Q.ParamByName('modified_time').AsDateTime := AStates[I].ModifiedTime;
+          Q.ParamByName('last_sync_time').AsDateTime := AStates[I].LastSyncTime;
+          Q.ParamByName('sync_status').AsString := AStates[I].SyncStatus;
+          Q.ParamByName('exists_in_source').AsBoolean := AStates[I].ExistsInSource;
+          Q.ParamByName('exists_in_target').AsBoolean := AStates[I].ExistsInTarget;
+          Q.ExecSQL;
         end;
-      finally
-        Q.Free;
+        
+        FConnection.Commit;
+        Result := True;
+        LogInfo(Format('BatchUpdateFileStates: Updated %d records', [Length(AStates)]));
+      except
+        on E: Exception do
+        begin
+          ErrorMsg := E.Message;
+          if FConnection.InTransaction then
+            FConnection.Rollback;
+          LogError('BatchUpdateFileStates failed: ' + ErrorMsg);
+          raise EDatabaseException.Create('BatchUpdateFileStates failed: ' + ErrorMsg);
+        end;
       end;
-    except
-      on E: Exception do
-        LogError('BatchUpdateFileStates failed: ' + E.Message);
+    finally
+      Q.Free;
     end;
   finally
     FDatabaseLock.Leave;

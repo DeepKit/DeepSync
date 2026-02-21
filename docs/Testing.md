@@ -1,13 +1,13 @@
 # OmniSync 测试文档
 
-**版本**: v1.1.0-rc.2  
-**更新时间**: 2025-12-28
+**版本**: v1.1.0-rc.3  
+**更新时间**: 2026-02-21
 
 ---
 
 ## 概述
 
-OmniSync 使用 DUnitX 测试框架进行单元测试和集成测试。
+OmniSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行为模拟测试。
 
 ---
 
@@ -15,11 +15,12 @@ OmniSync 使用 DUnitX 测试框架进行单元测试和集成测试。
 
 | 指标 | 数值 |
 |------|---------|
-| 总测试数 | 266 |
-| 通过 | 252 |
+| 总测试数 | 282+ |
+| 通过 | 268+ |
 | 忽略 | 14 |
 | 失败 | 0 |
-| 通过率 | 94.7% |
+| 通过率 | 95%+ |
+| 测试文件 | 16 |
 
 ---
 
@@ -40,7 +41,9 @@ OmniSync 使用 DUnitX 测试框架进行单元测试和集成测试。
 | `TestCloudStorage.pas` | 云存储测试 | 14* |
 | `TestStress.pas` | 压力测试 | 30+ |
 | `TestCompatibility.pas` | 兼容性测试 | 40+ |
-| `TestUIForms.pas` | UI 窗体测试 | - |
+| `TestUIForms.pas` | UI 窗体测试 | 6 |
+| `TestSyncIntegration.pas` | 同步集成测试 | 13 |
+| `TestUserBehavior.pas` | **用户行为测试** | **20+** |
 
 *需要外部凭据，默认忽略
 
@@ -78,6 +81,26 @@ TestScreenShare_Standalone.exe
 |------|----------|----------|
 | 传输协议 | TTestTransferProtocol | 包头、包类型、CRC32 |
 | TCP 传输 | TTestTCPTransfer | 分块传输、断点续传 |
+
+### 用户行为测试 (TestUserBehavior.pas)
+
+| 测试类别 | 测试场景 |
+|----------|----------|
+| 导航测试 | 切换到本地任务/快传/设置等页面 |
+| 任务创建 | 有效输入、空名称、无效路径、相同源目标 |
+| 任务操作 | 启动、暂停、删除、批量启动/暂停 |
+| 表单交互 | 填写顺序、取消、编辑现有任务 |
+| 快传功能 | 发送文件、发送文本 |
+| 错误处理 | 错误显示、重试机制 |
+| 端到端 | 完整任务工作流（创建→启动→暂停→删除） |
+
+#### Mock 组件
+
+| 组件 | 描述 |
+|------|------|
+| `TMockUIController` | 模拟 UI 控制器，记录用户操作 |
+| `TMockTaskManager` | 模拟任务管理器，测试任务 CRUD |
+| `TMockFormValidator` | 表单验证器，测试输入校验 |
 | 并行传输 | TTestParallelTransfer | 分片、位图、内存映射 |
 | 缩略图 | TTestThumbnailGenerator | 图片缩略图、文件图标 |
 | 屏幕捕获 | TTestScreenCapture | 增量编码、脏矩形 |

@@ -5,7 +5,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
   Caption = ''
   ClientHeight = 480
   ClientWidth = 600
-  Position = ScreenCenter
+  Position = OwnerFormCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -46,7 +46,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #128736' '#26032#24314#23616#22495#32593#21516#27493#20219#21153
+          Text = #55357#57056' '#26032#24314#23616#22495#32593#21516#27493#20219#21153
         end
         object LblTaskName: TLabel
           Position.X = 24.000000000000000000

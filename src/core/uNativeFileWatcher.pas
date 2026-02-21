@@ -239,6 +239,10 @@ begin
 end;
 
 procedure TNativeFileWatcher.StopWatch;
+const
+  MAX_WAIT_MS = 5000;
+var
+  WaitResult: DWORD;
 begin
   if not FActive then
     Exit;
@@ -247,11 +251,27 @@ begin
   
   // 取消线程
   FCancelled := True;
+
+  // 尝试从当前线程取消挂起 I/O（CancelIo 仅取消“调用线程”发起的 I/O；
+  // CancelIoEx 可跨线程取消同一 handle 上的挂起 I/O）
+  try
+    if FDirectoryHandle <> INVALID_HANDLE_VALUE then
+      CancelIoEx(FDirectoryHandle, nil);
+  except
+  end;
   
-  // 等待线程结束
+  // 等待线程结束；若异常卡住，兜底强制终止，避免退出时卡死
   if Assigned(FWatchThread) then
   begin
-    FWatchThread.WaitFor;
+    WaitResult := WaitForSingleObject(FWatchThread.Handle, MAX_WAIT_MS);
+    if WaitResult = WAIT_TIMEOUT then
+    begin
+      try
+        TerminateThread(FWatchThread.Handle, 0);
+      except
+      end;
+      WaitForSingleObject(FWatchThread.Handle, 1000);
+    end;
     FreeAndNil(FWatchThread);
   end;
   

@@ -43,6 +43,7 @@ type
     UseHashComparison: Boolean;
     UseAsyncCopy: Boolean;
     CallbackOnMainThread: Boolean;
+    LogIntervalFiles: Integer;     // 每X个文件记录一次详细日志（默认20）
     class function Default: TSyncTaskDefaults; static;
   end;
 
@@ -200,6 +201,7 @@ begin
   Result.UseHashComparison := False;
   Result.UseAsyncCopy := False;
   Result.CallbackOnMainThread := True;
+  Result.LogIntervalFiles := 20;
 end;
 
 { TLogConfig }
@@ -355,6 +357,9 @@ begin
   FSyncTaskDefaults.UseHashComparison := GetConfigBool('SyncTaskDefaults.UseHashComparison', FSyncTaskDefaults.UseHashComparison);
   FSyncTaskDefaults.UseAsyncCopy := GetConfigBool('SyncTaskDefaults.UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
   FSyncTaskDefaults.CallbackOnMainThread := GetConfigBool('SyncTaskDefaults.CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
+  FSyncTaskDefaults.LogIntervalFiles := GetConfigInt('SyncTaskDefaults.LogIntervalFiles', FSyncTaskDefaults.LogIntervalFiles);
+  if FSyncTaskDefaults.LogIntervalFiles < 1 then
+    FSyncTaskDefaults.LogIntervalFiles := 1;
 
   // Log
   FLog.MaxFileSizeMB := GetConfigInt('Log.MaxFileSizeMB', FLog.MaxFileSizeMB);
@@ -447,6 +452,7 @@ begin
         FSyncTaskDefaults.UseHashComparison := Section.GetValue<Boolean>('UseHashComparison', FSyncTaskDefaults.UseHashComparison);
         FSyncTaskDefaults.UseAsyncCopy := Section.GetValue<Boolean>('UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
         FSyncTaskDefaults.CallbackOnMainThread := Section.GetValue<Boolean>('CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
+        FSyncTaskDefaults.LogIntervalFiles := Section.GetValue<Integer>('LogIntervalFiles', FSyncTaskDefaults.LogIntervalFiles);
       end;
       
       // Log
@@ -535,6 +541,7 @@ begin
     SetConfigBool('SyncTaskDefaults.UseHashComparison', FSyncTaskDefaults.UseHashComparison);
     SetConfigBool('SyncTaskDefaults.UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
     SetConfigBool('SyncTaskDefaults.CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
+    SetConfigInt('SyncTaskDefaults.LogIntervalFiles', FSyncTaskDefaults.LogIntervalFiles);
 
     // Log
     SetConfigInt('Log.MaxFileSizeMB', FLog.MaxFileSizeMB);
@@ -585,7 +592,8 @@ begin
     else if SameText(Key, 'RealtimeIntervalMs') then Result := Integer(FSyncTaskDefaults.RealtimeIntervalMs)
     else if SameText(Key, 'DebounceIntervalMs') then Result := Integer(FSyncTaskDefaults.DebounceIntervalMs)
     else if SameText(Key, 'UseAsyncCopy') then Result := FSyncTaskDefaults.UseAsyncCopy
-    else if SameText(Key, 'CallbackOnMainThread') then Result := FSyncTaskDefaults.CallbackOnMainThread;
+    else if SameText(Key, 'CallbackOnMainThread') then Result := FSyncTaskDefaults.CallbackOnMainThread
+    else if SameText(Key, 'LogIntervalFiles') then Result := FSyncTaskDefaults.LogIntervalFiles;
   end
   else if SameText(Section, 'RecycleBin') then
   begin
@@ -612,7 +620,8 @@ begin
     else if SameText(Key, 'RealtimeIntervalMs') then FSyncTaskDefaults.RealtimeIntervalMs := Value
     else if SameText(Key, 'DebounceIntervalMs') then FSyncTaskDefaults.DebounceIntervalMs := Value
     else if SameText(Key, 'UseAsyncCopy') then FSyncTaskDefaults.UseAsyncCopy := Value
-    else if SameText(Key, 'CallbackOnMainThread') then FSyncTaskDefaults.CallbackOnMainThread := Value;
+    else if SameText(Key, 'CallbackOnMainThread') then FSyncTaskDefaults.CallbackOnMainThread := Value
+    else if SameText(Key, 'LogIntervalFiles') then FSyncTaskDefaults.LogIntervalFiles := Value;
   end
   else if SameText(Section, 'RecycleBin') then
   begin

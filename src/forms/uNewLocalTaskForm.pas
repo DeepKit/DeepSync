@@ -63,11 +63,19 @@ type
   private
     FTaskData: TLocalTaskData;
     FIsEdit: Boolean;
+    FDragging: Boolean;
+    FDragStart: TPointF;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure CreateDynamicControls;
     procedure ComboSyncDirectionChange(Sender: TObject);
     function ValidateInput: Boolean;
+    procedure HandleTitleMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure HandleTitleMouseMove(Sender: TObject; Shift: TShiftState;
+      X, Y: Single);
+    procedure HandleTitleMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
   public
     property TaskData: TLocalTaskData read FTaskData write FTaskData;
     property IsEdit: Boolean read FIsEdit write FIsEdit;
@@ -90,11 +98,57 @@ uses
 procedure TNewLocalTaskForm.FormCreate(Sender: TObject);
 begin
   FIsEdit := False;
+  FDragging := False;
   FTaskData.Enabled := True;
   FTaskData.SyncDirection := 0;
   CreateDynamicControls;
   ApplyTheme;
   InitializeUI;
+  
+  // 标题栏拖动支持
+  LblTitle.Cursor := crSizeAll;
+  LblTitle.HitTest := True;
+  LblTitle.OnMouseDown := HandleTitleMouseDown;
+  LblTitle.OnMouseMove := HandleTitleMouseMove;
+  LblTitle.OnMouseUp := HandleTitleMouseUp;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if Button = TMouseButton.mbLeft then
+  begin
+    FDragging := True;
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseMove(Sender: TObject;
+  Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if FDragging then
+  begin
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    Left := Left + Round(Pt.X - FDragStart.X);
+    Top := Top + Round(Pt.Y - FDragStart.Y);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseUp(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  if Button = TMouseButton.mbLeft then
+    FDragging := False;
 end;
 
 procedure TNewLocalTaskForm.CreateDynamicControls;

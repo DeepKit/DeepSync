@@ -44,7 +44,7 @@ object QuickShareForm: TQuickShareForm
           Size.PlatformDefault = False
           StyleLookup = ''
           TabOrder = 0
-          Text = #128206' '#25991#20214#24555#20256
+          Text = #55357#56526' '#25991#20214#24555#20256
           ExplicitSize.cx = 50.000000000000000000
           ExplicitSize.cy = 50.000000000000000000
           object LayoutFileTab: TLayout
@@ -79,7 +79,7 @@ object QuickShareForm: TQuickShareForm
                 TextSettings.Font.Size = 48.000000000000000000
                 TextSettings.FontColor = xFF0EA5E9
                 TextSettings.HorzAlign = Center
-                Text = #128193
+                Text = #55357#56513
                 Size.Width = 760.000000000000000000
                 Size.Height = 60.000000000000000000
                 Size.PlatformDefault = False
@@ -226,7 +226,7 @@ object QuickShareForm: TQuickShareForm
           Size.PlatformDefault = False
           StyleLookup = ''
           TabOrder = 0
-          Text = #128221' '#25991#23383#24555#20256
+          Text = #55357#56541' '#25991#23383#24555#20256
           ExplicitSize.cx = 50.000000000000000000
           ExplicitSize.cy = 50.000000000000000000
           object LayoutTextTab: TLayout

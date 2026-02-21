@@ -28,6 +28,7 @@ object TaskCardFrame: TTaskCardFrame
       Stroke.Kind = None
       XRadius = 2.500000000000000000
       YRadius = 2.500000000000000000
+      HitTest = False
     end
     object LayoutContent: TLayout
       Align = Client
@@ -38,6 +39,7 @@ object TaskCardFrame: TTaskCardFrame
       Size.Width = 270.000000000000000000
       Size.Height = 120.000000000000000000
       Size.PlatformDefault = False
+      HitTest = True
       object LblTitle: TLabel
         Position.X = 0.000000000000000000
         Position.Y = 0.000000000000000000
@@ -48,7 +50,8 @@ object TaskCardFrame: TTaskCardFrame
         TextSettings.Font.Size = 16.000000000000000000
         TextSettings.Font.StyleExt = {00070000000000000004000000}
         TextSettings.FontColor = xFF0F172A
-        Text = #128193' '#20219#21153#21517#31216
+        Text = #55357#56513' '#20219#21153#21517#31216
+        HitTest = False
       end
       object LblSourcePath: TLabel
         Position.X = 0.000000000000000000
@@ -60,6 +63,7 @@ object TaskCardFrame: TTaskCardFrame
         TextSettings.Font.Size = 12.000000000000000000
         TextSettings.FontColor = xFF64748B
         Text = 'D:\Projects\MyApp'
+        HitTest = False
       end
       object LblTargetPath: TLabel
         Position.X = 0.000000000000000000
@@ -71,6 +75,7 @@ object TaskCardFrame: TTaskCardFrame
         TextSettings.Font.Size = 11.000000000000000000
         TextSettings.FontColor = xFF94A3B8
         Text = #8594' \\NAS\Backup\MyApp'
+        HitTest = False
       end
       object ProgressBar: TProgressBar
         Position.X = 0.000000000000000000
@@ -80,6 +85,7 @@ object TaskCardFrame: TTaskCardFrame
         Size.PlatformDefault = False
         Max = 100.000000000000000000
         Value = 67.000000000000000000
+        HitTest = False
       end
       object LblProgress: TLabel
         Position.X = 0.000000000000000000
@@ -91,6 +97,7 @@ object TaskCardFrame: TTaskCardFrame
         TextSettings.Font.Size = 11.000000000000000000
         TextSettings.FontColor = xFF64748B
         Text = '67% '#183' '#27491#22312#21516#27493'...'
+        HitTest = False
       end
       object StatusBadge: TRectangle
         Position.X = 185.000000000000000000
@@ -102,6 +109,7 @@ object TaskCardFrame: TTaskCardFrame
         Stroke.Kind = None
         XRadius = 5.000000000000000000
         YRadius = 5.000000000000000000
+        HitTest = False
         object LblStatus: TLabel
           Align = Client
           TextSettings.Font.Family = 'Segoe UI'
@@ -112,6 +120,7 @@ object TaskCardFrame: TTaskCardFrame
           Size.Width = 50.000000000000000000
           Size.Height = 22.000000000000000000
           Size.PlatformDefault = False
+          HitTest = False
         end
       end
       object BtnAction: TRectangle
@@ -155,7 +164,7 @@ object TaskCardFrame: TTaskCardFrame
           TextSettings.Font.Size = 12.000000000000000000
           TextSettings.FontColor = xFFDC2626
           TextSettings.HorzAlign = Center
-          Text = #128465
+          Text = #55357#56785
           Size.Width = 28.000000000000000000
           Size.Height = 22.000000000000000000
           Size.PlatformDefault = False
