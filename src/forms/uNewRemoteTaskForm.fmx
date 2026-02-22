@@ -46,7 +46,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #55356#57104' '#26032#24314#36828#31243#21516#27493#20219#21153
+          Text = 'NewRemoteTask'
         end
         object LblFolderLabel: TLabel
           Position.X = 24.000000000000000000

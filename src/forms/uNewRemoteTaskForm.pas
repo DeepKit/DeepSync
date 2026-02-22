@@ -276,7 +276,7 @@ end;
 
 procedure TNewRemoteTaskForm.InitializeUI;
 begin
-  LblTitle.Text := '🌐 ' + T('RemoteTask.TitleNew');
+  LblTitle.Text := T('RemoteTask.TitleNew');
   LblFolderLabel.Text := T('RemoteTask.FolderLabel');
   LblFolderID.Text := T('RemoteTask.FolderID');
   LblLocalPath.Text := T('RemoteTask.LocalPath');
@@ -327,7 +327,7 @@ begin
   ComboSyncTypeChange(nil);
   ComboVersioningChange(nil);
   
-  LblTitle.Text := '🌐 ' + T('RemoteTask.TitleEdit');
+  LblTitle.Text := T('RemoteTask.TitleEdit');
   LblBtnCreate.Text := T('RemoteTask.SaveChanges');
 end;
 

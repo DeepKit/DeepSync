@@ -28,6 +28,7 @@ type
     procedure FrameResize(Sender: TObject);
     procedure BtnActionClick(Sender: TObject);
     procedure BtnDeleteClick(Sender: TObject);
+    procedure CardDblClick(Sender: TObject);
   private
     FTaskID: string;
     FTaskName: string;
@@ -98,6 +99,8 @@ begin
 
   CardRect.OnMouseDown := HandleCardMouseDown;
   LayoutContent.OnMouseDown := HandleCardMouseDown;
+  CardRect.OnDblClick := CardDblClick;
+  LayoutContent.OnDblClick := CardDblClick;
 end;
 
 destructor TTaskCardFrame.Destroy;
@@ -382,6 +385,12 @@ procedure TTaskCardFrame.BtnDeleteClick(Sender: TObject);
 begin
   if Assigned(FOnDeleteClick) then
     FOnDeleteClick(Self);
+end;
+
+procedure TTaskCardFrame.CardDblClick(Sender: TObject);
+begin
+  if Assigned(FOnEditClick) then
+    FOnEditClick(Self);
 end;
 
 end.

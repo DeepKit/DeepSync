@@ -299,7 +299,7 @@ end;
 
 procedure TNewLocalTaskForm.InitializeUI;
 begin
-  LblTitle.Text := '🏠 ' + T('LocalTask.TitleNew');
+  LblTitle.Text := T('LocalTask.TitleNew');
   LblTaskName.Text := T('NewTask.TaskName');
   LblSourcePath.Text := T('NewTask.SourcePath');
   LblTargetPath.Text := T('NewTask.TargetPath');
@@ -349,7 +349,7 @@ begin
   ComboFileCategory.ItemIndex := AData.FileCategory;
   ComboSyncDirectionChange(nil); // 更新说明
   
-  LblTitle.Text := '🏠 ' + T('LocalTask.TitleEdit');
+  LblTitle.Text := T('LocalTask.TitleEdit');
   LblBtnCreate.Text := T('LocalTask.SaveChanges');
 end;
 

@@ -46,7 +46,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #55357#57056' '#26032#24314#23616#22495#32593#21516#27493#20219#21153
+          Text = 'NewLocalTask'
         end
         object LblTaskName: TLabel
           Position.X = 24.000000000000000000

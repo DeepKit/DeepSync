@@ -52,7 +52,7 @@ object DeviceManagerForm: TDeviceManagerForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #55357#56561' '#35774#22791#31649#29702
+          Text = 'DeviceManager'
         end
         object LayoutDeviceList: TLayout
           Align = Top

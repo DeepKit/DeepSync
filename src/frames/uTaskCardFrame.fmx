@@ -1,14 +1,14 @@
 object TaskCardFrame: TTaskCardFrame
-  Size.Width = 310.000000000000000000
-  Size.Height = 155.000000000000000000
+  Size.Width = 250.000000000000000000
+  Size.Height = 110.000000000000000000
   Size.PlatformDefault = False
   OnResize = FrameResize
   object CardRect: TRectangle
     Align = Client
     Fill.Color = claWhite
     Stroke.Kind = None
-    Size.Width = 310.000000000000000000
-    Size.Height = 155.000000000000000000
+    Size.Width = 250.000000000000000000
+    Size.Height = 110.000000000000000000
     Size.PlatformDefault = False
     XRadius = 12.000000000000000000
     YRadius = 12.000000000000000000
@@ -22,66 +22,66 @@ object TaskCardFrame: TTaskCardFrame
     object StatusBar: TRectangle
       Align = Top
       Fill.Color = x94A3B8
-      Size.Width = 310.000000000000000000
-      Size.Height = 5.000000000000000000
+      Size.Width = 250.000000000000000000
+      Size.Height = 4.000000000000000000
       Size.PlatformDefault = False
       Stroke.Kind = None
-      XRadius = 2.500000000000000000
-      YRadius = 2.500000000000000000
+      XRadius = 2.000000000000000000
+      YRadius = 2.000000000000000000
       HitTest = False
     end
     object LayoutContent: TLayout
       Align = Client
-      Margins.Left = 20.000000000000000000
-      Margins.Top = 15.000000000000000000
-      Margins.Right = 20.000000000000000000
-      Margins.Bottom = 15.000000000000000000
-      Size.Width = 270.000000000000000000
-      Size.Height = 120.000000000000000000
+      Margins.Left = 12.000000000000000000
+      Margins.Top = 10.000000000000000000
+      Margins.Right = 12.000000000000000000
+      Margins.Bottom = 10.000000000000000000
+      Size.Width = 226.000000000000000000
+      Size.Height = 86.000000000000000000
       Size.PlatformDefault = False
       HitTest = True
       object LblTitle: TLabel
         Position.X = 0.000000000000000000
         Position.Y = 0.000000000000000000
-        Size.Width = 250.000000000000000000
-        Size.Height = 22.000000000000000000
+        Size.Width = 200.000000000000000000
+        Size.Height = 18.000000000000000000
         Size.PlatformDefault = False
         TextSettings.Font.Family = 'Segoe UI'
-        TextSettings.Font.Size = 16.000000000000000000
+        TextSettings.Font.Size = 14.000000000000000000
         TextSettings.Font.StyleExt = {00070000000000000004000000}
         TextSettings.FontColor = xFF0F172A
-        Text = #55357#56513' '#20219#21153#21517#31216
+        Text = 'TaskName'
         HitTest = False
       end
       object LblSourcePath: TLabel
         Position.X = 0.000000000000000000
-        Position.Y = 26.000000000000000000
-        Size.Width = 250.000000000000000000
-        Size.Height = 18.000000000000000000
+        Position.Y = 20.000000000000000000
+        Size.Width = 200.000000000000000000
+        Size.Height = 14.000000000000000000
         Size.PlatformDefault = False
         TextSettings.Font.Family = 'Segoe UI'
-        TextSettings.Font.Size = 12.000000000000000000
+        TextSettings.Font.Size = 10.000000000000000000
         TextSettings.FontColor = xFF64748B
-        Text = 'D:\Projects\MyApp'
+        Text = 'SourcePath'
         HitTest = False
       end
       object LblTargetPath: TLabel
         Position.X = 0.000000000000000000
-        Position.Y = 44.000000000000000000
-        Size.Width = 250.000000000000000000
-        Size.Height = 16.000000000000000000
+        Position.Y = 34.000000000000000000
+        Size.Width = 200.000000000000000000
+        Size.Height = 12.000000000000000000
         Size.PlatformDefault = False
         TextSettings.Font.Family = 'Segoe UI'
-        TextSettings.Font.Size = 11.000000000000000000
+        TextSettings.Font.Size = 9.000000000000000000
         TextSettings.FontColor = xFF94A3B8
-        Text = #8594' \\NAS\Backup\MyApp'
+        Text = 'TargetPath'
         HitTest = False
       end
       object ProgressBar: TProgressBar
         Position.X = 0.000000000000000000
-        Position.Y = 68.000000000000000000
-        Size.Width = 265.000000000000000000
-        Size.Height = 8.000000000000000000
+        Position.Y = 50.000000000000000000
+        Size.Width = 220.000000000000000000
+        Size.Height = 6.000000000000000000
         Size.PlatformDefault = False
         Max = 100.000000000000000000
         Value = 67.000000000000000000
@@ -89,84 +89,84 @@ object TaskCardFrame: TTaskCardFrame
       end
       object LblProgress: TLabel
         Position.X = 0.000000000000000000
-        Position.Y = 82.000000000000000000
-        Size.Width = 180.000000000000000000
-        Size.Height = 16.000000000000000000
+        Position.Y = 58.000000000000000000
+        Size.Width = 150.000000000000000000
+        Size.Height = 12.000000000000000000
         Size.PlatformDefault = False
         TextSettings.Font.Family = 'Segoe UI'
-        TextSettings.Font.Size = 11.000000000000000000
+        TextSettings.Font.Size = 9.000000000000000000
         TextSettings.FontColor = xFF64748B
-        Text = '67% '#183' '#27491#22312#21516#27493'...'
+        Text = 'Progress'
         HitTest = False
       end
       object StatusBadge: TRectangle
-        Position.X = 185.000000000000000000
-        Position.Y = 97.000000000000000000
-        Size.Width = 50.000000000000000000
-        Size.Height = 22.000000000000000000
+        Position.X = 140.000000000000000000
+        Position.Y = 68.000000000000000000
+        Size.Width = 40.000000000000000000
+        Size.Height = 18.000000000000000000
         Size.PlatformDefault = False
         Fill.Color = xDCFCE7
         Stroke.Kind = None
-        XRadius = 5.000000000000000000
-        YRadius = 5.000000000000000000
+        XRadius = 4.000000000000000000
+        YRadius = 4.000000000000000000
         HitTest = False
         object LblStatus: TLabel
           Align = Client
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.Font.Size = 10.000000000000000000
+          TextSettings.Font.Size = 9.000000000000000000
           TextSettings.FontColor = xFF16A34A
           TextSettings.HorzAlign = Center
-          Text = #36816#34892#20013
-          Size.Width = 50.000000000000000000
-          Size.Height = 22.000000000000000000
+          Text = 'Status'
+          Size.Width = 40.000000000000000000
+          Size.Height = 18.000000000000000000
           Size.PlatformDefault = False
           HitTest = False
         end
       end
       object BtnAction: TRectangle
-        Position.X = 212.000000000000000000
-        Position.Y = 97.000000000000000000
-        Size.Width = 28.000000000000000000
-        Size.Height = 22.000000000000000000
+        Position.X = 183.000000000000000000
+        Position.Y = 68.000000000000000000
+        Size.Width = 20.000000000000000000
+        Size.Height = 18.000000000000000000
         Size.PlatformDefault = False
         Fill.Color = xF1F5F9
         Stroke.Color = xE2E8F0
-        XRadius = 5.000000000000000000
-        YRadius = 5.000000000000000000
+        XRadius = 4.000000000000000000
+        YRadius = 4.000000000000000000
         OnClick = BtnActionClick
         object LblBtnAction: TLabel
           Align = Client
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.Font.Size = 12.000000000000000000
+          TextSettings.Font.Size = 10.000000000000000000
           TextSettings.FontColor = xFF64748B
           TextSettings.HorzAlign = Center
-          Text = #9208
-          Size.Width = 28.000000000000000000
-          Size.Height = 22.000000000000000000
+          Text = '>'
+          Size.Width = 20.000000000000000000
+          Size.Height = 18.000000000000000000
           Size.PlatformDefault = False
           HitTest = False
         end
       end
       object BtnDelete: TRectangle
-        Position.X = 242.000000000000000000
-        Position.Y = 97.000000000000000000
-        Size.Width = 28.000000000000000000
-        Size.Height = 22.000000000000000000
+        Position.X = 205.000000000000000000
+        Position.Y = 68.000000000000000000
+        Size.Width = 20.000000000000000000
+        Size.Height = 18.000000000000000000
         Size.PlatformDefault = False
         Fill.Color = xFEE2E2
         Stroke.Kind = None
-        XRadius = 5.000000000000000000
-        YRadius = 5.000000000000000000
+        XRadius = 4.000000000000000000
+        YRadius = 4.000000000000000000
         OnClick = BtnDeleteClick
         object LblBtnDelete: TLabel
           Align = Client
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.Font.Size = 12.000000000000000000
+          TextSettings.Font.Size = 10.000000000000000000
           TextSettings.FontColor = xFFDC2626
           TextSettings.HorzAlign = Center
-          Text = #55357#56785
-          Size.Width = 28.000000000000000000
-          Size.Height = 22.000000000000000000
+          Text = 'X'
+          Size.Width = 20.000000000000000000
+          Size.Height = 18.000000000000000000
           Size.PlatformDefault = False
           HitTest = False
         end

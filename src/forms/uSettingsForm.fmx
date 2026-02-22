@@ -50,7 +50,7 @@ object SettingsForm: TSettingsForm
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
           TextSettings.FontColor = xFF1A1A1A
-          Text = #9881#65039' '#24212#29992#35774#32622
+          Text = 'Settings'
         end
         object ScrollContent: TVertScrollBox
           Align = Client
