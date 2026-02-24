@@ -1,4 +1,4 @@
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</ProjectGuid>
         <ProjectVersion>20.2</ProjectVersion>
@@ -147,6 +147,10 @@
         <DCCReference Include="src\core\uSyncthingRelay.pas"/>
         <DCCReference Include="src\core\uScreenShareProtocol.pas"/>
         <DCCReference Include="src\core\uSyncScreenShare.pas"/>
+        <DCCReference Include="src\core\uOneDriveClient.pas"/>
+        <DCCReference Include="src\core\uBaiduPanClient.pas"/>
+        <DCCReference Include="src\core\uSentryClient.pas"/>
+        <DCCReference Include="src\core\uLanguageImporter.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

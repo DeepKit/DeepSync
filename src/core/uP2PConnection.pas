@@ -14,6 +14,9 @@ uses
 type
   TP2PConnectionState = (p2pDisconnected, p2pConnecting, p2pConnected, p2pFailed);
   
+  // 连接质量等级
+  TP2PConnectionQuality = (pqcUnknown, pqcExcellent, pqcGood, pqcFair, pqcPoor);
+  
   TOnP2PStateChanged = procedure(Sender: TObject; State: TP2PConnectionState) of object;
   TOnP2PDataReceived = procedure(Sender: TObject; Data: TBytes) of object;
   TOnP2PLog = procedure(Sender: TObject; const Msg: string) of object;

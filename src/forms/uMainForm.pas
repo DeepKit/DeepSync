@@ -946,8 +946,8 @@ begin
   Card := TTaskCardFrame.Create(Self);
   Card.Name := '';  // 清除名称避免冲突
   Card.Parent := FlowLayoutCards;
-  Card.Width := 310;
-  Card.Height := 155;
+  Card.Width := 250;
+  Card.Height := 110;
   Card.Margins.Right := 20;
   Card.Margins.Bottom := 15;
   
@@ -986,8 +986,8 @@ begin
   FTaskCards.Add(Card);
   
   // 动态调整 FlowLayoutCards 高度以支持滚动
-  // 每行可放2个卡片(310+20=330px)，每个卡片高度155+15=170px
-  NewHeight := ((FTaskCards.Count + 1) div 2) * 170 + 20;
+  // 每行可放2个卡片(250+20=270px)，每个卡片高度110+15=125px
+  NewHeight := ((FTaskCards.Count + 1) div 2) * 125 + 20;
   if NewHeight < 340 then NewHeight := 340;
   FlowLayoutCards.Height := NewHeight;
 end;

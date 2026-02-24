@@ -51,6 +51,7 @@ uses
   uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
   uOneDriveClient in 'src\core\uOneDriveClient.pas',
   uBaiduPanClient in 'src\core\uBaiduPanClient.pas',
+  uSentryClient in 'src\core\uSentryClient.pas',
   uLanguageImporter in 'src\core\uLanguageImporter.pas';
 
 {$R *.res}
@@ -165,9 +166,15 @@ begin
     // 触发 UniBase 延迟初始化回调
     UB.FireReadyCallbacks;
 
+    // 初始化 Sentry 崩溃报告 (如已配置 DSN)
+    InitSentry(GetConfig('Sentry.DSN', ''), 'production');
+
     Application.Run;
 
     // 应用退出前释放 UniBase
+
+    // 关闭 Sentry
+    CloseSentry;
     UB.Finalize;
   {$IFDEF MSWINDOWS}
   finally

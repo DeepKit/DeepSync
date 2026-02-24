@@ -650,16 +650,18 @@ end;
 
 procedure TTestUserBehavior.Test_User_FillForm_Sequence;
 begin
-  FUIController.SimulateClick('BtnNewTask');          // Click + Dialog = 2 actions
+  FUIController.SimulateClick('BtnNewTask');
   FUIController.SimulateInputChange('EditTaskName', 'Test');
   FUIController.SimulateInputChange('EditSourcePath', 'C:\Src');
   FUIController.SimulateInputChange('EditTargetPath', 'D:\Dst');
   FUIController.SimulateInputChange('ComboSyncMode', 'Realtime');
   FUIController.SimulateFormSubmit;
   
-  // SimulateClick('BtnNewTask') generates 2 actions (Click + Dialog)
-  // Plus 4 inputs + 1 form submit = 7 total
-  Assert.AreEqual(7, FUIController.GetActionCount);
+  // BtnNewTask click adds: Click + Dialog = 2 actions
+  // 4 input changes = 4 actions
+  // Form submit = 1 action
+  // Total = 7 actions
+  Assert.AreEqual(7, FUIController.GetActionCount, 'Should have 7 actions recorded');
   Assert.AreEqual('FormSubmit', FUIController.GetLastAction.ActionType);
 end;
 

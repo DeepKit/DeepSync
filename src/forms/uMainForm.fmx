@@ -346,8 +346,8 @@ object MainForm: TMainForm
               Size.Width = 590.000000000000000000
               Size.Height = 85.000000000000000000
               Size.PlatformDefault = False
-              Viewport.Width = 590.000000000000000000
-              Viewport.Height = 85.000000000000000000
+              Viewport.Width = 586.000000000000000000
+              Viewport.Height = 81.000000000000000000
             end
           end
         end

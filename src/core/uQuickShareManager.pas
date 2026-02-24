@@ -85,6 +85,13 @@ type
     FOnLog: TOnQuickShareLog;
     FLastScanFiles: TDictionary<string, TDateTime>;
     FTransferMode: TQuickShareTransferMode;
+    // TThread.Queue 优化：使用批量更新避免消息队列积压
+    FPendingLogMsgs: TStringList;
+    FPendingErrorMsgs: TStringList;
+    FPendingReceivedItems: TObjectList<TQuickShareItem>;
+    FFlushCounter: Integer;
+    FFlushLock: TCriticalSection;
+    procedure FlushPendingCallbacks;
     
     procedure DoLog(const Msg: string);
     procedure DoError(const Msg: string);
@@ -156,6 +163,13 @@ begin
   FStopQueue := False;
   FTransferMode := qtmSyncthing; // 默认使用 Syncthing 传输模式
   
+  // TThread.Queue 优化：初始化批量更新变量
+  FPendingLogMsgs := TStringList.Create;
+  FPendingErrorMsgs := TStringList.Create;
+  FPendingReceivedItems := TObjectList<TQuickShareItem>.Create(True);
+  FFlushCounter := 0;
+  FFlushLock := TCriticalSection.Create;
+  
   FQuickSharePath := TPath.Combine(ABasePath, QUICKSHARE_FOLDER);
   if not TDirectory.Exists(FQuickSharePath) then
     TDirectory.CreateDirectory(FQuickSharePath);
@@ -184,8 +198,47 @@ begin
   FreeAndNil(FQueueEvent);
   FreeAndNil(FQueueLock);
   FreeAndNil(FLock);
+  // TThread.Queue 优化：释放批量更新变量
+  FreeAndNil(FPendingLogMsgs);
+  FreeAndNil(FPendingErrorMsgs);
+  FreeAndNil(FPendingReceivedItems);
+  FreeAndNil(FFlushLock);
   inherited;
 end;
+
+procedure TQuickShareManager.FlushPendingCallbacks;
+begin
+  // 批量刷新待处理的回调
+  // 将积累的消息一次性发送到主线程
+  FFlushLock.Enter;
+  try
+    // 处理日志消息
+    while FPendingLogMsgs.Count > 0 do
+    begin
+      DoLog(FPendingLogMsgs[0]);
+      FPendingLogMsgs.Delete(0);
+    end;
+    
+    // 处理错误消息
+    while FPendingErrorMsgs.Count > 0 do
+    begin
+      DoError(FPendingErrorMsgs[0]);
+      FPendingErrorMsgs.Delete(0);
+    end;
+    
+    // 处理接收到的项目
+    while FPendingReceivedItems.Count > 0 do
+    begin
+      DoReceived(FPendingReceivedItems[0]);
+      FPendingReceivedItems.Delete(0);
+    end;
+    
+    FFlushCounter := 0;
+  finally
+    FFlushLock.Leave;
+  end;
+end;
+
 
 procedure TQuickShareManager.DoLog(const Msg: string);
 begin
