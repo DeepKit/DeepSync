@@ -2,6 +2,35 @@
 
 ---
 
+## v1.1.1 UI 修复 (2026-02-22)
+
+子窗体中的 Unicode emoji 字符导致显示乱码，发现并修复以下问题。
+
+### 中 (P2) — 4 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 35 | uNewLocalTaskForm.fmx/pas | 标题包含 emoji 字符 🏠，FMX 渲染乱码 | ✅ 已修复 |
+| 36 | uNewRemoteTaskForm.fmx/pas | 标题包含 emoji 字符 🌐，FMX 渲染乱码 | ✅ 已修复 |
+| 37 | uSettingsForm.fmx, uQuickShareForm.fmx, uDeviceManagerForm.fmx, uSidePanelFrame.fmx | 多处导航标签和标题包含 emoji 字符，FMX 渲染乱码 | ✅ 已修复 |
+| 38 | uTaskCardFrame.fmx/pas | 任务卡片尺寸过大 (310x155)，双击无编辑功能 | ✅ 已修复 |
+
+### 修复详情
+
+#### #35-37 Emoji 乱码问题 (2026-02-22)
+- **问题**: FMX .fmx 文件中的 Unicode emoji 字符 (如 🏠🌐⚡🖥️) 在运行时显示为乱码
+- **修复**: 移除所有窗体标题和导航标签中的 emoji 字符，改用纯英文/拼音标识
+- **文件**: uNewLocalTaskForm, uNewRemoteTaskForm, uSettingsForm, uQuickShareForm, uDeviceManagerForm, uSidePanelFrame
+
+#### #38 任务卡片优化 (2026-02-22)
+- **问题**: 任务卡片尺寸过大 (310x155)，且双击无响应
+- **修复**: 
+  - 尺寸调整为 250x110 (高度-30%, 宽度-20%)
+  - 添加 OnDblClick 事件处理器，双击卡片弹出编辑界面
+- **文件**: uTaskCardFrame.fmx, uTaskCardFrame.pas
+
+---
+
 ## v1.1.0-rc.3 安全审计 (2026-02-21)
 
 全面代码审查核心模块（uSyncEngine、uSyncDatabase、uS3Client、uQuickShareManager、uLogger、uPathSecurity、uOAuthPKCE），发现 7 个新问题。
@@ -152,7 +181,7 @@
 
 ## v1.1.0-rc.2 功能树深度审计 (2026-02-11)
 
-全功能树深度审计，覆盖文件操作、数据库、云存储、快传、屏幕共享、连接管理、任务管理、安全、应用基础设施、UI 共 10 个分支，发现并修复 3 个 bug。
+全功能树深度审计，覆盖文件操作、数据库、云存储、快传、屏幕共享、连接管理、任务管理，安全、应用基础设施、UI 共 10 个分支，发现并修复 3 个 bug。
 
 ### 严重 (P0) — 1 个
 
@@ -170,7 +199,7 @@
 
 | # | 文件 | Bug | 修复 |
 |---|------|-----|------|
-|| 20 | uFileScanner.pas:140 | `EnumerateDirectoryBatch` 递归调用时，子目录中 Callback 设置的 `Continue=False` 无法传播到父级（各层使用独立的局部变量），取消操作只在当前递归深度生效，父级仍继续扫描其他子目录 | 将 `procedure` 改为 `function: Boolean`，返回 `False` 表示中止。递归调用后检查返回值，确保取消信号正确传播到所有父级 |
+| 20 | uFileScanner.pas:140 | `EnumerateDirectoryBatch` 递归调用时，子目录中 Callback 设置的 `Continue=False` 无法传播到父级（各层使用独立的局部变量），取消操作只在当前递归深度生效，父级仍继续扫描其他子目录 | 将 `procedure` 改为 `function: Boolean`，返回 `False` 表示中止。递归调用后检查返回值，确保取消信号正确传播到所有父级 |
 
 ---
 

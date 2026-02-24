@@ -100,7 +100,7 @@
 - **#33 未使用变量**: 移除 `TotalFiles` 变量
 - 待办：统一命名风格、TThread.Queue 优化（低优先级）
 
-## Phase 22: 用户行为测试 — 2026-02-21 (进行中)
+## Phase 22: 用户行为测试 — 2026-02-21 ✅ 已完成
 ### 22.1 测试框架创建
 - 新增 `TestUserBehavior.pas` 用户行为 Mock 测试文件
 - 实现 `TMockUIController` 模拟 UI 控制器（记录点击、输入、导航等操作）
@@ -115,3 +115,16 @@
 - 快传功能：发送文件、发送文本
 - 错误处理：错误显示、重试机制
 - 端到端：完整任务工作流（创建→启动→暂停→删除）
+
+## Phase 23: UI 修复 — 2026-02-22 ✅ 已完成
+### 23.1 Emoji 乱码修复
+- 移除 FMX .fmx 文件中的 Unicode emoji 字符（🏠🌐⚡🖥️等）
+- 修复窗体：uNewLocalTaskForm, uNewRemoteTaskForm, uSettingsForm, uQuickShareForm, uDeviceManagerForm, uSidePanelFrame
+
+### 23.2 任务卡片优化
+- 尺寸调整：310x155 → 250x110 (高-30%, 宽-20%)
+- 添加双击编辑功能：OnDblClick 事件处理器
+
+### 23.3 编译问题修复
+- 修复 uScreenCursorOverlay.pas 编码问题
+- 编译验证通过：57793 行代码，0 错误
