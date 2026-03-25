@@ -12,7 +12,8 @@ uses
   uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm,
   uScreenShareForm, uFlashWaitForm, uSyncthingModels,
-  uRemoteCommandDialog, FMX.Memo, FMX.ScrollBox;
+  uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
+  FMX.Memo, FMX.ScrollBox;
 
 type
   [TestFixture]
@@ -89,6 +90,18 @@ type
 
     [Test]
     procedure Test_RemoteCommandDialog_BuildForm_SetsHintText;
+
+    [Test]
+    procedure Test_SimpleConfirmDialog_BuildForm_Dimensions;
+
+    [Test]
+    procedure Test_SimpleConfirmDialog_BuildForm_ButtonTexts;
+
+    [Test]
+    procedure Test_RemoteSyncModeDialog_BuildForm_Dimensions;
+
+    [Test]
+    procedure Test_RemoteSyncModeDialog_BuildForm_RadioButtonsPresent;
   end;
 
 implementation
@@ -774,6 +787,83 @@ begin
     finally
       Texts.Free;
     end;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure CollectButtonTexts(AParent: TFmxObject; ATexts: TStrings);
+var
+  I: Integer;
+begin
+  if AParent = nil then
+    Exit;
+  if AParent is TButton then
+    ATexts.Add(TButton(AParent).Text);
+  for I := 0 to AParent.ChildrenCount - 1 do
+    CollectButtonTexts(AParent.Children[I], ATexts);
+end;
+
+procedure TTestUIForms.Test_SimpleConfirmDialog_BuildForm_Dimensions;
+var
+  Form: TForm;
+begin
+  Form := TSimpleConfirmDialog.BuildForm('Title', 'Message', 'Yes', 'No');
+  try
+    Assert.IsNotNull(Form, 'BuildForm should return a non-nil form');
+    Assert.AreEqual(420, Form.Width);
+    Assert.AreEqual(220, Form.Height);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_SimpleConfirmDialog_BuildForm_ButtonTexts;
+var
+  Form: TForm;
+  Texts: TStringList;
+begin
+  Form := TSimpleConfirmDialog.BuildForm('T', 'M', 'ConfirmBtn', 'CancelBtn');
+  try
+    Texts := TStringList.Create;
+    try
+      CollectButtonTexts(Form, Texts);
+      Assert.IsTrue(Texts.IndexOf('ConfirmBtn') >= 0, 'Confirm button text should be present');
+      Assert.IsTrue(Texts.IndexOf('CancelBtn') >= 0, 'Cancel button text should be present');
+    finally
+      Texts.Free;
+    end;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_RemoteSyncModeDialog_BuildForm_Dimensions;
+var
+  Form: TForm;
+  RS, RR: TRadioButton;
+begin
+  Form := TRemoteSyncModeDialog.BuildForm(0, RS, RR);
+  try
+    Assert.IsNotNull(Form, 'BuildForm should return a non-nil form');
+    Assert.AreEqual(420, Form.Width);
+    Assert.AreEqual(260, Form.Height);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_RemoteSyncModeDialog_BuildForm_RadioButtonsPresent;
+var
+  Form: TForm;
+  RadioSendOnly: TRadioButton;
+  RadioReceiveOnly: TRadioButton;
+begin
+  Form := TRemoteSyncModeDialog.BuildForm(1, RadioSendOnly, RadioReceiveOnly);
+  try
+    Assert.IsNotNull(RadioSendOnly, 'RadioSendOnly should be returned');
+    Assert.IsNotNull(RadioReceiveOnly, 'RadioReceiveOnly should be returned');
+    Assert.IsTrue(RadioSendOnly.IsChecked, 'OwnerMode=1 should pre-check SendOnly');
   finally
     Form.Free;
   end;

@@ -14,80 +14,86 @@ uses
 type
   TSimpleConfirmDialog = class
   public
+    class function BuildForm(const ATitle, AMessage, AConfirmText, ACancelText: string): TForm; static;
     class function Execute(const ATitle, AMessage, AConfirmText, ACancelText: string): Boolean; static;
   end;
 
 implementation
 
-class function TSimpleConfirmDialog.Execute(const ATitle, AMessage,
-  AConfirmText, ACancelText: string): Boolean;
+class function TSimpleConfirmDialog.BuildForm(const ATitle, AMessage,
+  AConfirmText, ACancelText: string): TForm;
 var
-  Form: TForm;
   Panel: TRectangle;
   LblTitle: TLabel;
   LblMessage: TLabel;
   BtnOK: TButton;
   BtnCancel: TButton;
 begin
-  Result := False;
-  Form := TForm.Create(nil);
+  Result := TForm.Create(nil);
+  Result.Width := 420;
+  Result.Height := 220;
+  Result.Position := TFormPosition.ScreenCenter;
+  Result.BorderStyle := TFmxFormBorderStyle.Single;
+  Result.Caption := ATitle;
+
+  Panel := TRectangle.Create(Result);
+  Panel.Parent := Result;
+  Panel.Align := TAlignLayout.Client;
+  Panel.Fill.Color := TAppTheme.BgCard;
+  Panel.Stroke.Kind := TBrushKind.None;
+
+  LblTitle := TLabel.Create(Result);
+  LblTitle.Parent := Panel;
+  LblTitle.Position.X := 16;
+  LblTitle.Position.Y := 12;
+  LblTitle.Width := Result.Width - 32;
+  LblTitle.Height := 24;
+  LblTitle.Text := ATitle;
+  LblTitle.StyledSettings := [];
+  LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblTitle.TextSettings.Font.Size := 15;
+  LblTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LblTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
+
+  LblMessage := TLabel.Create(Result);
+  LblMessage.Parent := Panel;
+  LblMessage.Position.X := 16;
+  LblMessage.Position.Y := 44;
+  LblMessage.Width := Result.Width - 32;
+  LblMessage.Height := 100;
+  LblMessage.Text := AMessage;
+  LblMessage.WordWrap := True;
+  LblMessage.StyledSettings := [];
+  LblMessage.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblMessage.TextSettings.Font.Size := 12;
+  LblMessage.TextSettings.FontColor := TAppTheme.TextSecondary;
+
+  BtnOK := TButton.Create(Result);
+  BtnOK.Parent := Panel;
+  BtnOK.Width := 100;
+  BtnOK.Height := 32;
+  BtnOK.Position.X := Result.Width - 16 - 100 - 110;
+  BtnOK.Position.Y := Result.Height - 16 - 32;
+  BtnOK.Text := AConfirmText;
+  BtnOK.ModalResult := mrOk;
+
+  BtnCancel := TButton.Create(Result);
+  BtnCancel.Parent := Panel;
+  BtnCancel.Width := 100;
+  BtnCancel.Height := 32;
+  BtnCancel.Position.X := Result.Width - 16 - 100;
+  BtnCancel.Position.Y := Result.Height - 16 - 32;
+  BtnCancel.Text := ACancelText;
+  BtnCancel.ModalResult := mrCancel;
+end;
+
+class function TSimpleConfirmDialog.Execute(const ATitle, AMessage,
+  AConfirmText, ACancelText: string): Boolean;
+var
+  Form: TForm;
+begin
+  Form := BuildForm(ATitle, AMessage, AConfirmText, ACancelText);
   try
-    Form.Width := 420;
-    Form.Height := 220;
-    Form.Position := TFormPosition.ScreenCenter;
-    Form.BorderStyle := TFmxFormBorderStyle.Single;
-    Form.Caption := ATitle;
-
-    Panel := TRectangle.Create(Form);
-    Panel.Parent := Form;
-    Panel.Align := TAlignLayout.Client;
-    Panel.Fill.Color := TAppTheme.BgCard;
-    Panel.Stroke.Kind := TBrushKind.None;
-
-    LblTitle := TLabel.Create(Form);
-    LblTitle.Parent := Panel;
-    LblTitle.Position.X := 16;
-    LblTitle.Position.Y := 12;
-    LblTitle.Width := Form.Width - 32;
-    LblTitle.Height := 24;
-    LblTitle.Text := ATitle;
-    LblTitle.StyledSettings := [];
-    LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
-    LblTitle.TextSettings.Font.Size := 15;
-    LblTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
-    LblTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-    LblMessage := TLabel.Create(Form);
-    LblMessage.Parent := Panel;
-    LblMessage.Position.X := 16;
-    LblMessage.Position.Y := 44;
-    LblMessage.Width := Form.Width - 32;
-    LblMessage.Height := 100;
-    LblMessage.Text := AMessage;
-    LblMessage.WordWrap := True;
-    LblMessage.StyledSettings := [];
-    LblMessage.TextSettings.Font.Family := TAppTheme.FontFamily;
-    LblMessage.TextSettings.Font.Size := 12;
-    LblMessage.TextSettings.FontColor := TAppTheme.TextSecondary;
-
-    BtnOK := TButton.Create(Form);
-    BtnOK.Parent := Panel;
-    BtnOK.Width := 100;
-    BtnOK.Height := 32;
-    BtnOK.Position.X := Form.Width - 16 - 100 - 110;
-    BtnOK.Position.Y := Form.Height - 16 - 32;
-    BtnOK.Text := AConfirmText;
-    BtnOK.ModalResult := mrOk;
-
-    BtnCancel := TButton.Create(Form);
-    BtnCancel.Parent := Panel;
-    BtnCancel.Width := 100;
-    BtnCancel.Height := 32;
-    BtnCancel.Position.X := Form.Width - 16 - 100;
-    BtnCancel.Position.Y := Form.Height - 16 - 32;
-    BtnCancel.Text := ACancelText;
-    BtnCancel.ModalResult := mrCancel;
-
     Result := Form.ShowModal = mrOk;
   finally
     Form.Free;
