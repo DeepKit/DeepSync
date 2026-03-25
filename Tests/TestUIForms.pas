@@ -11,7 +11,8 @@ uses
   uConflictResolveForm, uFilterRulesForm, uAppTheme,
   uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm,
-  uScreenShareForm, uFlashWaitForm, uSyncthingModels;
+  uScreenShareForm, uFlashWaitForm, uSyncthingModels,
+  uRemoteCommandDialog, FMX.Memo, FMX.ScrollBox;
 
 type
   [TestFixture]
@@ -79,6 +80,15 @@ type
 
     [Test]
     procedure Test_StatusPanelForm_DragDrop_EventPassthrough;
+
+    [Test]
+    procedure Test_RemoteCommandDialog_BuildForm_EmptyInputs;
+
+    [Test]
+    procedure Test_RemoteCommandDialog_BuildForm_SetsCommandText;
+
+    [Test]
+    procedure Test_RemoteCommandDialog_BuildForm_SetsHintText;
   end;
 
 implementation
@@ -699,6 +709,71 @@ begin
 
     Assert.IsTrue(FStatusPanelDropInvoked, 'Drag-drop event should be forwarded through the status panel form');
     Assert.AreEqual(1, FStatusPanelDropFileCount);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure CollectMemoTexts(AParent: TFmxObject; ATexts: TStrings);
+var
+  I: Integer;
+begin
+  if AParent = nil then
+    Exit;
+  if AParent is TMemo then
+    ATexts.Add(TMemo(AParent).Lines.Text);
+  for I := 0 to AParent.ChildrenCount - 1 do
+    CollectMemoTexts(AParent.Children[I], ATexts);
+end;
+
+procedure TTestUIForms.Test_RemoteCommandDialog_BuildForm_EmptyInputs;
+var
+  Form: TForm;
+begin
+  Form := TRemoteCommandDialog.BuildForm('', '');
+  try
+    Assert.IsNotNull(Form, 'BuildForm should return a non-nil form');
+    Assert.AreEqual(520, Form.Width);
+    Assert.AreEqual(360, Form.Height);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_RemoteCommandDialog_BuildForm_SetsCommandText;
+var
+  Form: TForm;
+  Texts: TStringList;
+begin
+  Form := TRemoteCommandDialog.BuildForm('CMD_LINE_ONE' + sLineBreak + 'CMD_LINE_TWO', 'hint');
+  try
+    Texts := TStringList.Create;
+    try
+      CollectMemoTexts(Form, Texts);
+      Assert.IsTrue(Texts.Count > 0, 'Form should contain a memo');
+      Assert.IsTrue(Pos('CMD_LINE_ONE', Texts[0]) > 0, 'Memo should contain the command text');
+    finally
+      Texts.Free;
+    end;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_RemoteCommandDialog_BuildForm_SetsHintText;
+var
+  Form: TForm;
+  Texts: TStringList;
+begin
+  Form := TRemoteCommandDialog.BuildForm('cmd', 'My hint label');
+  try
+    Texts := TStringList.Create;
+    try
+      CollectLabelTexts(Form, Texts);
+      Assert.IsTrue(Texts.IndexOf('My hint label') >= 0, 'Hint label text should be present in the form');
+    finally
+      Texts.Free;
+    end;
   finally
     Form.Free;
   end;
