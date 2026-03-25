@@ -73,3 +73,6 @@ tests/*.out.log.err
 
 # Local syncthing runtime data
 data/syncthing-config/
+
+# Local release helper with personal token
+scripts/create_release.ps1
