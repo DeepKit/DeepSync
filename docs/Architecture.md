@@ -15,11 +15,15 @@ OmniSync is a cross-device synchronization application built with Delphi FMX, de
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        UI Layer (FMX)                           │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌───────────┐  │
-│  │ MainForm    │ │ QuickShare  │ │ ScreenShare │ │ Settings  │  │
-│  │             │ │ Form        │ │ Form        │ │ Form      │  │
-│  └─────────────┘ └─────────────┘ └─────────────┘ └───────────┘  │
+│                        UI Layer (FMX + Skia)                    │
+│  ┌─────────────┐ ┌────────────────┐ ┌───────────────────┐       │
+│  │ MainForm    │ │ TFrame         │ │ TFrameOverlayBase │       │
+│  │             │ │ DeviceCard     │ │ (Dialog/Settings) │       │
+│  └─────────────┘ └────────────────┘ └───────────────────┘       │
+│                  ┌────────────────┐ ┌───────────────────┐       │
+│                  │ TFrame         │ │ TFrameSyncFolder  │       │
+│                  │ QuickTransmit  │ │ Manager           │       │
+│                  └────────────────┘ └───────────────────┘       │
 └─────────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -91,8 +95,8 @@ OmniSync/
 │   │   ├── uAtomicWrite.pas      # Atomic file write
 │   │   ├── uSingleInstance.pas   # Single instance enforcement
 │   │   └── ...                   # ~39 units total
-│   ├── forms/          # UI forms (uMainForm, uSettingsForm, ...)
-│   └── frames/         # Reusable UI frames (uSidePanelFrame, uTaskCardFrame)
+│   ├── forms/          # UI forms (uMainForm - single window strategy)
+│   └── frames/         # Reusable FMX+Skia frames (uFrameDeviceCard, uFrameOverlayBase, uFrameQuickTransmit)
 ├── docs/               # Documentation
 ├── tests/              # DUnitX unit tests
 └── langs/              # i18n language files (.ini, auto-imported to UniBase)

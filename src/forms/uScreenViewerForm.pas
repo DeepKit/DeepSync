@@ -6,7 +6,7 @@ unit uScreenViewerForm;
 interface
 
 uses
-  System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
+  System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants, System.Math,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Controls.Presentation,
   uAppTheme, uSyncthingAPI, uSyncScreenShare, uScreenCursorOverlay;
@@ -42,6 +42,7 @@ type
     FSavedBounds: TRectF;
     FSavedWindowState: TWindowState;
     FCursorOverlay: TScreenCursorOverlay;
+    procedure ClampToWorkArea;
     procedure ApplyTheme;
     procedure HandleFrameReceived(Sender: TObject; ABitmap: FMX.Graphics.TBitmap);
     procedure HandleLog(Sender: TObject; const Msg: string);
@@ -96,7 +97,48 @@ begin
   except
     // Ignore errors to avoid blocking startup
   end;
+  ClampToWorkArea;
   {$ENDIF}
+end;
+
+procedure TScreenViewerForm.ClampToWorkArea;
+var
+  Display: TDisplay;
+  Bounds: TRectF;
+  Center: TPointF;
+  MaxLeft: Single;
+  MaxTop: Single;
+  NewLeft: Single;
+  NewTop: Single;
+begin
+  if WindowState = TWindowState.wsMinimized then
+    Exit;
+  Center := PointF(Left + (Width * 0.5), Top + (Height * 0.5));
+  Display := Screen.DisplayFromPoint(Center);
+  Bounds := Display.WorkArea;
+  if (Bounds.Width <= 0) or (Bounds.Height <= 0) then
+    Bounds := Display.Bounds;
+
+  MaxLeft := Bounds.Right - Width;
+  MaxTop := Bounds.Bottom - Height;
+  if MaxLeft < Bounds.Left then
+    MaxLeft := Bounds.Left;
+  if MaxTop < Bounds.Top then
+    MaxTop := Bounds.Top;
+
+  NewLeft := Left;
+  NewTop := Top;
+  if NewLeft < Bounds.Left then
+    NewLeft := Bounds.Left
+  else if NewLeft > MaxLeft then
+    NewLeft := MaxLeft;
+  if NewTop < Bounds.Top then
+    NewTop := Bounds.Top
+  else if NewTop > MaxTop then
+    NewTop := MaxTop;
+
+  Left := Round(NewLeft);
+  Top := Round(NewTop);
 end;
 
 procedure TScreenViewerForm.FormDestroy(Sender: TObject);
@@ -292,6 +334,7 @@ begin
     BorderStyle := TFmxFormBorderStyle.Sizeable;
     LayoutStatusBar.Visible := True;
     SetBoundsF(FSavedBounds);
+    ClampToWorkArea;
     LblBtnFullscreen.Text := T('Buttons.Fullscreen');
   end;
 end;

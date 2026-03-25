@@ -1,4 +1,4 @@
-{ ============================================================================
+﻿{ ============================================================================
   uLanguageImporter - Language Pack Importer
   
   Version: 1.0
@@ -41,11 +41,118 @@ implementation
 uses
   FireDAC.Comp.Client,
   UniBase.Manager,
-  UniBase.Config;
+  UniBase.Config,
+  uStoragePaths,
+  uLogger;
 
 const
-  LANG_IMPORT_VERSION = '1.4';  // Incremented to force re-import
+  LANG_IMPORT_VERSION = '1.8';  // Incremented to force re-import after UTF-8 BOM and text updates
   CONFIG_KEY_LANG_VERSION = 'i18n.ImportVersion';
+
+function GetI18nSqlPath: string;
+var
+  ExeDir: string;
+  UB: TUniBaseManager;
+  Candidate: string;
+begin
+  Result := '';
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
+  Candidate := TPath.Combine(ExeDir, 'import_i18n.sql');
+  if FileExists(Candidate) then
+    Exit(Candidate);
+
+  Candidate := TPath.Combine(ExeDir, 'langs\import_i18n.sql');
+  if FileExists(Candidate) then
+    Exit(Candidate);
+
+  UB := UniBase.Manager.UniBase;
+  if Assigned(UB) and UB.IsInitialized then
+  begin
+    Candidate := TPath.Combine(UB.RootPath, 'import_i18n.sql');
+    if FileExists(Candidate) then
+      Exit(Candidate);
+    Candidate := TPath.Combine(UB.RootPath, 'langs\import_i18n.sql');
+    if FileExists(Candidate) then
+      Exit(Candidate);
+  end;
+end;
+
+function ImportLanguageSql(const ASqlPath: string): Integer;
+var
+  Lines: TStringList;
+  Line: string;
+  Query: TFDQuery;
+  UB: TUniBaseManager;
+  TotalImported: Integer;
+begin
+  Result := 0;
+  if not FileExists(ASqlPath) then
+    Exit;
+
+  UB := UniBase.Manager.UniBase;
+  if not Assigned(UB) or not UB.IsInitialized then
+    Exit;
+
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(ASqlPath, TEncoding.UTF8);
+    Query := TFDQuery.Create(nil);
+    try
+      Query.Connection := UB.ConfigDB;
+      TotalImported := 0;
+      UB.ConfigDB.StartTransaction;
+      try
+        for var I := 0 to Lines.Count - 1 do
+        begin
+          Line := Trim(Lines[I]);
+          if (Line = '') or (Copy(Line, 1, 2) = '--') then
+            Continue;
+          if Line.EndsWith(';') then
+            Line := Copy(Line, 1, Length(Line) - 1);
+          if Line = '' then
+            Continue;
+          Query.SQL.Text := Line;
+          Query.ExecSQL;
+          Inc(TotalImported);
+        end;
+        UB.ConfigDB.Commit;
+      except
+        UB.ConfigDB.Rollback;
+        TotalImported := 0;
+      end;
+      Result := TotalImported;
+    finally
+      Query.Free;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure LogI18nImport(const ASource: string; const ACount: Integer);
+begin
+  try
+    Logger.LogInfo('OmniSync.I18n', Format('I18n imported from %s: %d entries', [ASource, ACount]));
+  except
+    // ignore logging failures
+  end;
+end;
+
+procedure FinalizeI18nSql(const ASqlPath: string);
+var
+  DataDir: string;
+  TargetPath: string;
+begin
+  if ASqlPath = '' then
+    Exit;
+  DataDir := EnsureDataDirectory(ReadOrCreateRootPath);
+  TargetPath := TPath.Combine(DataDir, TPath.GetFileName(ASqlPath));
+  try
+    MoveFileToDataDirectory(ASqlPath, TargetPath);
+  except
+    // ignore move errors
+  end;
+end;
 
 function IsValidLangsDir(const ADir: string): Boolean;
 var
@@ -214,6 +321,7 @@ var
   TotalImported: Integer;
   CurrentVersion: string;
   I: Integer;
+  SqlPath: string;
 begin
   // Check if already imported (unless forced)
   if not AForce then
@@ -225,12 +333,32 @@ begin
   
   LangsDir := GetLangsDirectory;
   if not TDirectory.Exists(LangsDir) then
+  begin
+    SqlPath := GetI18nSqlPath;
+    TotalImported := ImportLanguageSql(SqlPath);
+    if TotalImported > 0 then
+    begin
+      SetConfig(CONFIG_KEY_LANG_VERSION, LANG_IMPORT_VERSION);
+      LogI18nImport('sql', TotalImported);
+      FinalizeI18nSql(SqlPath);
+    end;
     Exit;
+  end;
     
   // Find all .ini files
   Files := TDirectory.GetFiles(LangsDir, '*.ini');
   if Length(Files) = 0 then
+  begin
+    SqlPath := GetI18nSqlPath;
+    TotalImported := ImportLanguageSql(SqlPath);
+    if TotalImported > 0 then
+    begin
+      SetConfig(CONFIG_KEY_LANG_VERSION, LANG_IMPORT_VERSION);
+      LogI18nImport('sql', TotalImported);
+      FinalizeI18nSql(SqlPath);
+    end;
     Exit;
+  end;
     
   TotalImported := 0;
   
@@ -248,7 +376,10 @@ begin
   
   // Record import version to avoid re-importing
   if TotalImported > 0 then
+  begin
     SetConfig(CONFIG_KEY_LANG_VERSION, LANG_IMPORT_VERSION);
+    LogI18nImport('ini', TotalImported);
+  end;
 end;
 
 procedure ImportLanguageFiles;

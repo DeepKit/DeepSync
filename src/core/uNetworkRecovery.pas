@@ -29,7 +29,7 @@ type
     destructor Destroy; override;
     
     function IsAvailable: Boolean;
-    function CheckAndWaitIfNeeded: Boolean;
+    function CheckAndWaitIfNeeded(ACancelEvent: TEvent = nil): Boolean;
     procedure Reset;
     
     property Path: string read FPath;
@@ -166,12 +166,15 @@ begin
   end;
 end;
 
-function TNetworkRecovery.CheckAndWaitIfNeeded: Boolean;
+function TNetworkRecovery.CheckAndWaitIfNeeded(ACancelEvent: TEvent = nil): Boolean;
 var
   I: Integer;
   Delay: Integer;
   ConfigRetryDelays: TArray<Integer>;
 begin
+  if Assigned(ACancelEvent) and (ACancelEvent.WaitFor(0) = wrSignaled) then
+    Exit(False);
+
   Result := IsAvailable;
   if Result then Exit;
   
@@ -190,7 +193,13 @@ begin
       Delay := ConfigRetryDelays[High(ConfigRetryDelays)];
     
     Logger.LogInfo('NetworkRecovery', Format('Retry %d/%d after %d seconds...', [I + 1, FMaxRetries, Delay]));
-    Sleep(Delay * 1000);
+    if Assigned(ACancelEvent) then
+    begin
+      if ACancelEvent.WaitFor(Delay * 1000) = wrSignaled then
+        Exit(False);
+    end
+    else
+      Sleep(Delay * 1000);
     
     FLock.Enter;
     try

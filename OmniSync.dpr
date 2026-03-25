@@ -5,7 +5,12 @@ uses
   System.IOUtils,
   System.StartUpCopy,
   FMX.Forms,
+  FMX.Skia,
   FMX.Dialogs,
+  FireDAC.Stan.Intf,
+  FireDAC.UI.Intf,
+  FireDAC.Comp.UI,
+  FireDAC.FMXUI.Wait,
   UniBase.Manager,
   UniBase.Config,
   {$IFDEF MSWINDOWS}
@@ -15,11 +20,14 @@ uses
   uTrayIcon in 'src\core\uTrayIcon.pas',
   uDialogUtils in 'src\core\uDialogUtils.pas',
   uAtomicWrite in 'src\core\uAtomicWrite.pas',
+  uStoragePaths in 'src\core\uStoragePaths.pas',
   {$ENDIF}
   uMainForm in 'src\forms\uMainForm.pas' {MainForm},
   uAppTheme in 'src\core\uAppTheme.pas',
-  uTaskCardFrame in 'src\frames\uTaskCardFrame.pas' {TaskCardFrame: TFrame},
-  uSidePanelFrame in 'src\frames\uSidePanelFrame.pas' {SidePanelFrame: TFrame},
+  uFrameDeviceCard in 'src\frames\uFrameDeviceCard.pas' {FrameDeviceCard: TFrame},
+  uFrameOverlayBase in 'src\frames\uFrameOverlayBase.pas' {FrameOverlayBase: TFrame},
+  uFrameQuickTransmit in 'src\frames\uFrameQuickTransmit.pas' {FrameQuickTransmit: TFrame},
+  uStatusPanelFrame in 'src\frames\uStatusPanelFrame.pas' {StatusPanelFrame: TFrame},
   // Syncthing 模块
   uSyncthingModels in 'src\core\uSyncthingModels.pas',
   uSyncthingAPI in 'src\core\uSyncthingAPI.pas',
@@ -52,14 +60,41 @@ uses
   uOneDriveClient in 'src\core\uOneDriveClient.pas',
   uBaiduPanClient in 'src\core\uBaiduPanClient.pas',
   uSentryClient in 'src\core\uSentryClient.pas',
+  uExceptionHandler in 'src\core\uExceptionHandler.pas',
   uLanguageImporter in 'src\core\uLanguageImporter.pas';
 
 {$R *.res}
 
 var
   RootPathDir: string;
-  RootPathFile: string;
   UB: TUniBaseManager;
+  GSentryExceptionBridge: TObject;
+
+type
+  TSentryExceptionBridge = class
+  public
+    procedure HandleApplicationException(Sender: TObject; E: Exception);
+  end;
+
+procedure TSentryExceptionBridge.HandleApplicationException(Sender: TObject; E: Exception);
+begin
+  if SentryClient <> nil then
+    SentryClient.CaptureException(E, 'Application.OnException');
+end;
+
+procedure HookGlobalExceptionHandlers;
+begin
+  if GSentryExceptionBridge = nil then
+    GSentryExceptionBridge := TSentryExceptionBridge.Create;
+
+  Application.OnException := TSentryExceptionBridge(GSentryExceptionBridge).HandleApplicationException;
+  TExceptionHandler.OnException :=
+    procedure(E: Exception; var Action: TExceptionAction)
+    begin
+      if SentryClient <> nil then
+        SentryClient.CaptureException(E, 'ExceptionHandler');
+    end;
+end;
 
 function DetectSystemLanguage: string;
 {$IFDEF MSWINDOWS}
@@ -67,6 +102,7 @@ var
   LangID: Winapi.Windows.LANGID;
   Primary: Word;
 begin
+  GlobalUseSkia := True;
   // 使用 Windows 用户界面语言作为默认界面语言
   LangID := Winapi.Windows.GetUserDefaultUILanguage;
   Primary := LangID and $3FF;
@@ -76,20 +112,20 @@ begin
     Winapi.Windows.LANG_ENGLISH:
       Result := 'en-US';
   else
-    // 其他语言暂时回退到英文（可按需扩展到更多语言代码）
+    // 其他语言暂时回退到英文（可按需扩展到更多语言代码�?
     Result := 'en-US';
   end;
 end;
 {$ELSE}
 begin
-  // 非 Windows 平台暂时统一使用英文
+  // �?Windows 平台暂时统一使用英文
   Result := 'en-US';
 end;
 {$ENDIF}
 
 /// <summary>
 /// 解析初始语言：优先用户配置，其次系统语言
-/// 配置键:
+/// 配置�?
 ///   UI.LanguageMode = 'auto' | 'fixed'
 ///   UI.Language = 'zh-CN' | 'en-US' | ...
 /// </summary>
@@ -98,10 +134,10 @@ var
   Mode: string;
   Lang: string;
 begin
-  // 1. 读取语言模式，默认 auto（跟随系统）
+  // 1. 读取语言模式，默�?auto（跟随系统）
   Mode := GetConfig('UI.LanguageMode', 'auto');
 
-  // 2. 读取固定语言值
+  // 2. 读取固定语言�?
   Lang := GetConfig('UI.Language', '');
 
   if SameText(Mode, 'fixed') and (Lang <> '') then
@@ -114,25 +150,25 @@ begin
     // 3. 其余情况都按系统语言自动决定
     Result := DetectSystemLanguage;
 
-    // 4. 第一次运行时，把自动选择结果存一份，作为默认值
+    // 4. 第一次运行时，把自动选择结果存一份，作为默认�?
     if Lang = '' then
     begin
       SetConfig('UI.Language', Result);
-      // 保持 auto 模式，后续用户可在设置中切换为 fixed
+      // 保持 auto 模式，后续用户可在设置中切换�?fixed
       SetConfig('UI.LanguageMode', 'auto');
     end;
   end;
-  
+
   // 5. 同步更新 App.Language (UniBase 使用此键)
   SetConfig('App.Language', Result);
 end;
 
 begin
   {$IFDEF MSWINDOWS}
-  // 单实例检查
+  // 单实例检�?
   if not TSingleInstance.TryLock then
   begin
-    // 已有实例在运行，通知它显示窗口
+    // 已有实例在运行，通知它显示窗�?
     TSingleInstance.BroadcastShowMessage;
     Exit;
   end;
@@ -140,13 +176,11 @@ begin
   {$ENDIF}
     Application.Initialize;
 
-    // 确保 root.txt 存在（默认指向 EXE 目录）
-    RootPathDir := ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
-    RootPathFile := TPath.Combine(RootPathDir, 'root.txt');
-    if not FileExists(RootPathFile) then
-      TFile.WriteAllText(RootPathFile, RootPathDir, TEncoding.UTF8);
+    // root.txt 缺失时默认写入 EXE 目录；统一规范为绝对路径，并预创建 data 目录
+    RootPathDir := ReadOrCreateRootPath;
+    EnsureDataDirectory(RootPathDir);
 
-    // 初始化 UniBase（必须在 CreateForm 之前）
+    // 初始�?UniBase（必须在 CreateForm 之前�?
     UB := UniBase.Manager.UniBase;
     if not UB.Initialize then
     begin
@@ -157,17 +191,18 @@ begin
     // 导入语言包到 UniBase I18nTexts 表（仅首次运行执行）
     ImportLanguageFiles;
 
-    // 使用 UniBase 的 i18n，在启动时根据配置/操作系统语言选择界面语言
+    // 使用 UniBase �?i18n，在启动时根据配�?操作系统语言选择界面语言
     // 优先级：用户配置 (fixed) > 系统语言 (auto)
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
 
-    // 触发 UniBase 延迟初始化回调
+    // 触发 UniBase 延迟初始化回�?
     UB.FireReadyCallbacks;
 
-    // 初始化 Sentry 崩溃报告 (如已配置 DSN)
+    // 初始�?Sentry 崩溃报告 (如已配置 DSN)
     InitSentry(GetConfig('Sentry.DSN', ''), 'production');
+    HookGlobalExceptionHandlers;
 
     Application.Run;
 
@@ -175,6 +210,7 @@ begin
 
     // 关闭 Sentry
     CloseSentry;
+    FreeAndNil(GSentryExceptionBridge);
     UB.Finalize;
   {$IFDEF MSWINDOWS}
   finally

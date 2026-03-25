@@ -1,7 +1,7 @@
 # OmniSync 测试文档
 
-**版本**: v1.1.0-rc.3  
-**更新时间**: 2026-02-21
+**版本**: v1.1.1-dev
+**更新时间**: 2026-03-11
 
 ---
 
@@ -15,12 +15,14 @@ OmniSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行
 
 | 指标 | 数值 |
 |------|---------|
-| 总测试数 | 282+ |
-| 通过 | 268+ |
-| 忽略 | 14 |
+| 总测试数 | 322 |
+| 通过 | 319 |
+| 忽略 | 3 |
 | 失败 | 0 |
-| 通过率 | 95%+ |
-| 测试文件 | 16 |
+| 通过率 | 99.1% |
+| 测试文件 | 18 |
+
+> 基线来源：2026-03-11 运行 `bin\Win64\Debug\OmniSyncTests.exe` 全量测试（控制台显示 `322 found / 319 passed / 3 ignored`）。
 
 ---
 
@@ -29,7 +31,9 @@ OmniSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行
 | 文件 | 描述 | 测试数 |
 |------|------|--------|
 | `OmniSyncTests.dpr` | 主测试项目 | - |
-| `TestTaskManager.pas` | 任务管理器测试 | 10 |
+| `TestStoragePaths.pas` | root.txt / data 路径规范化测试 | 3 |
+| `TestTaskManager.pas` | 任务管理器测试 | 17 |
+| `TestTaskManagerSmoke.pas` | 任务管理器冒烟测试 | 3 |
 | `TestAtomicWrite.pas` | 原子写入测试 | 8 |
 | `TestAsyncLogger.pas` | 异步日志测试 | 6 |
 | `TestTCPTransfer.pas` | TCP 传输测试 | 27 |
@@ -38,14 +42,13 @@ OmniSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行
 | `TestScreenShare.pas` | 屏幕共享测试 | 24 |
 | `TestScreenCapture.pas` | 屏幕捕获测试 | 24 |
 | `TestQuickShareManager.pas` | 快传管理器测试 | 3 |
-| `TestCloudStorage.pas` | 云存储测试 | 14* |
+| `TestSyncthingManagement.pas` | Syncthing 管理回归测试 | 4 |
+| `TestCloudStorage.pas` | 云存储测试 | 14 |
 | `TestStress.pas` | 压力测试 | 30+ |
 | `TestCompatibility.pas` | 兼容性测试 | 40+ |
-| `TestUIForms.pas` | UI 窗体测试 | 6 |
+| `TestUIForms.pas` | UI 窗体测试 | 9 |
 | `TestSyncIntegration.pas` | 同步集成测试 | 13 |
 | `TestUserBehavior.pas` | **用户行为测试** | **20+** |
-
-*需要外部凭据，默认忽略
 
 ---
 
@@ -54,8 +57,15 @@ OmniSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行
 ### 命令行运行
 
 ```batch
-run_tests.bat
+bin\Win64\Debug\OmniSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results.xml
 ```
+
+### 结果文件约定
+
+- `tests\dunitx-results.xml`: 本地手工运行时的标准 XML 输出
+- `tests\dunitx-results-ci.xml`: CI 运行产出的标准 XML 输出，也是流水线归档文件
+- `tests\_*.log`、`tests\*.out.log`、`tests\*.err.log`: 临时诊断日志，不作为基线引用依据
+- 文档中引用测试基线时，以最近一次完整运行的控制台汇总和对应 XML 输出为准
 
 ### IDE 运行
 
@@ -132,15 +142,13 @@ TestScreenShare_Standalone.exe
 
 ## 忽略的测试
 
-以下 14 个测试需要外部凭据或特定环境，默认忽略：
+以下 3 个测试为长耗时压力场景，默认忽略：
 
 | 测试 | 原因 |
 |------|------|
-| S3 上传/下载测试 | 需要 AWS 凭据 |
-| OneDrive 测试 | 需要 OAuth Token |
-| 百度网盘测试 | 需要 OAuth Token |
-| 阿里云盘测试 | 需要 OAuth Token |
-| WebDAV 测试 | 需要 WebDAV 服务器 |
+| `TTestLargeFileTransfer.Test_Transfer500MB` | Long running test - run manually |
+| `TTestConcurrentConnections.Test_100ConcurrentConnections` | Long running test - run manually |
+| `TTestMemoryPressure.Test_MemoryLeakCheck` | Very long running test - run manually |
 
 ---
 
@@ -242,11 +250,15 @@ end.
 ### GitHub Actions (示例)
 
 ```yaml
+- name: Build Tests
+  run: |
+    call "%BDS%\bin\rsvars.bat"
+    set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\UniBase\Core;%CD%\..\UniBase\FMX"
+    dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\OmniSyncTests.dpr
+
 - name: Run Tests
   run: |
-    cd tests
-    msbuild OmniSyncTests.dproj /p:Config=Release /p:Platform=Win64
-    .\Win64\Release\OmniSyncTests.exe --format:xml --output:test-results.xml
+    .\bin\Win64\Debug\OmniSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
 ```
 
 ---

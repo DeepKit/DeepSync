@@ -1,4 +1,4 @@
-unit uNewCloudTaskForm;
+﻿unit uNewCloudTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -96,6 +96,7 @@ type
     FRemoteFolderId: string;
     FClientId: string;
     FTokenExpiresAt: TDateTime;
+    FIsEdit: Boolean;
   private
     procedure ApplyTheme;
     procedure BuildUI;
@@ -111,22 +112,101 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     property TaskData: TCloudTaskData read FTaskData;
+    property IsEdit: Boolean read FIsEdit;
+    procedure LoadTaskData(const AData: TCloudTaskData);
   end;
 
 implementation
 
 { TNewCloudTaskForm }
 
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if (Result = '') or SameText(Result, AKey) then
+    Result := ADefault;
+end;
+
 constructor TNewCloudTaskForm.Create(AOwner: TComponent);
 begin
-  inherited;
+  // 动态构建 UI，无 .fmx 资源，使用 CreateNew 避免资源加载异常
+  inherited CreateNew(AOwner);
   // defaults
+  FIsEdit := False;
   FTaskData.Enabled := True;
   FTaskData.Direction := ctdUpload;
   FTaskData.StorageType := cstS3;
   // build UI dynamically
   BuildUI;
   ApplyTheme;
+end;
+
+procedure TNewCloudTaskForm.LoadTaskData(const AData: TCloudTaskData);
+begin
+  FTaskData := AData;
+  FIsEdit := True;
+
+  EditTaskName.Text := AData.TaskName;
+  EditLocalPath.Text := AData.LocalPath;
+  EditRemoteBucketOrDrive.Text := AData.RemoteBucketOrDrive;
+  EditRemotePath.Text := AData.RemotePath;
+  EditDomainId.Text := AData.DomainId;
+
+  EditS3AccessKey.Text := AData.S3AccessKey;
+  EditS3SecretKey.Text := AData.S3SecretKey;
+  EditS3Endpoint.Text := AData.S3Endpoint;
+  EditS3Region.Text := AData.S3Region;
+
+  FRemoteFolderId := AData.RemoteFolderId;
+  FClientId := AData.ClientId;
+  FAccessToken := AData.AccessToken;
+  FRefreshToken := AData.RefreshToken;
+  FTokenExpiresAt := AData.TokenExpiresAt;
+
+  case AData.StorageType of
+    cstS3: ComboStorageType.ItemIndex := 0;
+    cstAliyunDrive: ComboStorageType.ItemIndex := 1;
+    cstOneDrive: ComboStorageType.ItemIndex := 2;
+    cstBaiduPan: ComboStorageType.ItemIndex := 3;
+  else
+    ComboStorageType.ItemIndex := 0;
+  end;
+
+  case AData.Direction of
+    ctdUpload: ComboDirection.ItemIndex := 0;
+    ctdDownload: ComboDirection.ItemIndex := 1;
+  else
+    ComboDirection.ItemIndex := 2;
+  end;
+
+  case AData.ConflictStrategy of
+    ccsLocalPriority: ComboConflictStrategy.ItemIndex := 0;
+    ccsRemotePriority: ComboConflictStrategy.ItemIndex := 1;
+    ccsNewerWins: ComboConflictStrategy.ItemIndex := 2;
+    ccsSkip: ComboConflictStrategy.ItemIndex := 3;
+    ccsManual: ComboConflictStrategy.ItemIndex := 4;
+  else
+    ComboConflictStrategy.ItemIndex := 2;
+  end;
+
+  // OneDrive 回填
+  if AData.OneDriveClientId <> '' then
+    FClientId := AData.OneDriveClientId;
+
+  // 百度网盘回填（复用 S3 的 AppKey/SecretKey 输入框）
+  if AData.StorageType = cstBaiduPan then
+  begin
+    EditS3AccessKey.Text := AData.BaiduPanAppKey;
+    EditS3SecretKey.Text := AData.BaiduPanSecretKey;
+    if AData.BaiduPanRemotePath <> '' then
+      EditRemoteBucketOrDrive.Text := AData.BaiduPanRemotePath;
+  end;
+
+  LblTitle.Text := Tr('CloudTask.TitleEdit', 'Edit Cloud Sync Task');
+  BtnCreate.Text := Tr('CloudTask.SaveChanges', 'Save Changes');
+
+  OnStorageTypeChange(nil);
+  OnDirectionChange(nil);
 end;
 
 procedure TNewCloudTaskForm.ApplyTheme;
@@ -199,57 +279,58 @@ begin
   LblTitle.Parent := RectPanel;
   LblTitle.Position.X := 24;
   LblTitle.Position.Y := 16;
-  LblTitle.Text := '新建云同步任务';
+  LblTitle.Text := Tr('CloudTask.TitleNew', 'New Cloud Sync Task');
   LblTitle.StyledSettings := [];
 
   // dynamic inputs
   Y := 56; H := 30; Sp := 10; Rw := 440;
-  LblTaskName := CreateLabel(Self, RectPanel, '任务名称', 24, Y);
+  LblTaskName := CreateLabel(Self, RectPanel, Tr('CloudTask.TaskName', 'Task Name'), 24, Y);
   Y := Y + 22;
   EditTaskName := CreateEdit(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
 
-  LblStorageType := CreateLabel(Self, RectPanel, '云存储类型', 24, Y);
+  LblStorageType := CreateLabel(Self, RectPanel, Tr('CloudTask.Provider', 'Cloud storage type'), 24, Y);
   Y := Y + 22;
   ComboStorageType := CreateCombo(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
-  ComboStorageType.Items.Add('S3 / OSS / COS');
-  ComboStorageType.Items.Add('阿里云盘');
-  ComboStorageType.Items.Add('OneDrive');
-  ComboStorageType.Items.Add('百度网盘');
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS'));
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderAliyunDrive', 'Aliyun Drive'));
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderOneDrive', 'OneDrive'));
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderBaiduPan', 'Baidu Netdisk'));
   ComboStorageType.ItemIndex := 0;
   ComboStorageType.OnChange := OnStorageTypeChange;
 
-  LblLocalPath := CreateLabel(Self, RectPanel, '本地路径', 24, Y);
+  LblLocalPath := CreateLabel(Self, RectPanel, Tr('CloudTask.LocalPath', 'Local path'), 24, Y);
   Y := Y + 22;
   EditLocalPath := CreateEdit(Self, RectPanel, 24, Y, Rw - 100);
   BtnBrowseLocal := TButton.Create(Self);
   BtnBrowseLocal.Parent := RectPanel;
-  BtnBrowseLocal.Text := '浏览...';
+  BtnBrowseLocal.Text := Tr('Common.Browse', 'Browse...');
   BtnBrowseLocal.Position.X := 24 + (Rw - 100) + 12;
   BtnBrowseLocal.Position.Y := Y;
   BtnBrowseLocal.Width := 88;
   BtnBrowseLocal.OnClick := OnBrowseLocalClick;
   Y := Y + H + Sp + 6;
 
-  LblRemoteBucketOrDrive := CreateLabel(Self, RectPanel, 'Bucket / DriveId', 24, Y);
+  LblRemoteBucketOrDrive := CreateLabel(Self, RectPanel, Tr('CloudTask.RemoteBucketOrDrive', 'Bucket / DriveId'), 24, Y);
   Y := Y + 22;
   EditRemoteBucketOrDrive := CreateEdit(Self, RectPanel, 24, Y, Rw);
+  EditRemoteBucketOrDrive.TextPrompt := '';
   Y := Y + H + Sp + 6;
 
   // AliyunDrive 专用：DomainId
-  LblDomainId := CreateLabel(Self, RectPanel, 'Aliyun DomainId', 24, Y);
+  LblDomainId := CreateLabel(Self, RectPanel, Tr('CloudTask.AliyunDomainId', 'Aliyun DomainId'), 24, Y);
   Y := Y + 22;
   EditDomainId := CreateEdit(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
 
   // S3 专用字段
-  LblS3AccessKey := CreateLabel(Self, RectPanel, 'Access Key', 24, Y);
+  LblS3AccessKey := CreateLabel(Self, RectPanel, Tr('CloudTask.AccessKey', 'AccessKey ID'), 24, Y);
   Y := Y + 22;
   EditS3AccessKey := CreateEdit(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
 
-  LblS3SecretKey := CreateLabel(Self, RectPanel, 'Secret Key', 24, Y);
+  LblS3SecretKey := CreateLabel(Self, RectPanel, Tr('CloudTask.SecretKey', 'SecretAccessKey'), 24, Y);
   Y := Y + 22;
   EditS3SecretKey := CreateEdit(Self, RectPanel, 24, Y, Rw);
   EditS3SecretKey.Password := True;
@@ -267,37 +348,38 @@ begin
   EditS3Region.Text := 'us-east-1';
   Y := Y + H + Sp + 6;
 
-  LblRemotePath := CreateLabel(Self, RectPanel, '远程路径/前缀', 24, Y);
+  LblRemotePath := CreateLabel(Self, RectPanel, Tr('CloudTask.RemotePath', 'Remote path/prefix'), 24, Y);
   Y := Y + 22;
   EditRemotePath := CreateEdit(Self, RectPanel, 24, Y, Rw - 100);
+  EditRemotePath.TextPrompt := Tr('CloudTask.RemotePathHint', 'Leave empty to sync entire bucket');
   BtnBrowseRemote := TButton.Create(Self);
   BtnBrowseRemote.Parent := RectPanel;
-  BtnBrowseRemote.Text := '浏览远程';
+  BtnBrowseRemote.Text := Tr('CloudTask.BrowseRemote', 'Browse Remote');
   BtnBrowseRemote.Position.X := 24 + (Rw - 100) + 12;
   BtnBrowseRemote.Position.Y := Y;
   BtnBrowseRemote.Width := 88;
   BtnBrowseRemote.OnClick := OnBrowseRemoteClick;
   Y := Y + H + Sp + 6;
 
-  LblDirection := CreateLabel(Self, RectPanel, '同步方向', 24, Y);
+  LblDirection := CreateLabel(Self, RectPanel, Tr('CloudTask.SyncDirection', 'Sync direction'), 24, Y);
   Y := Y + 22;
   ComboDirection := CreateCombo(Self, RectPanel, 24, Y, Rw);
   Y := Y + H + Sp + 6;
-  ComboDirection.Items.Add('上传到云端');
-  ComboDirection.Items.Add('从云端下载');
-  ComboDirection.Items.Add('双向同步');
+  ComboDirection.Items.Add(Tr('CloudTask.DirectionUpload', 'Upload to cloud'));
+  ComboDirection.Items.Add(Tr('CloudTask.DirectionDownload', 'Download from cloud'));
+  ComboDirection.Items.Add(Tr('CloudTask.DirectionBidirectional', 'Bidirectional sync'));
   ComboDirection.ItemIndex := 0;
   ComboDirection.OnChange := OnDirectionChange;
 
   // 冲突策略（仅双向同步时显示）
-  LblConflictStrategy := CreateLabel(Self, RectPanel, '冲突策略', 24, Y);
+  LblConflictStrategy := CreateLabel(Self, RectPanel, Tr('CloudTask.ConflictStrategy', 'Conflict Strategy'), 24, Y);
   Y := Y + 22;
   ComboConflictStrategy := CreateCombo(Self, RectPanel, 24, Y, Rw);
-  ComboConflictStrategy.Items.Add('本地优先');
-  ComboConflictStrategy.Items.Add('远程优先');
-  ComboConflictStrategy.Items.Add('较新优先');
-  ComboConflictStrategy.Items.Add('跳过');
-  ComboConflictStrategy.Items.Add('手动选择');
+  ComboConflictStrategy.Items.Add(Tr('CloudTask.ConflictLocalPriority', 'Local Priority'));
+  ComboConflictStrategy.Items.Add(Tr('CloudTask.ConflictRemotePriority', 'Remote Priority'));
+  ComboConflictStrategy.Items.Add(Tr('CloudTask.ConflictNewerWins', 'Newer Wins'));
+  ComboConflictStrategy.Items.Add(Tr('CloudTask.ConflictSkip', 'Skip'));
+  ComboConflictStrategy.Items.Add(Tr('CloudTask.ConflictManual', 'Manual Selection'));
   ComboConflictStrategy.ItemIndex := 2;  // 默认较新优先
   // 初始隐藏（只有双向同步时显示）
   LblConflictStrategy.Visible := False;
@@ -306,7 +388,7 @@ begin
   // Buttons bottom-right
   BtnCancel := TButton.Create(Self);
   BtnCancel.Parent := RectPanel;
-  BtnCancel.Text := '取消';
+  BtnCancel.Text := Tr('Common.Cancel', 'Cancel');
   BtnCancel.Position.X := RectPanel.Width - 200;
   BtnCancel.Position.Y := RectPanel.Height - 54;
   BtnCancel.Width := 80;
@@ -314,7 +396,7 @@ begin
 
   BtnCreate := TButton.Create(Self);
   BtnCreate.Parent := RectPanel;
-  BtnCreate.Text := '创建';
+  BtnCreate.Text := Tr('CloudTask.Create', 'Create Task');
   BtnCreate.Position.X := RectPanel.Width - 110;
   BtnCreate.Position.Y := RectPanel.Height - 54;
   BtnCreate.Width := 80;
@@ -322,7 +404,7 @@ begin
 
   BtnTest := TButton.Create(Self);
   BtnTest.Parent := RectPanel;
-  BtnTest.Text := '测试连接';
+  BtnTest.Text := Tr('CloudTask.TestConnection', 'Test connection');
   BtnTest.Position.X := RectPanel.Width - 300;
   BtnTest.Position.Y := RectPanel.Height - 54;
   BtnTest.Width := 100;
@@ -331,7 +413,7 @@ begin
   // OAuth buttons (AliyunDrive)
   BtnAuthorize := TButton.Create(Self);
   BtnAuthorize.Parent := RectPanel;
-  BtnAuthorize.Text := '授权登录';
+  BtnAuthorize.Text := Tr('CloudTask.Authorize', 'Authorize');
   BtnAuthorize.Position.X := 24;
   BtnAuthorize.Position.Y := RectPanel.Height - 54;
   BtnAuthorize.Width := 90;
@@ -339,7 +421,7 @@ begin
 
   BtnPasteCode := TButton.Create(Self);
   BtnPasteCode.Parent := RectPanel;
-  BtnPasteCode.Text := '粘贴授权码';
+  BtnPasteCode.Text := Tr('CloudTask.PasteAuthCode', 'Paste Code');
   BtnPasteCode.Position.X := 24 + 100;
   BtnPasteCode.Position.Y := RectPanel.Height - 54;
   BtnPasteCode.Width := 100;
@@ -355,7 +437,7 @@ var
 begin
   Dlg := TOpenDialog.Create(Self);
   try
-    Dlg.Title := '选择本地任意文件所在目录（用于选中路径）';
+    Dlg.Title := Tr('CloudTask.SelectLocalFolderDialogTitle', 'Select any local file in the target folder');
     if Dlg.Execute then
       EditLocalPath.Text := ExtractFilePath(Dlg.FileName);
   finally
@@ -453,11 +535,19 @@ begin
   if IsS3 then
     LblRemoteBucketOrDrive.Text := T('CloudTask.Bucket')
   else if IsOneDrive then
-    LblRemoteBucketOrDrive.Text := T('CloudTask.OneDriveDriveIdHint')
+    LblRemoteBucketOrDrive.Text := Tr('CloudTask.DriveId', 'DriveId')
   else if IsBaiduPan then
     LblRemoteBucketOrDrive.Text := T('CloudTask.BaiduPanRoot')
   else
-    LblRemoteBucketOrDrive.Text := 'DriveId';
+    LblRemoteBucketOrDrive.Text := Tr('CloudTask.DriveId', 'DriveId');
+
+  if Assigned(EditRemoteBucketOrDrive) then
+  begin
+    if IsOneDrive then
+      EditRemoteBucketOrDrive.TextPrompt := Tr('CloudTask.OneDriveDriveIdHint', 'Leave empty to use default Drive')
+    else
+      EditRemoteBucketOrDrive.TextPrompt := '';
+  end;
 
   // S3 字段可见性
   if Assigned(LblS3AccessKey) then LblS3AccessKey.Visible := IsS3 or IsBaiduPan;
@@ -506,7 +596,7 @@ begin
   begin
     if FAccessToken = '' then
     begin
-      ShowMessage('请先完成百度网盘授权');
+      ShowMessage(Tr('CloudTask.BaiduPanAuthorizeFirst', 'Complete Baidu Netdisk authorization first'));
       Exit;
     end;
     BaiduCfg := TBaiduPanConfig.Create;
@@ -522,16 +612,16 @@ begin
       try
         R := BaiduCli.TestConnection;
         if R.Success then
-          ResultMsg := '连接成功'
+          ResultMsg := Tr('CloudTask.TestConnectionSuccess', 'Connection successful')
         else
-          ResultMsg := Format('连接失败: %s - %s', [R.ErrorCode, R.ErrorMessage]);
+          ResultMsg := Format(Tr('CloudTask.TestConnectionFailedFmt', 'Connection failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]);
         ShowMessage(ResultMsg);
       finally
         // BaiduCli 拥有 BaiduCfg
       end;
     except
       on E: Exception do
-        ShowMessage('测试异常: ' + E.Message);
+        ShowMessage(Format(Tr('CloudTask.TestExceptionFmt', 'Test exception: %s'), [E.Message]));
     end;
     Exit;
   end;
@@ -541,7 +631,7 @@ begin
   begin
     if FAccessToken = '' then
     begin
-      ShowMessage('请先完成 OneDrive 授权');
+      ShowMessage(Tr('CloudTask.OneDriveAuthorizeFirst', 'Complete OneDrive authorization first'));
       Exit;
     end;
     OneDriveCfg := TOneDriveConfig.Create;
@@ -554,16 +644,16 @@ begin
       try
         R := OneDriveCli.TestConnection;
         if R.Success then
-          ResultMsg := '连接成功'
+          ResultMsg := Tr('CloudTask.TestConnectionSuccess', 'Connection successful')
         else
-          ResultMsg := Format('连接失败: %s - %s', [R.ErrorCode, R.ErrorMessage]);
+          ResultMsg := Format(Tr('CloudTask.TestConnectionFailedFmt', 'Connection failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]);
         ShowMessage(ResultMsg);
       finally
         // OneDriveCli 拥有 OneDriveCfg
       end;
     except
       on E: Exception do
-        ShowMessage('测试异常: ' + E.Message);
+        ShowMessage(Format(Tr('CloudTask.TestExceptionFmt', 'Test exception: %s'), [E.Message]));
     end;
     Exit;
   end;
@@ -594,9 +684,9 @@ begin
     Storage := TCloudStorageFactory.CreateFromJSON(Json.ToJSON);
     R := Storage.TestConnection;
     if R.Success then
-      ResultMsg := '连接成功'
+      ResultMsg := Tr('CloudTask.TestConnectionSuccess', 'Connection successful')
     else
-      ResultMsg := Format('连接失败: %s - %s', [R.ErrorCode, R.ErrorMessage]);
+      ResultMsg := Format(Tr('CloudTask.TestConnectionFailedFmt', 'Connection failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]);
 
     ShowMessage(ResultMsg);
   finally
@@ -611,12 +701,12 @@ begin
     // AliyunDrive 浏览（需要 DomainId、DriveId、AccessToken）
     if (Trim(EditDomainId.Text) = '') or (Trim(EditRemoteBucketOrDrive.Text) = '') then
     begin
-      ShowMessage('请先填写 DomainId 与 DriveId，并完成授权');
+      ShowMessage(Tr('CloudTask.FillDomainAndDriveFirst', 'Fill in DomainId and DriveId, then complete authorization'));
       Exit;
     end;
     if FAccessToken = '' then
     begin
-      ShowMessage('请先点击“授权登录”并粘贴授权码获取 AccessToken');
+      ShowMessage(Tr('CloudTask.GetAccessTokenFirst', 'Authorize first, then paste the code to obtain an access token'));
       Exit;
     end;
     // 打开浏览器窗体
@@ -634,7 +724,7 @@ begin
   end
   else
   begin
-    ShowMessage('S3 远程路径浏览未实现，请手动输入 Bucket/Prefix');
+    ShowMessage(Tr('CloudTask.RemoteBrowseNotImplemented', 'Remote browsing for S3 is not implemented yet. Enter Bucket/Prefix manually.'));
   end;
 end;
 
@@ -650,7 +740,7 @@ begin
     AppKey := Trim(EditS3AccessKey.Text);
     if AppKey = '' then
     begin
-      ShowMessage('请先填写百度网盘的 App Key');
+      ShowMessage(Tr('CloudTask.FillBaiduPanAppKeyFirst', 'Fill in the Baidu Netdisk App Key first'));
       Exit;
     end;
     FClientId := AppKey;  // 复用 FClientId 存储 AppKey
@@ -669,7 +759,8 @@ begin
   begin
     // 让用户输入 ClientId
     Values[0] := FClientId;
-    if not InputQuery('ClientId', ['请输入 OneDrive 应用的 ClientId：'], Values) then Exit;
+    if not InputQuery(Tr('CloudTask.ClientIdTitle', 'ClientId'),
+      [Tr('CloudTask.OneDriveClientIdPrompt', 'Enter the OneDrive app ClientId:')], Values) then Exit;
     ClientId := Values[0];
     if ClientId = '' then Exit;
     FClientId := ClientId;
@@ -690,17 +781,18 @@ begin
   // Aliyun 授权
   if ComboStorageType.ItemIndex <> 1 then
   begin
-    ShowMessage('仅阿里云盘、OneDrive 和百度网盘需要授权登录');
+    ShowMessage(Tr('CloudTask.AuthorizeSupportedOnly', 'Authorization is only required for Aliyun Drive, OneDrive, and Baidu Netdisk'));
     Exit;
   end;
   if Trim(EditDomainId.Text) = '' then
   begin
-    ShowMessage('请先填写 Aliyun DomainId');
+    ShowMessage(Tr('CloudTask.FillAliyunDomainFirst', 'Fill in the Aliyun DomainId first'));
     Exit;
   end;
   // 让用户输入/配置 ClientId
   Values[0] := FClientId;  // 预填上次使用的 ClientId
-  if not InputQuery('ClientId', ['请输入阿里云盘应用的 ClientId：'], Values) then Exit;
+  if not InputQuery(Tr('CloudTask.ClientIdTitle', 'ClientId'),
+    [Tr('CloudTask.AliyunClientIdPrompt', 'Enter the Aliyun Drive app ClientId:')], Values) then Exit;
   ClientId := Values[0];
   if ClientId = '' then Exit;
   FClientId := ClientId;  // 保存以便后续使用
@@ -733,14 +825,15 @@ var
   R: TCloudResult;
 begin
   Values[0] := '';
-  if not InputQuery('授权码', ['请粘贴浏览器地址栏 code 参数值：'], Values) then Exit;
+  if not InputQuery(Tr('CloudTask.AuthorizationCodeTitle', 'Authorization Code'),
+    [Tr('CloudTask.AuthorizationCodePrompt', 'Paste the code parameter from the browser address bar:')], Values) then Exit;
   Code := Values[0];
   if Code = '' then Exit;
 
   ClientId := FClientId;
   if (ClientId = '') and (ComboStorageType.ItemIndex <> 3) then
   begin
-    ShowMessage('请先点击“授权登录”按钮输入 ClientId');
+    ShowMessage(Tr('CloudTask.FillClientIdFirst', 'Click Authorize first and enter the ClientId'));
     Exit;
   end;
 
@@ -759,16 +852,16 @@ begin
           FAccessToken := BaiduCli.Config.AccessToken;
           FRefreshToken := BaiduCli.Config.RefreshToken;
           FTokenExpiresAt := BaiduCli.Config.TokenExpiresAt;
-          ShowMessage('授权成功，已获取 AccessToken。现在可点击“测试连接”。');
+          ShowMessage(Tr('CloudTask.AuthorizationSuccess', 'Authorization successful. Access token acquired. You can test the connection now.'));
         end
         else
-          ShowMessage(Format('授权失败: %s - %s', [R.ErrorCode, R.ErrorMessage]));
+          ShowMessage(Format(Tr('CloudTask.AuthorizationFailedFmt', 'Authorization failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]));
       finally
         // BaiduCli 持有 BaiduCfg
       end;
     except
       on E: Exception do
-        ShowMessage('授权异常: ' + E.Message);
+        ShowMessage(Format(Tr('CloudTask.AuthorizationExceptionFmt', 'Authorization exception: %s'), [E.Message]));
     end;
     Exit;
   end;
@@ -789,16 +882,16 @@ begin
           FAccessToken := OneDriveCli.Config.AccessToken;
           FRefreshToken := OneDriveCli.Config.RefreshToken;
           FTokenExpiresAt := OneDriveCli.Config.TokenExpiresAt;
-          ShowMessage('授权成功，已获取 AccessToken。现在可点击“测试连接”。');
+          ShowMessage(Tr('CloudTask.AuthorizationSuccess', 'Authorization successful. Access token acquired. You can test the connection now.'));
         end
         else
-          ShowMessage(Format('授权失败: %s - %s', [R.ErrorCode, R.ErrorMessage]));
+          ShowMessage(Format(Tr('CloudTask.AuthorizationFailedFmt', 'Authorization failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]));
       finally
         // OneDriveCli 持有 OneDriveCfg
       end;
     except
       on E: Exception do
-        ShowMessage('授权异常: ' + E.Message);
+        ShowMessage(Format(Tr('CloudTask.AuthorizationExceptionFmt', 'Authorization exception: %s'), [E.Message]));
     end;
     Exit;
   end;
@@ -818,17 +911,17 @@ begin
         FAccessToken := Cli.Config.AccessToken;
         FRefreshToken := Cli.Config.RefreshToken;
         FTokenExpiresAt := Cli.Config.TokenExpiresAt;
-        ShowMessage('授权成功，已获取 AccessToken。现在可点击“测试连接”。');
+        ShowMessage(Tr('CloudTask.AuthorizationSuccess', 'Authorization successful. Access token acquired. You can test the connection now.'));
       end
       else
-        ShowMessage(Format('授权失败: %s - %s', [R.ErrorCode, R.ErrorMessage]));
+        ShowMessage(Format(Tr('CloudTask.AuthorizationFailedFmt', 'Authorization failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]));
     finally
       // Cli 持有 Cfg 所以不手动 Free Cfg
     end;
   except
     on E: Exception do
-      ShowMessage('授权异常: ' + E.Message);
-  end;
+      ShowMessage(Format(Tr('CloudTask.AuthorizationExceptionFmt', 'Authorization exception: %s'), [E.Message]));
+end;
 end;
 
 end.

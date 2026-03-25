@@ -5,6 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.JSON, System.Net.HttpClient,
   System.Net.URLClient, System.Generics.Collections, System.SyncObjs,
+  Xml.XMLIntf,
   uSyncthingModels;
 
 type
@@ -18,6 +19,7 @@ type
   private
     FBaseURL: string;
     FApiKey: string;
+    FConfigPath: string;
     FHttpClient: THTTPClient;
     FConnected: Boolean;
     FSystemStatus: TSTSystemStatus;
@@ -39,12 +41,28 @@ type
     
     function DoRequest(const AMethod, APath: string; const ABody: string = ''): string;
     function DoRequestWithRetry(const AMethod, APath: string; const ABody: string = ''): string;
+    function DoEventGet(const APath: string): string;
     function DoPost(const APath: string; const ABody: string = ''): string;
     function DoPut(const APath: string; const ABody: string): string;
     function DoDelete(const APath: string): string;
     procedure StartEventListener;
     procedure StopEventListener;
-    procedure ProcessEvents(const AEventsJson: string);
+    procedure ProcessEvents(const AEventsJson: string; const AQueueOwner: TThread);
+    function GetConfigDirectories: TArray<string>;
+    function TryLoadApiKeyFromConfigDir(const AConfigDir: string; out AApiKey: string): Boolean;
+    function TryAdoptRunningConfiguration: Boolean;
+    function GetConfigFilePath: string;
+    function LoadConfigXml(out ADoc: IXMLDocument): Boolean;
+    function SaveConfigXml(const ADoc: IXMLDocument): Boolean;
+    function GetNodeAttr(const ANode: IXMLNode; const AAttrName: string; const ADefault: string = ''): string;
+    procedure LoadFoldersFromConfigXml(const ADoc: IXMLDocument);
+    procedure LoadDevicesFromConfigXml(const ADoc: IXMLDocument);
+    function FindFolderNode(const ARoot: IXMLNode; const AFolderID: string): IXMLNode;
+    procedure ClearChildNodesByName(const ANode: IXMLNode; const AChildName: string);
+    procedure ApplyFolderToNode(const AFolderNode: IXMLNode; const AFolder: TSTFolder);
+    function AddFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
+    function RemoveFolderViaConfigXml(const AFolderID: string): Boolean;
+    function UpdateFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
   public
     function DoGet(const APath: string): string;
     constructor Create(const ABaseURL: string = 'http://127.0.0.1:8384'; const AApiKey: string = '');
@@ -90,6 +108,7 @@ type
     // 属性
     property BaseURL: string read FBaseURL write FBaseURL;
     property ApiKey: string read FApiKey write FApiKey;
+    property ConfigPath: string read FConfigPath write FConfigPath;
     property Connected: Boolean read FConnected;
     property SystemStatus: TSTSystemStatus read FSystemStatus;
     property Devices: TObjectList<TSTDevice> read FDevices;
@@ -108,7 +127,8 @@ type
 implementation
 
 uses
-  System.IOUtils, System.NetEncoding, UniBase.i18n, uNetworkResilience
+  System.IOUtils, System.NetEncoding, System.Variants, Xml.XMLDoc,
+  UniBase.i18n, uNetworkResilience, uStoragePaths
   {$IFDEF MSWINDOWS}
   , Winapi.Windows
   {$ENDIF};
@@ -120,6 +140,9 @@ begin
   inherited Create;
   FBaseURL := ABaseURL;
   FApiKey := AApiKey;
+  FConfigPath := TPath.Combine(
+    EnsureDataDirectory(ReadOrCreateRootPath(TPath.GetDirectoryName(ParamStr(0)))),
+    'syncthing-config');
   FConnected := False;
   FLastEventID := 0;
   FStopEvents := True;
@@ -147,6 +170,365 @@ begin
   FreeAndNil(FSystemStatus);
   FreeAndNil(FHttpClient);
   inherited;
+end;
+
+function TSyncthingAPI.GetConfigDirectories: TArray<string>;
+var
+  ExeDir: string;
+  AppDataRoot: string;
+begin
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
+  AppDataRoot := EnsureDataDirectory(ReadOrCreateRootPath(ExeDir));
+
+  Result := [
+    FConfigPath,
+    TPath.Combine(AppDataRoot, 'syncthing-config'),
+    TPath.Combine(TPath.Combine(TPath.GetHomePath, 'AppData\Roaming'), 'AppData\Local\Syncthing'),
+    TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing'),
+    TPath.Combine(ExeDir, 'syncthing\config'),
+    TPath.Combine(ExeDir, 'config')
+  ];
+end;
+
+function TSyncthingAPI.TryLoadApiKeyFromConfigDir(const AConfigDir: string; out AApiKey: string): Boolean;
+var
+  ConfigFile: string;
+  XmlText: string;
+  StartPos, EndPos: Integer;
+begin
+  Result := False;
+  AApiKey := '';
+
+  if AConfigDir = '' then
+    Exit;
+
+  ConfigFile := TPath.Combine(AConfigDir, 'config.xml');
+  if not TFile.Exists(ConfigFile) then
+    Exit;
+
+  XmlText := TFile.ReadAllText(ConfigFile, TEncoding.UTF8);
+  StartPos := Pos('<apikey>', LowerCase(XmlText));
+  EndPos := Pos('</apikey>', LowerCase(XmlText));
+  if (StartPos <= 0) or (EndPos <= StartPos) then
+    Exit;
+
+  AApiKey := Trim(Copy(XmlText, StartPos + Length('<apikey>'),
+    EndPos - (StartPos + Length('<apikey>'))));
+  Result := AApiKey <> '';
+end;
+
+function TSyncthingAPI.TryAdoptRunningConfiguration: Boolean;
+var
+  CandidateDir: string;
+  CandidateKey: string;
+  OldConfigPath: string;
+  OldApiKey: string;
+begin
+  Result := False;
+  OldConfigPath := FConfigPath;
+  OldApiKey := FApiKey;
+
+  for CandidateDir in GetConfigDirectories do
+  begin
+    if not TryLoadApiKeyFromConfigDir(CandidateDir, CandidateKey) then
+      Continue;
+
+    FConfigPath := CandidateDir;
+    FApiKey := CandidateKey;
+    try
+      DoRequest('GET', '/rest/system/ping');
+      Exit(True);
+    except
+      // Try the next candidate.
+    end;
+  end;
+
+  FConfigPath := OldConfigPath;
+  FApiKey := OldApiKey;
+end;
+
+function TSyncthingAPI.GetConfigFilePath: string;
+begin
+  Result := TPath.Combine(FConfigPath, 'config.xml');
+end;
+
+function TSyncthingAPI.LoadConfigXml(out ADoc: IXMLDocument): Boolean;
+var
+  ConfigFile: string;
+begin
+  Result := False;
+  ADoc := nil;
+
+  ConfigFile := GetConfigFilePath;
+  if not TFile.Exists(ConfigFile) then
+    Exit(False);
+
+  try
+    ADoc := TXMLDocument.Create(nil);
+    ADoc.Active := True;
+    ADoc.LoadFromFile(ConfigFile);
+    Result := Assigned(ADoc.DocumentElement);
+  except
+    ADoc := nil;
+    Result := False;
+  end;
+end;
+
+function TSyncthingAPI.SaveConfigXml(const ADoc: IXMLDocument): Boolean;
+begin
+  Result := False;
+  if not Assigned(ADoc) then
+    Exit(False);
+
+  try
+    ForceDirectories(FConfigPath);
+    ADoc.SaveToFile(GetConfigFilePath);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function TSyncthingAPI.GetNodeAttr(const ANode: IXMLNode; const AAttrName,
+  ADefault: string): string;
+var
+  V: OleVariant;
+begin
+  Result := ADefault;
+  if not Assigned(ANode) or not ANode.HasAttribute(AAttrName) then
+    Exit;
+
+  V := ANode.Attributes[AAttrName];
+  if not VarIsNull(V) then
+    Result := VarToStr(V);
+end;
+
+procedure TSyncthingAPI.LoadFoldersFromConfigXml(const ADoc: IXMLDocument);
+var
+  Root, FolderNode, DeviceNode: IXMLNode;
+  I, J: Integer;
+  Folder: TSTFolder;
+  Devices: TArray<string>;
+begin
+  FFolders.Clear;
+  if not Assigned(ADoc) or not Assigned(ADoc.DocumentElement) then
+    Exit;
+
+  Root := ADoc.DocumentElement;
+  for I := 0 to Root.ChildNodes.Count - 1 do
+  begin
+    FolderNode := Root.ChildNodes[I];
+    if not SameText(FolderNode.NodeName, 'folder') then
+      Continue;
+    if GetNodeAttr(FolderNode, 'id', '') = '' then
+      Continue;
+
+    Folder := TSTFolder.Create;
+    Folder.FolderID := GetNodeAttr(FolderNode, 'id', '');
+    Folder.DisplayLabel := GetNodeAttr(FolderNode, 'label', Folder.FolderID);
+    Folder.Path := GetNodeAttr(FolderNode, 'path', '');
+    Folder.Paused := SameText(GetNodeAttr(FolderNode, 'paused', 'false'), 'true');
+
+    SetLength(Devices, 0);
+    for J := 0 to FolderNode.ChildNodes.Count - 1 do
+    begin
+      DeviceNode := FolderNode.ChildNodes[J];
+      if SameText(DeviceNode.NodeName, 'device') then
+      begin
+        SetLength(Devices, Length(Devices) + 1);
+        Devices[High(Devices)] := GetNodeAttr(DeviceNode, 'id', '');
+      end;
+    end;
+    Folder.Devices := Devices;
+    FFolders.Add(Folder);
+  end;
+end;
+
+procedure TSyncthingAPI.LoadDevicesFromConfigXml(const ADoc: IXMLDocument);
+var
+  Root, DeviceNode, AddrNode: IXMLNode;
+  I, J: Integer;
+  Device: TSTDevice;
+  Addresses: TArray<string>;
+begin
+  FDevices.Clear;
+  if not Assigned(ADoc) or not Assigned(ADoc.DocumentElement) then
+    Exit;
+
+  Root := ADoc.DocumentElement;
+  for I := 0 to Root.ChildNodes.Count - 1 do
+  begin
+    DeviceNode := Root.ChildNodes[I];
+    if not SameText(DeviceNode.NodeName, 'device') then
+      Continue;
+    if GetNodeAttr(DeviceNode, 'id', '') = '' then
+      Continue;
+
+    Device := TSTDevice.Create;
+    Device.DeviceID := GetNodeAttr(DeviceNode, 'id', '');
+    Device.Name := GetNodeAttr(DeviceNode, 'name', '');
+    Device.Paused := SameText(GetNodeAttr(DeviceNode, 'paused', 'false'), 'true');
+
+    SetLength(Addresses, 0);
+    for J := 0 to DeviceNode.ChildNodes.Count - 1 do
+    begin
+      AddrNode := DeviceNode.ChildNodes[J];
+      if SameText(AddrNode.NodeName, 'address') then
+      begin
+        SetLength(Addresses, Length(Addresses) + 1);
+        Addresses[High(Addresses)] := AddrNode.Text;
+      end;
+    end;
+    Device.Addresses := Addresses;
+    FDevices.Add(Device);
+  end;
+end;
+
+function TSyncthingAPI.FindFolderNode(const ARoot: IXMLNode;
+  const AFolderID: string): IXMLNode;
+var
+  I: Integer;
+  Node: IXMLNode;
+begin
+  Result := nil;
+  if not Assigned(ARoot) then
+    Exit;
+
+  for I := 0 to ARoot.ChildNodes.Count - 1 do
+  begin
+    Node := ARoot.ChildNodes[I];
+    if SameText(Node.NodeName, 'folder') and SameText(GetNodeAttr(Node, 'id', ''), AFolderID) then
+      Exit(Node);
+  end;
+end;
+
+procedure TSyncthingAPI.ClearChildNodesByName(const ANode: IXMLNode;
+  const AChildName: string);
+var
+  I: Integer;
+begin
+  if not Assigned(ANode) then
+    Exit;
+
+  for I := ANode.ChildNodes.Count - 1 downto 0 do
+  begin
+    if SameText(ANode.ChildNodes[I].NodeName, AChildName) then
+      ANode.ChildNodes.Delete(I);
+  end;
+end;
+
+procedure TSyncthingAPI.ApplyFolderToNode(const AFolderNode: IXMLNode;
+  const AFolder: TSTFolder);
+var
+  DeviceID: string;
+  DeviceNode: IXMLNode;
+begin
+  if not Assigned(AFolderNode) then
+    Exit;
+
+  AFolderNode.Attributes['id'] := AFolder.FolderID;
+  AFolderNode.Attributes['label'] := AFolder.DisplayLabel;
+  AFolderNode.Attributes['path'] := AFolder.Path;
+  AFolderNode.Attributes['type'] := 'sendreceive';
+  AFolderNode.Attributes['rescanIntervalS'] := '3600';
+  AFolderNode.Attributes['fsWatcherEnabled'] := 'true';
+  AFolderNode.Attributes['fsWatcherDelayS'] := '10';
+  AFolderNode.Attributes['fsWatcherTimeoutS'] := '0';
+  AFolderNode.Attributes['ignorePerms'] := 'false';
+  AFolderNode.Attributes['autoNormalize'] := 'true';
+  AFolderNode.Attributes['paused'] := LowerCase(BoolToStr(AFolder.Paused, True));
+
+  if not Assigned(AFolderNode.ChildNodes.FindNode('filesystemType')) then
+    AFolderNode.AddChild('filesystemType').Text := 'basic'
+  else
+    AFolderNode.ChildNodes['filesystemType'].Text := 'basic';
+
+  ClearChildNodesByName(AFolderNode, 'device');
+  for DeviceID in AFolder.Devices do
+  begin
+    if DeviceID = '' then
+      Continue;
+    DeviceNode := AFolderNode.AddChild('device');
+    DeviceNode.Attributes['id'] := DeviceID;
+    DeviceNode.Attributes['introducedBy'] := '';
+    DeviceNode.AddChild('encryptionPassword').Text := '';
+  end;
+end;
+
+function TSyncthingAPI.AddFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
+var
+  Doc: IXMLDocument;
+  Root, FolderNode: IXMLNode;
+  I: Integer;
+begin
+  Result := False;
+  if not LoadConfigXml(Doc) then
+    Exit(False);
+
+  Root := Doc.DocumentElement;
+  FolderNode := FindFolderNode(Root, AFolder.FolderID);
+  if not Assigned(FolderNode) then
+  begin
+    for I := 0 to Root.ChildNodes.Count - 1 do
+    begin
+      if SameText(Root.ChildNodes[I].NodeName, 'folder') and
+         (GetNodeAttr(Root.ChildNodes[I], 'id', '') = '') then
+      begin
+        FolderNode := Root.ChildNodes[I];
+        Break;
+      end;
+    end;
+  end;
+
+  if not Assigned(FolderNode) then
+    FolderNode := Root.AddChild('folder');
+
+  ApplyFolderToNode(FolderNode, AFolder);
+  Result := SaveConfigXml(Doc);
+end;
+
+function TSyncthingAPI.RemoveFolderViaConfigXml(const AFolderID: string): Boolean;
+var
+  Doc: IXMLDocument;
+  Root, FolderNode: IXMLNode;
+  I: Integer;
+begin
+  Result := False;
+  if not LoadConfigXml(Doc) then
+    Exit(False);
+
+  Root := Doc.DocumentElement;
+  FolderNode := FindFolderNode(Root, AFolderID);
+  if not Assigned(FolderNode) then
+    Exit(True);
+
+  for I := 0 to Root.ChildNodes.Count - 1 do
+  begin
+    if Root.ChildNodes[I] = FolderNode then
+    begin
+      Root.ChildNodes.Delete(I);
+      Break;
+    end;
+  end;
+  Result := SaveConfigXml(Doc);
+end;
+
+function TSyncthingAPI.UpdateFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
+var
+  Doc: IXMLDocument;
+  Root, FolderNode: IXMLNode;
+begin
+  Result := False;
+  if not LoadConfigXml(Doc) then
+    Exit(False);
+
+  Root := Doc.DocumentElement;
+  FolderNode := FindFolderNode(Root, AFolder.FolderID);
+  if not Assigned(FolderNode) then
+    Exit(AddFolderViaConfigXml(AFolder));
+
+  ApplyFolderToNode(FolderNode, AFolder);
+  Result := SaveConfigXml(Doc);
 end;
 
 function TSyncthingAPI.DoRequest(const AMethod, APath: string; const ABody: string): string;
@@ -240,6 +622,30 @@ begin
   Result := DoRequestWithRetry('GET', APath);
 end;
 
+function TSyncthingAPI.DoEventGet(const APath: string): string;
+var
+  HttpClient: THTTPClient;
+  Response: IHTTPResponse;
+  Headers: TArray<TNameValuePair>;
+begin
+  HttpClient := THTTPClient.Create;
+  try
+    HttpClient.ConnectionTimeout := 1000;
+    HttpClient.ResponseTimeout := 3000;
+
+    SetLength(Headers, 1);
+    Headers[0] := TNameValuePair.Create('X-API-Key', FApiKey);
+
+    Response := HttpClient.Get(FBaseURL + APath, nil, Headers);
+    if Response.StatusCode >= 400 then
+      raise TSyncthingAPIError.CreateFmt('HTTP Error %d: %s', [Response.StatusCode, Response.StatusText]);
+
+    Result := Response.ContentAsString;
+  finally
+    HttpClient.Free;
+  end;
+end;
+
 function TSyncthingAPI.DoPost(const APath: string; const ABody: string): string;
 begin
   Result := DoRequestWithRetry('POST', APath, ABody);
@@ -259,43 +665,89 @@ function TSyncthingAPI.Connect: Boolean;
 var
   Response: string;
   Json: TJSONObject;
-begin
-  Result := False;
-  Inc(FConnectionAttempts);
-  
-  try
-    // 使用不带重试的请求检测连接
+  ConnectedCallback: TOnSyncthingConnected;
+  ErrorCallback: TOnSyncthingError;
+  ErrorMessage: string;
+  function TryConnectCore: Boolean;
+  begin
+    Result := False;
     Response := DoRequest('GET', '/rest/system/status');
     Json := TJSONObject.ParseJSONValue(Response) as TJSONObject;
     try
       if Assigned(Json) then
       begin
         FSystemStatus.LoadFromJSON(Json);
-        FConnected := True;
         FLastError := '';
         FConnectionAttempts := 0;  // 重置连接尝试计数
-        Result := True;
-        
+
         // 加载设备和文件夹
         GetDevices;
         GetFolders;
-        
+
         // 启动事件监听
         StartEventListener;
-        
-        if Assigned(FOnConnected) then
-          FOnConnected(Self);
+
+        FConnected := True;
+        Result := True;
+
+        ConnectedCallback := FOnConnected;
+        if Assigned(ConnectedCallback) then
+          TThread.Queue(nil,
+            procedure
+            begin
+              if Assigned(ConnectedCallback) then
+                ConnectedCallback(Self);
+            end);
       end;
     finally
       Json.Free;
     end;
+  end;
+begin
+  Result := False;
+  Inc(FConnectionAttempts);
+  
+  try
+    // 使用不带重试的请求检测连接
+    Result := TryConnectCore;
   except
     on E: Exception do
     begin
+      if TryAdoptRunningConfiguration then
+      begin
+        try
+          Result := TryConnectCore;
+          Exit;
+        except
+          on ERetry: Exception do
+          begin
+            FConnected := False;
+            FLastError := ERetry.Message;
+            ErrorCallback := FOnError;
+            ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, ERetry.Message]);
+            if Assigned(ErrorCallback) then
+              TThread.Queue(nil,
+                procedure
+                begin
+                  if Assigned(ErrorCallback) then
+                    ErrorCallback(Self, ErrorMessage);
+                end);
+            Exit(False);
+          end;
+        end;
+      end;
+
       FConnected := False;
       FLastError := E.Message;
-      if Assigned(FOnError) then
-        FOnError(Self, TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]));
+      ErrorCallback := FOnError;
+      ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]);
+      if Assigned(ErrorCallback) then
+        TThread.Queue(nil,
+          procedure
+          begin
+            if Assigned(ErrorCallback) then
+              ErrorCallback(Self, ErrorMessage);
+          end);
     end;
   end;
 end;
@@ -312,41 +764,37 @@ begin
     DoGet('/rest/system/ping');
     Result := True;
   except
-    Result := False;
+    Result := TryAdoptRunningConfiguration;
   end;
 end;
 
 function TSyncthingAPI.LoadApiKey: Boolean;
 var
-  ConfigPath: string;
-  ConfigXml: TStringList;
-  I: Integer;
-  Line: string;
+  CandidateDir: string;
+  CandidateKey: string;
 begin
   Result := False;
-  
-  // Syncthing 配置文件路径
-  ConfigPath := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing\config.xml');
-  
-  if not TFile.Exists(ConfigPath) then
-    Exit;
-  
-  ConfigXml := TStringList.Create;
-  try
-    ConfigXml.LoadFromFile(ConfigPath);
-    for I := 0 to ConfigXml.Count - 1 do
+
+  if (FConfigPath <> '') and TFile.Exists(TPath.Combine(FConfigPath, 'config.xml')) then
+  begin
+    if TryLoadApiKeyFromConfigDir(FConfigPath, CandidateKey) then
     begin
-      Line := ConfigXml[I];
-      if Pos('<apikey>', Line) > 0 then
-      begin
-        FApiKey := Copy(Line, Pos('<apikey>', Line) + 8, 
-                        Pos('</apikey>', Line) - Pos('<apikey>', Line) - 8);
-        Result := FApiKey <> '';
-        Break;
-      end;
+      FApiKey := CandidateKey;
+      Exit(True);
     end;
-  finally
-    ConfigXml.Free;
+
+    FApiKey := '';
+    Exit(False);
+  end;
+
+  for CandidateDir in GetConfigDirectories do
+  begin
+    if TryLoadApiKeyFromConfigDir(CandidateDir, CandidateKey) then
+    begin
+      FConfigPath := CandidateDir;
+      FApiKey := CandidateKey;
+      Exit(True);
+    end;
   end;
 end;
 
@@ -413,21 +861,29 @@ var
   JsonArray: TJSONArray;
   I: Integer;
   Device: TSTDevice;
+  Doc: IXMLDocument;
 begin
   FLock.Enter;
   try
     FDevices.Clear;
-    Response := DoGet('/rest/config/devices');
-    JsonArray := TJSONObject.ParseJSONValue(Response) as TJSONArray;
     try
-      for I := 0 to JsonArray.Count - 1 do
-      begin
-        Device := TSTDevice.Create;
-        Device.LoadFromJSON(JsonArray.Items[I] as TJSONObject);
-        FDevices.Add(Device);
+      Response := DoGet('/rest/config/devices');
+      JsonArray := TJSONObject.ParseJSONValue(Response) as TJSONArray;
+      try
+        for I := 0 to JsonArray.Count - 1 do
+        begin
+          Device := TSTDevice.Create;
+          Device.LoadFromJSON(JsonArray.Items[I] as TJSONObject);
+          FDevices.Add(Device);
+        end;
+      finally
+        JsonArray.Free;
       end;
-    finally
-      JsonArray.Free;
+    except
+      if LoadConfigXml(Doc) then
+        LoadDevicesFromConfigXml(Doc)
+      else
+        raise;
     end;
     Result := FDevices;
   finally
@@ -441,21 +897,29 @@ var
   JsonArray: TJSONArray;
   I: Integer;
   Folder: TSTFolder;
+  Doc: IXMLDocument;
 begin
   FLock.Enter;
   try
     FFolders.Clear;
-    Response := DoGet('/rest/config/folders');
-    JsonArray := TJSONObject.ParseJSONValue(Response) as TJSONArray;
     try
-      for I := 0 to JsonArray.Count - 1 do
-      begin
-        Folder := TSTFolder.Create;
-        Folder.LoadFromJSON(JsonArray.Items[I] as TJSONObject);
-        FFolders.Add(Folder);
+      Response := DoGet('/rest/config/folders');
+      JsonArray := TJSONObject.ParseJSONValue(Response) as TJSONArray;
+      try
+        for I := 0 to JsonArray.Count - 1 do
+        begin
+          Folder := TSTFolder.Create;
+          Folder.LoadFromJSON(JsonArray.Items[I] as TJSONObject);
+          FFolders.Add(Folder);
+        end;
+      finally
+        JsonArray.Free;
       end;
-    finally
-      JsonArray.Free;
+    except
+      if LoadConfigXml(Doc) then
+        LoadFoldersFromConfigXml(Doc)
+      else
+        raise;
     end;
     Result := FFolders;
   finally
@@ -544,7 +1008,7 @@ begin
       Json.Free;
     end;
   except
-    Result := False;
+    Result := AddFolderViaConfigXml(AFolder);
   end;
 end;
 
@@ -554,7 +1018,7 @@ begin
     DoDelete('/rest/config/folders/' + TNetEncoding.URL.Encode(AFolderID));
     Result := True;
   except
-    Result := False;
+    Result := RemoveFolderViaConfigXml(AFolderID);
   end;
 end;
 
@@ -571,7 +1035,7 @@ begin
       Json.Free;
     end;
   except
-    Result := False;
+    Result := UpdateFolderViaConfigXml(AFolder);
   end;
 end;
 
@@ -665,6 +1129,8 @@ var
 begin
   Result := False;
   TargetFolder := nil;
+  if FFolders.Count = 0 then
+    GetFolders;
   FLock.Enter;
   try
     for Folder in FFolders do
@@ -679,6 +1145,24 @@ begin
   finally
     FLock.Leave;
   end;
+  if not Assigned(TargetFolder) then
+  begin
+    GetFolders;
+    FLock.Enter;
+    try
+      for Folder in FFolders do
+      begin
+        if Folder.FolderID = AFolderID then
+        begin
+          Folder.Paused := True;
+          TargetFolder := Folder;
+          Break;
+        end;
+      end;
+    finally
+      FLock.Leave;
+    end;
+  end;
   if Assigned(TargetFolder) then
     Result := UpdateFolder(TargetFolder);
 end;
@@ -689,6 +1173,8 @@ var
 begin
   Result := False;
   TargetFolder := nil;
+  if FFolders.Count = 0 then
+    GetFolders;
   FLock.Enter;
   try
     for Folder in FFolders do
@@ -703,6 +1189,24 @@ begin
   finally
     FLock.Leave;
   end;
+  if not Assigned(TargetFolder) then
+  begin
+    GetFolders;
+    FLock.Enter;
+    try
+      for Folder in FFolders do
+      begin
+        if Folder.FolderID = AFolderID then
+        begin
+          Folder.Paused := False;
+          TargetFolder := Folder;
+          Break;
+        end;
+      end;
+    finally
+      FLock.Leave;
+    end;
+  end;
   if Assigned(TargetFolder) then
     Result := UpdateFolder(TargetFolder);
 end;
@@ -716,30 +1220,30 @@ begin
     procedure
     var
       Response: string;
+      EventThread: TThread;
     begin
+      EventThread := TThread.CurrentThread;
       while not FStopEvents do
       begin
         try
-          // 降低长轮询超时，确保退出时 StopEventListener 能在几秒内结束线程
-          // 降低长轮询超时，确保退出时 StopEventListener 能更快结束
-          Response := DoGet('/rest/events?since=' + IntToStr(FLastEventID) + '&timeout=2');
-          ProcessEvents(Response);
+          Response := DoEventGet('/rest/events?since=' + IntToStr(FLastEventID) + '&timeout=1');
+          ProcessEvents(Response, EventThread);
         except
           on E: Exception do
           begin
             if not FStopEvents and Assigned(FOnError) then
             begin
-              // 捕获局部变量避免 Self 被释放后 UAF
-              var LCallback := FOnError;
-              var LMsg := E.Message;
-              var LSelf := Self;
-              TThread.Queue(nil, procedure
+              var ErrorCallback := FOnError;
+              var ErrorMessage := E.Message;
+              var EventSelf := Self;
+              TThread.Queue(EventThread, procedure
               begin
-                if Assigned(LCallback) then
-                  LCallback(LSelf, LMsg);
+                if Assigned(ErrorCallback) then
+                  ErrorCallback(EventSelf, ErrorMessage);
               end);
             end;
-            Sleep(5000);  // 出错后等待重试
+            if not FStopEvents then
+              Sleep(250);
           end;
         end;
       end;
@@ -750,40 +1254,30 @@ begin
 end;
 
 procedure TSyncthingAPI.StopEventListener;
-const
-  MAX_WAIT_MS = 3000; // 最多等待3秒，避免主线程长时间阻塞
 var
-  WaitResult: DWORD;
+  EventThread: TThread;
 begin
   FStopEvents := True;
-  if Assigned(FEventThread) then
-  begin
-    FEventThread.Terminate;
-    // 非阻塞等待，最多等待 MAX_WAIT_MS 毫秒
-    WaitResult := WaitForSingleObject(FEventThread.Handle, MAX_WAIT_MS);
-    if WaitResult = WAIT_TIMEOUT then
-    begin
-      // 线程未在预期时间内结束（可能被 HTTP 请求阻塞）
-      // 兜底强制终止，避免进程退出时被后台线程拖住
-      try
-        TerminateThread(FEventThread.Handle, 0);
-      except
-      end;
-      try
-        FreeAndNil(FEventThread);
-      except
-        FEventThread := nil;
-      end;
-    end
-    else
-    begin
-      // 正常结束，释放线程
-      FreeAndNil(FEventThread);
-    end;
+  EventThread := FEventThread;
+  if not Assigned(EventThread) then
+    Exit;
+
+  EventThread.Terminate;
+  try
+    EventThread.WaitFor;
+  except
   end;
+  try
+    TThread.RemoveQueuedEvents(EventThread);
+  except
+  end;
+
+  if FEventThread = EventThread then
+    FEventThread := nil;
+  EventThread.Free;
 end;
 
-procedure TSyncthingAPI.ProcessEvents(const AEventsJson: string);
+procedure TSyncthingAPI.ProcessEvents(const AEventsJson: string; const AQueueOwner: TThread);
 var
   JsonArray: TJSONArray;
   I: Integer;
@@ -806,15 +1300,19 @@ begin
           // 创建事件副本供异步处理
           EventCopy := TSTEvent.Create;
           EventCopy.CopyFrom(Event);
+          var EventCallback := FOnEvent;
+          var EventSelf := Self;
+          var QueuedEvent := EventCopy;
           
-          TThread.Queue(nil,
+          TThread.Queue(AQueueOwner,
             procedure
             var
               LocalEvent: TSTEvent;
             begin
-              LocalEvent := EventCopy;
+              LocalEvent := QueuedEvent;
               try
-                FOnEvent(Self, LocalEvent);
+                if Assigned(EventCallback) then
+                  EventCallback(EventSelf, LocalEvent);
               finally
                 LocalEvent.Free;
               end;

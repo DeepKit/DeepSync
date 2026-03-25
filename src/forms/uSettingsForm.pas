@@ -75,6 +75,10 @@ type
     FLblBtnCopyID: TLabel;
     FBtnShowQR: TRectangle;
     FLblBtnShowQR: TLabel;
+    FLblSyncthingPath: TLabel;
+    FEditSyncthingPath: TEdit;
+    FBtnBrowseSyncthing: TRectangle;
+    FLblBtnBrowseSyncthing: TLabel;
     FLblRemoteHint: TLabel;
     // 快传设置
     FLayoutQuickShare: TLayout;
@@ -100,6 +104,11 @@ type
     FLblThemeTitle: TLabel;
     FLblThemeMode: TLabel;
     FCboThemeMode: TComboBox;
+    FLayoutDisplay: TLayout;
+    FLblDisplayTitle: TLabel;
+    FLblDeviceView: TLabel;
+    FLblDeviceViewHint: TLabel;
+    FCboDeviceView: TComboBox;
     {$IFDEF MSWINDOWS}
     procedure CreateStartupControls;
     {$ENDIF}
@@ -107,8 +116,10 @@ type
     procedure CreateQuickShareControls;
     procedure CreateLanguageControls;
     procedure CreateThemeControls;
+    procedure CreateDisplayControls;
     procedure BtnCopyIDClick(Sender: TObject);
     procedure BtnShowQRClick(Sender: TObject);
+    procedure BtnBrowseSyncthingClick(Sender: TObject);
     procedure BtnGenerateKeyClick(Sender: TObject);
     procedure SwitchFollowSystemSwitch(Sender: TObject);
     procedure LoadMyDeviceID;
@@ -120,6 +131,8 @@ type
     procedure SaveLanguageSettings;
     procedure LoadThemeSettings;
     procedure SaveThemeSettings;
+    procedure LoadDisplaySettings;
+    procedure SaveDisplaySettings;
   public
   end;
 
@@ -147,6 +160,7 @@ begin
   CreateQuickShareControls;
   CreateLanguageControls;
   CreateThemeControls;
+  CreateDisplayControls;
   ApplyTheme;
   InitializeUI;
   LoadSettings;
@@ -159,7 +173,7 @@ begin
   FLayoutRemote := TLayout.Create(Self);
   FLayoutRemote.Parent := ScrollContent;
   FLayoutRemote.Align := TAlignLayout.Top;
-  FLayoutRemote.Height := 130;
+  FLayoutRemote.Height := 190;
   FLayoutRemote.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
   
   // 分组标题
@@ -237,11 +251,51 @@ begin
   FLblBtnShowQR.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnShowQR.HitTest := False;
   
+  // Syncthing 路径
+  FLblSyncthingPath := TLabel.Create(Self);
+  FLblSyncthingPath.Parent := FLayoutRemote;
+  FLblSyncthingPath.Position.X := 10;
+  FLblSyncthingPath.Position.Y := 90;
+  FLblSyncthingPath.Width := 160;
+  FLblSyncthingPath.StyledSettings := [];
+  FLblSyncthingPath.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblSyncthingPath.Text := T('Settings.SyncthingPath');
+
+  FEditSyncthingPath := TEdit.Create(Self);
+  FEditSyncthingPath.Parent := FLayoutRemote;
+  FEditSyncthingPath.Position.X := 10;
+  FEditSyncthingPath.Position.Y := 110;
+  FEditSyncthingPath.Width := 350;
+  FEditSyncthingPath.Height := 28;
+  FEditSyncthingPath.TextPrompt := T('Settings.SyncthingPathHint');
+
+  FBtnBrowseSyncthing := TRectangle.Create(Self);
+  FBtnBrowseSyncthing.Parent := FLayoutRemote;
+  FBtnBrowseSyncthing.Position.X := 370;
+  FBtnBrowseSyncthing.Position.Y := 110;
+  FBtnBrowseSyncthing.Width := 125;
+  FBtnBrowseSyncthing.Height := 28;
+  FBtnBrowseSyncthing.Fill.Color := TAppTheme.BgInput;
+  FBtnBrowseSyncthing.Stroke.Color := TAppTheme.Border;
+  FBtnBrowseSyncthing.XRadius := 6;
+  FBtnBrowseSyncthing.YRadius := 6;
+  FBtnBrowseSyncthing.OnClick := BtnBrowseSyncthingClick;
+  FBtnBrowseSyncthing.Cursor := crHandPoint;
+
+  FLblBtnBrowseSyncthing := TLabel.Create(Self);
+  FLblBtnBrowseSyncthing.Parent := FBtnBrowseSyncthing;
+  FLblBtnBrowseSyncthing.Align := TAlignLayout.Client;
+  FLblBtnBrowseSyncthing.StyledSettings := [];
+  FLblBtnBrowseSyncthing.TextSettings.FontColor := TAppTheme.TextSecondary;
+  FLblBtnBrowseSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnBrowseSyncthing.HitTest := False;
+  FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+
   // 帮助说明
   FLblRemoteHint := TLabel.Create(Self);
   FLblRemoteHint.Parent := FLayoutRemote;
   FLblRemoteHint.Position.X := 10;
-  FLblRemoteHint.Position.Y := 88;
+  FLblRemoteHint.Position.Y := 142;
   FLblRemoteHint.Width := 450;
   FLblRemoteHint.Height := 36;
   FLblRemoteHint.WordWrap := True;
@@ -412,8 +466,8 @@ begin
   FCboLanguage.Height := 28;
   
   // 添加内置语言选项 (zh-CN 和 en-US)
-  FCboLanguage.Items.AddObject('简体中文', TObject(PChar('zh-CN')));
-  FCboLanguage.Items.AddObject('English', TObject(PChar('en-US')));
+  FCboLanguage.Items.AddObject(T('Settings.LanguageNameZhCN'), TObject(PChar('zh-CN')));
+  FCboLanguage.Items.AddObject(T('Settings.LanguageNameEnUS'), TObject(PChar('en-US')));
 end;
 
 procedure TSettingsForm.CreateThemeControls;
@@ -457,6 +511,53 @@ begin
   FCboThemeMode.Items.Add(T('Settings.ThemeSystem'));  // 跟随系统
   FCboThemeMode.Items.Add(T('Settings.ThemeLight'));   // 浅色
   FCboThemeMode.Items.Add(T('Settings.ThemeDark'));    // 深色
+end;
+
+procedure TSettingsForm.CreateDisplayControls;
+begin
+  FLayoutDisplay := TLayout.Create(Self);
+  FLayoutDisplay.Parent := ScrollContent;
+  FLayoutDisplay.Align := TAlignLayout.Top;
+  FLayoutDisplay.Height := 112;
+
+  FLblDisplayTitle := TLabel.Create(Self);
+  FLblDisplayTitle.Parent := FLayoutDisplay;
+  FLblDisplayTitle.Align := TAlignLayout.Top;
+  FLblDisplayTitle.Height := 30;
+  FLblDisplayTitle.Text := T('Settings.DisplaySection');
+  FLblDisplayTitle.StyledSettings := [];
+  FLblDisplayTitle.TextSettings.FontColor := TAppTheme.Primary;
+  FLblDisplayTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+
+  FLblDeviceView := TLabel.Create(Self);
+  FLblDeviceView.Parent := FLayoutDisplay;
+  FLblDeviceView.Position.X := 10;
+  FLblDeviceView.Position.Y := 40;
+  FLblDeviceView.Width := 200;
+  FLblDeviceView.Text := T('Settings.DeviceViewMode');
+  FLblDeviceView.StyledSettings := [];
+  FLblDeviceView.TextSettings.FontColor := TAppTheme.TextPrimary;
+
+  FCboDeviceView := TComboBox.Create(Self);
+  FCboDeviceView.Parent := FLayoutDisplay;
+  FCboDeviceView.Position.X := 220;
+  FCboDeviceView.Position.Y := 35;
+  FCboDeviceView.Width := 180;
+  FCboDeviceView.Height := 28;
+  FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
+  FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+
+  FLblDeviceViewHint := TLabel.Create(Self);
+  FLblDeviceViewHint.Parent := FLayoutDisplay;
+  FLblDeviceViewHint.Position.X := 10;
+  FLblDeviceViewHint.Position.Y := 72;
+  FLblDeviceViewHint.Width := 470;
+  FLblDeviceViewHint.Height := 32;
+  FLblDeviceViewHint.WordWrap := True;
+  FLblDeviceViewHint.StyledSettings := [];
+  FLblDeviceViewHint.TextSettings.Font.Size := 11;
+  FLblDeviceViewHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
 end;
 
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
@@ -506,7 +607,7 @@ begin
   try
     if not QRGen.Generate(DeviceID, qrMedium) then
     begin
-      ShowMessage('QR code generation failed');
+      ShowMessage(T('Settings.QRCodeGenerateFailed'));
       Exit;
     end;
     
@@ -556,6 +657,22 @@ begin
     QRGen.Free;
   end;
  end;
+
+procedure TSettingsForm.BtnBrowseSyncthingClick(Sender: TObject);
+var
+  Dlg: TOpenDialog;
+begin
+  Dlg := TOpenDialog.Create(Self);
+  try
+    Dlg.Title := T('Settings.SyncthingSelectTitle');
+    Dlg.Filter := 'syncthing.exe|syncthing.exe|' + T('Common.AllFiles') + '|*.*';
+    Dlg.Options := [TOpenOption.ofFileMustExist];
+    if Dlg.Execute and Assigned(FEditSyncthingPath) then
+      FEditSyncthingPath.Text := Dlg.FileName;
+  finally
+    Dlg.Free;
+  end;
+end;
 
 procedure TSettingsForm.BtnGenerateKeyClick(Sender: TObject);
 begin
@@ -676,6 +793,12 @@ begin
   LblRecycleTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   LblLogTitle.TextSettings.FontColor := TAppTheme.Primary;
   LblLogTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  if Assigned(FLblDisplayTitle) then
+  begin
+    FLblDisplayTitle.StyledSettings := [];
+    FLblDisplayTitle.TextSettings.FontColor := TAppTheme.Primary;
+    FLblDisplayTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  end;
   
   // 标签样式
   LblParallelCopy.TextSettings.FontColor := TAppTheme.TextPrimary;
@@ -688,6 +811,16 @@ begin
   LblDebugOutput.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblFileLogging.TextSettings.FontColor := TAppTheme.TextPrimary;
   LblLogInterval.TextSettings.FontColor := TAppTheme.TextPrimary;
+  if Assigned(FLblDeviceView) then
+  begin
+    FLblDeviceView.StyledSettings := [];
+    FLblDeviceView.TextSettings.FontColor := TAppTheme.TextPrimary;
+  end;
+  if Assigned(FLblDeviceViewHint) then
+  begin
+    FLblDeviceViewHint.StyledSettings := [];
+    FLblDeviceViewHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  end;
   
   // 保存按钮
   BtnSave.Fill.Color := TAppTheme.Primary;
@@ -740,6 +873,19 @@ begin
   LblBtnSave.Text := '💾 ' + T('Common.Save');
   LblBtnReset.Text := '🔄 ' + T('Settings.ResetDefaults');
   LblBtnCancel.Text := T('Common.Cancel');
+
+  if Assigned(FLblDisplayTitle) then
+    FLblDisplayTitle.Text := '🗂️ ' + T('Settings.DisplaySection');
+  if Assigned(FLblDeviceView) then
+    FLblDeviceView.Text := T('Settings.DeviceViewMode');
+  if Assigned(FLblDeviceViewHint) then
+    FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
+  if Assigned(FCboDeviceView) then
+  begin
+    FCboDeviceView.Items.Clear;
+    FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
+    FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+  end;
   
   // SpinBox 范围
   SpinParallelThreads.Min := 1;
@@ -789,6 +935,9 @@ begin
     FSwitchE2EEncryption.IsChecked := Config.QuickShare.EnableE2EEncryption;
   if Assigned(FEditE2EKey) then
     FEditE2EKey.Text := Config.QuickShare.E2ESharedKey;
+
+  if Assigned(FEditSyncthingPath) then
+    FEditSyncthingPath.Text := GetConfig('Syncthing.Path', '');
   
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
@@ -800,6 +949,9 @@ begin
   
   // 主题设置
   LoadThemeSettings;
+
+  // 设备视图设置
+  LoadDisplaySettings;
 end;
 
 procedure TSettingsForm.LoadLanguageSettings;
@@ -897,7 +1049,10 @@ begin
   
   // 保存到文件
   Config.SaveToFile;
-  
+
+  if Assigned(FEditSyncthingPath) then
+    SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));
+
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
     TAutoStart.SetEnabled(FSwitchAutoStart.IsChecked);
@@ -908,6 +1063,9 @@ begin
   
   // 保存主题设置
   SaveThemeSettings;
+
+  // 保存设备视图设置
+  SaveDisplaySettings;
 end;
 
 procedure TSettingsForm.SaveLanguageSettings;
@@ -977,6 +1135,31 @@ begin
   
   // 应用新主题
   TAppTheme.SetThemeMode(NewMode);
+end;
+
+procedure TSettingsForm.LoadDisplaySettings;
+var
+  Mode: string;
+begin
+  if not Assigned(FCboDeviceView) then
+    Exit;
+
+  Mode := GetConfig('Main.DeviceViewMode', 'cards');
+  if SameText(Mode, 'list') then
+    FCboDeviceView.ItemIndex := 1
+  else
+    FCboDeviceView.ItemIndex := 0;
+end;
+
+procedure TSettingsForm.SaveDisplaySettings;
+begin
+  if not Assigned(FCboDeviceView) then
+    Exit;
+
+  if FCboDeviceView.ItemIndex = 1 then
+    SetConfig('Main.DeviceViewMode', 'list')
+  else
+    SetConfig('Main.DeviceViewMode', 'cards');
 end;
 
 procedure TSettingsForm.BtnSaveClick(Sender: TObject);

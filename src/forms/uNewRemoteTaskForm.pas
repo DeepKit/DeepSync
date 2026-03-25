@@ -46,6 +46,8 @@ type
     LblVersioningHint: TLabel;
     LblDevices: TLabel;
     ListDevices: TListBox;
+    BtnManageDevices: TRectangle;
+    LblBtnManageDevices: TLabel;
     LayoutButtons: TLayout;
     BtnCancel: TRectangle;
     LblBtnCancel: TLabel;
@@ -55,17 +57,21 @@ type
     procedure BtnBrowsePathClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
     procedure BtnCreateClick(Sender: TObject);
+    procedure BtnManageDevicesClick(Sender: TObject);
   private
     FTaskData: TRemoteTaskData;
     FIsEdit: Boolean;
     FDragging: Boolean;
     FDragStart: TPointF;
     LblFolderIDHint: TLabel;
+    FOnManageDevices: TNotifyEvent;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure CreateDynamicControls;
+    procedure ReflowLayout;
     procedure ComboSyncTypeChange(Sender: TObject);
     procedure ComboVersioningChange(Sender: TObject);
+    procedure ApplySelectedDevices;
     function ValidateInput: Boolean;
     function GenerateFolderID: string;
     procedure HandleTitleMouseDown(Sender: TObject; Button: TMouseButton;
@@ -77,6 +83,8 @@ type
   public
     property TaskData: TRemoteTaskData read FTaskData write FTaskData;
     property IsEdit: Boolean read FIsEdit write FIsEdit;
+    property OnManageDevices: TNotifyEvent read FOnManageDevices write FOnManageDevices;
+    procedure PrefillTaskData(const AData: TRemoteTaskData; const ALockFolderID: Boolean = False);
     procedure LoadTaskData(const AData: TRemoteTaskData);
     procedure LoadAvailableDevices(const ADevices: TArray<string>; const ADeviceNames: TArray<string>);
     function GetSelectedDevices: TArray<string>;
@@ -272,6 +280,17 @@ begin
   BtnCreate.XRadius := TAppTheme.ButtonRadius;
   BtnCreate.YRadius := TAppTheme.ButtonRadius;
   LblBtnCreate.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+
+  // 设备管理按钮
+  if Assigned(BtnManageDevices) then
+  begin
+    BtnManageDevices.Fill.Color := TAppTheme.BgInput;
+    BtnManageDevices.Stroke.Color := TAppTheme.Border;
+    BtnManageDevices.XRadius := 6;
+    BtnManageDevices.YRadius := 6;
+  end;
+  if Assigned(LblBtnManageDevices) then
+    LblBtnManageDevices.TextSettings.FontColor := TAppTheme.TextSecondary;
 end;
 
 procedure TNewRemoteTaskForm.InitializeUI;
@@ -283,6 +302,8 @@ begin
   LblSyncType.Text := T('RemoteTask.SyncType');
   LblVersioning.Text := T('RemoteTask.Versioning');
   LblDevices.Text := T('RemoteTask.DevicesLabel');
+  if Assigned(LblBtnManageDevices) then
+    LblBtnManageDevices.Text := T('DeviceManager.Title');
   LblBtnBrowsePath.Text := T('RemoteTask.Browse');
   LblBtnCancel.Text := T('Common.Cancel');
   LblBtnCreate.Text := T('RemoteTask.Create');
@@ -308,27 +329,46 @@ begin
   // 触发初始说明更新
   ComboSyncTypeChange(nil);
   ComboVersioningChange(nil);
+  ReflowLayout;
+end;
+
+procedure TNewRemoteTaskForm.PrefillTaskData(const AData: TRemoteTaskData;
+  const ALockFolderID: Boolean = False);
+begin
+  FTaskData := AData;
+
+  EditFolderLabel.Text := AData.FolderLabel;
+  EditFolderID.Text := AData.FolderID;
+  EditFolderID.ReadOnly := ALockFolderID;
+  if ALockFolderID then
+    LblFolderIDHint.Text := T('RemoteTask.FolderIDHintEdit')
+  else
+    LblFolderIDHint.Text := T('RemoteTask.FolderIDHintNew');
+  EditLocalPath.Text := AData.LocalPath;
+
+  if (AData.SyncType >= 0) and (AData.SyncType < ComboSyncType.Items.Count) then
+    ComboSyncType.ItemIndex := AData.SyncType
+  else
+    ComboSyncType.ItemIndex := 0;
+
+  if (AData.VersioningMode >= 0) and (AData.VersioningMode < ComboVersioning.Items.Count) then
+    ComboVersioning.ItemIndex := AData.VersioningMode
+  else
+    ComboVersioning.ItemIndex := 0;
+
+  ComboSyncTypeChange(nil);
+  ComboVersioningChange(nil);
+  ApplySelectedDevices;
 end;
 
 procedure TNewRemoteTaskForm.LoadTaskData(const AData: TRemoteTaskData);
 begin
-  FTaskData := AData;
   FIsEdit := True;
-  
-  EditFolderLabel.Text := AData.FolderLabel;
-  EditFolderID.Text := AData.FolderID;
-  EditFolderID.ReadOnly := True; // 编辑时不可修改ID
-  LblFolderIDHint.Text := T('RemoteTask.FolderIDHintEdit');
-  EditLocalPath.Text := AData.LocalPath;
-  ComboSyncType.ItemIndex := AData.SyncType;
-  ComboVersioning.ItemIndex := AData.VersioningMode;
-  
-  // 更新说明
-  ComboSyncTypeChange(nil);
-  ComboVersioningChange(nil);
-  
+  PrefillTaskData(AData, True);
+
   LblTitle.Text := T('RemoteTask.TitleEdit');
   LblBtnCreate.Text := T('RemoteTask.SaveChanges');
+  ReflowLayout;
 end;
 
 procedure TNewRemoteTaskForm.LoadAvailableDevices(const ADevices, ADeviceNames: TArray<string>);
@@ -389,6 +429,13 @@ begin
     Item.TextSettings.FontColor := TAppTheme.TextMuted;
     Item.TextSettings.Font.Size := 11;
     ListDevices.AddObject(Item);
+    if Assigned(BtnCreate) then
+    begin
+      BtnCreate.Enabled := False;
+      BtnCreate.Opacity := 0.6;
+    end;
+    if Assigned(LblBtnCreate) then
+      LblBtnCreate.Enabled := False;
     Exit;
   end;
   
@@ -399,6 +446,38 @@ begin
     Item.TagString := ADevices[I];
     Item.IsChecked := False;
     ListDevices.AddObject(Item);
+  end;
+
+  if Assigned(BtnCreate) then
+  begin
+    BtnCreate.Enabled := True;
+    BtnCreate.Opacity := 1.0;
+  end;
+  if Assigned(LblBtnCreate) then
+    LblBtnCreate.Enabled := True;
+
+  ApplySelectedDevices;
+end;
+
+procedure TNewRemoteTaskForm.ApplySelectedDevices;
+var
+  I, J: Integer;
+  IsSelected: Boolean;
+begin
+  if Length(FTaskData.DeviceIDs) = 0 then Exit;
+
+  for I := 0 to ListDevices.Items.Count - 1 do
+  begin
+    IsSelected := False;
+    for J := 0 to High(FTaskData.DeviceIDs) do
+    begin
+      if SameText(ListDevices.ListItems[I].TagString, FTaskData.DeviceIDs[J]) then
+      begin
+        IsSelected := True;
+        Break;
+      end;
+    end;
+    ListDevices.ListItems[I].IsChecked := IsSelected;
   end;
 end;
 
@@ -444,6 +523,12 @@ begin
     EditLocalPath.SetFocus;
     Exit;
   end;
+
+  if Length(GetSelectedDevices) = 0 then
+  begin
+    ShowMessage(T('RemoteTask.SelectDevices'));
+    Exit;
+  end;
   
   Result := True;
 end;
@@ -452,7 +537,7 @@ procedure TNewRemoteTaskForm.BtnBrowsePathClick(Sender: TObject);
 var
   Path: string;
 begin
-Path := BrowseForFolder(T('RemoteTask.SelectLocalFolder'));
+  Path := BrowseForFolder(T('RemoteTask.SelectLocalFolder'));
   if Path <> '' then
     EditLocalPath.Text := Path;
 end;
@@ -475,6 +560,63 @@ begin
     FTaskData.Enabled := True;
     
     ModalResult := mrOk;
+  end;
+end;
+
+procedure TNewRemoteTaskForm.BtnManageDevicesClick(Sender: TObject);
+begin
+  if Assigned(FOnManageDevices) then
+    FOnManageDevices(Self);
+end;
+
+procedure TNewRemoteTaskForm.ReflowLayout;
+const
+  GAP_SMALL = 4;
+  GAP_SECTION = 12;
+  FOLDER_HINT_HEIGHT = 44;
+  HINT_HEIGHT = 36;
+var
+  RowBottom: Single;
+begin
+  if not Assigned(EditFolderLabel) then Exit;
+
+  // 基础区域：文件夹名称
+  EditFolderLabel.Position.Y := LblFolderLabel.Position.Y + LblFolderLabel.Height + GAP_SMALL;
+
+  // 文件夹ID + 说明
+  LblFolderID.Position.Y := EditFolderLabel.Position.Y + EditFolderLabel.Height + GAP_SECTION;
+  EditFolderID.Position.Y := LblFolderID.Position.Y + LblFolderID.Height + GAP_SMALL;
+  LblFolderIDHint.Position.Y := EditFolderID.Position.Y + EditFolderID.Height + 2;
+  LblFolderIDHint.Height := FOLDER_HINT_HEIGHT;
+
+  // 本地路径
+  LblLocalPath.Position.Y := LblFolderIDHint.Position.Y + LblFolderIDHint.Height + GAP_SECTION;
+  LayoutPath.Position.Y := LblLocalPath.Position.Y + LblLocalPath.Height + GAP_SMALL;
+
+  // 同步类型 + 版本管理
+  LblSyncType.Position.Y := LayoutPath.Position.Y + LayoutPath.Height + GAP_SECTION;
+  ComboSyncType.Position.Y := LblSyncType.Position.Y + LblSyncType.Height + GAP_SMALL;
+  LblSyncTypeHint.Position.Y := ComboSyncType.Position.Y + ComboSyncType.Height + 2;
+  LblSyncTypeHint.Height := HINT_HEIGHT;
+
+  LblVersioning.Position.Y := LblSyncType.Position.Y;
+  ComboVersioning.Position.Y := ComboSyncType.Position.Y;
+  LblVersioningHint.Position.Y := LblSyncTypeHint.Position.Y;
+  LblVersioningHint.Height := HINT_HEIGHT;
+
+  RowBottom := LblSyncTypeHint.Position.Y + LblSyncTypeHint.Height;
+  if (LblVersioningHint.Position.Y + LblVersioningHint.Height) > RowBottom then
+    RowBottom := LblVersioningHint.Position.Y + LblVersioningHint.Height;
+
+  // 设备列表
+  LblDevices.Position.Y := RowBottom + GAP_SECTION;
+  ListDevices.Position.Y := LblDevices.Position.Y + LblDevices.Height + GAP_SMALL;
+
+  // 设备管理按钮（放在设备标题右侧）
+  if Assigned(BtnManageDevices) then
+  begin
+    BtnManageDevices.Position.X := ListDevices.Position.X + ListDevices.Width - BtnManageDevices.Width;
+    BtnManageDevices.Position.Y := LblDevices.Position.Y - 2;
   end;
 end;
 

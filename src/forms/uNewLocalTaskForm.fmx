@@ -1,4 +1,4 @@
-object NewLocalTaskForm: TNewLocalTaskForm
+﻿object NewLocalTaskForm: TNewLocalTaskForm
   Left = 0
   Top = 0
   BorderStyle = None
@@ -46,7 +46,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = 'NewLocalTask'
+          Text = 'New Local Task'
         end
         object LblTaskName: TLabel
           Position.X = 24.000000000000000000
@@ -54,7 +54,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #20219#21153#21517#31216
+          Text = 'Task Name'
         end
         object EditTaskName: TEdit
           Touch.InteractiveGestures = [LongTap, DoubleTap]
@@ -71,7 +71,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #28304#36335#24452
+          Text = 'Source Path'
         end
         object LayoutSource: TLayout
           Position.X = 24.000000000000000000
@@ -102,7 +102,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
               Size.Height = 32.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #27983#35272'...'
+              Text = 'Browse...'
             end
           end
         end
@@ -112,7 +112,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #30446#26631#36335#24452
+          Text = 'Target Path'
         end
         object LayoutTarget: TLayout
           Position.X = 24.000000000000000000
@@ -143,7 +143,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
               Size.Height = 32.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #27983#35272'...'
+              Text = 'Browse...'
             end
           end
         end
@@ -153,7 +153,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #21516#27493#27169#24335
+          Text = 'Sync Mode'
         end
         object ComboSyncMode: TComboBox
           Position.X = 24.000000000000000000
@@ -169,7 +169,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #25991#20214#31867#22411
+          Text = 'File Category'
         end
         object ComboFileCategory: TComboBox
           Position.X = 244.000000000000000000
@@ -204,7 +204,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #21462#28040
+              Text = 'Cancel'
             end
           end
           object BtnCreate: TRectangle
@@ -222,7 +222,7 @@ object NewLocalTaskForm: TNewLocalTaskForm
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #21019#24314#20219#21153
+              Text = 'Create Task'
             end
           end
         end

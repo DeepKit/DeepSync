@@ -1,3 +1,3 @@
 @echo off
-call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
 dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\Tests\OmniSyncTests.dpr

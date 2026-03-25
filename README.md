@@ -51,14 +51,12 @@
 - [x] Phase 14: 设备预览、E2E 加密、QR 码配对、全局快捷键
 - [x] Phase 15.1: 文档完善 (README/CHANGELOG/CONTRIBUTING)
 - [x] Phase 16-17: UniBase 集成、主题系统、弹性容错、健康检查、同步任务历史 MRU
-
-### 🚧 可选优化
-- [ ] CI/CD 自动化 (P3)
-- [ ] 异常报告集成 (P3)
+- [x] CI/CD 工作流接入（GitHub Actions）
+- [x] 异常报告模块接入（Sentry + DSN 配置）
 
 ### 💡 规划中
-- [ ] Google Drive 集成
-- [ ] Linux 平台支持
+- [ ] Google Drive 主流程接入（已实现客户端单元，待接入任务流/工厂/UI）
+- [ ] Linux/macOS 平台落地（已完成抽象层，待平台特定实现）
 
 > 📝 完整任务详情请查看 [docs/tasks.md](docs/tasks.md)
 
@@ -108,6 +106,10 @@
 - **数据库**: SQLite + UniBase
 - **加密**: AES-256 / DPAPI
 
+### 测试基线
+- 最新全量 DUnitX 基线已于 `2026-03-11` 验证：`322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
+- 详细测试说明与结果文件约定见 [docs/Testing.md](docs/Testing.md)
+
 ### 构建
 ```bash
 # 使用 RAD Studio 打开 OmniSync.dproj
@@ -118,6 +120,7 @@ msbuild OmniSync.dproj /p:Configuration=Release /p:Platform=Win64
 ### 目录结构
 ```
 OmniSync/
+├── data/          # 运行时数据库、云任务 JSON、QuickShare 数据目录
 ├── src/
 │   ├── core/      # 核心业务逻辑
 │   ├── forms/     # 窗体
@@ -126,6 +129,8 @@ OmniSync/
 ├── docs/          # 文档
 └── resources/     # 资源文件
 ```
+
+> 运行时会保证所有 SQLite 数据库都落在 `data/`；若首次启动时缺少 `root.txt`，程序会自动在 EXE 目录生成它。
 
 > 📚 架构详情请查看 [docs/Architecture.md](docs/Architecture.md)
 

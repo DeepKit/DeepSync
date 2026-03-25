@@ -126,6 +126,38 @@ implementation
 uses
   System.Math, System.TimeSpan;
 
+function GetExecutableVersion: string;
+var
+  Handle: DWORD;
+  VersionSize: DWORD;
+  VersionData: TBytes;
+  FixedInfo: PVSFixedFileInfo;
+  FixedInfoSize: UINT;
+begin
+  Result := '';
+
+  VersionSize := GetFileVersionInfoSize(PChar(ParamStr(0)), Handle);
+  if VersionSize = 0 then
+    Exit;
+
+  SetLength(VersionData, VersionSize);
+  if not GetFileVersionInfo(PChar(ParamStr(0)), Handle, VersionSize, @VersionData[0]) then
+    Exit;
+
+  if not VerQueryValue(@VersionData[0], '\', Pointer(FixedInfo), FixedInfoSize) then
+    Exit;
+
+  if (FixedInfo = nil) or (FixedInfoSize < SizeOf(TVSFixedFileInfo)) then
+    Exit;
+
+  Result := Format('%d.%d.%d.%d', [
+    HiWord(FixedInfo.dwFileVersionMS),
+    LoWord(FixedInfo.dwFileVersionMS),
+    HiWord(FixedInfo.dwFileVersionLS),
+    LoWord(FixedInfo.dwFileVersionLS)
+  ]);
+end;
+
 var
   FSentryInstance: TSentryClient;
 
@@ -482,6 +514,7 @@ procedure InitSentry(const ADSN: string; const AEnvironment: string;
   const ARelease: string);
 var
   Config: TSentryConfig;
+  DetectedRelease: string;
 begin
   if FSentryInstance <> nil then
   begin
@@ -495,7 +528,13 @@ begin
   if ARelease <> '' then
     Config.Release := ARelease
   else
-    Config.Release := '1.1.1'; // TODO: 从版本资源读取
+  begin
+    DetectedRelease := GetExecutableVersion;
+    if DetectedRelease <> '' then
+      Config.Release := DetectedRelease
+    else
+      Config.Release := '1.1.1-dev';
+  end;
 
   FSentryInstance := TSentryClient.Create(Config);
   FSentryInstance.Initialize;

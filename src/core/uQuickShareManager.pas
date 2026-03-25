@@ -25,7 +25,7 @@ const
   MRU_CATEGORY_SENT = 'QuickShare.Sent';
 
 type
-  TQuickShareType = (qstFile, qstText);
+  TQuickShareType = (qstFile, qstText, qstImage);
   TQuickSharePriority = (qspNormal, qspHigh, qspUrgent);  // 优先级: 普通/高/紧急
   TQuickShareStatus = (qssQueued, qssTransferring, qssCompleted, qssFailed);
 
@@ -65,6 +65,11 @@ type
   TOnQuickShareProgress = procedure(Sender: TObject; const FileName: string; Progress: Integer) of object;
   TOnQuickShareError = procedure(Sender: TObject; const ErrorMsg: string) of object;
   TOnQuickShareLog = procedure(Sender: TObject; const Msg: string) of object;
+
+  TPendingProgressEvent = record
+    FileName: string;
+    Progress: Integer;
+  end;
   
   TQuickShareManager = class
   private
@@ -88,10 +93,16 @@ type
     // TThread.Queue 优化：使用批量更新避免消息队列积压
     FPendingLogMsgs: TStringList;
     FPendingErrorMsgs: TStringList;
-    FPendingReceivedItems: TObjectList<TQuickShareItem>;
-    FFlushCounter: Integer;
+    FPendingReceivedItems: TList<TQuickShareItem>;
+    FPendingProgressEvents: TList<TPendingProgressEvent>;
+    FFlushScheduled: Boolean;
     FFlushLock: TCriticalSection;
+    procedure ScheduleFlushPendingCallbacks;
     procedure FlushPendingCallbacks;
+    procedure InvokeLog(const Msg: string);
+    procedure InvokeError(const Msg: string);
+    procedure InvokeReceived(Item: TQuickShareItem);
+    procedure InvokeProgress(const FileName: string; Progress: Integer);
     
     procedure DoLog(const Msg: string);
     procedure DoError(const Msg: string);
@@ -166,8 +177,9 @@ begin
   // TThread.Queue 优化：初始化批量更新变量
   FPendingLogMsgs := TStringList.Create;
   FPendingErrorMsgs := TStringList.Create;
-  FPendingReceivedItems := TObjectList<TQuickShareItem>.Create(True);
-  FFlushCounter := 0;
+  FPendingReceivedItems := TList<TQuickShareItem>.Create;
+  FPendingProgressEvents := TList<TPendingProgressEvent>.Create;
+  FFlushScheduled := False;
   FFlushLock := TCriticalSection.Create;
   
   FQuickSharePath := TPath.Combine(ABasePath, QUICKSHARE_FOLDER);
@@ -202,60 +214,141 @@ begin
   FreeAndNil(FPendingLogMsgs);
   FreeAndNil(FPendingErrorMsgs);
   FreeAndNil(FPendingReceivedItems);
+  FreeAndNil(FPendingProgressEvents);
   FreeAndNil(FFlushLock);
   inherited;
 end;
 
-procedure TQuickShareManager.FlushPendingCallbacks;
+procedure TQuickShareManager.ScheduleFlushPendingCallbacks;
+var
+  NeedSchedule: Boolean;
 begin
-  // 批量刷新待处理的回调
-  // 将积累的消息一次性发送到主线程
+  NeedSchedule := False;
   FFlushLock.Enter;
   try
-    // 处理日志消息
-    while FPendingLogMsgs.Count > 0 do
+    if not FFlushScheduled then
     begin
-      DoLog(FPendingLogMsgs[0]);
-      FPendingLogMsgs.Delete(0);
+      FFlushScheduled := True;
+      NeedSchedule := True;
     end;
-    
-    // 处理错误消息
-    while FPendingErrorMsgs.Count > 0 do
-    begin
-      DoError(FPendingErrorMsgs[0]);
-      FPendingErrorMsgs.Delete(0);
-    end;
-    
-    // 处理接收到的项目
-    while FPendingReceivedItems.Count > 0 do
-    begin
-      DoReceived(FPendingReceivedItems[0]);
-      FPendingReceivedItems.Delete(0);
-    end;
-    
-    FFlushCounter := 0;
   finally
     FFlushLock.Leave;
+  end;
+
+  if NeedSchedule then
+    TThread.Queue(nil,
+      procedure
+      begin
+        FlushPendingCallbacks;
+      end);
+end;
+
+procedure TQuickShareManager.FlushPendingCallbacks;
+var
+  LocalLogs: TArray<string>;
+  LocalErrors: TArray<string>;
+  LocalReceived: TArray<TQuickShareItem>;
+  LocalProgress: TArray<TPendingProgressEvent>;
+  I: Integer;
+begin
+  // 批量刷新待处理的回调（运行在主线程）
+  while True do
+  begin
+    FFlushLock.Enter;
+    try
+      if (FPendingLogMsgs.Count = 0) and
+         (FPendingErrorMsgs.Count = 0) and
+         (FPendingReceivedItems.Count = 0) and
+         (FPendingProgressEvents.Count = 0) then
+      begin
+        FFlushScheduled := False;
+        Exit;
+      end;
+
+      LocalLogs := FPendingLogMsgs.ToStringArray;
+      FPendingLogMsgs.Clear;
+
+      LocalErrors := FPendingErrorMsgs.ToStringArray;
+      FPendingErrorMsgs.Clear;
+
+      SetLength(LocalReceived, FPendingReceivedItems.Count);
+      for I := 0 to FPendingReceivedItems.Count - 1 do
+        LocalReceived[I] := FPendingReceivedItems[I];
+      FPendingReceivedItems.Clear;
+
+      SetLength(LocalProgress, FPendingProgressEvents.Count);
+      for I := 0 to FPendingProgressEvents.Count - 1 do
+        LocalProgress[I] := FPendingProgressEvents[I];
+      FPendingProgressEvents.Clear;
+    finally
+      FFlushLock.Leave;
+    end;
+
+    for I := 0 to High(LocalLogs) do
+      InvokeLog(LocalLogs[I]);
+
+    for I := 0 to High(LocalErrors) do
+      InvokeError(LocalErrors[I]);
+
+    for I := 0 to High(LocalReceived) do
+      InvokeReceived(LocalReceived[I]);
+
+    for I := 0 to High(LocalProgress) do
+      InvokeProgress(LocalProgress[I].FileName, LocalProgress[I].Progress);
   end;
 end;
 
 
-procedure TQuickShareManager.DoLog(const Msg: string);
+procedure TQuickShareManager.InvokeLog(const Msg: string);
 begin
   if Assigned(FOnLog) then
-    TThread.Queue(nil, procedure
-    begin
-      FOnLog(Self, Msg);
-    end);
+    FOnLog(Self, Msg);
+end;
+
+procedure TQuickShareManager.InvokeError(const Msg: string);
+begin
+  if Assigned(FOnError) then
+    FOnError(Self, Msg);
+end;
+
+procedure TQuickShareManager.InvokeReceived(Item: TQuickShareItem);
+begin
+  if Assigned(FOnReceived) then
+    FOnReceived(Self, Item);
+end;
+
+procedure TQuickShareManager.InvokeProgress(const FileName: string; Progress: Integer);
+begin
+  if Assigned(FOnProgress) then
+    FOnProgress(Self, FileName, Progress);
+end;
+
+procedure TQuickShareManager.DoLog(const Msg: string);
+begin
+  if not Assigned(FOnLog) then Exit;
+
+  FFlushLock.Enter;
+  try
+    FPendingLogMsgs.Add(Msg);
+  finally
+    FFlushLock.Leave;
+  end;
+
+  ScheduleFlushPendingCallbacks;
 end;
 
 procedure TQuickShareManager.DoError(const Msg: string);
 begin
-  if Assigned(FOnError) then
-    TThread.Queue(nil, procedure
-    begin
-      FOnError(Self, Msg);
-    end);
+  if not Assigned(FOnError) then Exit;
+
+  FFlushLock.Enter;
+  try
+    FPendingErrorMsgs.Add(Msg);
+  finally
+    FFlushLock.Leave;
+  end;
+
+  ScheduleFlushPendingCallbacks;
 end;
 
 procedure TQuickShareManager.DoReceived(Item: TQuickShareItem);
@@ -263,21 +356,36 @@ begin
   // 播放声音提示（根据配置）
   if AppConfig.QuickShare.EnableSoundNotification then
     TSoundNotification.Play(sntQuickShareReceived);
-    
-  if Assigned(FOnReceived) then
-    TThread.Queue(nil, procedure
-    begin
-      FOnReceived(Self, Item);
-    end);
+
+  if not Assigned(FOnReceived) then Exit;
+
+  FFlushLock.Enter;
+  try
+    FPendingReceivedItems.Add(Item);
+  finally
+    FFlushLock.Leave;
+  end;
+
+  ScheduleFlushPendingCallbacks;
 end;
 
 procedure TQuickShareManager.DoProgress(const FileName: string; Progress: Integer);
+var
+  ProgressEvent: TPendingProgressEvent;
 begin
-  if Assigned(FOnProgress) then
-    TThread.Queue(nil, procedure
-    begin
-      FOnProgress(Self, FileName, Progress);
-    end);
+  if not Assigned(FOnProgress) then Exit;
+
+  ProgressEvent.FileName := FileName;
+  ProgressEvent.Progress := Progress;
+
+  FFlushLock.Enter;
+  try
+    FPendingProgressEvents.Add(ProgressEvent);
+  finally
+    FFlushLock.Leave;
+  end;
+
+  ScheduleFlushPendingCallbacks;
 end;
 
 function TQuickShareManager.GenerateID: string;

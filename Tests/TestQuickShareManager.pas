@@ -13,7 +13,14 @@ type
   private
     FBaseDir: string;
     FManager: TQuickShareManager;
+    FLogCount: Integer;
+    FProgressCount: Integer;
+    FErrorCount: Integer;
     function CreateTempTextFile(const AFileName, AContent: string): string;
+    procedure HandleLog(Sender: TObject; const Msg: string);
+    procedure HandleProgress(Sender: TObject; const FileName: string; Progress: Integer);
+    procedure HandleError(Sender: TObject; const ErrorMsg: string);
+    procedure PumpCallbacks;
   public
     [Setup]
     procedure Setup;
@@ -29,6 +36,9 @@ type
 
     [Test]
     procedure Test_QueuePriorityOrdering;
+
+    [Test]
+    procedure Test_Callbacks_Dispatched;
   end;
 
 implementation
@@ -46,6 +56,9 @@ begin
 
   // 测试中关闭后台扫描/队列线程，避免并发与泄漏干扰
   FManager := TQuickShareManager.Create(FBaseDir, False);
+  FLogCount := 0;
+  FProgressCount := 0;
+  FErrorCount := 0;
 end;
 
 procedure TTestQuickShareManager.TearDown;
@@ -53,6 +66,32 @@ begin
   FreeAndNil(FManager);
   if TDirectory.Exists(FBaseDir) then
     TDirectory.Delete(FBaseDir, True);
+end;
+
+procedure TTestQuickShareManager.HandleLog(Sender: TObject; const Msg: string);
+begin
+  Inc(FLogCount);
+end;
+
+procedure TTestQuickShareManager.HandleProgress(Sender: TObject; const FileName: string; Progress: Integer);
+begin
+  Inc(FProgressCount);
+end;
+
+procedure TTestQuickShareManager.HandleError(Sender: TObject; const ErrorMsg: string);
+begin
+  Inc(FErrorCount);
+end;
+
+procedure TTestQuickShareManager.PumpCallbacks;
+var
+  I: Integer;
+begin
+  for I := 1 to 20 do
+  begin
+    CheckSynchronize(10);
+    Sleep(1);
+  end;
 end;
 
 procedure TTestQuickShareManager.Test_SendFile_CopiesToQuickShare;
@@ -104,6 +143,25 @@ begin
   Assert.AreEqual('a.txt', Items[1].FileName, 'Normal priority item should be second');
   Assert.AreEqual(0, Items[0].QueuePosition);
   Assert.AreEqual(1, Items[1].QueuePosition);
+end;
+
+procedure TTestQuickShareManager.Test_Callbacks_Dispatched;
+var
+  SrcFile: string;
+begin
+  FManager.OnLog := HandleLog;
+  FManager.OnProgress := HandleProgress;
+  FManager.OnError := HandleError;
+
+  SrcFile := CreateTempTextFile('callback_src.txt', 'callback');
+  Assert.IsTrue(FManager.SendFile(SrcFile), 'SendFile should succeed');
+  Assert.IsTrue(FManager.SendText('callback text'), 'SendText should succeed');
+
+  PumpCallbacks;
+
+  Assert.IsTrue(FLogCount >= 2, 'Expected at least 2 log callbacks');
+  Assert.IsTrue(FProgressCount >= 2, 'Expected at least 2 progress callbacks');
+  Assert.AreEqual(0, FErrorCount, 'No error callbacks expected');
 end;
 
 end.

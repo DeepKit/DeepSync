@@ -57,4 +57,9 @@ Thumbs.db
 # langs/
 
 # Test results
-dunitx-results.xml
+tests/dunitx-results.xml
+tests/dunitx-results-ci.xml
+tests/_*.xml
+tests/_*.log
+tests/*.out.log
+tests/*.err.log

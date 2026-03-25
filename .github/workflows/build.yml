@@ -72,14 +72,28 @@ jobs:
         with:
           version: ${{ env.DELPHI_VERSION }}
 
-      - name: Run DUnit tests
+      - name: Build DUnit tests
         shell: cmd
         run: |
           call "%BDS%\bin\rsvars.bat"
-          # Run tests if test runner exists
-          if exist tests\TestRunner.exe (
-            tests\TestRunner.exe
+          set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\UniBase\Core;%CD%\..\UniBase\FMX"
+          dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\OmniSyncTests.dpr
+
+      - name: Run DUnit tests
+        shell: cmd
+        run: |
+          if not exist bin\Win64\Debug\OmniSyncTests.exe (
+            echo ERROR: Test runner not found at bin\Win64\Debug\OmniSyncTests.exe
+            exit /b 1
           )
+          bin\Win64\Debug\OmniSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dunitx-results
+          path: tests/dunitx-results-ci.xml
+          retention-days: 30
 
   release:
     name: Create Release

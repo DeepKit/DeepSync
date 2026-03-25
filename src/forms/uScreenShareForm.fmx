@@ -1,7 +1,7 @@
-object ScreenShareForm: TScreenShareForm
+﻿object ScreenShareForm: TScreenShareForm
   Left = 0
   Top = 0
-  Caption = #23631#24149#20849#20139
+  Caption = 'Screen Share'
   ClientHeight = 600
   ClientWidth = 500
   Position = ScreenCenter
@@ -36,7 +36,7 @@ object ScreenShareForm: TScreenShareForm
       Size.PlatformDefault = False
       TextSettings.Font.Size = 20.000000000000000000
       TextSettings.Font.StyleExt = {00070000000000000004000000}
-      Text = #55357#56741' '#23631#24149#20849#20139
+      Text = #55357#56741' Screen Share'
     end
     object LayoutStatus: TLayout
       Align = Top
@@ -53,7 +53,7 @@ object ScreenShareForm: TScreenShareForm
         Size.PlatformDefault = False
         TextSettings.Font.Size = 14.000000000000000000
         TextSettings.VertAlign = Center
-        Text = #26410#20849#20139
+        Text = 'Idle'
       end
       object BtnStartStop: TRectangle
         Align = Right
@@ -70,7 +70,7 @@ object ScreenShareForm: TScreenShareForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 14.000000000000000000
           TextSettings.HorzAlign = Center
-          Text = #24320#22987#20849#20139
+          Text = 'Start Sharing'
         end
       end
     end
@@ -88,7 +88,7 @@ object ScreenShareForm: TScreenShareForm
         Size.Height = 24.000000000000000000
         Size.PlatformDefault = False
         StyledSettings = []
-        Text = #25429#33719#28304':'
+        Text = 'Capture Source:'
         TextSettings.VertAlign = Center
       end
       object ComboSource: TComboBox
@@ -113,7 +113,7 @@ object ScreenShareForm: TScreenShareForm
           Size.Height = 28.000000000000000000
           Size.PlatformDefault = False
           TextSettings.HorzAlign = Center
-          Text = #21047#26032
+          Text = 'Refresh'
         end
       end
       object LblFrameRate: TLabel
@@ -123,7 +123,7 @@ object ScreenShareForm: TScreenShareForm
         Size.Height = 24.000000000000000000
         Size.PlatformDefault = False
         StyledSettings = []
-        Text = #24103#29575':'
+        Text = 'Frame Rate:'
         TextSettings.VertAlign = Center
       end
       object TrackFrameRate: TTrackBar
@@ -154,7 +154,7 @@ object ScreenShareForm: TScreenShareForm
         Size.Height = 24.000000000000000000
         Size.PlatformDefault = False
         StyledSettings = []
-        Text = #30011#36136':'
+        Text = 'Quality:'
         TextSettings.VertAlign = Center
       end
       object TrackQuality: TTrackBar
@@ -184,7 +184,7 @@ object ScreenShareForm: TScreenShareForm
         Size.Width = 160.000000000000000000
         Size.Height = 22.000000000000000000
         Size.PlatformDefault = False
-        Text = #21516#27493#20256#36755#22768#38899
+        Text = 'Include Audio'
         IsChecked = False
       end
     end
@@ -198,7 +198,7 @@ object ScreenShareForm: TScreenShareForm
       TextSettings.Font.Size = 14.000000000000000000
       TextSettings.Font.StyleExt = {00070000000000000004000000}
       TextSettings.VertAlign = Center
-      Text = #36873#25321#20801#35768#35266#30475#30340#35774#22791#65306
+      Text = 'Select Target Devices'
     end
     object ListDevices: TListBox
       Align = Top
@@ -224,7 +224,7 @@ object ScreenShareForm: TScreenShareForm
         TextSettings.Font.Size = 14.000000000000000000
         TextSettings.Font.StyleExt = {00070000000000000004000000}
         TextSettings.VertAlign = Center
-        Text = #35266#30475#20182#20154#23631#24149#65306
+        Text = 'View Remote Screen'
       end
       object LayoutViewControls: TLayout
         Align = Client
@@ -239,7 +239,7 @@ object ScreenShareForm: TScreenShareForm
           Size.Height = 36.000000000000000000
           Size.PlatformDefault = False
           TabOrder = 0
-          TextPrompt = #36755#20837#23545#26041' IP '#22320#22336
+          TextPrompt = 'Host IP Address'
         end
         object BtnConnect: TRectangle
           Position.X = 220.000000000000000000
@@ -255,7 +255,7 @@ object ScreenShareForm: TScreenShareForm
             Size.Height = 36.000000000000000000
             Size.PlatformDefault = False
             TextSettings.HorzAlign = Center
-            Text = #36830#25509#35266#30475
+            Text = 'Connect'
           end
         end
       end
@@ -273,7 +273,7 @@ object ScreenShareForm: TScreenShareForm
         Size.PlatformDefault = False
         StyledSettings = []
         TextSettings.Font.Size = 12.000000000000000000
-        Text = #26085#24535':'
+        Text = 'Realtime Log'
       end
       object MemoLog: TMemo
         Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]

@@ -26,12 +26,12 @@ if %ERRORLEVEL% EQU 0 (
 
 echo.
 echo ========================================
-echo COMPILING OmniSyncTests.dproj (Debug Win64)
+echo COMPILING OmniSyncTests.dpr (Debug Win64)
 echo ========================================
 echo.
 
-cd /d "D:\_Progs\02Business\OmniSync\tests"
-msbuild OmniSyncTests.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal
+cd /d "D:\_Progs\02Business\OmniSync"
+call tests\build_tests.bat
 
 if %ERRORLEVEL% EQU 0 (
     echo.

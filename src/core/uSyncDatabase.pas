@@ -430,6 +430,19 @@ begin
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_enabled ON sync_tasks(is_enabled)';
     FQuery.ExecSQL;
+    try
+      FQuery.SQL.Text := 'DELETE FROM sync_tasks WHERE id NOT IN (' +
+        'SELECT MAX(id) FROM sync_tasks GROUP BY ' +
+        'lower(trim(source_path, ''\/'')), lower(trim(target_path, ''\/'')), ' +
+        'sync_mode, sync_direction, file_type)';
+      FQuery.ExecSQL;
+      FQuery.SQL.Text := 'CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_tasks_unique_local ON sync_tasks(' +
+        'lower(trim(source_path, ''\/'')), lower(trim(target_path, ''\/'')), ' +
+        'sync_mode, sync_direction, file_type)';
+      FQuery.ExecSQL;
+    except
+      // 升级旧库时允许重复清理失败后继续启动，业务层仍会阻止新重复任务写入
+    end;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_history_task_id ON sync_history(task_id)';
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_file_states_task_id ON file_states(task_id)';

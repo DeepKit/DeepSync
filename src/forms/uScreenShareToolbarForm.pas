@@ -33,6 +33,7 @@ uses
     procedure SetCursorEnabled(const Value: Boolean);
   public
     constructor Create(AOwner: TComponent); override;
+    procedure ClampToWorkArea;
     procedure UpdateStats(AFPS: Single; ABitrateKbps: Integer);
     procedure UpdateShareState(ASharing: Boolean);
     procedure UpdateUnlockInfo;
@@ -44,6 +45,7 @@ uses
 implementation
 
 uses
+  System.Math,
   UniBase.i18n, uOmniSyncUnlock;
 
 { TScreenShareToolbarForm }
@@ -147,7 +149,7 @@ begin
   FRootRect.Stroke.Color := TAppTheme.Border;
   FRootRect.Stroke.Kind := TBrushKind.Solid;
 
-  FLblTitle.Text := '🖥 ' + T('ScreenShare.Title');
+  FLblTitle.Text := T('ScreenShare.Title');
   FLblTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
 
   FLblStats.Text := '';
@@ -170,6 +172,44 @@ begin
     FOnStopRequested(Self);
 end;
 
+procedure TScreenShareToolbarForm.ClampToWorkArea;
+var
+  Display: TDisplay;
+  Bounds: TRectF;
+  Center: TPointF;
+  MaxLeft: Single;
+  MaxTop: Single;
+  NewLeft: Single;
+  NewTop: Single;
+begin
+  Center := PointF(Left + (Width * 0.5), Top + (Height * 0.5));
+  Display := Screen.DisplayFromPoint(Center);
+  Bounds := Display.WorkArea;
+  if (Bounds.Width <= 0) or (Bounds.Height <= 0) then
+    Bounds := Display.Bounds;
+
+  MaxLeft := Bounds.Right - Width;
+  MaxTop := Bounds.Bottom - Height;
+  if MaxLeft < Bounds.Left then
+    MaxLeft := Bounds.Left;
+  if MaxTop < Bounds.Top then
+    MaxTop := Bounds.Top;
+
+  NewLeft := Left;
+  NewTop := Top;
+  if NewLeft < Bounds.Left then
+    NewLeft := Bounds.Left
+  else if NewLeft > MaxLeft then
+    NewLeft := MaxLeft;
+  if NewTop < Bounds.Top then
+    NewTop := Bounds.Top
+  else if NewTop > MaxTop then
+    NewTop := MaxTop;
+
+  Left := Round(NewLeft);
+  Top := Round(NewTop);
+end;
+
 procedure TScreenShareToolbarForm.CursorCheckChange(Sender: TObject);
 begin
   SetCursorEnabled(FChkCursor.IsChecked);
@@ -188,9 +228,9 @@ end;
 procedure TScreenShareToolbarForm.UpdateShareState(ASharing: Boolean);
 begin
   if ASharing then
-    FLblTitle.Text := '🖥 ' + T('ScreenShare.StatusSharing')
+    FLblTitle.Text := T('ScreenShare.StatusSharing')
   else
-    FLblTitle.Text := '🖥 ' + T('ScreenShare.StatusIdle');
+    FLblTitle.Text := T('ScreenShare.StatusIdle');
 end;
 
 procedure TScreenShareToolbarForm.UpdateStats(AFPS: Single; ABitrateKbps: Integer);

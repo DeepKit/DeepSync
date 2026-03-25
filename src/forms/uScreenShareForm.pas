@@ -1,4 +1,4 @@
-unit uScreenShareForm;
+﻿unit uScreenShareForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -75,12 +75,14 @@ type
     procedure HandleScreenShareStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
     procedure OnDeviceCheckChange(Sender: TObject);
     function GetSelectedDeviceID: string;
+    function GetDeviceDisplayName(const ADeviceID: string): string;
     procedure EnsureToolbar;
     procedure HandleToolbarStopRequested(Sender: TObject);
     procedure HandleToolbarCursorChanged(Sender: TObject; Enabled: Boolean);
   public
     procedure SetSyncthingAPI(AAPI: TSyncthingAPI);
     procedure RefreshDeviceList(ADevices: TObjectList<TSTDevice>);
+    procedure SelectTargetDevice(const ADeviceID: string);
     property IsSharing: Boolean read FIsSharing;
   end;
 
@@ -227,8 +229,20 @@ end;
 
 procedure TScreenShareForm.InitializeUI;
 begin
+  Caption := T('ScreenShare.Title');
+  LblTitle.Text := '🖥 ' + T('ScreenShare.Title');
   LblBtnStartStop.Text := T('ScreenShare.StartShare');
   LblStatus.Text := T('ScreenShare.StatusIdle');
+  LblCaptureSource.Text := T('ScreenShare.CaptureSource') + ':';
+  LblBtnRefresh.Text := T('Buttons.Refresh');
+  LblFrameRate.Text := T('ScreenShare.FrameRate') + ':';
+  LblQuality.Text := T('ScreenShare.Quality') + ':';
+  ChkAudio.Text := T('ScreenShare.IncludeAudio');
+  LblDeviceListTitle.Text := T('ScreenShare.DeviceList');
+  LblViewTitle.Text := T('ScreenShare.ViewSection');
+  EditHostIP.TextPrompt := T('ScreenShare.HostIP');
+  LblBtnConnect.Text := T('ScreenShare.ConnectBtn');
+  LblLogTitle.Text := T('ScreenShare.LogTitle');
   TrackFrameRate.Value := 15;
   TrackQuality.Value := 60;
   LblFrameRateValue.Text := TFmt('ScreenShare.FrameRateValueFmt', [Round(TrackFrameRate.Value)]);
@@ -269,7 +283,7 @@ begin
     Monitors := Capture.GetMonitors;
     for I := 0 to High(Monitors) do
     begin
-      ComboSource.Items.Add('📺 ' + Monitors[I].Name);
+      ComboSource.Items.Add(Monitors[I].Name);
       FCaptureSources.Add(TPair<string, NativeInt>.Create('monitor', I));
     end;
     
@@ -277,7 +291,7 @@ begin
     Windows := Capture.GetWindows;
     for I := 0 to High(Windows) do
     begin
-      ComboSource.Items.Add('🪟 ' + Windows[I].Title);
+      ComboSource.Items.Add(Windows[I].Title);
       FCaptureSources.Add(TPair<string, NativeInt>.Create('window', Windows[I].Handle));
     end;
   finally
@@ -408,10 +422,7 @@ begin
     CheckBox.StyledSettings := [];
     CheckBox.TextSettings.FontColor := TAppTheme.TextPrimary;
     
-    if Device.Connected then
-      CheckBox.Text := '🟢 ' + Device.Name
-    else
-      CheckBox.Text := '⚪ ' + Device.Name;
+    CheckBox.Text := Device.Name;
     
     FDeviceCheckBoxes.Add(Device.DeviceID, CheckBox);
   end;
@@ -422,9 +433,46 @@ begin
   LoadDevices(ADevices);
 end;
 
-procedure TScreenShareForm.OnDeviceCheckChange(Sender: TObject);
+procedure TScreenShareForm.SelectTargetDevice(const ADeviceID: string);
+var
+  Pair: TPair<string, TCheckBox>;
+  TargetCheckBox: TCheckBox;
 begin
-  // 设备选择变化时的处理
+  if ADeviceID = '' then
+    Exit;
+
+  TargetCheckBox := nil;
+  for Pair in FDeviceCheckBoxes do
+  begin
+    Pair.Value.IsChecked := SameText(Pair.Key, ADeviceID);
+    if Pair.Value.IsChecked then
+      TargetCheckBox := Pair.Value;
+  end;
+
+  if Assigned(TargetCheckBox) then
+    ListDevices.ItemIndex := TargetCheckBox.Parent.Index
+  else
+    ListDevices.ItemIndex := -1;
+end;
+
+procedure TScreenShareForm.OnDeviceCheckChange(Sender: TObject);
+var
+  Pair: TPair<string, TCheckBox>;
+  ActiveCheckBox: TCheckBox;
+begin
+  if not (Sender is TCheckBox) then
+    Exit;
+
+  ActiveCheckBox := TCheckBox(Sender);
+  if not ActiveCheckBox.IsChecked then
+    Exit;
+
+  for Pair in FDeviceCheckBoxes do
+    if Pair.Value <> ActiveCheckBox then
+      Pair.Value.IsChecked := False;
+
+  if Assigned(ActiveCheckBox.Parent) then
+    ListDevices.ItemIndex := ActiveCheckBox.Parent.Index;
 end;
 
 function TScreenShareForm.GetSelectedDeviceID: string;
@@ -437,6 +485,21 @@ begin
     if Pair.Value.IsChecked then
     begin
       Result := Pair.Key;
+      Exit;
+    end;
+  end;
+end;
+
+function TScreenShareForm.GetDeviceDisplayName(const ADeviceID: string): string;
+var
+  Pair: TPair<string, TCheckBox>;
+begin
+  Result := ADeviceID;
+  for Pair in FDeviceCheckBoxes do
+  begin
+    if SameText(Pair.Key, ADeviceID) then
+    begin
+      Result := Pair.Value.Text;
       Exit;
     end;
   end;
@@ -494,6 +557,7 @@ begin
       begin
         FToolbar.UpdateUnlockInfo;
         FToolbar.Show;
+        FToolbar.ClampToWorkArea;
       end;
       AddLog(T('ScreenShare.BroadcastStarted'));
     end
@@ -524,7 +588,7 @@ begin
     AddLog(T('ScreenShare.APINotInitialized'));
     Exit;
   end;
-  
+
   // 获取选中的设备
   DeviceID := GetSelectedDeviceID;
   if DeviceID = '' then
@@ -532,9 +596,9 @@ begin
     AddLog(T('ScreenShare.SelectDeviceFirst'));
     Exit;
   end;
-  
-  AddLog(TFmt('ScreenShare.ConnectingTo', [DeviceID]));
-  
+
+  AddLog(TFmt('ScreenShare.ConnectingTo', [GetDeviceDisplayName(DeviceID)]));
+
   // 创建观看窗口
   ViewerForm := TScreenViewerForm.Create(Application);
   ViewerForm.SetSyncthingAPI(FSyncthingAPI);
@@ -568,6 +632,7 @@ begin
     // 初始位置：主窗体上方偏右，可由用户拖动（如果未来加入拖拽）
     FToolbar.Left := Self.Left + 60;
     FToolbar.Top := Self.Top + 40;
+    FToolbar.ClampToWorkArea;
   end;
 end;
 

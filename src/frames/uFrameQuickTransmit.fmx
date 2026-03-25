@@ -1,0 +1,83 @@
+object FrameQuickTransmit: TFrameQuickTransmit
+  Size.Width = 360.000000000000000000
+  Size.Height = 500.000000000000000000
+  Size.PlatformDefault = False
+  object BgRectangle: TRectangle
+    Align = Client
+    Fill.Color = $FFF0F2F5
+    Size.Width = 360.000000000000000000
+    Size.Height = 500.000000000000000000
+    Size.PlatformDefault = False
+    Stroke.Kind = None
+    XRadius = 12.000000000000000000
+    YRadius = 12.000000000000000000
+    object TopLayout: TLayout
+      Align = Top
+      Size.Width = 360.000000000000000000
+      Size.Height = 50.000000000000000000
+      Size.PlatformDefault = False
+      object DeviceNameLabel: TLabel
+        Align = Client
+        Margins.Left = 16.000000000000000000
+        Size.Width = 304.000000000000000000
+        Size.Height = 50.000000000000000000
+        Size.PlatformDefault = False
+        Text = 'Interact with Device'
+      end
+      object BtnClose: TButton
+        Align = Right
+        Size.Width = 40.000000000000000000
+        Size.Height = 50.000000000000000000
+        Size.PlatformDefault = False
+        Text = 'X'
+        OnClick = BtnCloseClick
+      end
+    end
+    object HistoryScrollBox: TVertScrollBox
+      Align = Client
+      Margins.Left = 8.000000000000000000
+      Margins.Top = 8.000000000000000000
+      Margins.Right = 8.000000000000000000
+      Margins.Bottom = 8.000000000000000000
+      Size.Width = 344.000000000000000000
+      Size.Height = 366.000000000000000000
+      Size.PlatformDefault = False
+      Viewport.Width = 344.000000000000000000
+      Viewport.Height = 366.000000000000000000
+    end
+    object InputLayout: TLayout
+      Align = Bottom
+      Size.Width = 360.000000000000000000
+      Size.Height = 60.000000000000000000
+      Size.PlatformDefault = False
+      object BtnAttach: TButton
+        Align = Left
+        Size.Width = 40.000000000000000000
+        Size.Height = 60.000000000000000000
+        Size.PlatformDefault = False
+        Text = '+'
+      end
+      object InputMemo: TMemo
+        Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+        DataDetectorTypes = []
+        Align = Client
+        Margins.Left = 4.000000000000000000
+        Margins.Top = 8.000000000000000000
+        Margins.Right = 4.000000000000000000
+        Margins.Bottom = 8.000000000000000000
+        Size.Width = 264.000000000000000000
+        Size.Height = 44.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.WordWrap = True
+      end
+      object BtnSend: TButton
+        Align = Right
+        Size.Width = 48.000000000000000000
+        Size.Height = 60.000000000000000000
+        Size.PlatformDefault = False
+        Text = 'Send'
+        OnClick = BtnSendClick
+      end
+    end
+  end
+end

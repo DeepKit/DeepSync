@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils, UniBase.i18n;
+  System.SysUtils, System.IOUtils, UniBase.i18n, uStoragePaths;
 
 type
   TDatabaseConfig = class
@@ -56,27 +56,14 @@ end;
 
 class function TDatabaseConfig.GetDatabasePath: string;
 var
-  ExeDir, ExeName, DbName, RootFile, RootDir: string;
+  ExeDir, ExeName, DbName, RootDir, DataDir: string;
 begin
   ExeDir := GetProgramDir;
   ExeName := TPath.GetFileNameWithoutExtension(GetProgramPath);
   DbName := ExeName + '.db';
-  RootFile := TPath.Combine(ExeDir, 'root.txt');
-
-  if not TFile.Exists(RootFile) then
-    raise Exception.Create(TFmt('DatabaseConfig.RootFileNotFoundFmt', [RootFile]));
-
-  RootDir := TFile.ReadAllText(RootFile).Trim;
-  if RootDir = '' then
-    raise Exception.Create(TFmt('DatabaseConfig.RootFileEmptyFmt', [RootFile]));
-
-  if not TPath.IsPathRooted(RootDir) then
-    RootDir := TPath.GetFullPath(TPath.Combine(ExeDir, RootDir));
-
-  if not TDirectory.Exists(RootDir) then
-    raise Exception.Create(TFmt('DatabaseConfig.RootDirNotFoundFmt', [RootDir]));
-
-  Result := TPath.Combine(RootDir, DbName);
+  RootDir := ReadOrCreateRootPath(ExeDir);
+  DataDir := EnsureDataDirectory(RootDir);
+  Result := TPath.Combine(DataDir, DbName);
 end;
 
 end.

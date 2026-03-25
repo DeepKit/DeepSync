@@ -17,7 +17,10 @@ uses
   DUnitX.TestFramework,
   // FireDAC console mode - prevents VCL dialog popups in console test runner
   FireDAC.ConsoleUI.Wait,
+  TestStoragePaths in 'TestStoragePaths.pas',
   TestTaskManager in 'TestTaskManager.pas',
+  TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
+  TestSyncthingManagement in 'TestSyncthingManagement.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',
   TestQuickShareManager in 'TestQuickShareManager.pas',
@@ -61,8 +64,11 @@ begin
     runner.AddLogger(logger);
     
     // Generate NUnit XML output
-    nunitLogger := TDUnitXXMLNUnitFileLogger.Create(TDUnitX.Options.XMLOutputFile);
-    runner.AddLogger(nunitLogger);
+    if TDUnitX.Options.XMLOutputFile <> '' then
+    begin
+      nunitLogger := TDUnitXXMLNUnitFileLogger.Create(TDUnitX.Options.XMLOutputFile);
+      runner.AddLogger(nunitLogger);
+    end;
     
     // Run tests
     results := runner.Execute;

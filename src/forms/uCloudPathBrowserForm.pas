@@ -1,4 +1,4 @@
-unit uCloudPathBrowserForm;
+﻿unit uCloudPathBrowserForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -47,7 +47,7 @@ type
 
 implementation
 
-uses System.StrUtils, FMX.Dialogs;
+uses System.StrUtils, FMX.Dialogs, UniBase.i18n;
 
 { TCloudPathBrowserForm }
 
@@ -76,7 +76,9 @@ begin
   LblTitle := TLabel.Create(Self);
   LblTitle.Parent := RectPanel;
   LblTitle.Position.X := 16; LblTitle.Position.Y := 12;
-  LblTitle.Text := '选择远程文件夹';
+  LblTitle.Text := T('CloudPathBrowser.Title');
+  if (LblTitle.Text = '') or SameText(LblTitle.Text, 'CloudPathBrowser.Title') then
+    LblTitle.Text := 'Select Remote Folder';
 
   LblPath := TLabel.Create(Self);
   LblPath.Parent := RectPanel;
@@ -91,19 +93,25 @@ begin
 
   BtnUp := TButton.Create(Self);
   BtnUp.Parent := RectPanel;
-  BtnUp.Text := '上一级';
+  BtnUp.Text := T('CloudPathBrowser.Up');
+  if (BtnUp.Text = '') or SameText(BtnUp.Text, 'CloudPathBrowser.Up') then
+    BtnUp.Text := 'Up';
   BtnUp.Position.X := 16; BtnUp.Position.Y := 420; BtnUp.Width := 80;
   BtnUp.OnClick := OnUpClick;
 
   BtnCancel := TButton.Create(Self);
   BtnCancel.Parent := RectPanel;
-  BtnCancel.Text := '取消';
+  BtnCancel.Text := T('Common.Cancel');
+  if (BtnCancel.Text = '') or SameText(BtnCancel.Text, 'Common.Cancel') then
+    BtnCancel.Text := 'Cancel';
   BtnCancel.Position.X := 600 - 200; BtnCancel.Position.Y := 420; BtnCancel.Width := 80;
   BtnCancel.OnClick := OnCancelClick;
 
   BtnSelect := TButton.Create(Self);
   BtnSelect.Parent := RectPanel;
-  BtnSelect.Text := '选择当前目录';
+  BtnSelect.Text := T('CloudPathBrowser.SelectCurrent');
+  if (BtnSelect.Text = '') or SameText(BtnSelect.Text, 'CloudPathBrowser.SelectCurrent') then
+    BtnSelect.Text := 'Select Current';
   BtnSelect.Position.X := 600 - 110; BtnSelect.Position.Y := 420; BtnSelect.Width := 100;
   BtnSelect.OnClick := OnSelectClick;
 end;
@@ -141,7 +149,7 @@ begin
     UpdatePathLabel;
   except
     on E: Exception do
-      ShowMessage('加载目录失败: ' + E.Message);
+      ShowMessage(Format(T('CloudPathBrowser.LoadFailedFmt'), [E.Message]));
   end;
 end;
 

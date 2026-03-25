@@ -304,7 +304,7 @@ begin
   
   EditDeviceID.TextPrompt := T('DeviceManager.PasteDeviceIDPrompt');
   EditDeviceName.TextPrompt := T('DeviceManager.DeviceNamePrompt');
-  EditAddresses.TextPrompt := 'dynamic, tcp://192.168.1.x:22000';
+  EditAddresses.TextPrompt := T('DeviceManager.AddressPrompt');
   
   BtnRemove.Enabled := False;
   
@@ -551,7 +551,7 @@ begin
   else
   begin
     SetLength(AddrArr, 1);
-    AddrArr[0] := 'dynamic';
+    AddrArr[0] := 'dynamic'; // Syncthing address token, keep literal protocol value
     Result.Addresses := AddrArr;
   end;
 end;

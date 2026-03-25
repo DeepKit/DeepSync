@@ -540,7 +540,7 @@ begin
   if TNetworkRecoveryManager.Instance.IsNetworkPath(FSourcePath) then
   begin
     Logger.LogInfo('SyncTask', 'Checking network path availability: ' + FSourcePath);
-    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FSourcePath).CheckAndWaitIfNeeded then
+    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FSourcePath).CheckAndWaitIfNeeded(FCancelEvent) then
     begin
       Success := False;
       ErrMsg := TFmt('SyncEngine.SourceNetworkPathUnreachableFmt', [FSourcePath]);
@@ -554,7 +554,7 @@ begin
   if TNetworkRecoveryManager.Instance.IsNetworkPath(FTargetPath) then
   begin
     Logger.LogInfo('SyncTask', 'Checking network path availability: ' + FTargetPath);
-    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FTargetPath).CheckAndWaitIfNeeded then
+    if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FTargetPath).CheckAndWaitIfNeeded(FCancelEvent) then
     begin
       Success := False;
       ErrMsg := TFmt('SyncEngine.TargetNetworkPathUnreachableFmt', [FTargetPath]);

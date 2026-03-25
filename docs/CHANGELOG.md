@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### ✨ Changed
+- Task card edit flow integrated in main UI (double-click and context menu share unified edit handling)
+- Local and remote task edit dialogs now support data backfill and save workflow
+- Cloud task edit flow added (load existing config, edit, save through `UpdateCloudTask`)
+- Remote task edit dialog now restores selected devices from existing `DeviceIDs`
+- QuickShare callback dispatch refactored from per-event `TThread.Queue` to batched UI callback flushing
+- `TTaskManager.Create` now normalizes all DataDB paths into `data\\omnisync.db`, even when UniBase is not initialized
+- `root.txt` and runtime storage paths are now canonicalized through `uStoragePaths`; first run auto-creates `root.txt` and `data\\`
+- Local task persistence now deduplicates existing `sync_tasks` rows and blocks duplicate task creation/update in code
+- Syncthing management now uses an API-first strategy with `config.xml` fallback when the embedded GUI/API is not yet reachable
+- Remote task start/stop can now update Syncthing folder config through `config.xml` and restart the process to apply changes
+- Syncthing startup command line is now aligned with Syncthing 2.x `serve` mode and disables self-restart/auto-upgrade under OmniSync management
+- `TTaskManager.Destroy` hardened for test/non-UniBase environments (safe logger fallback in exception paths)
+- `AddLocalTask` / `UpdateLocalTask` now normalize enum-like integer inputs before DB/model use
+- GitHub Actions test job now compiles and runs `tests\OmniSyncTests.dpr` (replacing stale `tests\TestRunner.exe` path)
+- `TTaskManager` now tracks local task worker threads and removes their queued main-thread callbacks before shutdown, preventing exit-phase hangs in combined suites
+
+### 🧪 Testing
+- Rebuilt and reran DUnitX test suite on 2026-03-10
+- Restored full `TestTaskManager` suite (removed historical `Ignore` markers) and extended `TestTaskManagerSmoke` concurrency coverage
+- Added UI edit-flow integration regression test for task-card edit pipeline (event -> form backfill -> save -> card refresh)
+- Added `TestStoragePaths` and duplicate-local-task regressions
+- Expanded `TestSyncthingManagement` to cover remote-task `config.xml` write/pause regression
+- Current baseline: 322 found, 319 passed, 3 ignored, 0 failed, 0 errored
+
+### 📝 Documentation
+- Aligned `README.md`, `tasks.md`, `history.md`, `Testing.md`, and `API_Reference.md` with current implementation status
+- Updated status of QuickShare `TThread.Queue` optimization (#34) to completed
+- Updated TaskManager AV issue (#39) to resolved with latest regression coverage
+- Clarified partial/in-progress areas (ConnectionManager WebRTC path, Syncthing relay protocol, Aliyun resumable APIs, Google Drive main-flow integration)
+
+---
+
 ## [1.1.0-rc.2] - 2025-12-28
 
 ### 🔒 Security Improvements
@@ -159,6 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 [1.1.0-rc.2]: https://github.com/user/OmniSync/compare/v1.1.0-rc.1...v1.1.0-rc.2
+[Unreleased]: https://github.com/user/OmniSync/compare/v1.1.0-rc.2...HEAD
 [1.1.0-rc.1]: https://github.com/user/OmniSync/compare/v1.1.0-beta.2...v1.1.0-rc.1
 [1.1.0-beta.2]: https://github.com/user/OmniSync/compare/v1.1.0-beta.1...v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/user/OmniSync/compare/v1.0.0...v1.1.0-beta.1

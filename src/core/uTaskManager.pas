@@ -1,4 +1,4 @@
-unit uTaskManager;
+﻿unit uTaskManager;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -6,7 +6,7 @@ unit uTaskManager;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
+  System.SysUtils, System.Classes, System.Generics.Collections, System.Generics.Defaults, System.IOUtils,
   System.JSON, System.SyncObjs,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uSyncthingModels, uSyncthingAPI,
   uSyncthingProcess, uSyncEngine, uSyncDatabase, uAtomicWrite, uCloudStorageInterface;
@@ -92,9 +92,12 @@ type
     FSyncDatabase: TSyncDatabase;
     FSyncthingProcess: TSyncthingProcess;
     FSyncthingAPI: TSyncthingAPI;
+    FSyncthingWarmupThread: TThread;
+    FSyncthingConnectLock: TCriticalSection;
     FDataPath: string;
     FRunningTaskIDs: TList<string>;
     FCancelTokens: TDictionary<string, TEvent>;  // 取消令牌
+    FLocalWorkerThreads: TDictionary<string, TThread>;  // 本地任务后台线程
     FRealtimeEngines: TDictionary<string, uSyncEngine.TSyncTask>;  // 实时同步引擎
     FRealtimeDatabases: TDictionary<string, TSyncDatabase>;  // 实时同步数据库连接
     FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
@@ -117,13 +120,23 @@ type
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
     procedure DoCloudProgress(const ATaskID: string; ACurrent, ATotal: Integer; const AItemName: string);
+    function GetDefaultSyncthingConfigPath: string;
+    procedure SeedSyncthingConfigIfNeeded(const ATargetConfigPath: string);
+    function EnsureSyncthingApiReady: Boolean;
     function EnsureSyncthingConnected: Boolean;
+    function EnsureSyncthingProcessReady: Boolean;
     procedure HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
     procedure HandleSyncthingError(Sender: TObject; const AError: string);
     procedure RecordTaskMRU(Task: TOmniTask);
+    procedure ReleaseLocalWorkerThread(const TaskID: string; AThread: TThread);
+    procedure ReleaseSyncthingWarmupThread;
+    function BuildLocalTaskSignature(const Data: TLocalTaskData): string;
+    function FindDuplicateLocalTask(const Data: TLocalTaskData; const IgnoreTaskID: string = ''): TOmniTask;
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
+    procedure BeginShutdown;                 // 快速关闭：仅发送取消信号
+    procedure WarmupSyncthing;
     
     function AddLocalTask(const Data: TLocalTaskData): TOmniTask;
     function UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
@@ -147,6 +160,7 @@ type
     function AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
     function RemoveSyncthingDevice(const ADeviceID: string): Boolean;
     function GetSyncthingDeviceList: TObjectList<TSTDevice>;
+    procedure ConfigureSyncthingPaths(const ASyncthingPath, AConfigPath: string; const ABaseURL: string = '');
     
     function GetLocalTasks: TArray<TOmniTask>;
     function GetRemoteTasks: TArray<TOmniTask>;
@@ -177,6 +191,7 @@ uses
   Winapi.Windows,
   {$ENDIF}
   System.DateUtils,
+  System.Math,
   System.Hash,
   System.NetEncoding,
   System.RegularExpressions,
@@ -192,7 +207,8 @@ uses
   uCloudStorageFactory,
   uS3Client,
   uS3SyncProvider,
-  uConflictResolveForm;
+  uConflictResolveForm,
+  uStoragePaths;
 
 { TSyncProgressHelper }
 
@@ -299,6 +315,17 @@ begin
   P1 := IncludeTrailingPathDelimiter(LowerCase(Path1));
   P2 := IncludeTrailingPathDelimiter(LowerCase(Path2));
   Result := (P1 = P2) or P1.StartsWith(P2) or P2.StartsWith(P1);
+end;
+
+function NormalizeTaskPath(const APath: string): string;
+begin
+  Result := Trim(APath);
+  if Result = '' then
+    Exit('');
+
+  Result := StringReplace(Result, '/', PathDelim, [rfReplaceAll]);
+  Result := ExcludeTrailingPathDelimiter(TPath.GetFullPath(Result));
+  Result := AnsiLowerCase(Result);
 end;
 
 // 加密字符串并返回 Base64 编码
@@ -424,53 +451,281 @@ begin
   end;
 end;
 
+function CompareOmniTaskRefs(const Left, Right: TOmniTask): Integer;
+var
+  L, R: NativeInt;
+begin
+  L := NativeInt(Left);
+  R := NativeInt(Right);
+  if L < R then
+    Exit(-1);
+  if L > R then
+    Exit(1);
+  Result := 0;
+end;
+
 constructor TTaskManager.Create(const ADataPath: string);
 var
   DBPath: string;
   RelDbPath: string;
+  NormalizedRelDbPath: string;
+  OldDBPath: string;
+  DataDir: string;
+  DefaultSyncthingConfigPath: string;
+  UB: TUniBaseManager;
+  InitStage: string;
+  TaskComparer: IComparer<TOmniTask>;
 begin
   inherited Create;
-  FLocalTasks := TObjectList<TOmniTask>.Create(True);
-  FRemoteTasks := TObjectList<TOmniTask>.Create(True);
-  FCloudTasks := TObjectList<TOmniTask>.Create(True);
-  FRunningTaskIDs := TList<string>.Create;
-  FCancelTokens := TDictionary<string, TEvent>.Create;
-  FRealtimeEngines := TDictionary<string, uSyncEngine.TSyncTask>.Create;
-  FRealtimeDatabases := TDictionary<string, TSyncDatabase>.Create;
-  FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
-  FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
-  FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
-  FIsDestroying := False;
-  
-  // 使用 UniBase.Config 管理 DB2 路径，默认 data\omnisync.db（相对 RootPath）
-  RelDbPath := GetConfig('DB2.Path', '');
-  if RelDbPath = '' then
-  begin
-    RelDbPath := 'data' + PathDelim + 'omnisync.db';
-    SetConfig('DB2.Path', RelDbPath);
+  InitStage := 'collections';
+  try
+    // Use explicit comparer to avoid relying on generic default comparer bootstrap timing.
+    TaskComparer := TComparer<TOmniTask>.Construct(CompareOmniTaskRefs);
+    FLocalTasks := TObjectList<TOmniTask>.Create(TaskComparer, True);
+    FRemoteTasks := TObjectList<TOmniTask>.Create(TaskComparer, True);
+    FCloudTasks := TObjectList<TOmniTask>.Create(TaskComparer, True);
+    FRunningTaskIDs := TList<string>.Create;
+    FCancelTokens := TDictionary<string, TEvent>.Create;
+    FLocalWorkerThreads := TDictionary<string, TThread>.Create;
+    FRealtimeEngines := TDictionary<string, uSyncEngine.TSyncTask>.Create;
+    FRealtimeDatabases := TDictionary<string, TSyncDatabase>.Create;
+    FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
+    FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
+    FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
+    FIsDestroying := False;
+    FSyncthingWarmupThread := nil;
+
+    InitStage := 'resolve-db-path';
+    // 优先走 UniBase 配置；若 UniBase 未初始化，则回退到 ADataPath（便于测试与独立运行）
+    UB := UniBase.Manager.UniBase;
+    if Assigned(UB) then
+    begin
+      if UB.IsInitialized then
+      begin
+        RelDbPath := GetConfig('DB2.Path', '');
+        if RelDbPath = '' then
+          NormalizedRelDbPath := 'data' + PathDelim + 'omnisync.db'
+        else if TPath.IsRelativePath(RelDbPath) then
+        begin
+          if SameText(ExtractFileName(ExcludeTrailingPathDelimiter(TPath.GetDirectoryName(RelDbPath))), 'data') then
+            NormalizedRelDbPath := RelDbPath
+          else
+            NormalizedRelDbPath := TPath.Combine('data', TPath.GetFileName(RelDbPath));
+        end
+        else
+          NormalizedRelDbPath := TPath.Combine('data', TPath.GetFileName(RelDbPath));
+
+        if not SameText(NormalizedRelDbPath, RelDbPath) then
+          SetConfig('DB2.Path', NormalizedRelDbPath);
+
+        if RelDbPath = '' then
+          OldDBPath := ''
+        else if TPath.IsRelativePath(RelDbPath) then
+          OldDBPath := TPath.Combine(UB.RootPath, RelDbPath)
+        else
+          OldDBPath := RelDbPath;
+
+        DataDir := EnsureDataDirectory(UB.RootPath);
+        DBPath := TPath.Combine(DataDir, TPath.GetFileName(NormalizedRelDbPath));
+        if OldDBPath <> '' then
+          MoveFileToDataDirectory(OldDBPath, DBPath);
+      end
+      else
+      begin
+        if ADataPath <> '' then
+        begin
+          DataDir := EnsureDataDirectory(ADataPath);
+          DBPath := TPath.Combine(DataDir, 'omnisync.db');
+        end
+        else
+        begin
+          DataDir := EnsureDataDirectory(TPath.GetTempPath);
+          DBPath := TPath.Combine(DataDir, 'omnisync.db');
+        end;
+      end;
+    end
+    else
+    begin
+      if ADataPath <> '' then
+      begin
+        DataDir := EnsureDataDirectory(ADataPath);
+        DBPath := TPath.Combine(DataDir, 'omnisync.db');
+      end
+      else
+      begin
+        DataDir := EnsureDataDirectory(TPath.GetTempPath);
+        DBPath := TPath.Combine(DataDir, 'omnisync.db');
+      end;
+    end;
+
+    InitStage := 'prepare-data-dir';
+    FDataPath := TPath.GetDirectoryName(DBPath);
+    if (FDataPath <> '') and not TDirectory.Exists(FDataPath) then
+      TDirectory.CreateDirectory(FDataPath);
+
+    InitStage := 'open-database';
+    FSyncDatabase := TSyncDatabase.Create(DBPath);
+    FSyncDatabase.Connect;
+    FSyncEngine := TSyncEngine.CreateWithDatabase(nil, FSyncDatabase);
+
+    InitStage := 'init-syncthing';
+    // 初始化 Syncthing 进程管理和 API
+    FSyncthingConnectLock := TCriticalSection.Create;
+    DefaultSyncthingConfigPath := GetDefaultSyncthingConfigPath;
+    SeedSyncthingConfigIfNeeded(DefaultSyncthingConfigPath);
+    FSyncthingProcess := TSyncthingProcess.Create;
+    FSyncthingProcess.ConfigPath := DefaultSyncthingConfigPath;
+    FSyncthingAPI := TSyncthingAPI.Create;
+    FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+    FSyncthingAPI.ConfigPath := DefaultSyncthingConfigPath;
+    FSyncthingAPI.OnEvent := HandleSyncthingEvent;
+    FSyncthingAPI.OnError := HandleSyncthingError;
+
+    InitStage := 'load-tasks';
+    LoadLocalTasks;
+    LoadCloudTasks;
+  except
+    on E: Exception do
+      raise Exception.CreateFmt('TTaskManager.Create failed at [%s]: %s: %s',
+        [InitStage, E.ClassName, E.Message]);
   end;
-  
-  if TPath.IsRelativePath(RelDbPath) then
-    DBPath := TPath.Combine(UniBase.Manager.UniBase().RootPath, RelDbPath)
-  else
-    DBPath := RelDbPath;
-  
-  FDataPath := TPath.GetDirectoryName(DBPath);
-  if (FDataPath <> '') and not TDirectory.Exists(FDataPath) then
-    TDirectory.CreateDirectory(FDataPath);
-  
-  FSyncDatabase := TSyncDatabase.Create(DBPath);
-  FSyncDatabase.Connect;
-  FSyncEngine := TSyncEngine.CreateWithDatabase(nil, FSyncDatabase);
-  
-  // 初始化 Syncthing 进程管理和 API
-  FSyncthingProcess := TSyncthingProcess.Create;
-  FSyncthingAPI := TSyncthingAPI.Create;
-  FSyncthingAPI.OnEvent := HandleSyncthingEvent;
-  FSyncthingAPI.OnError := HandleSyncthingError;
-  
-  LoadLocalTasks;
-  LoadCloudTasks;
+end;
+
+function TTaskManager.GetDefaultSyncthingConfigPath: string;
+begin
+  Result := TPath.Combine(FDataPath, 'syncthing-config');
+end;
+
+procedure TTaskManager.SeedSyncthingConfigIfNeeded(const ATargetConfigPath: string);
+const
+  FILE_NAMES: array[0..4] of string = (
+    'config.xml',
+    'cert.pem',
+    'key.pem',
+    'https-cert.pem',
+    'https-key.pem'
+  );
+var
+  CandidateDirs: TArray<string>;
+  CandidateDir: string;
+  FileName: string;
+  SourcePath: string;
+  TargetPath: string;
+begin
+  if ATargetConfigPath = '' then
+    Exit;
+
+  TDirectory.CreateDirectory(ATargetConfigPath);
+  if TFile.Exists(TPath.Combine(ATargetConfigPath, 'config.xml')) then
+    Exit;
+
+  CandidateDirs := [
+    TPath.Combine(TPath.Combine(TPath.GetHomePath, 'AppData\Roaming'), 'AppData\Local\Syncthing'),
+    TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing')
+  ];
+
+  for CandidateDir in CandidateDirs do
+  begin
+    if not TFile.Exists(TPath.Combine(CandidateDir, 'config.xml')) then
+      Continue;
+
+    for FileName in FILE_NAMES do
+    begin
+      SourcePath := TPath.Combine(CandidateDir, FileName);
+      TargetPath := TPath.Combine(ATargetConfigPath, FileName);
+      if TFile.Exists(SourcePath) and not TFile.Exists(TargetPath) then
+        TFile.Copy(SourcePath, TargetPath);
+    end;
+    Break;
+  end;
+end;
+
+procedure TTaskManager.BeginShutdown;
+var
+  CancelEvent: TEvent;
+begin
+  if FIsDestroying then
+    Exit;
+  FIsDestroying := True;
+  if Assigned(FSyncthingWarmupThread) then
+  begin
+    try
+      FSyncthingWarmupThread.Terminate;
+    except
+    end;
+    try
+      TThread.RemoveQueuedEvents(FSyncthingWarmupThread);
+    except
+    end;
+    // 快速退出：不等待线程结束，避免卡住 UI
+    FSyncthingWarmupThread := nil;
+  end;
+  try
+    if Assigned(FCancelTokens) then
+      for CancelEvent in FCancelTokens.Values do
+        CancelEvent.SetEvent;
+  except
+  end;
+end;
+
+function TTaskManager.BuildLocalTaskSignature(const Data: TLocalTaskData): string;
+var
+  SyncModeValue: Integer;
+  SyncDirectionValue: Integer;
+  FileCategoryValue: Integer;
+begin
+  SyncModeValue := EnsureRange(Data.SyncMode, Ord(Low(uSyncDatabase.TSyncMode)), Ord(High(uSyncDatabase.TSyncMode)));
+  SyncDirectionValue := EnsureRange(Data.SyncDirection, Ord(Low(uSyncDatabase.TSyncDirection)), Ord(High(uSyncDatabase.TSyncDirection)));
+  FileCategoryValue := EnsureRange(Data.FileCategory, Ord(Low(uSyncDatabase.TFileCategory)), Ord(High(uSyncDatabase.TFileCategory)));
+
+  Result := Format('%s|%s|%d|%d|%d', [
+    NormalizeTaskPath(Data.SourcePath),
+    NormalizeTaskPath(Data.TargetPath),
+    SyncModeValue,
+    SyncDirectionValue,
+    FileCategoryValue
+  ]);
+end;
+
+function TTaskManager.FindDuplicateLocalTask(const Data: TLocalTaskData; const IgnoreTaskID: string): TOmniTask;
+var
+  Task: TOmniTask;
+  Signature: string;
+begin
+  Result := nil;
+  Signature := BuildLocalTaskSignature(Data);
+  for Task in FLocalTasks do
+  begin
+    if Task.TaskType <> ottLocal then
+      Continue;
+    if (IgnoreTaskID <> '') and SameText(Task.ID, IgnoreTaskID) then
+      Continue;
+    if SameText(BuildLocalTaskSignature(Task.LocalTaskData), Signature) then
+      Exit(Task);
+  end;
+end;
+
+procedure TTaskManager.ReleaseSyncthingWarmupThread;
+begin
+  if not Assigned(FSyncthingWarmupThread) then
+    Exit;
+
+  try
+    FSyncthingWarmupThread.Terminate;
+  except
+  end;
+
+  try
+    TThread.RemoveQueuedEvents(FSyncthingWarmupThread);
+  except
+  end;
+
+  try
+    FSyncthingWarmupThread.WaitFor;
+  except
+  end;
+
+  FreeAndNil(FSyncthingWarmupThread);
 end;
 
 destructor TTaskManager.Destroy;
@@ -478,65 +733,100 @@ var
   CancelEvent: TEvent;
   RealtimeEngine: uSyncEngine.TSyncTask;
   RealtimeDb: TSyncDatabase;
+  DestroyStage: string;
   {$IFDEF MSWINDOWS}
   T0: UInt64;
   {$ENDIF}
 begin
+  DestroyStage := 'begin';
+  try
   {$IFDEF MSWINDOWS}
   T0 := GetTickCount64;
+  DestroyStage := 'log-begin';
   try
     UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
-      [FRunningTaskIDs.Count, FRealtimeEngines.Count, FCancelTokens.Count]), 'OmniSync.TaskManager');
+      [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
+       IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
+       IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'OmniSync.TaskManager');
   except
   end;
   {$ENDIF}
 
+  DestroyStage := 'mark-destroying';
   FIsDestroying := True;
+
+  DestroyStage := 'wait-syncthing-warmup';
+  ReleaseSyncthingWarmupThread;
   
   // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
+  DestroyStage := 'signal-cancel';
   try
     if Assigned(FCancelTokens) then
       for CancelEvent in FCancelTokens.Values do
         CancelEvent.SetEvent;
   except
     on E: Exception do
-      UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
+      try
+        UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
+      except
+      end;
   end;
   {$IFDEF MSWINDOWS}
+  DestroyStage := 'log-cancel-signaled';
   try
     UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
   except
     on E: Exception do
-      UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
+      try
+        UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
+      except
+      end;
   end;
   {$ENDIF}
+
+  DestroyStage := 'wait-local-workers';
+  if Assigned(FLocalWorkerThreads) then
+  begin
+    var WorkerPairs := FLocalWorkerThreads.ToArray;
+    for var WorkerPair in WorkerPairs do
+      ReleaseLocalWorkerThread(WorkerPair.Key, WorkerPair.Value);
+    FreeAndNil(FLocalWorkerThreads);
+  end;
   
   // 清理所有实时同步引擎（先 Stop，再 Free）
-  for RealtimeEngine in FRealtimeEngines.Values do
+  DestroyStage := 'free-realtime-engines';
+  if Assigned(FRealtimeEngines) then
   begin
-    {$IFDEF MSWINDOWS}
-    var LName := '';
-    try 
-      LName := RealtimeEngine.Name; 
-    except
-      on E: Exception do
-        LName := '(error)';
+    for RealtimeEngine in FRealtimeEngines.Values do
+    begin
+      {$IFDEF MSWINDOWS}
+      var LName := '';
+      try 
+        LName := RealtimeEngine.Name; 
+      except
+        on E: Exception do
+          LName := '(error)';
+      end;
+      try 
+        UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager'); 
+      except
+      end;
+      {$ENDIF}
+      try
+        RealtimeEngine.Stop;
+        RealtimeEngine.Free;
+      except
+        on E: Exception do
+          try
+            UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+          except
+          end;
+      end;
     end;
-    try 
-      UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager'); 
-    except
-    end;
-    {$ENDIF}
-    try
-      RealtimeEngine.Stop;
-      RealtimeEngine.Free;
-    except
-      on E: Exception do
-        UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
-    end;
+    FreeAndNil(FRealtimeEngines);
   end;
-  FreeAndNil(FRealtimeEngines);
   {$IFDEF MSWINDOWS}
+  DestroyStage := 'log-realtime-engines-freed';
   try
     UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
   except
@@ -544,34 +834,47 @@ begin
   {$ENDIF}
   
   // 清理所有实时同步数据库连接
-  for RealtimeDb in FRealtimeDatabases.Values do
+  DestroyStage := 'free-realtime-databases';
+  if Assigned(FRealtimeDatabases) then
   begin
-    try
-      RealtimeDb.Free;
-    except
-      on E: Exception do
-        UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+    for RealtimeDb in FRealtimeDatabases.Values do
+    begin
+      try
+        RealtimeDb.Free;
+      except
+        on E: Exception do
+          try
+            UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+          except
+          end;
+      end;
     end;
+    FreeAndNil(FRealtimeDatabases);
   end;
-  FreeAndNil(FRealtimeDatabases);
   
   // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
   // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
+  DestroyStage := 'free-helpers';
   FreeAndNil(FProgressHelpers);
   FreeAndNil(FCompleteHelpers);
   FreeAndNil(FLogHelpers);
   
   // 最后清理取消令牌（已在前面 SetEvent）
+  DestroyStage := 'free-cancel-tokens';
   try
     if Assigned(FCancelTokens) then
       for CancelEvent in FCancelTokens.Values do
         CancelEvent.Free;
   except
     on E: Exception do
-      UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+      try
+        UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+      except
+      end;
   end;
   FreeAndNil(FCancelTokens);
   {$IFDEF MSWINDOWS}
+  DestroyStage := 'log-cancel-freed';
   try
     UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
   except
@@ -579,29 +882,48 @@ begin
   {$ENDIF}
   
   {$IFDEF MSWINDOWS}
+  DestroyStage := 'log-realtime-resources-freed';
   try
     UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
   except
   end;
   {$ENDIF}
   
+  DestroyStage := 'save-local-tasks';
   SaveLocalTasks;
+  DestroyStage := 'save-cloud-tasks';
   SaveCloudTasks;
+  DestroyStage := 'free-running-ids';
   FreeAndNil(FRunningTaskIDs);
+  DestroyStage := 'free-syncthing-api';
   FreeAndNil(FSyncthingAPI);
+  DestroyStage := 'free-syncthing-process';
   FreeAndNil(FSyncthingProcess);
+  DestroyStage := 'free-syncthing-connect-lock';
+  FreeAndNil(FSyncthingConnectLock);
+  DestroyStage := 'free-sync-engine';
   FreeAndNil(FSyncEngine);
+  DestroyStage := 'free-sync-database';
   FreeAndNil(FSyncDatabase);
+  DestroyStage := 'free-local-tasks';
   FreeAndNil(FLocalTasks);
+  DestroyStage := 'free-remote-tasks';
   FreeAndNil(FRemoteTasks);
+  DestroyStage := 'free-cloud-tasks';
   FreeAndNil(FCloudTasks);
 
   {$IFDEF MSWINDOWS}
+  DestroyStage := 'log-end';
   try
     UBLogger.Info(Format('Destroy end (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
   except
   end;
   {$ENDIF}
+  except
+    on E: Exception do
+      raise Exception.CreateFmt('TTaskManager.Destroy failed at [%s]: %s: %s',
+        [DestroyStage, E.ClassName, E.Message]);
+  end;
 
   inherited;
 end;
@@ -681,51 +1003,203 @@ begin
     end);
 end;
 
+procedure TTaskManager.ReleaseLocalWorkerThread(const TaskID: string; AThread: TThread);
+var
+  StoredThread: TThread;
+  OwnsThread: Boolean;
+begin
+  if AThread = nil then
+    Exit;
+
+  OwnsThread := Assigned(FLocalWorkerThreads) and
+    FLocalWorkerThreads.TryGetValue(TaskID, StoredThread) and
+    (StoredThread = AThread);
+
+  if not OwnsThread then
+    Exit;
+
+  FLocalWorkerThreads.Remove(TaskID);
+
+  try
+    TThread.RemoveQueuedEvents(AThread);
+  except
+  end;
+
+  try
+    AThread.WaitFor;
+  except
+  end;
+
+  AThread.Free;
+end;
+
+function TTaskManager.EnsureSyncthingApiReady: Boolean;
+var
+  Deadline: UInt64;
+begin
+  Result := False;
+
+  if FIsDestroying then
+    Exit(False);
+
+  if not FSyncthingProcess.FindSyncthing then
+  begin
+    DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+    Exit(False);
+  end;
+
+  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+
+  if not FSyncthingAPI.IsRunning then
+  begin
+    DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
+    if not FSyncthingProcess.Start then
+    begin
+      if FSyncthingProcess.LastError <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      else
+        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+      Exit(False);
+    end;
+
+    Deadline := GetTickCount64 + 10000;
+    while (GetTickCount64 < Deadline) and not FSyncthingAPI.IsRunning do
+    begin
+      if FIsDestroying then
+        Exit(False);
+      Sleep(200);
+    end;
+
+    if not FSyncthingAPI.IsRunning then
+    begin
+      if FSyncthingProcess.LastError <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      else
+        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+      Exit(False);
+    end;
+  end;
+
+  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+  FSyncthingAPI.ApiKey := '';
+
+  Deadline := GetTickCount64 + 10000;
+  while GetTickCount64 < Deadline do
+  begin
+    if FIsDestroying then
+      Exit(False);
+    if FSyncthingAPI.LoadApiKey then
+      Exit(True);
+    Sleep(200);
+  end;
+
+  if FSyncthingAPI.LoadApiKey then
+    Exit(True);
+
+  DoLog(T('TaskManager.Core.SyncthingApiKeyFailed'), 2);
+end;
+
 function TTaskManager.EnsureSyncthingConnected: Boolean;
 begin
   Result := False;
-  
-  // 已连接则直接返回
-  if FSyncthingAPI.Connected then
-    Exit(True);
-  
-  // 加载 API Key
-  if FSyncthingAPI.ApiKey = '' then
-  begin
-    if not FSyncthingAPI.LoadApiKey then
-    begin
-      DoLog(T('TaskManager.Core.SyncthingApiKeyFailed'), 2);
-      Exit;
-    end;
-  end;
-  
-  // 检查 Syncthing 是否在运行
-  if not FSyncthingAPI.IsRunning then
-  begin
-    // 尝试启动
-    if FSyncthingProcess.FindSyncthing then
-    begin
-      DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
-      if not FSyncthingProcess.Start then
-      begin
-        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
-        Exit;
-      end;
-      Sleep(2000);  // 等待启动
-    end
+
+  if FIsDestroying then
+    Exit(False);
+
+  if Assigned(FSyncthingConnectLock) then
+    FSyncthingConnectLock.Enter;
+  try
+    if FSyncthingAPI.Connected and FSyncthingAPI.IsRunning then
+      Exit(True);
+
+    if FSyncthingAPI.Connected then
+      FSyncthingAPI.Disconnect;
+
+    if not EnsureSyncthingApiReady then
+      Exit(False);
+
+    Result := FSyncthingAPI.Connect;
+    if Result then
+      DoLog(TFmt('TaskManager.Core.SyncthingConnected', [Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7)]), 0)
     else
+      DoLog(T('TaskManager.Core.SyncthingConnectionFailed'), 2);
+  finally
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Leave;
+  end;
+end;
+
+function TTaskManager.EnsureSyncthingProcessReady: Boolean;
+var
+  Deadline: UInt64;
+begin
+  Result := False;
+
+  if FIsDestroying then
+    Exit(False);
+
+  if not FSyncthingProcess.FindSyncthing then
+  begin
+    DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+    Exit(False);
+  end;
+
+  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+
+  if not FSyncthingProcess.IsRunning then
+  begin
+    DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
+    if not FSyncthingProcess.Start then
     begin
-      DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
-      Exit;
+      if FSyncthingProcess.LastError <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      else
+        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+      Exit(False);
     end;
   end;
-  
-  // 连接 API
-  Result := FSyncthingAPI.Connect;
-  if Result then
-    DoLog(TFmt('TaskManager.Core.SyncthingConnected', [Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7)]), 0)
-  else
-    DoLog(T('TaskManager.Core.SyncthingConnectionFailed'), 2);
+
+  Deadline := GetTickCount64 + 10000;
+  while (GetTickCount64 < Deadline) and not TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml')) do
+  begin
+    if FIsDestroying then
+      Exit(False);
+    Sleep(200);
+  end;
+
+  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+  Result := FSyncthingProcess.IsRunning and
+            TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml'));
+end;
+
+procedure TTaskManager.WarmupSyncthing;
+begin
+  if FIsDestroying then
+    Exit;
+
+  if Assigned(FSyncthingWarmupThread) then
+    Exit;
+
+  FSyncthingWarmupThread := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      try
+        if not FIsDestroying then
+          EnsureSyncthingConnected;
+      except
+        on E: Exception do
+        begin
+          if not FIsDestroying then
+            DoLog(Format('Syncthing warmup failed: %s', [E.Message]), 1);
+        end;
+      end;
+    end);
+  FSyncthingWarmupThread.FreeOnTerminate := False;
+  FSyncthingWarmupThread.Start;
 end;
 
 procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
@@ -909,8 +1383,11 @@ begin
       Task.FLocalTaskData.SyncDirection := Integer(DbTask.SyncDirection);
       Task.FLocalTaskData.FileCategory := Integer(DbTask.FileType);
       Task.FLocalTaskData.Enabled := Task.FEnabled;
-      
-      FLocalTasks.Add(Task);
+
+      if Assigned(FindDuplicateLocalTask(Task.LocalTaskData)) then
+        Task.Free
+      else
+        FLocalTasks.Add(Task);
     end;
   except
     on E: Exception do
@@ -969,8 +1446,11 @@ begin
         // 旧 JSON 中未保存 SyncDirection，保留默认值 0（源→目标）
         Task.FLocalTaskData.FileCategory := JSONObj.GetValue<Integer>('fileCategory', 0);
         Task.FLocalTaskData.Enabled := Task.FEnabled;
-        
-        FLocalTasks.Add(Task);
+
+        if Assigned(FindDuplicateLocalTask(Task.LocalTaskData)) then
+          Task.Free
+        else
+          FLocalTasks.Add(Task);
       end;
     finally
       JSONArr.Free;
@@ -1232,29 +1712,51 @@ end;
 function TTaskManager.AddLocalTask(const Data: TLocalTaskData): TOmniTask;
 var
   DbTask: uSyncDatabase.TSyncTask;
+  ExistingTask: TOmniTask;
   NewID: Integer;
+  NormData: TLocalTaskData;
+  SyncModeValue: Integer;
+  SyncDirectionValue: Integer;
+  FileCategoryValue: Integer;
 begin
   Result := nil;
+  NormData := Data;
+
+  // Normalize incoming integer fields to valid enum ranges.
+  SyncModeValue := EnsureRange(NormData.SyncMode, Ord(Low(uSyncDatabase.TSyncMode)), Ord(High(uSyncDatabase.TSyncMode)));
+  SyncDirectionValue := EnsureRange(NormData.SyncDirection, Ord(Low(uSyncDatabase.TSyncDirection)), Ord(High(uSyncDatabase.TSyncDirection)));
+  FileCategoryValue := EnsureRange(NormData.FileCategory, Ord(Low(uSyncDatabase.TFileCategory)), Ord(High(uSyncDatabase.TFileCategory)));
+  NormData.SyncMode := SyncModeValue;
+  NormData.SyncDirection := SyncDirectionValue;
+  NormData.FileCategory := FileCategoryValue;
+
   // 检查路径嵌套
-  if IsPathNested(Data.SourcePath, Data.TargetPath) then
+  if IsPathNested(NormData.SourcePath, NormData.TargetPath) then
   begin
     DoLog(T('TaskManager.Core.CreateTaskFailed'), 2);
     Exit;
   end;
 
+  ExistingTask := FindDuplicateLocalTask(NormData);
+  if Assigned(ExistingTask) then
+  begin
+    DoLog(Format('Duplicate local task ignored: %s', [NormData.TaskName]), 1);
+    Exit(ExistingTask);
+  end;
+
   // 先写入 DataDB
   FillChar(DbTask, SizeOf(DbTask), 0);
   DbTask.TaskID := 0;
-  DbTask.Name := Data.TaskName;
-  DbTask.SourcePath := Data.SourcePath;
-  DbTask.TargetPath := Data.TargetPath;
-  DbTask.SyncMode := uSyncDatabase.TSyncMode(Data.SyncMode);
-  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(Data.SyncDirection);
+  DbTask.Name := NormData.TaskName;
+  DbTask.SourcePath := NormData.SourcePath;
+  DbTask.TargetPath := NormData.TargetPath;
+  DbTask.SyncMode := uSyncDatabase.TSyncMode(NormData.SyncMode);
+  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(NormData.SyncDirection);
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
-  DbTask.IsEnabled := Data.Enabled;
+  DbTask.IsEnabled := NormData.Enabled;
   DbTask.FilterRules := '';
   DbTask.PresetID := 0;
-  DbTask.FileType := uSyncDatabase.TFileCategory(Data.FileCategory);
+  DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
   DbTask.UseHashComparison := False;
   DbTask.HashOption := 1;
 
@@ -1278,15 +1780,15 @@ begin
   Result := TOmniTask.Create;
   Result.FID := IntToStr(NewID);
   Result.FTaskType := ottLocal;
-  Result.FName := Data.TaskName;
-  Result.FSourcePath := Data.SourcePath;
-  Result.FTargetPath := Data.TargetPath;
-  Result.FEnabled := Data.Enabled;
+  Result.FName := NormData.TaskName;
+  Result.FSourcePath := NormData.SourcePath;
+  Result.FTargetPath := NormData.TargetPath;
+  Result.FEnabled := NormData.Enabled;
   Result.FStatus := otsIdle;
-  Result.FLocalTaskData := Data;
+  Result.FLocalTaskData := NormData;
   
   FLocalTasks.Add(Result);
-  DoLog(TFmt('TaskManager.Core.CreatedLocalTask', [Data.TaskName]), 0);
+  DoLog(TFmt('TaskManager.Core.CreatedLocalTask', [NormData.TaskName]), 0);
   
   if Assigned(FOnTaskAdded) then
     FOnTaskAdded(Self, Result);
@@ -1294,7 +1796,7 @@ begin
   // 任务创建后自动启动同步
   if Result.Enabled then
   begin
-    DoLog(TFmt('TaskManager.Core.AutoStartTask', [Data.TaskName]), 0);
+    DoLog(TFmt('TaskManager.Core.AutoStartTask', [NormData.TaskName]), 0);
     StartLocalTask(Result.ID);
   end;
 end;
@@ -1304,24 +1806,38 @@ var
   Task: TOmniTask;
   DbTask: uSyncDatabase.TSyncTask;
   DbID: Integer;
+  ExistingTask: TOmniTask;
+  NormData: TLocalTaskData;
 begin
   Result := False;
+  NormData := Data;
+  NormData.SyncMode := EnsureRange(NormData.SyncMode, Ord(Low(uSyncDatabase.TSyncMode)), Ord(High(uSyncDatabase.TSyncMode)));
+  NormData.SyncDirection := EnsureRange(NormData.SyncDirection, Ord(Low(uSyncDatabase.TSyncDirection)), Ord(High(uSyncDatabase.TSyncDirection)));
+  NormData.FileCategory := EnsureRange(NormData.FileCategory, Ord(Low(uSyncDatabase.TFileCategory)), Ord(High(uSyncDatabase.TFileCategory)));
+
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
   
   // 检查路径嵌套
-  if IsPathNested(Data.SourcePath, Data.TargetPath) then
+  if IsPathNested(NormData.SourcePath, NormData.TargetPath) then
   begin
     DoLog(T('TaskManager.Core.UpdateTaskFailed'), 2);
     Exit;
   end;
+
+  ExistingTask := FindDuplicateLocalTask(NormData, TaskID);
+  if Assigned(ExistingTask) then
+  begin
+    DoLog(Format('Duplicate local task update ignored: %s', [NormData.TaskName]), 1);
+    Exit;
+  end;
   
   // 更新内存对象
-  Task.FName := Data.TaskName;
-  Task.FSourcePath := Data.SourcePath;
-  Task.FTargetPath := Data.TargetPath;
-  Task.FEnabled := Data.Enabled;
-  Task.FLocalTaskData := Data;
+  Task.FName := NormData.TaskName;
+  Task.FSourcePath := NormData.SourcePath;
+  Task.FTargetPath := NormData.TargetPath;
+  Task.FEnabled := NormData.Enabled;
+  Task.FLocalTaskData := NormData;
 
   // 更新 DataDB
   if not TryStrToInt(Task.ID, DbID) then
@@ -1332,16 +1848,16 @@ begin
 
   FillChar(DbTask, SizeOf(DbTask), 0);
   DbTask.TaskID := DbID;
-  DbTask.Name := Data.TaskName;
-  DbTask.SourcePath := Data.SourcePath;
-  DbTask.TargetPath := Data.TargetPath;
-  DbTask.SyncMode := uSyncDatabase.TSyncMode(Data.SyncMode);
-  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(Data.SyncDirection);
+  DbTask.Name := NormData.TaskName;
+  DbTask.SourcePath := NormData.SourcePath;
+  DbTask.TargetPath := NormData.TargetPath;
+  DbTask.SyncMode := uSyncDatabase.TSyncMode(NormData.SyncMode);
+  DbTask.SyncDirection := uSyncDatabase.TSyncDirection(NormData.SyncDirection);
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
-  DbTask.IsEnabled := Data.Enabled;
+  DbTask.IsEnabled := NormData.Enabled;
   DbTask.FilterRules := '';
   DbTask.PresetID := 0;
-  DbTask.FileType := uSyncDatabase.TFileCategory(Data.FileCategory);
+  DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
   DbTask.UseHashComparison := False;
   DbTask.HashOption := 1;
 
@@ -1418,6 +1934,7 @@ var
   DBPath: string;
   CancelEvent: TEvent;
   IsRealtimeMode: Boolean;
+  WorkerThread: TThread;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
@@ -1462,18 +1979,20 @@ begin
   IsRealtimeMode := (TaskSyncMode = 1);
   
   // 异步执行同步任务
-  TThread.CreateAnonymousThread(
+  WorkerThread := TThread.CreateAnonymousThread(
     procedure
     var
       EngineTask: uSyncEngine.TSyncTask;
       LocalTask: TOmniTask;
       WasCancelled: Boolean;
       KeepAlive: Boolean;
+      QueueThread: TThread;
     begin
       LocalDatabase := nil;
       EngineTask := nil;
       WasCancelled := False;
       KeepAlive := False;
+      QueueThread := nil;
       try
         // 检查是否在开始前已取消
         if CancelEvent.WaitFor(0) = wrSignaled then
@@ -1555,7 +2074,7 @@ begin
                 EngineTask.Start;  // 先启动 Watcher，立即捕获新变化
 
                 // Register engine/db on main thread (no Synchronize)
-                TThread.Queue(nil,
+                TThread.Queue(QueueThread,
                   procedure
                   begin
                     if FIsDestroying then Exit;
@@ -1582,7 +2101,7 @@ begin
           end;
           
           // 同步完成（禁止 Synchronize）
-          TThread.Queue(nil,
+          TThread.Queue(QueueThread,
             procedure
             var
               Evt: TEvent;
@@ -1655,11 +2174,13 @@ begin
                 FCompleteHelpers.Remove(TaskID);
                 FLogHelpers.Remove(TaskID);
               end;
+
+              ReleaseLocalWorkerThread(TaskID, WorkerThread);
             end);
         except
           on E: Exception do
           begin
-            TThread.Queue(nil,
+            TThread.Queue(QueueThread,
               procedure
               var
                 Evt: TEvent;
@@ -1686,6 +2207,8 @@ begin
                 FProgressHelpers.Remove(TaskID);
                 FCompleteHelpers.Remove(TaskID);
                 FLogHelpers.Remove(TaskID);
+
+                ReleaseLocalWorkerThread(TaskID, WorkerThread);
               end);
           end;
         end;
@@ -1697,7 +2220,10 @@ begin
         if not KeepAlive then
           FreeAndNil(LocalDatabase);
       end;
-    end).Start;
+    end);
+  WorkerThread.FreeOnTerminate := False;
+  FLocalWorkerThreads.AddOrSetValue(TaskID, WorkerThread);
+  WorkerThread.Start;
 end;
 
 procedure TTaskManager.StopLocalTask(const TaskID: string);
@@ -1807,7 +2333,19 @@ begin
 end;
 
 function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
+var
+  Existing: TOmniTask;
 begin
+  Result := nil;
+  for Existing in FRemoteTasks do
+  begin
+    if SameText(Existing.RemoteTaskData.FolderID, Data.FolderID) then
+    begin
+      DoLog(TFmt('TaskManager.Core.DuplicateRemoteTask', [Data.FolderLabel]), 1);
+      Exit(Existing);
+    end;
+  end;
+
   Result := TOmniTask.Create;
   Result.FID := Data.FolderID;
   Result.FTaskType := ottRemote;
@@ -1828,19 +2366,23 @@ end;
 function TTaskManager.UpdateRemoteTask(const TaskID: string; const Data: TRemoteTaskData): Boolean;
 var
   Task: TOmniTask;
+  UpdatedData: TRemoteTaskData;
 begin
   Result := False;
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
-  
-  Task.FName := Data.FolderLabel;
-  Task.FSourcePath := Data.LocalPath;
-  Task.FEnabled := Data.Enabled;
-  Task.FRemoteTaskData := Data;
-  
+
+  UpdatedData := Data;
+  UpdatedData.FolderID := Task.ID;
+
+  Task.FName := UpdatedData.FolderLabel;
+  Task.FSourcePath := UpdatedData.LocalPath;
+  Task.FEnabled := UpdatedData.Enabled;
+  Task.FRemoteTaskData := UpdatedData;
+
   Result := True;
-  DoLog(TFmt('TaskManager.Core.UpdatedRemoteTask', [Data.FolderLabel]), 0);
-  
+  DoLog(TFmt('TaskManager.Core.UpdatedRemoteTask', [UpdatedData.FolderLabel]), 0);
+
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
 end;
@@ -1870,9 +2412,14 @@ procedure TTaskManager.StartRemoteTask(const TaskID: string);
 var
   Task: TOmniTask;
   Folder: TSTFolder;
+  ExistingFolder: TSTFolder;
+  ExistingFolders: TObjectList<TSTFolder>;
+  ExistingDevices: TObjectList<TSTDevice>;
   DeviceList: TArray<string>;
   I: Integer;
   ErrorMsg: string;
+  FolderUpdated: Boolean;
+  UseConfigFallback: Boolean;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
@@ -1886,47 +2433,30 @@ begin
   
   // 尝试通过 Syncthing API 启动文件夹同步
   try
+    FolderUpdated := False;
+    UseConfigFallback := False;
+
+    SetLength(DeviceList, Length(Task.RemoteTaskData.DeviceIDs) + 1);
+    DeviceList[0] := '';
+    for I := 0 to High(Task.RemoteTaskData.DeviceIDs) do
+      DeviceList[I + 1] := Task.RemoteTaskData.DeviceIDs[I];
+
     if EnsureSyncthingConnected then
     begin
       DoLog(T('TaskManager.Core.RemoteSyncConfiguring'), 0);
-      
-      // 创建或更新 Syncthing 文件夹
-      Folder := TSTFolder.Create;
-      try
-        Folder.FolderID := Task.RemoteTaskData.FolderID;
-        Folder.DisplayLabel := Task.RemoteTaskData.FolderLabel;
-        Folder.Path := Task.RemoteTaskData.LocalPath;
-        Folder.Paused := False;
-        
-        // 设置共享设备
-        SetLength(DeviceList, Length(Task.RemoteTaskData.DeviceIDs) + 1);
-        DeviceList[0] := FSyncthingAPI.SystemStatus.MyID;  // 包含本机
-        for I := 0 to High(Task.RemoteTaskData.DeviceIDs) do
-          DeviceList[I + 1] := Task.RemoteTaskData.DeviceIDs[I];
-        Folder.Devices := DeviceList;
-        
-        // 添加或更新文件夹
-        if FSyncthingAPI.AddFolder(Folder) then
-        begin
-          Task.FStatus := otsRunning;
-          Task.FEnabled := True;
-          DoLog(TFmt('TaskManager.Core.RemoteSyncStarted', [Task.Name]), 0);
-          
-          // 触发扫描
-          DoLog(T('TaskManager.Core.RemoteSyncScanning'), 0);
-          FSyncthingAPI.ScanFolder(Folder.FolderID);
-        end
-        else
-        begin
-          Task.FStatus := otsError;
-          ErrorMsg := T('TaskManager.Core.RemoteSyncAddFolderFailed');
-          if FSyncthingAPI.LastError <> '' then
-            ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
-          DoLog(TFmt('TaskManager.Core.RemoteSyncStartFailed', [ErrorMsg]), 2);
-        end;
-      finally
-        Folder.Free;
-      end;
+      DeviceList[0] := FSyncthingAPI.SystemStatus.MyID;
+    end
+    else if EnsureSyncthingProcessReady then
+    begin
+      UseConfigFallback := True;
+      DoLog('Syncthing GUI/API unavailable, switching to config.xml fallback', 1);
+
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
+
+      ExistingDevices := FSyncthingAPI.GetDevices;
+      if (ExistingDevices <> nil) and (ExistingDevices.Count > 0) then
+        DeviceList[0] := ExistingDevices[0].DeviceID;
     end
     else
     begin
@@ -1936,6 +2466,65 @@ begin
         ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
       DoLog(ErrorMsg, 2);
       DoLog(T('TaskManager.Core.RemoteSyncNotConnectedHint'), 1);
+      Exit;
+    end;
+
+    ExistingFolders := FSyncthingAPI.GetFolders;
+    ExistingFolder := nil;
+    for Folder in ExistingFolders do
+    begin
+      if SameText(Folder.FolderID, Task.RemoteTaskData.FolderID) then
+      begin
+        ExistingFolder := Folder;
+        Break;
+      end;
+    end;
+
+    if Assigned(ExistingFolder) then
+    begin
+      ExistingFolder.DisplayLabel := Task.RemoteTaskData.FolderLabel;
+      ExistingFolder.Path := Task.RemoteTaskData.LocalPath;
+      ExistingFolder.Devices := DeviceList;
+      ExistingFolder.Paused := False;
+      FolderUpdated := FSyncthingAPI.UpdateFolder(ExistingFolder);
+    end
+    else
+    begin
+      Folder := TSTFolder.Create;
+      try
+        Folder.FolderID := Task.RemoteTaskData.FolderID;
+        Folder.DisplayLabel := Task.RemoteTaskData.FolderLabel;
+        Folder.Path := Task.RemoteTaskData.LocalPath;
+        Folder.Paused := False;
+        Folder.Devices := DeviceList;
+        FolderUpdated := FSyncthingAPI.AddFolder(Folder);
+      finally
+        Folder.Free;
+      end;
+    end;
+
+    if FolderUpdated and UseConfigFallback then
+      FolderUpdated := FSyncthingProcess.Start;
+
+    if FolderUpdated then
+    begin
+      Task.FStatus := otsRunning;
+      Task.FEnabled := True;
+      DoLog(TFmt('TaskManager.Core.RemoteSyncStarted', [Task.Name]), 0);
+
+      if not UseConfigFallback then
+      begin
+        DoLog(T('TaskManager.Core.RemoteSyncScanning'), 0);
+        FSyncthingAPI.ScanFolder(Task.RemoteTaskData.FolderID);
+      end;
+    end
+    else
+    begin
+      Task.FStatus := otsError;
+      ErrorMsg := T('TaskManager.Core.RemoteSyncAddFolderFailed');
+      if FSyncthingAPI.LastError <> '' then
+        ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
+      DoLog(TFmt('TaskManager.Core.RemoteSyncStartFailed', [ErrorMsg]), 2);
     end;
   except
     on E: Exception do
@@ -1953,6 +2542,7 @@ end;
 procedure TTaskManager.StopRemoteTask(const TaskID: string);
 var
   Task: TOmniTask;
+  PausedOk: Boolean;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottRemote) then Exit;
@@ -1961,7 +2551,9 @@ begin
   try
     if EnsureSyncthingConnected then
     begin
-      if FSyncthingAPI.PauseFolder(Task.RemoteTaskData.FolderID) then
+      FSyncthingAPI.GetFolders;
+      PausedOk := FSyncthingAPI.PauseFolder(Task.RemoteTaskData.FolderID);
+      if PausedOk then
       begin
         Task.FStatus := otsPaused;
         DoLog(TFmt('TaskManager.Core.RemoteSyncPaused', [Task.Name]), 1);
@@ -1971,6 +2563,22 @@ begin
         Task.FStatus := otsPaused;  // 即使 API 失败也标记为暂停
         DoLog(TFmt('TaskManager.Core.RemoteSyncPausedApiError', [Task.Name]), 1);
       end;
+    end
+    else if EnsureSyncthingProcessReady then
+    begin
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
+
+      FSyncthingAPI.GetFolders;
+      PausedOk := FSyncthingAPI.PauseFolder(Task.RemoteTaskData.FolderID);
+      if PausedOk then
+        FSyncthingProcess.Start;
+
+      Task.FStatus := otsPaused;
+      if PausedOk then
+        DoLog(TFmt('TaskManager.Core.RemoteSyncPaused', [Task.Name]), 1)
+      else
+        DoLog(TFmt('TaskManager.Core.RemoteSyncPausedApiError', [Task.Name]), 1);
     end
     else
     begin
@@ -3098,22 +3706,8 @@ begin
   
   // 尝试连接并获取设备列表
   try
-    // 确保 API 已加载 Key
-    if FSyncthingAPI.ApiKey = '' then
-    begin
-      if not FSyncthingAPI.LoadApiKey then
-        Exit;  // 无法加载 API Key
-    end;
-    
-    // 检查 Syncthing 是否运行
-    if not FSyncthingAPI.IsRunning then
-    begin
-      // 尝试启动 Syncthing
-      if FSyncthingProcess.FindSyncthing then
-        FSyncthingProcess.Start
-      else
-        Exit;  // 找不到 Syncthing
-    end;
+    if not EnsureSyncthingApiReady then
+      Exit;
     
     // 连接并获取设备
     if FSyncthingAPI.Connect then
@@ -3187,11 +3781,31 @@ function TTaskManager.GetSyncthingDeviceList: TObjectList<TSTDevice>;
 begin
   Result := nil;
   try
-    if EnsureSyncthingConnected then
+    // UI polling should only read the current cache; startup warmup owns the
+    // actual connection flow to avoid concurrent connect races.
+    if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
       Result := FSyncthingAPI.Devices;
   except
     on E: Exception do
       DoLog(TFmt('TaskManager.Core.SyncthingDeviceListGetFailed', [E.Message]), 2);
+  end;
+end;
+
+procedure TTaskManager.ConfigureSyncthingPaths(const ASyncthingPath, AConfigPath: string; const ABaseURL: string);
+begin
+  if ASyncthingPath <> '' then
+    FSyncthingProcess.SyncthingPath := ASyncthingPath;
+
+  if AConfigPath <> '' then
+  begin
+    FSyncthingProcess.ConfigPath := AConfigPath;
+    FSyncthingAPI.ConfigPath := AConfigPath;
+  end;
+
+  if ABaseURL <> '' then
+  begin
+    FSyncthingProcess.GUIAddress := ABaseURL;
+    FSyncthingAPI.BaseURL := ABaseURL;
   end;
 end;
 

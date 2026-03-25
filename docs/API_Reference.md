@@ -1,7 +1,7 @@
 # OmniSync API Reference
 
-**Version**: v1.1.0-rc.2  
-**Last Updated**: 2025-12-28
+**Version**: v1.1.1-dev  
+**Last Updated**: 2026-03-04
 
 ---
 
@@ -13,6 +13,14 @@ This document describes the public APIs provided by OmniSync core modules:
 - **Transfer Protocol** - Low-level transfer protocol
 - **Connection Manager** - Device connection management
 - **Parallel Transfer** - Multi-threaded large file transfer
+
+### Implementation Status Notes
+
+- `TQuickShareTransferMode.qtmDirect` currently logs not implemented and falls back to local copy flow.
+- `uConnectionManager` has `ctWebRTC` enum and selection path, but WebRTC connect branch is still TODO.
+- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`).
+- `TAliyunDriveClient` includes resumable interface declarations, but multipart/range methods remain unimplemented.
+- `uGoogleDriveClient` exists, but Google Drive is not yet wired into the main cloud-task creation/execution flow.
 
 ---
 
@@ -216,11 +224,11 @@ property ChangeThreshold: Integer;
 
 ---
 
-## Cloud Storage (Experimental)
+## Cloud Storage
 
 ### Units: `uCloudStorageInterface`, `uS3Client`, `uS3SyncProvider`, `uCloudStorageFactory`
 
-S3-compatible cloud storage client and sync provider (experimental in v1.1.0-rc.1).
+S3-compatible cloud storage client and sync provider, plus OneDrive/BaiduPan/AliyunDrive clients.
 
 #### Quick Start (Code)
 ```pascal
@@ -260,6 +268,10 @@ end;
 - Multipart upload is automatically used for files over `MultipartThreshold` (default 100MB).
 - `TS3Client.DeleteObjects` uses S3 batch delete API (`?delete`) with Content-MD5.
 - Cancellation is thread-safe; multipart uploads are aborted on errors.
+- Current flow status:
+  - S3 / OneDrive / BaiduPan: integrated in cloud task execution path.
+  - AliyunDrive: basic operations available; resumable/range methods pending.
+  - GoogleDrive: client unit exists but not integrated into cloud task UI/factory/execution path.
 
 ---
 
@@ -344,6 +356,8 @@ Utility functions.
 ### Unit: `uConnectionManager`
 
 Manages device connections with automatic fallback.
+
+> Note: `ctWebRTC` is currently a selection placeholder; actual WebRTC connect logic is not yet implemented in this unit.
 
 ### Types
 
