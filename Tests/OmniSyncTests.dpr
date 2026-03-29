@@ -17,6 +17,9 @@ uses
   DUnitX.TestFramework,
   // FireDAC console mode - prevents VCL dialog popups in console test runner
   FireDAC.ConsoleUI.Wait,
+  TestRelayAcceptanceHelper in 'TestRelayAcceptanceHelper.pas',
+  TestScreenShareBridgeProcessHelper in 'TestScreenShareBridgeProcessHelper.pas',
+  TestP2PProcessHelper in 'TestP2PProcessHelper.pas',
   TestStoragePaths in 'TestStoragePaths.pas',
   TestTaskManager in 'TestTaskManager.pas',
   TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
@@ -47,6 +50,13 @@ var
 begin
   // Disabled: MessageBox dialog blocks console test runner on exit
   ReportMemoryLeaksOnShutdown := False;
+
+  if TryRunScreenShareBridgeHelperMode then
+    Exit;
+  if TryRunP2PHelperMode then
+    Exit;
+  if TryRunRelayAcceptanceMode then
+    Exit;
 {$IFDEF TESTINSIGHT}
   TestInsight.DUnitX.RunRegisteredTests;
 {$ELSE}

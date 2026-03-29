@@ -1,7 +1,7 @@
 # OmniSync API Reference
 
 **Version**: v1.1.1-dev  
-**Last Updated**: 2026-03-04
+**Last Updated**: 2026-03-26
 
 ---
 
@@ -17,10 +17,13 @@ This document describes the public APIs provided by OmniSync core modules:
 ### Implementation Status Notes
 
 - `TQuickShareTransferMode.qtmDirect` currently logs not implemented and falls back to local copy flow.
-- `uConnectionManager` has `ctWebRTC` enum and selection path, but WebRTC connect branch is still TODO.
-- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`).
+- `uConnectionManager` now supports signaling-based WebRTC/P2P connect flow; `ctWebRTC` is only selectable when `LocalDeviceID + SignalingServerURL` are configured.
+- `uSyncScreenShare` / `uSyncthingRelay` now expose the same signaling-based P2P path to the screen-share flow when `WebRTC.SignalingServerURL` is configured; direct TCP remains first choice.
+- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`), but screen-share Relay devices now surface explicit “signaling required” / “WebRTC/P2P fallback failed” reasons instead of a generic connect failure.
+- `uScreenCapture` / `uAudioCapture` now expose `IsSupported`; non-Windows targets currently compile with explicit degraded stubs rather than full screen/audio capture support.
+- `uSyncthingRelay.TDirectConnection` now exposes `IsSupported`; non-Windows targets currently compile with explicit degraded direct-TCP behavior rather than full direct socket support.
 - `TAliyunDriveClient` includes resumable interface declarations, but multipart/range methods remain unimplemented.
-- `uGoogleDriveClient` exists, but Google Drive is not yet wired into the main cloud-task creation/execution flow.
+- `uGoogleDriveClient` is now wired into the main cloud-task creation/execution flow.
 
 ---
 
@@ -271,7 +274,7 @@ end;
 - Current flow status:
   - S3 / OneDrive / BaiduPan: integrated in cloud task execution path.
   - AliyunDrive: basic operations available; resumable/range methods pending.
-  - GoogleDrive: client unit exists but not integrated into cloud task UI/factory/execution path.
+  - GoogleDrive: integrated in cloud task UI / factory / execution path.
 
 ---
 
@@ -357,7 +360,7 @@ Utility functions.
 
 Manages device connections with automatic fallback.
 
-> Note: `ctWebRTC` is currently a selection placeholder; actual WebRTC connect logic is not yet implemented in this unit.
+> Note: `ctWebRTC` now uses a signaling-based P2P backend. It requires `LocalDeviceID` and `SignalingServerURL`; otherwise `FindBestConnection` will skip WebRTC.
 
 ### Types
 
@@ -365,7 +368,7 @@ Manages device connections with automatic fallback.
 TConnectionType = (
   ctNone,        // No connection
   ctTCPDirect,   // TCP direct connection
-  ctWebRTC,      // WebRTC relay
+  ctWebRTC,      // WebRTC / P2P direct connection
   ctSyncthing    // Syncthing relay
 );
 
@@ -408,6 +411,7 @@ function Connect(const ADeviceID: string): TConnectionResult;
 function GetConnectionType(const ADeviceID: string): TConnectionType;
 procedure Disconnect(const ADeviceID: string);
 procedure DisconnectAll;
+function HasWebRTCSignaling: Boolean;
 ```
 
 **Connection Testing**
@@ -421,6 +425,9 @@ function FindBestConnection(const ADeviceID: string): TConnectionType;
 ```pascal
 property TCPTimeout: Integer;     // TCP connection timeout (ms)
 property WebRTCTimeout: Integer;  // WebRTC connection timeout (ms)
+property SignalPollInterval: Integer;   // signaling poll interval (ms)
+property LocalDeviceID: string;         // local signaling identity
+property SignalingServerURL: string;    // signaling server base URL
 ```
 
 #### Events

@@ -1,24 +1,26 @@
-﻿unit uSyncthingProcess;
+unit uSyncthingProcess;
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
-  System.Net.HttpClient, System.Net.URLClient,
-  Winapi.Windows, Winapi.ShellAPI, Winapi.TlHelp32, Winapi.PsAPI;
+  System.Net.HttpClient, System.Net.URLClient;
 
 type
+  TSyncthingProcessID = Cardinal;
+  TSyncthingProcessHandle = NativeUInt;
+
   TSyncthingProcessState = (spsNotFound, spsStopped, spsStarting, spsRunning, spsError);
-  
+
   TOnProcessStateChange = procedure(Sender: TObject; AState: TSyncthingProcessState) of object;
   TOnProcessOutput = procedure(Sender: TObject; const AOutput: string) of object;
-  
+
   TSyncthingProcess = class
   private
     FSyncthingPath: string;
     FConfigPath: string;
-    FProcessHandle: THandle;
-    FProcessID: DWORD;
+    FProcessHandle: TSyncthingProcessHandle;
+    FProcessID: TSyncthingProcessID;
     FOwnsProcess: Boolean;
     FState: TSyncthingProcessState;
     FAutoRestart: Boolean;
@@ -30,11 +32,11 @@ type
 
     FOnStateChange: TOnProcessStateChange;
     FOnOutput: TOnProcessOutput;
-    
+
     procedure SetState(AState: TSyncthingProcessState);
     procedure MonitorProcess;
-    function FindSyncthingProcess(const AExpectedExePath: string = ''): DWORD;
-    function GetProcessImagePath(APID: DWORD): string;
+    function FindSyncthingProcess(const AExpectedExePath: string = ''): TSyncthingProcessID;
+    function GetProcessImagePath(APID: TSyncthingProcessID): string;
     procedure ResolveConfigPath;
     function GetDefaultSyncthingPath: string;
     function GetEffectiveGuiAddress: string;
@@ -45,28 +47,26 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    
-    // 进程管理
+
+    class function IsSupported: Boolean; static;
+
     function Start: Boolean;
     function Stop: Boolean;
     function Restart: Boolean;
     function IsRunning: Boolean;
-    
-    // 查找/配置
+
     function FindSyncthing: Boolean;
     function ExtractSyncthing(const AZipPath: string): Boolean;
-    
-    // 属性
+
     property SyncthingPath: string read FSyncthingPath write FSyncthingPath;
     property ConfigPath: string read FConfigPath write FConfigPath;
     property GUIAddress: string read FGUIAddress write FGUIAddress;
     property State: TSyncthingProcessState read FState;
     property AutoRestart: Boolean read FAutoRestart write FAutoRestart;
-    property ProcessID: DWORD read FProcessID;
+    property ProcessID: TSyncthingProcessID read FProcessID;
     property OwnsProcess: Boolean read FOwnsProcess;
     property LastError: string read FLastError;
-    
-    // 事件
+
     property OnStateChange: TOnProcessStateChange read FOnStateChange write FOnStateChange;
     property OnOutput: TOnProcessOutput read FOnOutput write FOnOutput;
   end;
@@ -74,9 +74,87 @@ type
 implementation
 
 uses
-  System.Zip;
+  System.Zip
+  {$IFDEF MSWINDOWS}
+  , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI
+  {$ENDIF};
+
+function GetSyncthingExecutableName: string;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := 'syncthing.exe';
+  {$ELSE}
+  Result := 'syncthing';
+  {$ENDIF}
+end;
+
+function GetEmbeddedSyncthingZipName: string;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := 'syncthing-windows-amd64-v2.0.12.zip';
+  {$ELSE}
+  Result := '';
+  {$ENDIF}
+end;
+
+function GetDefaultSyncthingConfigPath: string;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing');
+  {$ENDIF}
+  {$IFDEF LINUX}
+  Result := TPath.Combine(TPath.Combine(TPath.GetHomePath, '.config'), 'syncthing');
+  {$ENDIF}
+  {$IFDEF MACOS}
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Library'),
+    'Application Support'), 'Syncthing');
+  {$ENDIF}
+  {$IFNDEF MSWINDOWS}
+  {$IFNDEF LINUX}
+  {$IFNDEF MACOS}
+  Result := TPath.Combine(TPath.GetHomePath, 'syncthing');
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+end;
+
+function GetPlatformDisplayName: string;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := 'Windows';
+  {$ENDIF}
+  {$IFDEF LINUX}
+  Result := 'Linux';
+  {$ENDIF}
+  {$IFDEF MACOS}
+  Result := 'macOS';
+  {$ENDIF}
+  {$IFNDEF MSWINDOWS}
+  {$IFNDEF LINUX}
+  {$IFNDEF MACOS}
+  Result := 'this platform';
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+end;
+
+function GetUnsupportedProcessMessage: string;
+begin
+  Result := Format(
+    'Syncthing process management is not supported on %s yet; start Syncthing manually and point OmniSync to the running service.',
+    [GetPlatformDisplayName]);
+end;
 
 { TSyncthingProcess }
+
+class function TSyncthingProcess.IsSupported: Boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := True;
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
+end;
 
 constructor TSyncthingProcess.Create;
 begin
@@ -91,18 +169,16 @@ begin
   FLastError := '';
   FGUIAddress := 'http://127.0.0.1:8384';
 
-  // 默认路径
   FSyncthingPath := GetDefaultSyncthingPath;
-  FConfigPath := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing');
+  FConfigPath := GetDefaultSyncthingConfigPath;
 end;
 
 destructor TSyncthingProcess.Destroy;
 begin
-  // 仅关闭由 OmniSync 自己启动的 syncthing，外部实例只做脱离
   Stop;
   StopMonitorThread;
   DetachProcessHandle;
-  
+
   FreeAndNil(FLock);
   inherited;
 end;
@@ -110,13 +186,14 @@ end;
 function TSyncthingProcess.GetDefaultSyncthingPath: string;
 var
   ExePath: string;
+  ExeName: string;
 begin
-  // 优先在程序目录下查找
   ExePath := TPath.GetDirectoryName(ParamStr(0));
-  Result := TPath.Combine(ExePath, 'syncthing\syncthing.exe');
+  ExeName := GetSyncthingExecutableName;
+  Result := TPath.Combine(TPath.Combine(ExePath, 'syncthing'), ExeName);
 
   if not TFile.Exists(Result) then
-    Result := TPath.Combine(ExePath, 'syncthing.exe');
+    Result := TPath.Combine(ExePath, ExeName);
 end;
 
 function TSyncthingProcess.GetEffectiveGuiAddress: string;
@@ -138,7 +215,8 @@ end;
 
 procedure TSyncthingProcess.ResolveConfigPath;
 var
-  ExeDir, AdjacentConfig: string;
+  ExeDir: string;
+  AdjacentConfig: string;
 begin
   if FSyncthingPath = '' then
     Exit;
@@ -153,16 +231,16 @@ begin
   end;
 
   if FConfigPath = '' then
-    FConfigPath := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing');
+    FConfigPath := GetDefaultSyncthingConfigPath;
 end;
 
 procedure TSyncthingProcess.DetachProcessHandle;
 begin
+  {$IFDEF MSWINDOWS}
   if FProcessHandle <> 0 then
-  begin
     CloseHandle(FProcessHandle);
-    FProcessHandle := 0;
-  end;
+  {$ENDIF}
+  FProcessHandle := 0;
   FProcessID := 0;
   FOwnsProcess := False;
 end;
@@ -190,11 +268,10 @@ begin
 end;
 
 function TSyncthingProcess.FindSyncthing: Boolean;
-const
-  EMBEDDED_ZIP_NAME = 'syncthing-windows-amd64-v2.0.12.zip';
 var
-  SearchPaths: TArray<string>;
-  Path, ExeDir, ZipPath: string;
+  ExeDir: string;
+  Path: string;
+  ZipPath: string;
   function TryFindInParentDirs(const AStartDir: string; out AFoundPath: string): Boolean;
   var
     CurrentDir: string;
@@ -206,13 +283,13 @@ var
     CurrentDir := ExcludeTrailingPathDelimiter(AStartDir);
     for I := 0 to 5 do
     begin
-      Candidate := TPath.Combine(CurrentDir, 'syncthing\syncthing.exe');
+      Candidate := TPath.Combine(TPath.Combine(CurrentDir, 'syncthing'), GetSyncthingExecutableName);
       if TFile.Exists(Candidate) then
       begin
         AFoundPath := Candidate;
         Exit(True);
       end;
-      Candidate := TPath.Combine(CurrentDir, 'syncthing.exe');
+      Candidate := TPath.Combine(CurrentDir, GetSyncthingExecutableName);
       if TFile.Exists(Candidate) then
       begin
         AFoundPath := Candidate;
@@ -223,69 +300,89 @@ var
         Break;
     end;
   end;
+  function TryAcceptPath(const ACandidate: string): Boolean;
+  begin
+    Result := (ACandidate <> '') and TFile.Exists(ACandidate);
+    if Result then
+    begin
+      FSyncthingPath := ACandidate;
+      ResolveConfigPath;
+    end;
+  end;
 begin
   Result := False;
-  
-  // 检查当前配置的路径
+  FLastError := '';
+
   if TFile.Exists(FSyncthingPath) then
   begin
     ResolveConfigPath;
-    Result := True;
-    Exit;
-  end;
-  
-  // 搜索常见位置
-  ExeDir := TPath.GetDirectoryName(ParamStr(0));
-  SearchPaths := [
-    TPath.Combine(ExeDir, 'syncthing\syncthing.exe'),
-    TPath.Combine(ExeDir, 'syncthing.exe'),
-    TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing\syncthing.exe'),
-    'C:\Program Files\Syncthing\syncthing.exe',
-    'C:\Syncthing\syncthing.exe'
-  ];
-  
-  for Path in SearchPaths do
-  begin
-    if TFile.Exists(Path) then
-    begin
-      FSyncthingPath := Path;
-      ResolveConfigPath;
-      Result := True;
-      Exit;
-    end;
+    Exit(True);
   end;
 
-  // 开发/调试场景：从 EXE 目录向上查找
+  ExeDir := TPath.GetDirectoryName(ParamStr(0));
+
+  if TryAcceptPath(TPath.Combine(TPath.Combine(ExeDir, 'syncthing'), GetSyncthingExecutableName)) then
+    Exit(True);
+  if TryAcceptPath(TPath.Combine(ExeDir, GetSyncthingExecutableName)) then
+    Exit(True);
+
+  {$IFDEF MSWINDOWS}
+  if TryAcceptPath(TPath.Combine(TPath.Combine(TPath.Combine(TPath.GetHomePath, 'AppData'),
+    'Local'), 'Syncthing\syncthing.exe')) then
+    Exit(True);
+  if TryAcceptPath('C:\Program Files\Syncthing\syncthing.exe') then
+    Exit(True);
+  if TryAcceptPath('C:\Syncthing\syncthing.exe') then
+    Exit(True);
+  {$ENDIF}
+  {$IFDEF LINUX}
+  if TryAcceptPath('/usr/bin/syncthing') then
+    Exit(True);
+  if TryAcceptPath('/usr/local/bin/syncthing') then
+    Exit(True);
+  if TryAcceptPath(TPath.Combine(TPath.Combine(TPath.Combine(TPath.GetHomePath, '.local'),
+    'bin'), 'syncthing')) then
+    Exit(True);
+  {$ENDIF}
+  {$IFDEF MACOS}
+  if TryAcceptPath('/opt/homebrew/bin/syncthing') then
+    Exit(True);
+  if TryAcceptPath('/usr/local/bin/syncthing') then
+    Exit(True);
+  if TryAcceptPath('/Applications/Syncthing.app/Contents/MacOS/syncthing') then
+    Exit(True);
+  {$ENDIF}
+
   if TryFindInParentDirs(ExeDir, Path) then
   begin
     FSyncthingPath := Path;
     ResolveConfigPath;
-    Result := True;
-    Exit;
+    Exit(True);
   end;
-  
-  // 若未找到，尝试从内置压缩包静默解压到 EXE 目录下的 syncthing\ 目录
-  ZipPath := TPath.Combine(ExeDir, EMBEDDED_ZIP_NAME);
-  if not TFile.Exists(ZipPath) then
+
+  ZipPath := GetEmbeddedSyncthingZipName;
+  if ZipPath <> '' then
   begin
-    // 开发环境：zip 通常放在 dist\ 目录下
-    ZipPath := TPath.Combine(TPath.Combine(ExeDir, 'dist'), EMBEDDED_ZIP_NAME);
-  end;
-  
-  if TFile.Exists(ZipPath) then
-  begin
-    if ExtractSyncthing(ZipPath) and TFile.Exists(FSyncthingPath) then
+    ZipPath := TPath.Combine(ExeDir, ZipPath);
+    if not TFile.Exists(ZipPath) then
+      ZipPath := TPath.Combine(TPath.Combine(ExeDir, 'dist'), GetEmbeddedSyncthingZipName);
+
+    if TFile.Exists(ZipPath) and ExtractSyncthing(ZipPath) and TFile.Exists(FSyncthingPath) then
     begin
       ResolveConfigPath;
-      Result := True;
-      Exit;
+      Exit(True);
     end;
   end;
-  
+
+  if not IsSupported then
+    FLastError := GetUnsupportedProcessMessage
+  else
+    FLastError := Format('%s not found: %s', [GetSyncthingExecutableName, FSyncthingPath]);
   SetState(spsNotFound);
 end;
 
-function TSyncthingProcess.GetProcessImagePath(APID: DWORD): string;
+function TSyncthingProcess.GetProcessImagePath(APID: TSyncthingProcessID): string;
+{$IFDEF MSWINDOWS}
 var
   ProcHandle: THandle;
   Buf: array[0..MAX_PATH * 4 - 1] of Char;
@@ -303,13 +400,20 @@ begin
     CloseHandle(ProcHandle);
   end;
 end;
+{$ELSE}
+begin
+  Result := '';
+end;
+{$ENDIF}
 
-function TSyncthingProcess.FindSyncthingProcess(const AExpectedExePath: string): DWORD;
+function TSyncthingProcess.FindSyncthingProcess(const AExpectedExePath: string): TSyncthingProcessID;
+{$IFDEF MSWINDOWS}
 var
   Snapshot: THandle;
   ProcessEntry: TProcessEntry32;
-  ExpectedPath, ProcessPath: string;
-  FallbackPID: DWORD;
+  ExpectedPath: string;
+  ProcessPath: string;
+  FallbackPID: TSyncthingProcessID;
 begin
   Result := 0;
   ExpectedPath := Trim(AExpectedExePath);
@@ -317,7 +421,8 @@ begin
     ExpectedPath := ExpandFileName(ExpectedPath);
   FallbackPID := 0;
   Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if Snapshot = INVALID_HANDLE_VALUE then Exit;
+  if Snapshot = INVALID_HANDLE_VALUE then
+    Exit;
 
   try
     ProcessEntry.dwSize := SizeOf(ProcessEntry);
@@ -351,8 +456,14 @@ begin
   if (ExpectedPath = '') and (Result = 0) and (FallbackPID <> 0) then
     Result := FallbackPID;
 end;
+{$ELSE}
+begin
+  Result := 0;
+end;
+{$ENDIF}
 
 function TSyncthingProcess.Start: Boolean;
+{$IFDEF MSWINDOWS}
 var
   StartupInfo: TStartupInfo;
   ProcessInfo: TProcessInformation;
@@ -362,11 +473,10 @@ var
 begin
   Result := False;
   ExistingProcessHandle := 0;
-  
+
   FLock.Enter;
   try
     FLastError := '';
-    // 检查是否已运行
     FProcessID := FindSyncthingProcess(FSyncthingPath);
     if FProcessID > 0 then
     begin
@@ -376,50 +486,45 @@ begin
       FOwnsProcess := False;
       SetState(spsRunning);
       StartMonitorThread;
-      Result := True;
-      Exit;
+      Exit(True);
     end;
-    
-    // 检查 syncthing.exe 是否存在
+
     if not TFile.Exists(FSyncthingPath) then
     begin
-      FLastError := Format('syncthing.exe not found: %s', [FSyncthingPath]);
+      FLastError := Format('%s not found: %s', [GetSyncthingExecutableName, FSyncthingPath]);
       SetState(spsNotFound);
-      Exit;
+      Exit(False);
     end;
 
     ResolveConfigPath;
     if (FConfigPath <> '') and not TDirectory.Exists(FConfigPath) then
       ForceDirectories(FConfigPath);
-    
+
     SetState(spsStarting);
-    
-    // 创建进程
-    ZeroMemory(@StartupInfo, SizeOf(StartupInfo));
+
+    FillChar(StartupInfo, SizeOf(StartupInfo), 0);
     StartupInfo.cb := SizeOf(StartupInfo);
     StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
-    StartupInfo.wShowWindow := SW_HIDE;  // 隐藏窗口
-    
-    ZeroMemory(@ProcessInfo, SizeOf(ProcessInfo));
-    
+    StartupInfo.wShowWindow := SW_HIDE;
+
+    FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
+
     WorkDir := TPath.GetDirectoryName(FSyncthingPath);
     CmdLine := Format('"%s" serve --no-browser --no-restart --no-upgrade --gui-address=%s --home="%s"',
       [FSyncthingPath, GetEffectiveGuiAddress, FConfigPath]);
     UniqueString(CmdLine);
-    
-    if CreateProcess(nil, PChar(CmdLine), nil, nil, False,
-                     CREATE_NO_WINDOW, nil, PChar(WorkDir), StartupInfo, ProcessInfo) then
+
+    if CreateProcess(nil, PChar(CmdLine), nil, nil, False, CREATE_NO_WINDOW, nil,
+      PChar(WorkDir), StartupInfo, ProcessInfo) then
     begin
       DetachProcessHandle;
       FProcessHandle := ProcessInfo.hProcess;
       FProcessID := ProcessInfo.dwProcessId;
       FOwnsProcess := True;
       CloseHandle(ProcessInfo.hThread);
-      
+
       SetState(spsRunning);
       Result := True;
-      
-      // 启动监控线程
       StartMonitorThread;
     end
     else
@@ -431,23 +536,36 @@ begin
     FLock.Leave;
   end;
 end;
+{$ELSE}
+begin
+  Result := False;
+  FLock.Enter;
+  try
+    FLastError := GetUnsupportedProcessMessage;
+    SetState(spsError);
+  finally
+    FLock.Leave;
+  end;
+end;
+{$ENDIF}
 
 function TSyncthingProcess.TryGracefulShutdown: Boolean;
 var
   Http: THTTPClient;
-  ApiKey, ConfigFile, Line: string;
+  ApiKey: string;
+  ConfigFile: string;
+  Line: string;
   ConfigXml: TStringList;
   I: Integer;
   Response: IHTTPResponse;
   Headers: TArray<TNameValuePair>;
 begin
   Result := False;
-  
-  // 从 config.xml 读取 API key
+
   ConfigFile := TPath.Combine(FConfigPath, 'config.xml');
   if not TFile.Exists(ConfigFile) then
     Exit;
-  
+
   ApiKey := '';
   ConfigXml := TStringList.Create;
   try
@@ -458,36 +576,35 @@ begin
       if Pos('<apikey>', Line) > 0 then
       begin
         ApiKey := Copy(Line, Pos('<apikey>', Line) + 8,
-                       Pos('</apikey>', Line) - Pos('<apikey>', Line) - 8);
+          Pos('</apikey>', Line) - Pos('<apikey>', Line) - 8);
         Break;
       end;
     end;
   finally
     ConfigXml.Free;
   end;
-  
+
   if ApiKey = '' then
     Exit;
-  
-  // POST /rest/system/shutdown
+
   Http := THTTPClient.Create;
   try
     Http.ConnectionTimeout := 3000;
     Http.ResponseTimeout := 5000;
-    
+
     SetLength(Headers, 1);
     Headers[0] := TNameValuePair.Create('X-API-Key', ApiKey);
-    
+
     try
       var EmptyStream := TStringStream.Create('');
       try
         Response := Http.Post(GetEffectiveGuiAddress + '/rest/system/shutdown', EmptyStream, nil, Headers);
-        Result := (Response.StatusCode < 400);
+        Result := Response.StatusCode < 400;
       finally
         EmptyStream.Free;
       end;
     except
-      // REST 请求失败，将回退到 TerminateProcess
+      // REST 请求失败，将回退到强制终止
     end;
   finally
     Http.Free;
@@ -495,14 +612,15 @@ begin
 end;
 
 function TSyncthingProcess.Stop: Boolean;
+{$IFDEF MSWINDOWS}
 var
   WaitResult: DWORD;
   OwnedProcess: Boolean;
   ProcessHandle: THandle;
-  ProcessID: DWORD;
+  ProcessID: TSyncthingProcessID;
 begin
   Result := False;
-  
+
   FLock.Enter;
   try
     FStopMonitor := True;
@@ -515,46 +633,44 @@ begin
     begin
       DetachProcessHandle;
       SetState(spsStopped);
-      Result := True;
-    end
-    else
+      Exit(True);
+    end;
+
+    if (ProcessHandle = 0) and (ProcessID <> 0) then
     begin
-      if (ProcessHandle = 0) and (ProcessID <> 0) then
-      begin
-        FProcessHandle := OpenProcess(PROCESS_QUERY_INFORMATION or PROCESS_TERMINATE or SYNCHRONIZE, False, ProcessID);
-        ProcessHandle := FProcessHandle;
-      end;
+      FProcessHandle := OpenProcess(PROCESS_QUERY_INFORMATION or PROCESS_TERMINATE or SYNCHRONIZE,
+        False, ProcessID);
+      ProcessHandle := FProcessHandle;
+    end;
 
-      if ProcessHandle <> 0 then
+    if ProcessHandle <> 0 then
+    begin
+      if TryGracefulShutdown then
       begin
-        // 先尝试通过 REST API 优雅关闭
-        if TryGracefulShutdown then
+        WaitResult := WaitForSingleObject(ProcessHandle, 8000);
+        if WaitResult = WAIT_OBJECT_0 then
         begin
-          WaitResult := WaitForSingleObject(ProcessHandle, 8000);
-          if WaitResult = WAIT_OBJECT_0 then
-          begin
-            DetachProcessHandle;
-            SetState(spsStopped);
-            Result := True;
-          end;
-        end;
-
-        if not Result then
-        begin
-          // REST API 失败或超时，强制终止仅限本进程启动的实例
-          TerminateProcess(ProcessHandle, 0);
-          WaitForSingleObject(ProcessHandle, 5000);
           DetachProcessHandle;
           SetState(spsStopped);
           Result := True;
         end;
       end;
+
       if not Result then
       begin
+        TerminateProcess(ProcessHandle, 0);
+        WaitForSingleObject(ProcessHandle, 5000);
         DetachProcessHandle;
         SetState(spsStopped);
         Result := True;
       end;
+    end;
+
+    if not Result then
+    begin
+      DetachProcessHandle;
+      SetState(spsStopped);
+      Result := True;
     end;
   finally
     FLock.Leave;
@@ -562,45 +678,75 @@ begin
 
   StopMonitorThread;
 end;
+{$ELSE}
+begin
+  FLock.Enter;
+  try
+    FStopMonitor := True;
+    if (FProcessHandle = 0) and (FProcessID = 0) then
+    begin
+      FLastError := '';
+      SetState(spsStopped);
+      Result := True;
+    end
+    else
+    begin
+      FLastError := GetUnsupportedProcessMessage;
+      SetState(spsError);
+      Result := False;
+    end;
+    DetachProcessHandle;
+  finally
+    FLock.Leave;
+  end;
+
+  StopMonitorThread;
+end;
+{$ENDIF}
 
 function TSyncthingProcess.Restart: Boolean;
 begin
   Stop;
-  Sleep(1000);
+  TThread.Sleep(1000);
   Result := Start;
 end;
 
 function TSyncthingProcess.IsRunning: Boolean;
+{$IFDEF MSWINDOWS}
 var
   ExitCode: DWORD;
 begin
   Result := False;
-  
-  // 先检查句柄
+
   if FProcessHandle <> 0 then
   begin
     if GetExitCodeProcess(FProcessHandle, ExitCode) then
-      Result := (ExitCode = STILL_ACTIVE);
+      Result := ExitCode = STILL_ACTIVE;
   end;
-  
-  // 再检查进程列表
+
   if not Result then
   begin
     FProcessID := FindSyncthingProcess(FSyncthingPath);
     Result := FProcessID > 0;
   end;
 end;
+{$ELSE}
+begin
+  Result := False;
+end;
+{$ENDIF}
 
 procedure TSyncthingProcess.MonitorProcess;
+{$IFDEF MSWINDOWS}
 var
   ExitCode: DWORD;
   NeedRestart: Boolean;
   ProcessHandle: THandle;
-  ProcessID: DWORD;
+  ProcessID: TSyncthingProcessID;
 begin
   while not FStopMonitor do
   begin
-    Sleep(2000);
+    TThread.Sleep(2000);
     if FStopMonitor then
       Break;
 
@@ -613,37 +759,33 @@ begin
 
     if ProcessHandle <> 0 then
     begin
-      if GetExitCodeProcess(ProcessHandle, ExitCode) then
+      if GetExitCodeProcess(ProcessHandle, ExitCode) and (ExitCode <> STILL_ACTIVE) then
       begin
-        if ExitCode <> STILL_ACTIVE then
-        begin
-          NeedRestart := False;
-          FLock.Enter;
-          try
-            if FProcessHandle = ProcessHandle then
-            begin
-              NeedRestart := FOwnsProcess and FAutoRestart and not FStopMonitor;
-              DetachProcessHandle;
-            end;
-          finally
-            FLock.Leave;
-          end;
-
-          if NeedRestart then
+        NeedRestart := False;
+        FLock.Enter;
+        try
+          if FProcessHandle = ProcessHandle then
           begin
-            SetState(spsStarting);
-            Sleep(2000);
-            if not FStopMonitor then
-              Start;
-          end
-          else
-            SetState(spsStopped);
+            NeedRestart := FOwnsProcess and FAutoRestart and not FStopMonitor;
+            DetachProcessHandle;
+          end;
+        finally
+          FLock.Leave;
         end;
+
+        if NeedRestart then
+        begin
+          SetState(spsStarting);
+          TThread.Sleep(2000);
+          if not FStopMonitor then
+            Start;
+        end
+        else
+          SetState(spsStopped);
       end;
     end
     else if not FStopMonitor then
     begin
-      // 检查是否有外部启动的 syncthing 进程
       ProcessID := FindSyncthingProcess(FSyncthingPath);
       if ProcessID > 0 then
       begin
@@ -668,42 +810,51 @@ begin
     end;
   end;
 end;
+{$ELSE}
+begin
+  // 非 Windows 目前没有进程监控实现；保持 compile-safe stub。
+end;
+{$ENDIF}
 
 function TSyncthingProcess.ExtractSyncthing(const AZipPath: string): Boolean;
+{$IFDEF MSWINDOWS}
 var
-  DestDir, ExeDir: string;
+  DestDir: string;
+  ExeDir: string;
   Zip: TZipFile;
   I: Integer;
-  EntryName, FileName, ExtractedPath: string;
+  EntryName: string;
+  FileName: string;
+  ExtractedPath: string;
+  ExeName: string;
 begin
   Result := False;
-  
-  if not TFile.Exists(AZipPath) then Exit;
-  
+
+  if not TFile.Exists(AZipPath) then
+    Exit;
+
   ExeDir := TPath.GetDirectoryName(ParamStr(0));
   DestDir := TPath.Combine(ExeDir, 'syncthing');
-  
+  ExeName := GetSyncthingExecutableName;
+
   try
     ForceDirectories(DestDir);
-    
+
     Zip := TZipFile.Create;
     try
       Zip.Open(AZipPath, zmRead);
-      // 解压 syncthing.exe（忽略内部目录结构，直接展开到 syncthing\ 目录）
       for I := 0 to Zip.FileCount - 1 do
       begin
         EntryName := Zip.FileNames[I];
         FileName := TPath.GetFileName(EntryName);
-        if SameText(FileName, 'syncthing.exe') then
+        if SameText(FileName, ExeName) then
         begin
-          // 先解压到临时目录，然后移动到目标位置
-          Zip.Extract(I, DestDir, False);  // 第二参数是目录，第三参数不创建子目录
-          // 如果解压后文件在子目录中，需要移动
+          Zip.Extract(I, DestDir, False);
           ExtractedPath := TPath.Combine(DestDir, EntryName);
-          if TFile.Exists(ExtractedPath) and (ExtractedPath <> TPath.Combine(DestDir, FileName)) then
+          if TFile.Exists(ExtractedPath) and
+             not SameText(ExtractedPath, TPath.Combine(DestDir, FileName)) then
           begin
             TFile.Move(ExtractedPath, TPath.Combine(DestDir, FileName));
-            // 清理可能创建的空子目录
             try
               TDirectory.Delete(TPath.GetDirectoryName(ExtractedPath));
             except
@@ -715,13 +866,19 @@ begin
     finally
       Zip.Free;
     end;
-    
-    FSyncthingPath := TPath.Combine(DestDir, 'syncthing.exe');
+
+    FSyncthingPath := TPath.Combine(DestDir, ExeName);
     ResolveConfigPath;
     Result := TFile.Exists(FSyncthingPath);
   except
     Result := False;
   end;
 end;
+{$ELSE}
+begin
+  Result := False;
+  FLastError := GetUnsupportedProcessMessage;
+end;
+{$ENDIF}
 
 end.

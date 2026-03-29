@@ -4,7 +4,7 @@ unit uGoogleDriveClient;
 /// <summary>
 /// Google Drive 客户端实现
 /// 使用 Google Drive API v3 进行文件操作
-/// 支持 OAuth 2.0 认证
+/// 支持 OAuth 2.0 + PKCE 认证
 /// </summary>
 {$ENDREGION}
 
@@ -13,7 +13,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
   System.Net.HttpClient, System.Net.URLClient, System.JSON, System.NetEncoding,
-  System.StrUtils, System.IOUtils, System.DateUtils, System.Math,
+  System.StrUtils, System.IOUtils, System.DateUtils,
   uCloudStorageInterface;
 
 const
@@ -21,11 +21,6 @@ const
   GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
   DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
   DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
-  
-  // 分片上传阈值 (5MB)
-  GOOGLE_UPLOAD_THRESHOLD = 5 * 1024 * 1024;
-  // 分片大小 (5MB)
-  GOOGLE_CHUNK_SIZE = 5 * 1024 * 1024;
 
 type
   /// <summary>Google Drive 配置</summary>
@@ -37,7 +32,7 @@ type
     FAccessToken: string;
     FRefreshToken: string;
     FTokenExpiresAt: TDateTime;
-    FRootFolderId: string;  // 可选，默认为 'root'
+    FRootFolderId: string;
   public
     constructor Create; reintroduce;
     property ClientId: string read FClientId write FClientId;
@@ -63,13 +58,12 @@ type
     function DrivePost(const APath: string; const ABody: string = ''): IHTTPResponse;
     function DrivePatch(const APath: string; const ABody: string = ''): IHTTPResponse;
     function DriveDelete(const APath: string): IHTTPResponse;
-    function DriveUpload(const APath: string; AStream: TStream; const AContentType: string;
-      const AUploadType: string = 'multipart'): IHTTPResponse;
     function ParseDriveItem(AJson: TJSONObject): TCloudObject;
     function GetRootFolderId: string;
     function CheckCancelled: Boolean;
     procedure ReportProgress(ACurrent, ATotal: Int64);
-    function UploadLargeFile(const APath: string; AStream: TStream; AFileSize: Int64): TCloudUploadResult;
+    function UploadMultipart(const AParentId, AFileName: string; AStream: TStream;
+      const AContentType: string): IHTTPResponse;
   public
     constructor Create(AConfig: TGoogleDriveConfig; AOwnsConfig: Boolean = True);
     destructor Destroy; override;
@@ -77,31 +71,44 @@ type
     // OAuth2 helpers
     class function BuildAuthorizeUrl(const AClientId, ARedirectUri, ACodeChallenge, AState: string;
       const AScopes: string = 'https://www.googleapis.com/auth/drive.file'): string; static;
-    function ExchangeCodeForToken(const ACode: string): TCloudResult;
+    function ExchangeCodeForToken(const ACode, ACodeVerifier: string): TCloudResult;
     function RefreshAccessToken: TCloudResult;
 
-    // ICloudStorage implementation
-    function ListObjects(const ABucket, APrefix: string; AMaxKeys: Integer = 100;
-      const AContinuationToken: string = ''): TCloudListResult; overload;
-    function ListObjects(const ABucket, APrefix: string; AMaxKeys: Integer;
-      const AContinuationToken: string; out AResult: TCloudResult): TCloudListResult; overload;
-    function GetObject(const ABucket, AKey: string; out AStream: TStream): TCloudResult;
-    function PutObject(const ABucket, AKey: string; AStream: TStream;
-      const AContentType: string = ''; const AMetadata: TDictionary<string, string> = nil): TCloudUploadResult;
-    function DeleteObject(const ABucket, AKey: string): TCloudResult;
-    function CopyObject(const ABucket, ASourceKey, ADestKey: string): TCloudResult;
-    function GetObjectMetadata(const ABucket, AKey: string): TCloudObject;
-    function CreateDirectory(const ABucket, APath: string): TCloudResult;
-    function ObjectExists(const ABucket, AKey: string): Boolean;
-
-    // Additional Google Drive specific methods
+    // Google Drive specific helpers
     function ListChildren(AFolderId: string): TArray<TCloudObject>;
     function CreateFolder(const AParentId, AName: string): string;
     function GetOrCreateFolder(const AParentId, AName: string): string;
     function SearchFiles(const AQuery: string): TArray<TCloudObject>;
 
+    // ICloudStorage
+    function GetStorageType: TCloudStorageType;
+    function TestConnection: TCloudResult;
+    function ListObjects(const ABucket, APrefix: string; const AOptions: TCloudListOptions): TCloudListResult;
+    function GetObjectInfo(const ABucket, AKey: string): TCloudObject;
+    function ObjectExists(const ABucket, AKey: string): Boolean;
+    function DownloadToFile(const ABucket, AKey, ALocalPath: string): TCloudResult;
+    function DownloadToStream(const ABucket, AKey: string; AStream: TStream): TCloudResult;
+    function UploadFromFile(const ABucket, AKey, ALocalPath: string): TCloudUploadResult;
+    function UploadFromStream(const ABucket, AKey: string; AStream: TStream): TCloudUploadResult;
+    function DeleteObject(const ABucket, AKey: string): TCloudResult;
+    function DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
+    function CopyObject(const ASrcBucket, ASrcKey, ADstBucket, ADstKey: string): TCloudResult;
+    function CreateDirectory(const ABucket, APath: string): TCloudResult;
+    function ListBuckets: TArray<string>;
+    procedure SetOnProgress(AEvent: TCloudProgressEvent);
+    procedure Cancel;
+    procedure Reset;
+
+    // ICloudStorageResumable
+    function InitiateMultipartUpload(const ABucket, AKey: string): string;
+    function UploadPart(const ABucket, AKey, AUploadId: string; APartNumber: Integer; AStream: TStream): string;
+    function CompleteMultipartUpload(const ABucket, AKey, AUploadId: string;
+      const AParts: TArray<TPair<Integer, string>>): TCloudUploadResult;
+    function AbortMultipartUpload(const ABucket, AKey, AUploadId: string): TCloudResult;
+    function DownloadRange(const ABucket, AKey: string; AStartByte, AEndByte: Int64;
+      AStream: TStream): TCloudResult;
+
     property Config: TGoogleDriveConfig read FConfig;
-    property OnProgress: TCloudProgressEvent read FOnProgress write FOnProgress;
   end;
 
 implementation
@@ -110,7 +117,13 @@ implementation
 
 constructor TGoogleDriveConfig.Create;
 begin
-  inherited;
+  inherited Create(cstGoogleDrive);
+  FClientId := '';
+  FClientSecret := '';
+  FRedirectUri := 'http://localhost';
+  FAccessToken := '';
+  FRefreshToken := '';
+  FTokenExpiresAt := 0;
   FRootFolderId := 'root';
 end;
 
@@ -121,132 +134,37 @@ begin
   inherited Create;
   FConfig := AConfig;
   FOwnsConfig := AOwnsConfig;
+  FOnProgress := nil;
   FCancelled := False;
   FHttp := THTTPClient.Create;
-  FHttp.UserAgent := 'OmniSync/1.0';
+  FHttp.UserAgent := 'OmniSync/1.1 (+GoogleDrive)';
+  FHttp.ConnectionTimeout := 30000;
+  FHttp.ResponseTimeout := 120000;
 end;
 
 destructor TGoogleDriveClient.Destroy;
 begin
+  FHttp.Free;
   if FOwnsConfig then
     FConfig.Free;
-  FHttp.Free;
   inherited;
 end;
 
 function TGoogleDriveClient.AuthHeaders: TNetHeaders;
 begin
-  Result := [
-    TNetHeader.Create('Authorization', 'Bearer ' + FConfig.AccessToken)
-  ];
+  SetLength(Result, 1);
+  Result[0] := TNameValuePair.Create('Authorization', 'Bearer ' + FConfig.AccessToken);
 end;
 
-function TGoogleDriveClient.DriveGet(const APath: string; const AParams: string): IHTTPResponse;
-var
-  URL: string;
+function TGoogleDriveClient.GetStorageType: TCloudStorageType;
 begin
-  // Check token expiration and refresh if needed
-  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - 5/24/60) then
-    RefreshAccessToken;
-
-  URL := DRIVE_API_BASE + APath;
-  if AParams <> '' then
-    URL := URL + '?' + AParams;
-    
-  Result := FHttp.Get(URL, AuthHeaders);
-end;
-
-function TGoogleDriveClient.DrivePost(const APath: string; const ABody: string): IHTTPResponse;
-var
-  Content: TStringStream;
-begin
-  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - 5/24/60) then
-    RefreshAccessToken;
-
-  Content := TStringStream.Create(ABody, TEncoding.UTF8);
-  try
-    Content.Position := 0;
-    Result := FHttp.Post(DRIVE_API_BASE + APath, Content, AuthHeaders);
-  finally
-    Content.Free;
-  end;
-end;
-
-function TGoogleDriveClient.DrivePatch(const APath: string; const ABody: string): IHTTPResponse;
-var
-  Content: TStringStream;
-begin
-  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - 5/24/60) then
-    RefreshAccessToken;
-
-  Content := TStringStream.Create(ABody, TEncoding.UTF8);
-  try
-    Content.Position := 0;
-    Result := FHttp.Patch(DRIVE_API_BASE + APath, Content, AuthHeaders);
-  finally
-    Content.Free;
-  end;
-end;
-
-function TGoogleDriveClient.DriveDelete(const APath: string): IHTTPResponse;
-begin
-  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - 5/24/60) then
-    RefreshAccessToken;
-
-  Result := FHttp.Delete(DRIVE_API_BASE + APath, AuthHeaders);
-end;
-
-function TGoogleDriveClient.DriveUpload(const APath: string; AStream: TStream;
-  const AContentType: string; const AUploadType: string): IHTTPResponse;
-var
-  Headers: TNetHeaders;
-begin
-  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - 5/24/60) then
-    RefreshAccessToken;
-
-  Headers := AuthHeaders;
-  Headers := Headers + [
-    TNetHeader.Create('Content-Type', AContentType),
-    TNetHeader.Create('Upload-Type', AUploadType)
-  ];
-  
-  Result := FHttp.Post(DRIVE_UPLOAD_BASE + APath, AStream, Headers);
-end;
-
-function TGoogleDriveClient.ParseDriveItem(AJson: TJSONObject): TCloudObject;
-var
-  MimeType: string;
-begin
-  Result := Default(TCloudObject);
-  Result.Metadata := TDictionary<string, string>.Create;
-  
-  Result.Key := AJson.GetValue<string>('id', '');
-  Result.DisplayName := AJson.GetValue<string>('name', '');
-  MimeType := AJson.GetValue<string>('mimeType', '');
-  
-  if MimeType = 'application/vnd.google-apps.folder' then
-  begin
-    Result.ObjectType := cotDirectory;
-    Result.Size := 0;
-  end
-  else
-  begin
-    Result.ObjectType := cotFile;
-    Result.Size := AJson.GetValue<Int64>('size', 0);
-  end;
-  
-  // Handle modification time
-  if AJson.Contains('modifiedTime') then
-    Result.LastModified := ISO8601ToDateTime(AJson.GetValue<string>('modifiedTime', ''));
-    
-  Result.ETag := AJson.GetValue<string>('md5Checksum', AJson.GetValue<string>('etag', ''));
-  Result.ContentType := MimeType;
+  Result := cstGoogleDrive;
 end;
 
 function TGoogleDriveClient.GetRootFolderId: string;
 begin
-  if FConfig.RootFolderId <> '' then
-    Result := FConfig.RootFolderId
+  if Trim(FConfig.RootFolderId) <> '' then
+    Result := Trim(FConfig.RootFolderId)
   else
     Result := 'root';
 end;
@@ -257,39 +175,153 @@ begin
 end;
 
 procedure TGoogleDriveClient.ReportProgress(ACurrent, ATotal: Int64);
+var
+  Cancel: Boolean;
 begin
   if Assigned(FOnProgress) then
-    FOnProgress(Self, ACurrent, ATotal);
+  begin
+    Cancel := False;
+    FOnProgress(ACurrent, ATotal, Cancel);
+    if Cancel then
+      FCancelled := True;
+  end;
 end;
 
-function TGoogleDriveClient.UploadLargeFile(const APath: string; AStream: TStream;
-  AFileSize: Int64): TCloudUploadResult;
+function TGoogleDriveClient.DriveGet(const APath: string; const AParams: string): IHTTPResponse;
 var
-  UploadURL: string;
-  SessionStream: TStringStream;
-  SessionJson: TJSONObject;
-  SessionId: string;
-  Chunk: TBytesStream;
-  BytesRead, TotalUploaded: Int64;
+  URL: string;
 begin
-  Result := Default(TCloudUploadResult);
-  
-  // Create upload session
-  SessionStream := TStringStream.Create('{"name": "' + ExtractFileName(APath) + '", "parents": ["' + GetRootFolderId + '"]}', TEncoding.UTF8);
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+
+  URL := DRIVE_API_BASE + APath;
+  if AParams <> '' then
+    URL := URL + '?' + AParams;
+  Result := FHttp.Get(URL, nil, AuthHeaders);
+end;
+
+function TGoogleDriveClient.DrivePost(const APath: string; const ABody: string): IHTTPResponse;
+var
+  Content: TStringStream;
+  Headers: TNetHeaders;
+begin
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+
+  Content := TStringStream.Create(ABody, TEncoding.UTF8);
   try
-    SessionStream.Position := 0;
-    UploadURL := DRIVE_UPLOAD_BASE + '/files?uploadType=resumable';
-    
-    // Get session URL from Location header
-    FHttp.CustomRequest('POST', UploadURL, SessionStream, nil, AuthHeaders + [
-      TNetHeader.Create('Content-Type', 'application/json')
-    ]);
+    Content.Position := 0;
+    Headers := AuthHeaders + [TNameValuePair.Create('Content-Type', 'application/json; charset=UTF-8')];
+    Result := FHttp.Post(DRIVE_API_BASE + APath, Content, nil, Headers);
   finally
-    SessionStream.Free;
+    Content.Free;
   end;
-  
-  Result.Success := False;
-  Result.ErrorMessage := 'Large file upload not fully implemented';
+end;
+
+function TGoogleDriveClient.DrivePatch(const APath: string; const ABody: string): IHTTPResponse;
+var
+  Content: TStringStream;
+  Headers: TNetHeaders;
+begin
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+
+  Content := TStringStream.Create(ABody, TEncoding.UTF8);
+  try
+    Content.Position := 0;
+    Headers := AuthHeaders + [TNameValuePair.Create('Content-Type', 'application/json; charset=UTF-8')];
+    Result := FHttp.Patch(DRIVE_API_BASE + APath, Content, nil, Headers);
+  finally
+    Content.Free;
+  end;
+end;
+
+function TGoogleDriveClient.DriveDelete(const APath: string): IHTTPResponse;
+begin
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+  Result := FHttp.Delete(DRIVE_API_BASE + APath, nil, AuthHeaders);
+end;
+
+function TGoogleDriveClient.ParseDriveItem(AJson: TJSONObject): TCloudObject;
+var
+  MimeType: string;
+begin
+  Result := Default(TCloudObject);
+  Result.Metadata := TDictionary<string, string>.Create;
+  Result.Key := AJson.GetValue<string>('id', '');
+  Result.DisplayName := AJson.GetValue<string>('name', '');
+  MimeType := AJson.GetValue<string>('mimeType', '');
+
+  if MimeType = 'application/vnd.google-apps.folder' then
+  begin
+    Result.ObjectType := cotDirectory;
+    Result.Size := 0;
+  end
+  else
+  begin
+    Result.ObjectType := cotFile;
+    Result.Size := AJson.GetValue<Int64>('size', 0);
+  end;
+
+  if AJson.GetValue('modifiedTime') <> nil then
+    Result.LastModified := ISO8601ToDate(AJson.GetValue<string>('modifiedTime', ''), False);
+
+  Result.ETag := AJson.GetValue<string>('md5Checksum', '');
+  Result.ContentType := MimeType;
+end;
+
+function TGoogleDriveClient.UploadMultipart(const AParentId, AFileName: string; AStream: TStream;
+  const AContentType: string): IHTTPResponse;
+const
+  Boundary = 'omnisync_google_drive_boundary';
+var
+  Body: TMemoryStream;
+  Json: TJSONObject;
+  Parents: TJSONArray;
+  Prefix: UTF8String;
+  Suffix: UTF8String;
+  Headers: TNetHeaders;
+begin
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+
+  Json := TJSONObject.Create;
+  Body := TMemoryStream.Create;
+  try
+    Json.AddPair('name', AFileName);
+    if Trim(AParentId) <> '' then
+    begin
+      Parents := TJSONArray.Create;
+      Parents.Add(AParentId);
+      Json.AddPair('parents', Parents);
+    end;
+
+    Prefix := UTF8String(
+      '--' + Boundary + #13#10 +
+      'Content-Type: application/json; charset=UTF-8' + #13#10#13#10 +
+      Json.ToJSON + #13#10 +
+      '--' + Boundary + #13#10 +
+      'Content-Type: ' + IfThen(AContentType <> '', AContentType, 'application/octet-stream') +
+      #13#10#13#10
+    );
+    Body.WriteBuffer(Pointer(Prefix)^, Length(Prefix));
+
+    AStream.Position := 0;
+    Body.CopyFrom(AStream, AStream.Size);
+
+    Suffix := UTF8String(#13#10 + '--' + Boundary + '--' + #13#10);
+    Body.WriteBuffer(Pointer(Suffix)^, Length(Suffix));
+    Body.Position := 0;
+
+    Headers := AuthHeaders + [
+      TNameValuePair.Create('Content-Type', 'multipart/related; boundary=' + Boundary)
+    ];
+    Result := FHttp.Post(DRIVE_UPLOAD_BASE + '/files?uploadType=multipart', Body, nil, Headers);
+  finally
+    Json.Free;
+    Body.Free;
+  end;
 end;
 
 class function TGoogleDriveClient.BuildAuthorizeUrl(const AClientId, ARedirectUri,
@@ -300,287 +332,407 @@ begin
     '&redirect_uri=' + TNetEncoding.URL.Encode(ARedirectUri) +
     '&response_type=code' +
     '&scope=' + TNetEncoding.URL.Encode(AScopes) +
-    '&code_challenge=' + ACodeChallenge +
+    '&code_challenge=' + TNetEncoding.URL.Encode(ACodeChallenge) +
     '&code_challenge_method=S256' +
     '&state=' + TNetEncoding.URL.Encode(AState) +
-    '&access_type=offline';
+    '&access_type=offline' +
+    '&prompt=consent';
 end;
 
-function TGoogleDriveClient.ExchangeCodeForToken(const ACode: string): TCloudResult;
+function TGoogleDriveClient.ExchangeCodeForToken(const ACode, ACodeVerifier: string): TCloudResult;
 var
+  Params: TStringList;
   Content: TStringStream;
   Response: IHTTPResponse;
   ResponseJson: TJSONObject;
 begin
   Result := Default(TCloudResult);
-  
-  Content := TStringStream.Create(
-    'code=' + TNetEncoding.URL.Encode(ACode) +
-    '&client_id=' + TNetEncoding.URL.Encode(FConfig.ClientId) +
-    '&client_secret=' + TNetEncoding.URL.Encode(FConfig.ClientSecret) +
-    '&redirect_uri=' + TNetEncoding.URL.Encode(FConfig.RedirectUri) +
-    '&grant_type=authorization_code',
-    TEncoding.UTF8
-  );
+
+  Params := TStringList.Create;
   try
-    Content.Position := 0;
-    Response := FHttp.Post(GOOGLE_TOKEN_URL, Content);
-    
+    Params.Add('code=' + TNetEncoding.URL.Encode(ACode));
+    Params.Add('client_id=' + TNetEncoding.URL.Encode(FConfig.ClientId));
+    if Trim(FConfig.ClientSecret) <> '' then
+      Params.Add('client_secret=' + TNetEncoding.URL.Encode(FConfig.ClientSecret));
+    Params.Add('redirect_uri=' + TNetEncoding.URL.Encode(FConfig.RedirectUri));
+    Params.Add('grant_type=authorization_code');
+    Params.Add('code_verifier=' + TNetEncoding.URL.Encode(ACodeVerifier));
+
+    Content := TStringStream.Create(StringReplace(Params.Text, sLineBreak, '&', [rfReplaceAll]),
+      TEncoding.UTF8);
+    try
+      Content.Position := 0;
+      Response := FHttp.Post(GOOGLE_TOKEN_URL, Content, nil,
+        [TNameValuePair.Create('Content-Type', 'application/x-www-form-urlencoded')]);
+    finally
+      Content.Free;
+    end;
+
     if Response.StatusCode = 200 then
     begin
       ResponseJson := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
       try
         FConfig.AccessToken := ResponseJson.GetValue<string>('access_token', '');
-        FConfig.RefreshToken := ResponseJson.GetValue<string>('refresh_token', '');
-        if ResponseJson.Contains('expires_in') then
-          FConfig.TokenExpiresAt := Now + ResponseJson.GetValue<Integer>('expires_in') / 24 / 60 / 60;
-        Result.Success := True;
+        FConfig.RefreshToken := ResponseJson.GetValue<string>('refresh_token', FConfig.RefreshToken);
+        if ResponseJson.GetValue('expires_in') <> nil then
+          FConfig.TokenExpiresAt := Now + ResponseJson.GetValue<Integer>('expires_in', 0) / 86400;
+        Result := TCloudResult.OK;
       finally
         ResponseJson.Free;
       end;
     end
     else
-    begin
-      Result.Success := False;
-      Result.ErrorCode := IntToStr(Response.StatusCode);
-      Result.ErrorMessage := Response.ContentAsString;
-    end;
+      Result := TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
   finally
-    Content.Free;
+    Params.Free;
   end;
 end;
 
 function TGoogleDriveClient.RefreshAccessToken: TCloudResult;
 var
+  Params: TStringList;
   Content: TStringStream;
   Response: IHTTPResponse;
   ResponseJson: TJSONObject;
 begin
-  Result := Default(TCloudResult);
-  
   if FConfig.RefreshToken = '' then
-  begin
-    Result.ErrorMessage := 'No refresh token available';
-    Exit;
-  end;
-  
-  Content := TStringStream.Create(
-    'client_id=' + TNetEncoding.URL.Encode(FConfig.ClientId) +
-    '&client_secret=' + TNetEncoding.URL.Encode(FConfig.ClientSecret) +
-    '&refresh_token=' + TNetEncoding.URL.Encode(FConfig.RefreshToken) +
-    '&grant_type=refresh_token',
-    TEncoding.UTF8
-  );
+    Exit(TCloudResult.Fail('AUTH_REQUIRED', 'No refresh token available'));
+
+  Params := TStringList.Create;
   try
-    Content.Position := 0;
-    Response := FHttp.Post(GOOGLE_TOKEN_URL, Content);
-    
+    Params.Add('client_id=' + TNetEncoding.URL.Encode(FConfig.ClientId));
+    if Trim(FConfig.ClientSecret) <> '' then
+      Params.Add('client_secret=' + TNetEncoding.URL.Encode(FConfig.ClientSecret));
+    Params.Add('refresh_token=' + TNetEncoding.URL.Encode(FConfig.RefreshToken));
+    Params.Add('grant_type=refresh_token');
+
+    Content := TStringStream.Create(StringReplace(Params.Text, sLineBreak, '&', [rfReplaceAll]),
+      TEncoding.UTF8);
+    try
+      Content.Position := 0;
+      Response := FHttp.Post(GOOGLE_TOKEN_URL, Content, nil,
+        [TNameValuePair.Create('Content-Type', 'application/x-www-form-urlencoded')]);
+    finally
+      Content.Free;
+    end;
+
     if Response.StatusCode = 200 then
     begin
       ResponseJson := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
       try
         FConfig.AccessToken := ResponseJson.GetValue<string>('access_token', '');
-        if ResponseJson.Contains('expires_in') then
-          FConfig.TokenExpiresAt := Now + ResponseJson.GetValue<Integer>('expires_in') / 24 / 60 / 60;
-        Result.Success := True;
+        if ResponseJson.GetValue('expires_in') <> nil then
+          FConfig.TokenExpiresAt := Now + ResponseJson.GetValue<Integer>('expires_in', 0) / 86400;
+        Result := TCloudResult.OK;
       finally
         ResponseJson.Free;
       end;
     end
     else
-    begin
-      Result.Success := False;
-      Result.ErrorCode := IntToStr(Response.StatusCode);
-      Result.ErrorMessage := Response.ContentAsString;
-    end;
+      Result := TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
   finally
-    Content.Free;
+    Params.Free;
+  end;
+end;
+
+function TGoogleDriveClient.TestConnection: TCloudResult;
+var
+  Response: IHTTPResponse;
+begin
+  if Trim(FConfig.AccessToken) = '' then
+    Exit(TCloudResult.Fail('AUTH_REQUIRED', 'Access token is empty'));
+
+  try
+    Response := DriveGet('/files/root', 'fields=id,name');
+    if (Response.StatusCode >= 200) and (Response.StatusCode < 300) then
+      Result := TCloudResult.OK
+    else
+      Result := TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
+  except
+    on E: Exception do
+      Result := TCloudResult.Fail('EXCEPTION', E.Message);
   end;
 end;
 
 function TGoogleDriveClient.ListObjects(const ABucket, APrefix: string;
-  AMaxKeys: Integer; const AContinuationToken: string): TCloudListResult;
+  const AOptions: TCloudListOptions): TCloudListResult;
 var
   Response: IHTTPResponse;
   Json: TJSONObject;
   FilesArr: TJSONArray;
+  FolderId, Params: string;
   I: Integer;
 begin
   Result := Default(TCloudListResult);
-  
-  // For Google Drive, we use 'files' endpoint with q parameter for filtering
-  Response := DriveGet('/files', 
-    'q=''' + GetRootFolderId + ''' in parents and trashed=false' +
-    '&pageSize=' + IntToStr(AMaxKeys) +
+
+  FolderId := Trim(ABucket);
+  if FolderId = '' then
+    FolderId := GetRootFolderId;
+
+  Params := 'q=' + TNetEncoding.URL.Encode('''' + FolderId + ''' in parents and trashed=false') +
+    '&pageSize=' + IntToStr(AOptions.MaxKeys) +
     '&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum)' +
-    '&orderBy=folder,name');
-    
-  if Response.StatusCode = 200 then
-  begin
-    Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
-    try
-      if Json.Contains('nextPageToken') then
-      begin
-        Result.IsTruncated := True;
-        Result.NextContinuationToken := Json.GetValue<string>('nextPageToken', '');
-      end;
-      
-      FilesArr := Json.GetValue<TJSONArray>('files');
-      if FilesArr <> nil then
-      begin
-        SetLength(Result.Objects, FilesArr.Count);
-        for I := 0 to FilesArr.Count - 1 do
-          Result.Objects[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
-        Result.TotalCount := FilesArr.Count;
-      end;
-    finally
-      Json.Free;
-    end;
-  end;
-end;
+    '&orderBy=folder,name';
+  if AOptions.ContinuationToken <> '' then
+    Params := Params + '&pageToken=' + TNetEncoding.URL.Encode(AOptions.ContinuationToken);
 
-function TGoogleDriveClient.ListObjects(const ABucket, APrefix: string;
-  AMaxKeys: Integer; const AContinuationToken: string;
-  out AResult: TCloudResult): TCloudListResult;
-begin
-  Result := ListObjects(ABucket, APrefix, AMaxKeys, AContinuationToken);
-  AResult.Success := True;
-end;
-
-function TGoogleDriveClient.GetObject(const ABucket, AKey: string;
-  out AStream: TStream): TCloudResult;
-var
-  Response: IHTTPResponse;
-begin
-  Result := Default(TCloudResult);
-  AStream := nil;
-  
-  // Download file content
-  Response := DriveGet('/files/' + AKey, 'alt=media');
-  
-  if Response.StatusCode = 200 then
-  begin
-    AStream := TMemoryStream.Create;
-    AStream.WriteBuffer(Response.ContentAsBytes[0], Length(Response.ContentAsBytes));
-    AStream.Position := 0;
-    Result.Success := True;
-  end
-  else
-  begin
-    Result.Success := False;
-    Result.ErrorCode := IntToStr(Response.StatusCode);
-    Result.ErrorMessage := Response.ContentAsString;
-  end;
-end;
-
-function TGoogleDriveClient.PutObject(const ABucket, AKey: string;
-  AStream: TStream; const AContentType: string;
-  const AMetadata: TDictionary<string, string>): TCloudUploadResult;
-var
-  MetadataJson: TJSONObject;
-  Response: IHTTPResponse;
-begin
-  Result := Default(TCloudUploadResult);
-  
-  if AStream.Size > GOOGLE_UPLOAD_THRESHOLD then
-  begin
-    Result := UploadLargeFile(AKey, AStream, AStream.Size);
+  Response := DriveGet('/files', Params);
+  if Response.StatusCode <> 200 then
     Exit;
-  end;
-  
-  // Simple upload for small files
-  MetadataJson := TJSONObject.Create;
-  try
-    MetadataJson.AddPair('name', ExtractFileName(AKey));
-    MetadataJson.AddPair('parents', TJSONArray.Create(GetRootFolderId));
-    
-    // Use multipart upload
-    Response := DriveUpload('/files?uploadType=multipart', AStream, 
-      'multipart/related; boundary="boundary"');
-  finally
-    MetadataJson.Free;
-  end;
-  
-  if Response.StatusCode = 200 then
-  begin
-    Result.Success := True;
-  end
-  else
-  begin
-    Result.Success := False;
-    Result.ErrorMessage := Response.ContentAsString;
-  end;
-end;
 
-function TGoogleDriveClient.DeleteObject(const ABucket, AKey: string): TCloudResult;
-var
-  Response: IHTTPResponse;
-begin
-  Result := Default(TCloudResult);
-  
-  Response := DriveDelete('/files/' + AKey);
-  Result.Success := (Response.StatusCode = 204);  // 204 No Content for successful delete
-end;
-
-function TGoogleDriveClient.CopyObject(const ABucket, ASourceKey, ADestKey: string): TCloudResult;
-var
-  Json: TJSONObject;
-  Response: IHTTPResponse;
-begin
-  Result := Default(TCloudResult);
-  
-  Json := TJSONObject.Create;
+  Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
   try
-    Json.AddPair('name', ADestKey);
-    Json.AddPair('parents', TJSONArray.Create(GetRootFolderId));
-    
-    Response := DrivePost('/files/' + ASourceKey + '/copy', Json.ToJSON);
-    Result.Success := (Response.StatusCode = 200);
-    if not Result.Success then
-      Result.ErrorMessage := Response.ContentAsString;
+    if Json.GetValue('nextPageToken') <> nil then
+    begin
+      Result.IsTruncated := True;
+      Result.NextContinuationToken := Json.GetValue<string>('nextPageToken', '');
+    end;
+
+    FilesArr := Json.GetValue<TJSONArray>('files');
+    if FilesArr <> nil then
+    begin
+      SetLength(Result.Objects, FilesArr.Count);
+      for I := 0 to FilesArr.Count - 1 do
+        Result.Objects[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
+      Result.TotalCount := FilesArr.Count;
+    end;
   finally
     Json.Free;
   end;
 end;
 
-function TGoogleDriveClient.GetObjectMetadata(const ABucket, AKey: string): TCloudObject;
+function TGoogleDriveClient.GetObjectInfo(const ABucket, AKey: string): TCloudObject;
 var
   Response: IHTTPResponse;
   Json: TJSONObject;
 begin
   Result := Default(TCloudObject);
-  
-  Response := DriveGet('/files/' + AKey, 'fields=id,name,mimeType,size,modifiedTime,md5Checksum');
-  
-  if Response.StatusCode = 200 then
-  begin
-    Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
-    try
-      Result := ParseDriveItem(Json);
-    finally
-      Json.Free;
-    end;
-  end;
-end;
+  Response := DriveGet('/files/' + TNetEncoding.URL.Encode(AKey),
+    'fields=id,name,mimeType,size,modifiedTime,md5Checksum');
+  if Response.StatusCode <> 200 then
+    Exit;
 
-function TGoogleDriveClient.CreateDirectory(const ABucket, APath: string): TCloudResult;
-var
-  FolderId: string;
-begin
-  Result := Default(TCloudResult);
-  
-  FolderId := CreateFolder(GetRootFolderId, APath);
-  Result.Success := FolderId <> '';
-  if not Result.Success then
-    Result.ErrorMessage := 'Failed to create folder';
+  Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
+  try
+    Result := ParseDriveItem(Json);
+  finally
+    Json.Free;
+  end;
 end;
 
 function TGoogleDriveClient.ObjectExists(const ABucket, AKey: string): Boolean;
 var
   Response: IHTTPResponse;
 begin
-  Response := DriveGet('/files/' + AKey);
-  Result := (Response.StatusCode = 200);
+  Response := DriveGet('/files/' + TNetEncoding.URL.Encode(AKey), 'fields=id');
+  Result := Response.StatusCode = 200;
+end;
+
+function TGoogleDriveClient.DownloadToFile(const ABucket, AKey, ALocalPath: string): TCloudResult;
+var
+  Stream: TFileStream;
+begin
+  ForceDirectories(ExtractFilePath(ALocalPath));
+  Stream := TFileStream.Create(ALocalPath, fmCreate);
+  try
+    Result := DownloadToStream(ABucket, AKey, Stream);
+  finally
+    Stream.Free;
+  end;
+end;
+
+function TGoogleDriveClient.DownloadToStream(const ABucket, AKey: string; AStream: TStream): TCloudResult;
+var
+  Response: IHTTPResponse;
+begin
+  Result := Default(TCloudResult);
+  if CheckCancelled then
+    Exit(TCloudResult.Fail('CANCELLED', 'Operation cancelled'));
+
+  Response := DriveGet('/files/' + TNetEncoding.URL.Encode(AKey), 'alt=media');
+  if Response.StatusCode <> 200 then
+    Exit(TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString));
+
+  if Assigned(Response.ContentStream) then
+  begin
+    Response.ContentStream.Position := 0;
+    AStream.CopyFrom(Response.ContentStream, 0);
+  end;
+  AStream.Position := 0;
+  ReportProgress(AStream.Size, AStream.Size);
+  Result := TCloudResult.OK;
+end;
+
+function TGoogleDriveClient.UploadFromFile(const ABucket, AKey, ALocalPath: string): TCloudUploadResult;
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(ALocalPath, fmOpenRead or fmShareDenyWrite);
+  try
+    Result := UploadFromStream(ABucket, AKey, Stream);
+  finally
+    Stream.Free;
+  end;
+end;
+
+function TGoogleDriveClient.UploadFromStream(const ABucket, AKey: string; AStream: TStream): TCloudUploadResult;
+var
+  Response: IHTTPResponse;
+  ParentId, FileName: string;
+begin
+  if CheckCancelled then
+    Exit(TCloudUploadResult.Fail('CANCELLED', 'Operation cancelled'));
+
+  ParentId := Trim(ABucket);
+  if ParentId = '' then
+    ParentId := GetRootFolderId;
+  FileName := ExtractFileName(AKey);
+  if FileName = '' then
+    FileName := AKey;
+
+  Response := UploadMultipart(ParentId, FileName, AStream, 'application/octet-stream');
+  if (Response.StatusCode = 200) or (Response.StatusCode = 201) then
+  begin
+    ReportProgress(AStream.Size, AStream.Size);
+    Result := TCloudUploadResult.OK;
+  end
+  else
+    Result := TCloudUploadResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
+end;
+
+function TGoogleDriveClient.DeleteObject(const ABucket, AKey: string): TCloudResult;
+var
+  Response: IHTTPResponse;
+begin
+  Response := DriveDelete('/files/' + TNetEncoding.URL.Encode(AKey));
+  if Response.StatusCode = 204 then
+    Result := TCloudResult.OK
+  else
+    Result := TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
+end;
+
+function TGoogleDriveClient.DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
+var
+  Key: string;
+  R: TCloudResult;
+begin
+  Result := TCloudResult.OK;
+  for Key in AKeys do
+  begin
+    R := DeleteObject(ABucket, Key);
+    if not R.Success then
+      Exit(R);
+  end;
+end;
+
+function TGoogleDriveClient.CopyObject(const ASrcBucket, ASrcKey, ADstBucket, ADstKey: string): TCloudResult;
+var
+  Json: TJSONObject;
+  Response: IHTTPResponse;
+  ParentId: string;
+  Parents: TJSONArray;
+begin
+  ParentId := Trim(ADstBucket);
+  if ParentId = '' then
+    ParentId := GetRootFolderId;
+
+  Json := TJSONObject.Create;
+  try
+    Json.AddPair('name', ExtractFileName(ADstKey));
+    Parents := TJSONArray.Create;
+    Parents.Add(ParentId);
+    Json.AddPair('parents', Parents);
+    Response := DrivePost('/files/' + TNetEncoding.URL.Encode(ASrcKey) + '/copy', Json.ToJSON);
+    if (Response.StatusCode = 200) or (Response.StatusCode = 201) then
+      Result := TCloudResult.OK
+    else
+      Result := TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString);
+  finally
+    Json.Free;
+  end;
+end;
+
+function TGoogleDriveClient.CreateDirectory(const ABucket, APath: string): TCloudResult;
+var
+  FolderId: string;
+  ParentId: string;
+begin
+  ParentId := Trim(ABucket);
+  if ParentId = '' then
+    ParentId := GetRootFolderId;
+  FolderId := CreateFolder(ParentId, APath);
+  if FolderId <> '' then
+    Result := TCloudResult.OK
+  else
+    Result := TCloudResult.Fail('CREATE_FAILED', 'Failed to create folder');
+end;
+
+function TGoogleDriveClient.ListBuckets: TArray<string>;
+begin
+  SetLength(Result, 1);
+  Result[0] := GetRootFolderId;
+end;
+
+procedure TGoogleDriveClient.SetOnProgress(AEvent: TCloudProgressEvent);
+begin
+  FOnProgress := AEvent;
+end;
+
+procedure TGoogleDriveClient.Cancel;
+begin
+  FCancelled := True;
+end;
+
+procedure TGoogleDriveClient.Reset;
+begin
+  FCancelled := False;
+end;
+
+function TGoogleDriveClient.InitiateMultipartUpload(const ABucket, AKey: string): string;
+begin
+  Result := '';
+end;
+
+function TGoogleDriveClient.UploadPart(const ABucket, AKey, AUploadId: string;
+  APartNumber: Integer; AStream: TStream): string;
+begin
+  Result := '';
+end;
+
+function TGoogleDriveClient.CompleteMultipartUpload(const ABucket, AKey, AUploadId: string;
+  const AParts: TArray<TPair<Integer, string>>): TCloudUploadResult;
+begin
+  Result := TCloudUploadResult.Fail('NOT_IMPLEMENTED', 'Google Drive multipart session upload is not implemented');
+end;
+
+function TGoogleDriveClient.AbortMultipartUpload(const ABucket, AKey, AUploadId: string): TCloudResult;
+begin
+  Result := TCloudResult.Fail('NOT_IMPLEMENTED', 'Google Drive multipart session upload is not implemented');
+end;
+
+function TGoogleDriveClient.DownloadRange(const ABucket, AKey: string; AStartByte,
+  AEndByte: Int64; AStream: TStream): TCloudResult;
+var
+  Headers: TNetHeaders;
+  Response: IHTTPResponse;
+begin
+  if (FConfig.TokenExpiresAt > 0) and (Now >= FConfig.TokenExpiresAt - (5 / 1440)) then
+    RefreshAccessToken;
+
+  Headers := AuthHeaders + [
+    TNameValuePair.Create('Range', Format('bytes=%d-%d', [AStartByte, AEndByte]))
+  ];
+  Response := FHttp.Get(DRIVE_API_BASE + '/files/' + TNetEncoding.URL.Encode(AKey) + '?alt=media',
+    nil, Headers);
+  if (Response.StatusCode <> 206) and (Response.StatusCode <> 200) then
+    Exit(TCloudResult.Fail(IntToStr(Response.StatusCode), Response.ContentAsString));
+
+  if Assigned(Response.ContentStream) then
+  begin
+    Response.ContentStream.Position := 0;
+    AStream.CopyFrom(Response.ContentStream, 0);
+  end;
+  Result := TCloudResult.OK;
 end;
 
 function TGoogleDriveClient.ListChildren(AFolderId: string): TArray<TCloudObject>;
@@ -588,52 +740,55 @@ var
   Response: IHTTPResponse;
   Json: TJSONObject;
   FilesArr: TJSONArray;
+  Params: string;
   I: Integer;
 begin
   SetLength(Result, 0);
-  
-  if AFolderId = '' then
+  if Trim(AFolderId) = '' then
     AFolderId := GetRootFolderId;
-    
-  Response := DriveGet('/files', 
-    'q=''' + AFolderId + ''' in parents and trashed=false' +
-    '&fields=files(id,name,mimeType,size,modifiedTime)');
-    
-  if Response.StatusCode = 200 then
-  begin
-    Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
-    try
-      FilesArr := Json.GetValue<TJSONArray>('files');
-      if FilesArr <> nil then
-      begin
-        SetLength(Result, FilesArr.Count);
-        for I := 0 to FilesArr.Count - 1 do
-          Result[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
-      end;
-    finally
-      Json.Free;
+
+  Params := 'q=' + TNetEncoding.URL.Encode('''' + AFolderId + ''' in parents and trashed=false') +
+    '&fields=files(id,name,mimeType,size,modifiedTime,md5Checksum)' +
+    '&orderBy=folder,name';
+  Response := DriveGet('/files', Params);
+  if Response.StatusCode <> 200 then
+    Exit;
+
+  Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
+  try
+    FilesArr := Json.GetValue<TJSONArray>('files');
+    if FilesArr <> nil then
+    begin
+      SetLength(Result, FilesArr.Count);
+      for I := 0 to FilesArr.Count - 1 do
+        Result[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
     end;
+  finally
+    Json.Free;
   end;
 end;
 
 function TGoogleDriveClient.CreateFolder(const AParentId, AName: string): string;
 var
   Json: TJSONObject;
+  Parents: TJSONArray;
   Response: IHTTPResponse;
   ResponseJson: TJSONObject;
 begin
   Result := '';
-  
   Json := TJSONObject.Create;
   try
     Json.AddPair('name', AName);
     Json.AddPair('mimeType', 'application/vnd.google-apps.folder');
-    if AParentId <> '' then
-      Json.AddPair('parents', TJSONArray.Create(AParentId));
-    
+    if Trim(AParentId) <> '' then
+    begin
+      Parents := TJSONArray.Create;
+      Parents.Add(AParentId);
+      Json.AddPair('parents', Parents);
+    end;
+
     Response := DrivePost('/files', Json.ToJSON);
-    
-    if Response.StatusCode = 200 then
+    if (Response.StatusCode = 200) or (Response.StatusCode = 201) then
     begin
       ResponseJson := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
       try
@@ -653,19 +808,10 @@ var
   Child: TCloudObject;
 begin
   Result := '';
-  
-  // Check if folder already exists
   Children := ListChildren(AParentId);
   for Child in Children do
-  begin
-    if (Child.ObjectType = cotDirectory) and (Child.DisplayName = AName) then
-    begin
-      Result := Child.Key;
-      Exit;
-    end;
-  end;
-  
-  // Create new folder
+    if (Child.ObjectType = cotDirectory) and SameText(Child.DisplayName, AName) then
+      Exit(Child.Key);
   Result := CreateFolder(AParentId, AName);
 end;
 
@@ -677,25 +823,23 @@ var
   I: Integer;
 begin
   SetLength(Result, 0);
-  
-  Response := DriveGet('/files', 
+  Response := DriveGet('/files',
     'q=' + TNetEncoding.URL.Encode(AQuery) +
-    '&fields=files(id,name,mimeType,size,modifiedTime)');
-    
-  if Response.StatusCode = 200 then
-  begin
-    Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
-    try
-      FilesArr := Json.GetValue<TJSONArray>('files');
-      if FilesArr <> nil then
-      begin
-        SetLength(Result, FilesArr.Count);
-        for I := 0 to FilesArr.Count - 1 do
-          Result[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
-      end;
-    finally
-      Json.Free;
+    '&fields=files(id,name,mimeType,size,modifiedTime,md5Checksum)');
+  if Response.StatusCode <> 200 then
+    Exit;
+
+  Json := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
+  try
+    FilesArr := Json.GetValue<TJSONArray>('files');
+    if FilesArr <> nil then
+    begin
+      SetLength(Result, FilesArr.Count);
+      for I := 0 to FilesArr.Count - 1 do
+        Result[I] := ParseDriveItem(FilesArr.Items[I] as TJSONObject);
     end;
+  finally
+    Json.Free;
   end;
 end;
 

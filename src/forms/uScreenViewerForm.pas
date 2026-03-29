@@ -73,6 +73,15 @@ uses
   {$ENDIF}
   ;
 
+function IsViewerTopMostSupported: Boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := True;
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
+end;
+
 procedure TScreenViewerForm.FormCreate(Sender: TObject);
 begin
   FSyncthingAPI := nil;
@@ -86,6 +95,7 @@ begin
   LblBtnDisconnect.Text := T('Buttons.Disconnect');
   LblBtnFullscreen.Text := T('Buttons.Fullscreen');
   LblBtnTopMost.Text := T('Buttons.TopMost');
+  BtnTopMost.Visible := IsViewerTopMostSupported;
 
   UpdateConnectionStatus(False);
   
@@ -285,7 +295,10 @@ begin
   
   if not FScreenShare.ConnectToDevice(ADeviceID, APort) then
   begin
-    LblConnectionStatus.Text := T('ScreenShare.ConnectFailed');
+    if Trim(FScreenShare.LastConnectError) <> '' then
+      LblConnectionStatus.Text := FScreenShare.LastConnectError
+    else
+      LblConnectionStatus.Text := T('ScreenShare.ConnectFailed');
     LblConnectionStatus.TextSettings.FontColor := $FFF44336;
   end;
 end;
@@ -345,6 +358,9 @@ var
   Wnd: HWND;
 {$ENDIF}
 begin
+  if not IsViewerTopMostSupported then
+    Exit;
+
   FIsTopMost := not FIsTopMost;
   
   {$IFDEF MSWINDOWS}

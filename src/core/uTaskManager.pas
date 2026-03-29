@@ -187,9 +187,6 @@ type
 implementation
 
 uses
-  {$IFDEF MSWINDOWS}
-  Winapi.Windows,
-  {$ENDIF}
   System.DateUtils,
   System.Math,
   System.Hash,
@@ -204,11 +201,27 @@ uses
   uAliyunDriveClient,
   uOneDriveClient,
   uBaiduPanClient,
+  uGoogleDriveClient,
   uCloudStorageFactory,
   uS3Client,
   uS3SyncProvider,
   uConflictResolveForm,
   uStoragePaths;
+
+function GetTaskManagerTickCount: UInt64;
+begin
+  Result := TThread.GetTickCount;
+end;
+
+function GetSyncthingFailureDetails(const AProcess: TSyncthingProcess;
+  const AApi: TSyncthingAPI): string;
+begin
+  Result := '';
+  if Assigned(AProcess) and (Trim(AProcess.LastError) <> '') then
+    Exit(Trim(AProcess.LastError));
+  if Assigned(AApi) and (Trim(AApi.LastError) <> '') then
+    Exit(Trim(AApi.LastError));
+end;
 
 { TSyncProgressHelper }
 
@@ -232,7 +245,7 @@ begin
   if Mgr.FIsDestroying then Exit;
   
   // 节流：每 200ms 或进度变化超过 2% 才更新 UI
-  CurrentTime := GetTickCount;
+  CurrentTime := TThread.GetTickCount;
   ShouldUpdate := (CurrentTime - FLastUpdateTime >= 200) or  // 时间间隔
                   (Abs(P.Percent - FLastPercent) >= 2) or    // 进度变化
                   (P.Percent >= 100);                        // 完成时必须更新
@@ -734,191 +747,175 @@ var
   RealtimeEngine: uSyncEngine.TSyncTask;
   RealtimeDb: TSyncDatabase;
   DestroyStage: string;
-  {$IFDEF MSWINDOWS}
   T0: UInt64;
-  {$ENDIF}
 begin
   DestroyStage := 'begin';
   try
-  {$IFDEF MSWINDOWS}
-  T0 := GetTickCount64;
-  DestroyStage := 'log-begin';
-  try
-    UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
-      [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
-       IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
-       IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'OmniSync.TaskManager');
-  except
-  end;
-  {$ENDIF}
-
-  DestroyStage := 'mark-destroying';
-  FIsDestroying := True;
-
-  DestroyStage := 'wait-syncthing-warmup';
-  ReleaseSyncthingWarmupThread;
-  
-  // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
-  DestroyStage := 'signal-cancel';
-  try
-    if Assigned(FCancelTokens) then
-      for CancelEvent in FCancelTokens.Values do
-        CancelEvent.SetEvent;
-  except
-    on E: Exception do
-      try
-        UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
-      except
-      end;
-  end;
-  {$IFDEF MSWINDOWS}
-  DestroyStage := 'log-cancel-signaled';
-  try
-    UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
-  except
-    on E: Exception do
-      try
-        UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
-      except
-      end;
-  end;
-  {$ENDIF}
-
-  DestroyStage := 'wait-local-workers';
-  if Assigned(FLocalWorkerThreads) then
-  begin
-    var WorkerPairs := FLocalWorkerThreads.ToArray;
-    for var WorkerPair in WorkerPairs do
-      ReleaseLocalWorkerThread(WorkerPair.Key, WorkerPair.Value);
-    FreeAndNil(FLocalWorkerThreads);
-  end;
-  
-  // 清理所有实时同步引擎（先 Stop，再 Free）
-  DestroyStage := 'free-realtime-engines';
-  if Assigned(FRealtimeEngines) then
-  begin
-    for RealtimeEngine in FRealtimeEngines.Values do
-    begin
-      {$IFDEF MSWINDOWS}
-      var LName := '';
-      try 
-        LName := RealtimeEngine.Name; 
-      except
-        on E: Exception do
-          LName := '(error)';
-      end;
-      try 
-        UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager'); 
-      except
-      end;
-      {$ENDIF}
-      try
-        RealtimeEngine.Stop;
-        RealtimeEngine.Free;
-      except
-        on E: Exception do
-          try
-            UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
-          except
-          end;
-      end;
+    T0 := GetTaskManagerTickCount;
+    DestroyStage := 'log-begin';
+    try
+      UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
+        [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
+         IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
+         IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'OmniSync.TaskManager');
+    except
     end;
-    FreeAndNil(FRealtimeEngines);
-  end;
-  {$IFDEF MSWINDOWS}
-  DestroyStage := 'log-realtime-engines-freed';
-  try
-    UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
-  except
-  end;
-  {$ENDIF}
-  
-  // 清理所有实时同步数据库连接
-  DestroyStage := 'free-realtime-databases';
-  if Assigned(FRealtimeDatabases) then
-  begin
-    for RealtimeDb in FRealtimeDatabases.Values do
-    begin
-      try
-        RealtimeDb.Free;
-      except
-        on E: Exception do
-          try
-            UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
-          except
-          end;
-      end;
-    end;
-    FreeAndNil(FRealtimeDatabases);
-  end;
-  
-  // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
-  // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
-  DestroyStage := 'free-helpers';
-  FreeAndNil(FProgressHelpers);
-  FreeAndNil(FCompleteHelpers);
-  FreeAndNil(FLogHelpers);
-  
-  // 最后清理取消令牌（已在前面 SetEvent）
-  DestroyStage := 'free-cancel-tokens';
-  try
-    if Assigned(FCancelTokens) then
-      for CancelEvent in FCancelTokens.Values do
-        CancelEvent.Free;
-  except
-    on E: Exception do
-      try
-        UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
-      except
-      end;
-  end;
-  FreeAndNil(FCancelTokens);
-  {$IFDEF MSWINDOWS}
-  DestroyStage := 'log-cancel-freed';
-  try
-    UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
-  except
-  end;
-  {$ENDIF}
-  
-  {$IFDEF MSWINDOWS}
-  DestroyStage := 'log-realtime-resources-freed';
-  try
-    UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
-  except
-  end;
-  {$ENDIF}
-  
-  DestroyStage := 'save-local-tasks';
-  SaveLocalTasks;
-  DestroyStage := 'save-cloud-tasks';
-  SaveCloudTasks;
-  DestroyStage := 'free-running-ids';
-  FreeAndNil(FRunningTaskIDs);
-  DestroyStage := 'free-syncthing-api';
-  FreeAndNil(FSyncthingAPI);
-  DestroyStage := 'free-syncthing-process';
-  FreeAndNil(FSyncthingProcess);
-  DestroyStage := 'free-syncthing-connect-lock';
-  FreeAndNil(FSyncthingConnectLock);
-  DestroyStage := 'free-sync-engine';
-  FreeAndNil(FSyncEngine);
-  DestroyStage := 'free-sync-database';
-  FreeAndNil(FSyncDatabase);
-  DestroyStage := 'free-local-tasks';
-  FreeAndNil(FLocalTasks);
-  DestroyStage := 'free-remote-tasks';
-  FreeAndNil(FRemoteTasks);
-  DestroyStage := 'free-cloud-tasks';
-  FreeAndNil(FCloudTasks);
 
-  {$IFDEF MSWINDOWS}
-  DestroyStage := 'log-end';
-  try
-    UBLogger.Info(Format('Destroy end (%dms)', [GetTickCount64 - T0]), 'OmniSync.TaskManager');
-  except
-  end;
-  {$ENDIF}
+    DestroyStage := 'mark-destroying';
+    FIsDestroying := True;
+
+    DestroyStage := 'wait-syncthing-warmup';
+    ReleaseSyncthingWarmupThread;
+
+    // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
+    DestroyStage := 'signal-cancel';
+    try
+      if Assigned(FCancelTokens) then
+        for CancelEvent in FCancelTokens.Values do
+          CancelEvent.SetEvent;
+    except
+      on E: Exception do
+        try
+          UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
+        except
+        end;
+    end;
+    DestroyStage := 'log-cancel-signaled';
+    try
+      UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+    except
+      on E: Exception do
+        try
+          UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
+        except
+        end;
+    end;
+
+    DestroyStage := 'wait-local-workers';
+    if Assigned(FLocalWorkerThreads) then
+    begin
+      var WorkerPairs := FLocalWorkerThreads.ToArray;
+      for var WorkerPair in WorkerPairs do
+        ReleaseLocalWorkerThread(WorkerPair.Key, WorkerPair.Value);
+      FreeAndNil(FLocalWorkerThreads);
+    end;
+
+    // 清理所有实时同步引擎（先 Stop，再 Free）
+    DestroyStage := 'free-realtime-engines';
+    if Assigned(FRealtimeEngines) then
+    begin
+      for RealtimeEngine in FRealtimeEngines.Values do
+      begin
+        var LName := '';
+        try
+          LName := RealtimeEngine.Name;
+        except
+          on E: Exception do
+            LName := '(error)';
+        end;
+        try
+          UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager');
+        except
+        end;
+        try
+          RealtimeEngine.Stop;
+          RealtimeEngine.Free;
+        except
+          on E: Exception do
+            try
+              UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+            except
+            end;
+        end;
+      end;
+      FreeAndNil(FRealtimeEngines);
+    end;
+    DestroyStage := 'log-realtime-engines-freed';
+    try
+      UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+    except
+    end;
+
+    // 清理所有实时同步数据库连接
+    DestroyStage := 'free-realtime-databases';
+    if Assigned(FRealtimeDatabases) then
+    begin
+      for RealtimeDb in FRealtimeDatabases.Values do
+      begin
+        try
+          RealtimeDb.Free;
+        except
+          on E: Exception do
+            try
+              UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+            except
+            end;
+        end;
+      end;
+      FreeAndNil(FRealtimeDatabases);
+    end;
+
+    // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
+    // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
+    DestroyStage := 'free-helpers';
+    FreeAndNil(FProgressHelpers);
+    FreeAndNil(FCompleteHelpers);
+    FreeAndNil(FLogHelpers);
+
+    // 最后清理取消令牌（已在前面 SetEvent）
+    DestroyStage := 'free-cancel-tokens';
+    try
+      if Assigned(FCancelTokens) then
+        for CancelEvent in FCancelTokens.Values do
+          CancelEvent.Free;
+    except
+      on E: Exception do
+        try
+          UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+        except
+        end;
+    end;
+    FreeAndNil(FCancelTokens);
+    DestroyStage := 'log-cancel-freed';
+    try
+      UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+    except
+    end;
+
+    DestroyStage := 'log-realtime-resources-freed';
+    try
+      UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+    except
+    end;
+
+    DestroyStage := 'save-local-tasks';
+    SaveLocalTasks;
+    DestroyStage := 'save-cloud-tasks';
+    SaveCloudTasks;
+    DestroyStage := 'free-running-ids';
+    FreeAndNil(FRunningTaskIDs);
+    DestroyStage := 'free-syncthing-api';
+    FreeAndNil(FSyncthingAPI);
+    DestroyStage := 'free-syncthing-process';
+    FreeAndNil(FSyncthingProcess);
+    DestroyStage := 'free-syncthing-connect-lock';
+    FreeAndNil(FSyncthingConnectLock);
+    DestroyStage := 'free-sync-engine';
+    FreeAndNil(FSyncEngine);
+    DestroyStage := 'free-sync-database';
+    FreeAndNil(FSyncDatabase);
+    DestroyStage := 'free-local-tasks';
+    FreeAndNil(FLocalTasks);
+    DestroyStage := 'free-remote-tasks';
+    FreeAndNil(FRemoteTasks);
+    DestroyStage := 'free-cloud-tasks';
+    FreeAndNil(FCloudTasks);
+
+    DestroyStage := 'log-end';
+    try
+      UBLogger.Info(Format('Destroy end (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+    except
+    end;
   except
     on E: Exception do
       raise Exception.CreateFmt('TTaskManager.Destroy failed at [%s]: %s: %s',
@@ -1036,45 +1033,54 @@ end;
 function TTaskManager.EnsureSyncthingApiReady: Boolean;
 var
   Deadline: UInt64;
+  ErrorDetails: string;
 begin
   Result := False;
 
   if FIsDestroying then
     Exit(False);
 
-  if not FSyncthingProcess.FindSyncthing then
-  begin
-    DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
-    Exit(False);
-  end;
-
   FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
   FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
 
   if not FSyncthingAPI.IsRunning then
   begin
+    if not FSyncthingProcess.FindSyncthing then
+    begin
+      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+      if ErrorDetails <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+      else
+        DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+      Exit(False);
+    end;
+
+    FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+    FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
     DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
     if not FSyncthingProcess.Start then
     begin
-      if FSyncthingProcess.LastError <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+      if ErrorDetails <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
       else
         DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
       Exit(False);
     end;
 
-    Deadline := GetTickCount64 + 10000;
-    while (GetTickCount64 < Deadline) and not FSyncthingAPI.IsRunning do
+    Deadline := GetTaskManagerTickCount + 10000;
+    while (GetTaskManagerTickCount < Deadline) and not FSyncthingAPI.IsRunning do
     begin
       if FIsDestroying then
         Exit(False);
-      Sleep(200);
+      TThread.Sleep(200);
     end;
 
     if not FSyncthingAPI.IsRunning then
     begin
-      if FSyncthingProcess.LastError <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+      if ErrorDetails <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
       else
         DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
       Exit(False);
@@ -1085,14 +1091,14 @@ begin
   FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
   FSyncthingAPI.ApiKey := '';
 
-  Deadline := GetTickCount64 + 10000;
-  while GetTickCount64 < Deadline do
+  Deadline := GetTaskManagerTickCount + 10000;
+  while GetTaskManagerTickCount < Deadline do
   begin
     if FIsDestroying then
       Exit(False);
     if FSyncthingAPI.LoadApiKey then
       Exit(True);
-    Sleep(200);
+    TThread.Sleep(200);
   end;
 
   if FSyncthingAPI.LoadApiKey then
@@ -1134,6 +1140,7 @@ end;
 function TTaskManager.EnsureSyncthingProcessReady: Boolean;
 var
   Deadline: UInt64;
+  ErrorDetails: string;
 begin
   Result := False;
 
@@ -1142,7 +1149,11 @@ begin
 
   if not FSyncthingProcess.FindSyncthing then
   begin
-    DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+    ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+    if ErrorDetails <> '' then
+      DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+    else
+      DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
     Exit(False);
   end;
 
@@ -1154,20 +1165,21 @@ begin
     DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
     if not FSyncthingProcess.Start then
     begin
-      if FSyncthingProcess.LastError <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [FSyncthingProcess.LastError]), 2)
+      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+      if ErrorDetails <> '' then
+        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
       else
         DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
       Exit(False);
     end;
   end;
 
-  Deadline := GetTickCount64 + 10000;
-  while (GetTickCount64 < Deadline) and not TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml')) do
+  Deadline := GetTaskManagerTickCount + 10000;
+  while (GetTaskManagerTickCount < Deadline) and not TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml')) do
   begin
     if FIsDestroying then
       Exit(False);
-    Sleep(200);
+    TThread.Sleep(200);
   end;
 
   FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
@@ -1566,6 +1578,8 @@ begin
           Task.FCloudTaskData.StorageType := cstS3
         else if SameText(TypeStr, 'onedrive') then
           Task.FCloudTaskData.StorageType := cstOneDrive
+        else if SameText(TypeStr, 'googledrive') or SameText(TypeStr, 'gdrive') then
+          Task.FCloudTaskData.StorageType := cstGoogleDrive
         else if SameText(TypeStr, 'baidupan') or SameText(TypeStr, 'baidu') then
           Task.FCloudTaskData.StorageType := cstBaiduPan
         else
@@ -1606,6 +1620,11 @@ begin
         // Auth (OneDrive)
         Task.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
         Task.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
+        if IsEncrypted then
+          Task.FCloudTaskData.GoogleDriveClientSecret := DecryptCredential(JSONObj.GetValue<string>('clientSecret', ''))
+        else
+          Task.FCloudTaskData.GoogleDriveClientSecret := JSONObj.GetValue<string>('clientSecret', '');
+        Task.FCloudTaskData.GoogleDriveRedirectUri := JSONObj.GetValue<string>('googleDriveRedirectUri', 'http://localhost');
         // Conflict strategy
         case JSONObj.GetValue<Integer>('conflictStrategy', 2) of
           0: Task.FCloudTaskData.ConflictStrategy := ccsLocalPriority;
@@ -1656,8 +1675,8 @@ begin
       case Task.CloudTaskData.StorageType of
         cstS3: JSONObj.AddPair('storageType', 's3');
         cstOneDrive: JSONObj.AddPair('storageType', 'onedrive');
-      else if Task.CloudTaskData.StorageType = cstBaiduPan then
-        JSONObj.AddPair('storageType', 'baidupan')
+        cstGoogleDrive: JSONObj.AddPair('storageType', 'googledrive');
+        cstBaiduPan: JSONObj.AddPair('storageType', 'baidupan');
       else
         JSONObj.AddPair('storageType', 'aliyundrive');
       end;
@@ -1683,6 +1702,8 @@ begin
       // Auth (OneDrive)
       JSONObj.AddPair('oneDriveClientId', Task.CloudTaskData.OneDriveClientId);
       JSONObj.AddPair('oneDriveRedirectUri', Task.CloudTaskData.OneDriveRedirectUri);
+      JSONObj.AddPair('clientSecret', EncryptCredential(Task.CloudTaskData.GoogleDriveClientSecret));
+      JSONObj.AddPair('googleDriveRedirectUri', Task.CloudTaskData.GoogleDriveRedirectUri);
       // 版本标记用于识别加密格式
       JSONObj.AddPair('credentialsEncrypted', TJSONBool.Create(True));
       // Conflict strategy
@@ -2462,8 +2483,8 @@ begin
     begin
       Task.FStatus := otsError;
       ErrorMsg := T('TaskManager.Core.RemoteSyncConnectionFailed');
-      if FSyncthingAPI.LastError <> '' then
-        ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
+      if GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI) <> '' then
+        ErrorMsg := ErrorMsg + ': ' + GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
       DoLog(ErrorMsg, 2);
       DoLog(T('TaskManager.Core.RemoteSyncNotConnectedHint'), 1);
       Exit;
@@ -2522,8 +2543,8 @@ begin
     begin
       Task.FStatus := otsError;
       ErrorMsg := T('TaskManager.Core.RemoteSyncAddFolderFailed');
-      if FSyncthingAPI.LastError <> '' then
-        ErrorMsg := ErrorMsg + ': ' + FSyncthingAPI.LastError;
+      if GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI) <> '' then
+        ErrorMsg := ErrorMsg + ': ' + GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
       DoLog(TFmt('TaskManager.Core.RemoteSyncStartFailed', [ErrorMsg]), 2);
     end;
   except
@@ -2668,6 +2689,7 @@ var
   Task: TOmniTask;
   TaskName, TaskLocal, TaskRemotePath, TaskDriveId, TaskRemoteFolderId: string;
   TaskDomainId, TaskAccessToken, TaskRefreshToken, TaskClientId: string;
+  TaskClientSecret, TaskGoogleDriveRedirectUri: string;
   TaskTokenExpiresAt: TDateTime;
   TaskDirection: TCloudTaskDirection;
   TaskStorageType: TCloudStorageType;
@@ -2708,6 +2730,8 @@ begin
   // Auth info (Aliyun)
   TaskDomainId := Task.CloudTaskData.DomainId;
   TaskClientId := Task.CloudTaskData.ClientId;
+  TaskClientSecret := Task.CloudTaskData.GoogleDriveClientSecret;
+  TaskGoogleDriveRedirectUri := Task.CloudTaskData.GoogleDriveRedirectUri;
   TaskAccessToken := Task.CloudTaskData.AccessToken;
   TaskRefreshToken := Task.CloudTaskData.RefreshToken;
   TaskTokenExpiresAt := Task.CloudTaskData.TokenExpiresAt;
@@ -3370,6 +3394,298 @@ begin
             end;
           finally
             FreeAndNil(ODCli);
+          end;
+        end
+        else if TaskStorageType = cstGoogleDrive then
+        begin
+          var GDCfg: TGoogleDriveConfig := TGoogleDriveConfig.Create;
+          var GDCli: TGoogleDriveClient := nil;
+          try
+            GDCfg.ClientId := TaskClientId;
+            GDCfg.ClientSecret := TaskClientSecret;
+            if TaskGoogleDriveRedirectUri <> '' then
+              GDCfg.RedirectUri := TaskGoogleDriveRedirectUri
+            else
+              GDCfg.RedirectUri := 'http://localhost';
+            GDCfg.AccessToken := TaskAccessToken;
+            GDCfg.RefreshToken := TaskRefreshToken;
+            if TaskDriveId <> '' then
+              GDCfg.RootFolderId := TaskDriveId
+            else
+              GDCfg.RootFolderId := 'root';
+            GDCli := TGoogleDriveClient.Create(GDCfg, True);
+
+            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
+            begin
+              DoLogSync('GoogleDrive: Token expired or expiring soon, refreshing...', 0);
+              R := GDCli.RefreshAccessToken;
+              if R.Success then
+              begin
+                DoLogSync('GoogleDrive: Token refreshed successfully', 0);
+                TThread.Queue(nil,
+                  procedure
+                  var LT: TOmniTask;
+                  begin
+                    if FIsDestroying then Exit;
+                    LT := GetTaskByID(TaskID);
+                    if Assigned(LT) then
+                    begin
+                      LT.FCloudTaskData.AccessToken := GDCli.Config.AccessToken;
+                      LT.FCloudTaskData.RefreshToken := GDCli.Config.RefreshToken;
+                      LT.FCloudTaskData.TokenExpiresAt := GDCli.Config.TokenExpiresAt;
+                      SaveCloudTasks;
+                    end;
+                  end);
+              end
+              else
+                DoLogSync('GoogleDrive: Token refresh failed - ' + R.ErrorMessage, 2);
+            end;
+
+            if TaskDirection in [ctdDownload, ctdTwoWay] then
+            begin
+              var StartFolderId: string := TaskRemoteFolderId;
+              var PathFound: Boolean := True;
+              if StartFolderId = '' then
+                StartFolderId := GDCli.Config.RootFolderId;
+              if StartFolderId = '' then
+                StartFolderId := 'root';
+
+              if (TaskRemoteFolderId = '') and (NormalizeCloudPath(TaskRemotePath) <> '') then
+              begin
+                var CurrentFolderId := StartFolderId;
+                var PathParts := NormalizeCloudPath(TaskRemotePath).Split(['/']);
+                for var Part in PathParts do
+                begin
+                  if Part = '' then
+                    Continue;
+                  var NextFolderId := '';
+                  var GDPathItems := GDCli.ListChildren(CurrentFolderId);
+                  for var GDPathItem in GDPathItems do
+                  begin
+                    if (GDPathItem.ObjectType = cotDirectory) and SameText(GDPathItem.DisplayName, Part) then
+                    begin
+                      NextFolderId := GDPathItem.Key;
+                      Break;
+                    end;
+                  end;
+                  if NextFolderId = '' then
+                  begin
+                    PathFound := False;
+                    Break;
+                  end;
+                  CurrentFolderId := NextFolderId;
+                end;
+                if PathFound then
+                  StartFolderId := CurrentFolderId
+                else
+                  DoLogSync('GoogleDrive: remote folder path not found - ' + TaskRemotePath, 2);
+              end;
+
+              if PathFound then
+              begin
+                DoLogSync('GoogleDrive: listing remote folder recursively...', 0);
+                var GDFileIds: TList<string> := TList<string>.Create;
+                var GDRelPaths: TList<string> := TList<string>.Create;
+                var GDSizes: TList<Int64> := TList<Int64>.Create;
+                var GDTimes: TList<TDateTime> := TList<TDateTime>.Create;
+                try
+                  var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;
+                  try
+                    BFSQueue.Enqueue(TPair<string, string>.Create(StartFolderId, ''));
+
+                    while BFSQueue.Count > 0 do
+                    begin
+                      if CancelEvent.WaitFor(0) = wrSignaled then
+                      begin
+                        WasCancelled := True;
+                        Break;
+                      end;
+
+                      var Current := BFSQueue.Dequeue;
+                      var GDItems := GDCli.ListChildren(Current.Key);
+                      for var It in GDItems do
+                      begin
+                        var ItemRelPath: string;
+                        if Current.Value = '' then
+                          ItemRelPath := It.DisplayName
+                        else
+                          ItemRelPath := Current.Value + PathDelim + It.DisplayName;
+
+                        if It.ObjectType = cotDirectory then
+                          BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
+                        else if It.ObjectType = cotFile then
+                        begin
+                          GDFileIds.Add(It.Key);
+                          GDRelPaths.Add(ItemRelPath);
+                          GDSizes.Add(It.Size);
+                          GDTimes.Add(It.LastModified);
+                        end;
+                      end;
+                    end;
+                  finally
+                    BFSQueue.Free;
+                  end;
+
+                  if not WasCancelled then
+                  begin
+                    TotalCount := GDFileIds.Count;
+                    DownloadedCount := 0;
+                    var SkippedCount := 0;
+
+                    for var I := 0 to GDFileIds.Count - 1 do
+                    begin
+                      if CancelEvent.WaitFor(0) = wrSignaled then
+                      begin
+                        WasCancelled := True;
+                        Break;
+                      end;
+
+                      var GDRelPath := GDRelPaths[I];
+                      LocalFile := TPath.Combine(TaskLocal, GDRelPath);
+                      var LocalDir := ExtractFilePath(LocalFile);
+                      if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
+                        TDirectory.CreateDirectory(LocalDir);
+
+                      var NeedDownload := True;
+                      if TFile.Exists(LocalFile) then
+                      begin
+                        var LocalSize := TFile.GetSize(LocalFile);
+                        var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
+                        if (LocalSize = GDSizes[I]) and (LocalModified >= GDTimes[I] - (1/86400)) then
+                        begin
+                          NeedDownload := False;
+                          Inc(SkippedCount);
+                        end;
+                      end;
+
+                      if NeedDownload then
+                      begin
+                        DoLogSync('GoogleDrive: downloading ' + GDRelPath, 0);
+                        R := GDCli.DownloadToFile('', GDFileIds[I], LocalFile);
+                        if R.Success then
+                          Inc(DownloadedCount)
+                        else
+                          DoLogSync('GoogleDrive: download failed - ' + R.ErrorMessage, 2);
+                      end;
+
+                      DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, GDRelPath);
+                    end;
+
+                    if SkippedCount > 0 then
+                      DoLogSync('GoogleDrive: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
+                  end;
+                finally
+                  GDFileIds.Free;
+                  GDRelPaths.Free;
+                  GDSizes.Free;
+                  GDTimes.Free;
+                end;
+              end;
+            end;
+
+            if TaskDirection in [ctdUpload, ctdTwoWay] then
+            begin
+              DoLogSync('GoogleDrive: scanning local folder recursively for upload...', 0);
+              var LocalFiles: TArray<string>;
+              if TDirectory.Exists(TaskLocal) then
+                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
+              else
+                SetLength(LocalFiles, 0);
+
+              TotalCount := Length(LocalFiles);
+              var UploadedCount: Integer := 0;
+              var BaseFolderId: string := TaskRemoteFolderId;
+              if BaseFolderId = '' then
+                BaseFolderId := GDCli.Config.RootFolderId;
+              if BaseFolderId = '' then
+                BaseFolderId := 'root';
+
+              if (TaskRemoteFolderId = '') and (NormalizeCloudPath(TaskRemotePath) <> '') then
+              begin
+                var BaseParts := NormalizeCloudPath(TaskRemotePath).Split(['/']);
+                for var Part in BaseParts do
+                begin
+                  if Part = '' then
+                    Continue;
+                  var NextFolderId := GDCli.GetOrCreateFolder(BaseFolderId, Part);
+                  if NextFolderId = '' then
+                  begin
+                    DoLogSync('GoogleDrive: failed to ensure base folder ' + Part, 2);
+                    Break;
+                  end;
+                  BaseFolderId := NextFolderId;
+                end;
+              end;
+
+              var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
+              try
+                FolderCache.Add('', BaseFolderId);
+
+                for var LF in LocalFiles do
+                begin
+                  if CancelEvent.WaitFor(0) = wrSignaled then
+                  begin
+                    WasCancelled := True;
+                    Break;
+                  end;
+
+                  var RelPath := LF;
+                  if RelPath.StartsWith(TaskLocal, True) then
+                    RelPath := RelPath.Substring(Length(TaskLocal));
+                  if RelPath.StartsWith(PathDelim) then
+                    RelPath := RelPath.Substring(1);
+
+                  var FileName := TPath.GetFileName(LF);
+                  var RelDir := ExtractFilePath(RelPath).TrimRight(['\', '/']);
+                  var ParentFolderId := BaseFolderId;
+
+                  if RelDir <> '' then
+                  begin
+                    if not FolderCache.TryGetValue(RelDir.Replace('\', '/'), ParentFolderId) then
+                    begin
+                      var Parts := RelDir.Replace('\', '/').Split(['/']);
+                      var CurrentPath := '';
+                      var CurrentParentId := BaseFolderId;
+                      for var Part in Parts do
+                      begin
+                        if Part = '' then
+                          Continue;
+                        if CurrentPath <> '' then
+                          CurrentPath := CurrentPath + '/';
+                        CurrentPath := CurrentPath + Part;
+
+                        if not FolderCache.TryGetValue(CurrentPath, ParentFolderId) then
+                        begin
+                          ParentFolderId := GDCli.GetOrCreateFolder(CurrentParentId, Part);
+                          if ParentFolderId = '' then
+                          begin
+                            DoLogSync('GoogleDrive: failed to create folder ' + CurrentPath, 2);
+                            ParentFolderId := CurrentParentId;
+                          end
+                          else
+                            FolderCache.Add(CurrentPath, ParentFolderId);
+                        end;
+                        CurrentParentId := ParentFolderId;
+                      end;
+                    end;
+                  end;
+
+                  DoLogSync('GoogleDrive: uploading ' + RelPath, 0);
+                  var UploadResult := GDCli.UploadFromFile(ParentFolderId, FileName, LF);
+                  if UploadResult.Success then
+                  begin
+                    Inc(UploadedCount);
+                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
+                  end
+                  else
+                    DoLogSync('GoogleDrive: upload failed - ' + UploadResult.ErrorMessage, 2);
+                end;
+              finally
+                FolderCache.Free;
+              end;
+            end;
+          finally
+            FreeAndNil(GDCli);
           end;
         end
         else if TaskStorageType = cstBaiduPan then

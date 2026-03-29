@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### ✨ Changed
+- Project status is now documented as code-complete pending external validation; remaining open items are limited to public relay acceptance, real Google account verification, Linux/macOS real-machine validation, and manual acceptance
+- Google Drive is now wired into cloud-task create/auth/test/execute flow (`uGoogleDriveClient`, factory, form, task manager)
+- `TConnectionManager` now includes signaling-based WebRTC/P2P backend polling and fallback gating instead of a placeholder `ctWebRTC` branch
+- `TSyncScreenShare` / `TSyncthingScreenShareBridge` now route screen share through direct TCP first and WebRTC/P2P fallback when `WebRTC.SignalingServerURL` is configured
+- Screen-share Relay devices now expose signaling-aware labels and explicit failure reasons instead of falling back to a generic `ConnectFailed`
+- `uScreenCapture` / `uAudioCapture` now expose platform capability checks and non-Windows compile-safe fallback stubs instead of hard failing on Windows-only types
+- `uSyncthingRelay.TDirectConnection` now exposes platform capability checks and non-Windows compile-safe direct-TCP degradation instead of hard failing on Winsock-only symbols
+- Settings now expose a WebRTC signaling server URL field for screen-share/P2P configuration
+- Core platform helpers (`uOAuthPKCE`, `uPlatformUtils`, `uConnectionManager`, `uSTUNClient`) removed a first round of Windows-only dependencies from the bring-up path
 - Task card edit flow integrated in main UI (double-click and context menu share unified edit handling)
 - Local and remote task edit dialogs now support data backfill and save workflow
 - Cloud task edit flow added (load existing config, edit, save through `UpdateCloudTask`)
@@ -27,7 +36,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TTaskManager` now tracks local task worker threads and removes their queued main-thread callbacks before shutdown, preventing exit-phase hangs in combined suites
 
 ### 🧪 Testing
+- Added final local closure regression pass on 2026-03-30:
+  `build_tests.bat`
+  `TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`
+  `TestTCPTransfer = 37/37`
+  `TestTaskManager = 27/27`
+  `TestAtomicWrite = 9/9`
+  `TestSyncthingManagement = 7/7`
+  `TestCloudStorage.TTestCloudStorageFactory = 7/7`
+  `TestUIForms.TTestUIForms = 32/32`
+  `OmniSyncTests.exe --relay-acceptance help`
 - Rebuilt and reran DUnitX test suite on 2026-03-10
+- Added targeted Google Drive / ConnectionManager regression coverage on 2026-03-25:
+  `TestCloudStorage.TTestCloudStorageFactory = 7/7`
+  `TestUIForms.TTestUIForms = 30/30`
+  `TestTaskManager = 27/27`
+  `TestTCPTransfer.TTestConnectionManager = 11/11`
+- Added targeted screen-share bridge regression coverage on 2026-03-26:
+  `TestScreenShare = 38/38`
+- Added local signaling-server round-trip regression coverage on 2026-03-26:
+  `TestTCPTransfer.TTestSignalingClient = 2/2`
+- Added local hole-punching and data-path regression coverage on 2026-03-26:
+  `TestTCPTransfer.TTestP2PConnection = 1/1`
+  `TestTCPTransfer = 33/33`
 - Restored full `TestTaskManager` suite (removed historical `Ignore` markers) and extended `TestTaskManagerSmoke` concurrency coverage
 - Added UI edit-flow integration regression test for task-card edit pipeline (event -> form backfill -> save -> card refresh)
 - Added `TestStoragePaths` and duplicate-local-task regressions
@@ -35,10 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Current baseline: 322 found, 319 passed, 3 ignored, 0 failed, 0 errored
 
 ### 📝 Documentation
+- Updated `tasks.md`, `history.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
 - Aligned `README.md`, `tasks.md`, `history.md`, `Testing.md`, and `API_Reference.md` with current implementation status
 - Updated status of QuickShare `TThread.Queue` optimization (#34) to completed
 - Updated TaskManager AV issue (#39) to resolved with latest regression coverage
-- Clarified partial/in-progress areas (ConnectionManager WebRTC path, Syncthing relay protocol, Aliyun resumable APIs, Google Drive main-flow integration)
+- Clarified current scope boundaries after Google Drive main-flow integration and screen-share WebRTC main-path landing; Syncthing relay protocol, cross-process/NAT-like signaling hole-punching validation, Aliyun resumable APIs, and full non-Windows support remain open
+- Documented that `relay://` screen-share devices now stop early when signaling is missing and surface explicit WebRTC/P2P fallback failure reasons when relay tunneling is still unavailable
+- Documented that non-Windows screen/audio capture is now a compile-safe degraded path with explicit unsupported logs, not a completed runtime implementation
+- Documented that non-Windows direct TCP in `uSyncthingRelay` is now a compile-safe degraded path with explicit unsupported logs, not a completed runtime implementation
 
 ---
 

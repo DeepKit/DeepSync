@@ -11,7 +11,8 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
-  uCloudStorageInterface, uS3Client, uAliyunDriveClient;
+  uCloudStorageInterface, uS3Client, uAliyunDriveClient, uOneDriveClient,
+  uBaiduPanClient, uGoogleDriveClient;
 
 type
   /// <summary>云存储工厂</summary>
@@ -88,9 +89,12 @@ uses
 class constructor TCloudStorageFactory.Create;
 begin
   FRegisteredProviders := TDictionary<TCloudStorageType, TClass>.Create;
-  // 已支持：S3 及 阿里云盘（占位）
+  // 已支持：S3、阿里云盘、OneDrive、百度网盘、Google Drive
   FRegisteredProviders.Add(cstS3, TS3Client);
   FRegisteredProviders.Add(cstAliyunDrive, TAliyunDriveClient);
+  FRegisteredProviders.Add(cstOneDrive, TOneDriveClient);
+  FRegisteredProviders.Add(cstBaiduPan, TBaiduPanClient);
+  FRegisteredProviders.Add(cstGoogleDrive, TGoogleDriveClient);
 end;
 
 class destructor TCloudStorageFactory.Destroy;
@@ -174,6 +178,9 @@ var
   StorageType: string;
   Config: TS3Config;
   ACfg: TAliyunDriveConfig;
+  ODCfg: TOneDriveConfig;
+  BDCfg: TBaiduPanConfig;
+  GDCfg: TGoogleDriveConfig;
 begin
   Result := nil;
   JsonObj := TJSONObject.ParseJSONValue(AJsonConfig) as TJSONObject;
@@ -218,6 +225,44 @@ begin
       ACfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
       ACfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
       Result := TAliyunDriveClient.Create(ACfg, True);
+    end
+    else if SameText(StorageType, 'onedrive') then
+    begin
+      ODCfg := TOneDriveConfig.Create;
+      ODCfg.DisplayName := JsonObj.GetValue<string>('displayName', 'OneDrive');
+      ODCfg.ClientId := JsonObj.GetValue<string>('clientId', '');
+      ODCfg.RedirectUri := JsonObj.GetValue<string>('redirectUri', 'http://localhost');
+      ODCfg.AccessToken := JsonObj.GetValue<string>('accessToken', '');
+      ODCfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
+      ODCfg.DriveId := JsonObj.GetValue<string>('driveId', '');
+      ODCfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
+      Result := TOneDriveClient.Create(ODCfg, True);
+    end
+    else if SameText(StorageType, 'baidupan') or SameText(StorageType, 'baidu') then
+    begin
+      BDCfg := TBaiduPanConfig.Create;
+      BDCfg.DisplayName := JsonObj.GetValue<string>('displayName', 'BaiduPan');
+      BDCfg.AppKey := JsonObj.GetValue<string>('appKey', '');
+      BDCfg.SecretKey := JsonObj.GetValue<string>('secretKey', '');
+      BDCfg.AccessToken := JsonObj.GetValue<string>('accessToken', '');
+      BDCfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
+      BDCfg.RemotePath := JsonObj.GetValue<string>('remotePath', '/apps/OmniSync');
+      BDCfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
+      Result := TBaiduPanClient.Create(BDCfg, True);
+    end
+    else if SameText(StorageType, 'googledrive') or SameText(StorageType, 'gdrive') or
+      SameText(StorageType, 'google_drive') then
+    begin
+      GDCfg := TGoogleDriveConfig.Create;
+      GDCfg.DisplayName := JsonObj.GetValue<string>('displayName', 'GoogleDrive');
+      GDCfg.ClientId := JsonObj.GetValue<string>('clientId', '');
+      GDCfg.ClientSecret := JsonObj.GetValue<string>('clientSecret', '');
+      GDCfg.RedirectUri := JsonObj.GetValue<string>('redirectUri', 'http://localhost');
+      GDCfg.AccessToken := JsonObj.GetValue<string>('accessToken', '');
+      GDCfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
+      GDCfg.RootFolderId := JsonObj.GetValue<string>('rootFolderId', 'root');
+      GDCfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
+      Result := TGoogleDriveClient.Create(GDCfg, True);
     end
     else
       raise ECloudStorageException.Create('UNSUPPORTED_TYPE', 

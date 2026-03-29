@@ -8,7 +8,6 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.SyncObjs,
   System.Diagnostics,
-  Winapi.Windows,
   IdContext, IdTCPServer, IdGlobal, IdIOHandler,
   uScreenCapture, uAudioCapture, uAdaptiveEncoder, uScreenShareProtocol;
 
@@ -145,7 +144,7 @@ type
     // 捕获源设置
     procedure SetCaptureFullScreen;
     procedure SetCaptureMonitor(MonitorIndex: Integer);
-    procedure SetCaptureWindow(WndHandle: HWND);
+    procedure SetCaptureWindow(WndHandle: TCaptureWindowHandle);
     function GetMonitors: TArray<TMonitorInfo>;
     function GetWindows: TArray<TWindowInfo>;
     
@@ -188,6 +187,11 @@ implementation
 
 uses
   UniBase.i18n;
+
+function GetScreenShareServerTickCount: UInt64;
+begin
+  Result := TThread.GetTickCount;
+end;
 
 
 { TScreenShareClient }
@@ -300,6 +304,11 @@ function TScreenShareServer.Start: Boolean;
 begin
   Result := False;
   if FRunning then Exit(True);
+  if not TScreenCapture.IsSupported then
+  begin
+    DoLog(T('ScreenShare.ScreenCaptureUnsupported'));
+    Exit;
+  end;
   
   try
     FTCPServer.DefaultPort := FPort;
@@ -311,7 +320,9 @@ begin
     // 启动音频采集
     if FAudioEnabled then
     begin
-      if FAudioCapture.Start then
+      if not TAudioCapture.IsSupported then
+        DoLog(T('ScreenShare.AudioCaptureUnsupported'))
+      else if FAudioCapture.Start then
         DoLog(T('ScreenShare.AudioCaptureStarted'))
       else
         DoLog(T('ScreenShare.AudioCaptureStartFailed'));
@@ -363,7 +374,7 @@ end;
 procedure TScreenShareServer.StartCaptureThread;
 begin
   FAdaptiveEncoder.Reset;
-  FLastStatsUpdate := GetTickCount64;
+  FLastStatsUpdate := GetScreenShareServerTickCount;
   
   FCaptureThread := TThread.CreateAnonymousThread(
     procedure
@@ -385,7 +396,7 @@ begin
           if ShouldSkipFrame then
           begin
             FAdaptiveEncoder.RecordDroppedFrame;
-            Sleep(FrameInterval div 2);  // 省略一半时间
+            TThread.Sleep(FrameInterval div 2);  // 省略一半时间
             Continue;
           end;
           
@@ -398,13 +409,13 @@ begin
           FScreenCapture.JPEGQuality := CurrentQuality;
           FScreenCapture.EnableDelta := FEnableDeltaFrame;
           
-          StartTime := GetTickCount64;
+          StartTime := GetScreenShareServerTickCount;
           
           // 捕获帧（支持增量编码）
           if FEnableDeltaFrame then
           begin
             FrameData := FScreenCapture.CaptureFrame;
-            EncodeTime := GetTickCount64 - StartTime;
+            EncodeTime := GetScreenShareServerTickCount - StartTime;
             
             if FrameData.FullWidth > 0 then
             begin
@@ -420,7 +431,7 @@ begin
           begin
             // 传统全帧模式
             var Stream := FScreenCapture.CaptureToJPEG;
-            EncodeTime := GetTickCount64 - StartTime;
+            EncodeTime := GetScreenShareServerTickCount - StartTime;
             
             if Stream <> nil then
             begin
@@ -437,7 +448,7 @@ begin
           FAdaptiveEncoder.RecordQueueDepth(FCurrentQueueDepth);
           
           // 更新统计
-          Now := GetTickCount64;
+          Now := GetScreenShareServerTickCount;
           if Now - FLastStatsUpdate >= FStatsUpdateInterval then
           begin
             FLastStatsUpdate := Now;
@@ -448,7 +459,7 @@ begin
             DoLog(TFmt('ScreenShare.CaptureErrorFmt', [E.Message]));
         end;
         
-        Sleep(FrameInterval);
+        TThread.Sleep(FrameInterval);
       end;
     end);
   FCaptureThread.FreeOnTerminate := False;
@@ -688,7 +699,7 @@ end;
 procedure TScreenShareServer.TCPServerExecute(AContext: TIdContext);
 begin
   // 保持连接活跃，实际数据由 BroadcastFrame 发送
-  Sleep(100);
+  TThread.Sleep(100);
 end;
 
 procedure TScreenShareServer.AuthorizeDevice(const ADeviceID: string);
@@ -815,7 +826,7 @@ begin
     FScreenCapture.SetCaptureMonitor(MonitorIndex);
 end;
 
-procedure TScreenShareServer.SetCaptureWindow(WndHandle: HWND);
+procedure TScreenShareServer.SetCaptureWindow(WndHandle: TCaptureWindowHandle);
 begin
   if Assigned(FScreenCapture) then
     FScreenCapture.SetCaptureWindow(WndHandle);

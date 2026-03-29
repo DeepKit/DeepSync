@@ -11,7 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Memo, FMX.Memo.Types, FMX.ScrollBox,
-  uAppTheme, uScreenCapture, uSyncthingModels, uSyncthingAPI,
+  uAppTheme, uScreenCapture, uAudioCapture, uSyncthingModels, uSyncthingAPI,
   uSyncScreenShare, uSyncthingRelay, uScreenShareToolbarForm;
 
 type
@@ -68,14 +68,17 @@ type
     procedure RefreshConnectedDevices;
     procedure LoadDevices(ADevices: TObjectList<TSTDevice>);
     procedure LoadConnectedDevices;
+    procedure UpdateBroadcastCapabilityUI;
     procedure UpdateStatus;
     procedure AddLog(const Msg: string);
     procedure HandleScreenShareLog(Sender: TObject; const Msg: string);
     procedure HandleScreenShareState(Sender: TObject; Connected: Boolean);
     procedure HandleScreenShareStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
     procedure OnDeviceCheckChange(Sender: TObject);
+    function HasWebRTCSignalingConfigured: Boolean;
     function GetSelectedDeviceID: string;
     function GetDeviceDisplayName(const ADeviceID: string): string;
+    function TryGetConnectedDeviceInfo(const ADeviceID: string; out AInfo: TDeviceConnectionInfo): Boolean;
     procedure EnsureToolbar;
     procedure HandleToolbarStopRequested(Sender: TObject);
     procedure HandleToolbarCursorChanged(Sender: TObject; Enabled: Boolean);
@@ -94,7 +97,7 @@ implementation
 {$R *.fmx}
 
 uses
-  uScreenViewerForm, UniBase.i18n;
+  uScreenViewerForm, UniBase.i18n, UniBase.Config;
 
 procedure TScreenShareForm.FormCreate(Sender: TObject);
 begin
@@ -107,13 +110,17 @@ begin
   
   ApplyTheme;
   InitializeUI;
+  UpdateBroadcastCapabilityUI;
   
   // 延迟加载捕获源，避免阻塞UI
-  TThread.ForceQueue(nil,
-    procedure
-    begin
-      RefreshCaptureSources;
-    end);
+  if TScreenCapture.IsSupported then
+    TThread.ForceQueue(nil,
+      procedure
+      begin
+        RefreshCaptureSources;
+      end)
+  else
+    RefreshCaptureSources;
 end;
 
 procedure TScreenShareForm.FormDestroy(Sender: TObject);
@@ -180,10 +187,7 @@ begin
     CheckBox.StyledSettings := [];
     CheckBox.TextSettings.FontColor := TAppTheme.TextPrimary;
     
-    if Info.IsRelay then
-      CheckBox.Text := TFmt('ScreenShare.DeviceRelay', [Info.DeviceName])
-    else
-      CheckBox.Text := TFmt('ScreenShare.DeviceDirect', [Info.DeviceName]);
+    CheckBox.Text := GetScreenShareDeviceDisplayText(Info, HasWebRTCSignalingConfigured);
     
     FDeviceCheckBoxes.Add(Info.DeviceID, CheckBox);
   end;
@@ -272,6 +276,14 @@ var
 begin
   ComboSource.Clear;
   FCaptureSources.Clear;
+
+  if not TScreenCapture.IsSupported then
+  begin
+    ComboSource.Items.Add(T('ScreenShare.ScreenCaptureUnsupported'));
+    ComboSource.ItemIndex := 0;
+    AddLog(T('ScreenShare.ScreenCaptureUnsupported'));
+    Exit;
+  end;
   
   Capture := TScreenCapture.Create;
   try
@@ -334,8 +346,53 @@ begin
   RefreshCaptureSources;
 end;
 
+procedure TScreenShareForm.UpdateBroadcastCapabilityUI;
+var
+  CaptureSupported: Boolean;
+  AudioSupported: Boolean;
+begin
+  CaptureSupported := TScreenCapture.IsSupported;
+  AudioSupported := TAudioCapture.IsSupported;
+
+  BtnStartStop.Enabled := CaptureSupported;
+  BtnStartStop.Opacity := 1.0;
+  if not CaptureSupported then
+    BtnStartStop.Opacity := 0.55;
+
+  ComboSource.Enabled := CaptureSupported;
+  ComboSource.Opacity := 1.0;
+  if not CaptureSupported then
+    ComboSource.Opacity := 0.6;
+
+  BtnRefreshSource.Enabled := CaptureSupported;
+  BtnRefreshSource.Opacity := 1.0;
+  if not CaptureSupported then
+    BtnRefreshSource.Opacity := 0.55;
+
+  TrackFrameRate.Enabled := CaptureSupported;
+  TrackQuality.Enabled := CaptureSupported;
+
+  if not AudioSupported then
+    ChkAudio.IsChecked := False;
+  ChkAudio.Enabled := CaptureSupported and AudioSupported;
+end;
+
 procedure TScreenShareForm.UpdateStatus;
 begin
+  if not TScreenCapture.IsSupported then
+  begin
+    LblStatus.Text := T('ScreenShare.ScreenCaptureUnsupported');
+    LblStatus.TextSettings.FontColor := TAppTheme.Warning;
+    LblBtnStartStop.Text := T('ScreenShare.StartShare');
+    BtnStartStop.Fill.Color := TAppTheme.BgInput;
+    if Assigned(FToolbar) then
+    begin
+      FToolbar.UpdateShareState(False);
+      FToolbar.Hide;
+    end;
+    Exit;
+  end;
+
   if FIsSharing then
   begin
     LblStatus.Text := TFmt('ScreenShare.StatusSharingPortFmt', [9528]);
@@ -475,6 +532,11 @@ begin
     ListDevices.ItemIndex := ActiveCheckBox.Parent.Index;
 end;
 
+function TScreenShareForm.HasWebRTCSignalingConfigured: Boolean;
+begin
+  Result := Trim(GetConfig('WebRTC.SignalingServerURL', '')) <> '';
+end;
+
 function TScreenShareForm.GetSelectedDeviceID: string;
 var
   Pair: TPair<string, TCheckBox>;
@@ -503,6 +565,29 @@ begin
       Exit;
     end;
   end;
+end;
+
+function TScreenShareForm.TryGetConnectedDeviceInfo(const ADeviceID: string;
+  out AInfo: TDeviceConnectionInfo): Boolean;
+var
+  Info: TDeviceConnectionInfo;
+begin
+  for Info in FConnectedDevices do
+  begin
+    if SameText(Info.DeviceID, ADeviceID) then
+    begin
+      AInfo := Info;
+      Exit(True);
+    end;
+  end;
+
+  AInfo.DeviceID := '';
+  AInfo.DeviceName := '';
+  AInfo.Address := '';
+  AInfo.Connected := False;
+  AInfo.IsRelay := False;
+  AInfo.Paused := False;
+  Result := False;
 end;
 
 procedure TScreenShareForm.BtnStartStopClick(Sender: TObject);
@@ -581,6 +666,7 @@ end;
 procedure TScreenShareForm.BtnConnectClick(Sender: TObject);
 var
   DeviceID: string;
+  Info: TDeviceConnectionInfo;
   ViewerForm: TScreenViewerForm;
 begin
   if not Assigned(FSyncthingAPI) then
@@ -598,6 +684,13 @@ begin
   end;
 
   AddLog(TFmt('ScreenShare.ConnectingTo', [GetDeviceDisplayName(DeviceID)]));
+
+  if TryGetConnectedDeviceInfo(DeviceID, Info) and Info.IsRelay and
+     (not HasWebRTCSignalingConfigured) then
+  begin
+    AddLog(T('ScreenShare.RelayConnectNeedsSignaling'));
+    Exit;
+  end;
 
   // 创建观看窗口
   ViewerForm := TScreenViewerForm.Create(Application);

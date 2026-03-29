@@ -29,7 +29,7 @@ var
   BtnOK: TButton;
   BtnCancel: TButton;
 begin
-  Result := TForm.Create(nil);
+  Result := TForm.CreateNew(nil);
   Result.Width := 420;
   Result.Height := 220;
   Result.Position := TFormPosition.ScreenCenter;

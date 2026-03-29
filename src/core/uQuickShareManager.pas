@@ -9,9 +9,6 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.DateUtils, System.SyncObjs, System.Types, System.StrUtils,
   System.NetEncoding,
-  {$IFDEF MSWINDOWS}
-  Winapi.Windows,
-  {$ENDIF}
   UniBase.i18n, UniBase.Manager, UniBase.MRU, UniBase.Types,
   uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock, uSoundNotification, uAppConfig,
   uQuickShareCrypto;
@@ -955,7 +952,7 @@ begin
       while not FStopWatch do
       begin
         ScanForNewFiles;
-        Sleep(2000);  // 每2秒扫描一次
+        TThread.Sleep(2000);  // 每2秒扫描一次
       end;
     end);
   FWatchThread.FreeOnTerminate := False;

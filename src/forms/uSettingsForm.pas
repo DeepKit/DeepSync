@@ -79,6 +79,8 @@ type
     FEditSyncthingPath: TEdit;
     FBtnBrowseSyncthing: TRectangle;
     FLblBtnBrowseSyncthing: TLabel;
+    FLblWebRTCSignalingURL: TLabel;
+    FEditWebRTCSignalingURL: TEdit;
     FLblRemoteHint: TLabel;
     // 快传设置
     FLayoutQuickShare: TLayout;
@@ -151,6 +153,13 @@ uses
   , FMX.Platform, System.Rtti, UniBase.i18n, UniBase.Config, UniBase.Manager,
   FMX.DialogService;
 
+function Tr(const Key, Fallback: string): string;
+begin
+  Result := T(Key);
+  if SameText(Result, Key) or (Trim(Result) = '') then
+    Result := Fallback;
+end;
+
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
   {$IFDEF MSWINDOWS}
@@ -173,7 +182,7 @@ begin
   FLayoutRemote := TLayout.Create(Self);
   FLayoutRemote.Parent := ScrollContent;
   FLayoutRemote.Align := TAlignLayout.Top;
-  FLayoutRemote.Height := 190;
+  FLayoutRemote.Height := 245;
   FLayoutRemote.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
   
   // 分组标题
@@ -291,11 +300,29 @@ begin
   FLblBtnBrowseSyncthing.HitTest := False;
   FLblBtnBrowseSyncthing.Text := T('Common.Browse');
 
+  FLblWebRTCSignalingURL := TLabel.Create(Self);
+  FLblWebRTCSignalingURL.Parent := FLayoutRemote;
+  FLblWebRTCSignalingURL.Position.X := 10;
+  FLblWebRTCSignalingURL.Position.Y := 145;
+  FLblWebRTCSignalingURL.Width := 220;
+  FLblWebRTCSignalingURL.StyledSettings := [];
+  FLblWebRTCSignalingURL.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblWebRTCSignalingURL.Text := Tr('Settings.WebRTCSignalingURL', 'WebRTC Signaling URL');
+
+  FEditWebRTCSignalingURL := TEdit.Create(Self);
+  FEditWebRTCSignalingURL.Parent := FLayoutRemote;
+  FEditWebRTCSignalingURL.Position.X := 10;
+  FEditWebRTCSignalingURL.Position.Y := 165;
+  FEditWebRTCSignalingURL.Width := 485;
+  FEditWebRTCSignalingURL.Height := 28;
+  FEditWebRTCSignalingURL.TextPrompt :=
+    Tr('Settings.WebRTCSignalingURLHint', 'Optional, e.g. http://127.0.0.1:8080');
+
   // 帮助说明
   FLblRemoteHint := TLabel.Create(Self);
   FLblRemoteHint.Parent := FLayoutRemote;
   FLblRemoteHint.Position.X := 10;
-  FLblRemoteHint.Position.Y := 142;
+  FLblRemoteHint.Position.Y := 198;
   FLblRemoteHint.Width := 450;
   FLblRemoteHint.Height := 36;
   FLblRemoteHint.WordWrap := True;
@@ -938,6 +965,8 @@ begin
 
   if Assigned(FEditSyncthingPath) then
     FEditSyncthingPath.Text := GetConfig('Syncthing.Path', '');
+  if Assigned(FEditWebRTCSignalingURL) then
+    FEditWebRTCSignalingURL.Text := GetConfig('WebRTC.SignalingServerURL', '');
   
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
@@ -1052,6 +1081,8 @@ begin
 
   if Assigned(FEditSyncthingPath) then
     SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));
+  if Assigned(FEditWebRTCSignalingURL) then
+    SetConfig('WebRTC.SignalingServerURL', Trim(FEditWebRTCSignalingURL.Text));
 
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then

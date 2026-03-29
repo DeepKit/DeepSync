@@ -86,6 +86,7 @@ type
     procedure ProcessPacket(const APacket: TScreenSharePacket);
     procedure UpdateStats;
     function GetConnected: Boolean;
+    function GetLastConnectError: string;
     procedure InitLocalIdentity;
   public
     constructor Create(AAPI: TSyncthingAPI; AMode: TSyncScreenShareMode);
@@ -112,6 +113,7 @@ type
     property Mode: TSyncScreenShareMode read FMode;
     property Running: Boolean read FRunning;
     property Connected: Boolean read GetConnected;
+    property LastConnectError: string read GetLastConnectError;
     
     property FrameRate: Integer read FFrameRate write FFrameRate;
     property JPEGQuality: Integer read FJPEGQuality write FJPEGQuality;
@@ -137,9 +139,29 @@ type
 implementation
 
 uses
-  Winapi.Windows,
-  UniBase.i18n,
+  FMX.Platform,
+  UniBase.i18n, UniBase.Config,
   uSyncthingModels;
+
+function GetScreenShareTickCount: UInt64;
+begin
+  Result := TThread.GetTickCount;
+end;
+
+function TryGetScreenShareCursorPos(out APoint: TPoint): Boolean;
+var
+  MouseService: IFMXMouseService;
+  MousePos: TPointF;
+begin
+  APoint := Point(0, 0);
+  Result := TPlatformServices.Current.SupportsPlatformService(
+    IFMXMouseService, MouseService);
+  if not Result then
+    Exit;
+
+  MousePos := MouseService.GetMousePos;
+  APoint := Point(Round(MousePos.X), Round(MousePos.Y));
+end;
 
 { TSyncScreenShare }
 
@@ -164,6 +186,8 @@ begin
   
   // 创建桥接
   FBridge := TSyncthingScreenShareBridge.Create(AAPI);
+  FBridge.LocalDeviceID := FLocalDeviceID;
+  FBridge.SignalingServerURL := Trim(GetConfig('WebRTC.SignalingServerURL', ''));
   FBridge.OnDataReceived := HandleBridgeData;
   FBridge.OnStateChanged := HandleBridgeState;
   
@@ -287,7 +311,12 @@ begin
     begin
       // 观看端：开始播放音频
       if FAudioEnabled and Assigned(FAudioPlayer) then
-        FAudioPlayer.Open;
+      begin
+        if TAudioPlayer.IsSupported then
+          FAudioPlayer.Open
+        else
+          DoLog(T('ScreenShare.AudioPlaybackUnsupported'));
+      end;
         
       // 请求关键帧
       RequestKeyFrame;
@@ -326,6 +355,11 @@ begin
   Result := False;
   if FMode <> ssmBroadcaster then Exit;
   if FRunning then Exit;
+  if not TScreenCapture.IsSupported then
+  begin
+    DoLog(T('ScreenShare.ScreenCaptureUnsupported'));
+    Exit;
+  end;
   
   FBridge.OnLog := FOnLog;
   
@@ -341,7 +375,7 @@ begin
   FFrameCount := 0;
   FStatFrameCount := 0;
   FBytesSent := 0;
-  FLastStatsTime := GetTickCount64;
+  FLastStatsTime := GetScreenShareTickCount;
   
   // 启动捕获线程
   FCaptureThread := TThread.CreateAnonymousThread(CaptureLoop);
@@ -350,7 +384,15 @@ begin
   
   // 启动音频捕获
   if FAudioEnabled and Assigned(FAudioCapture) then
-    FAudioCapture.Start;
+  begin
+    if TAudioCapture.IsSupported then
+    begin
+      if not FAudioCapture.Start then
+        DoLog(T('ScreenShare.AudioCaptureStartFailed'));
+    end
+    else
+      DoLog(T('ScreenShare.AudioCaptureUnsupported'));
+  end;
   
   DoLog(T('ScreenShare.BroadcastStarted'));
   Result := True;
@@ -368,15 +410,20 @@ begin
   
   FRunning := True;
   FBytesReceived := 0;
-  FLastStatsTime := GetTickCount64;
+  FLastStatsTime := GetScreenShareTickCount;
   
   Result := FBridge.ConnectToDevice(ADeviceID, APort);
   
   if not Result then
-  begin
     FRunning := False;
-    DoLog(T('ScreenShare.ConnectFailed'));
-  end;
+end;
+
+function TSyncScreenShare.GetLastConnectError: string;
+begin
+  if Assigned(FBridge) then
+    Result := FBridge.LastConnectError
+  else
+    Result := '';
 end;
 
 procedure TSyncScreenShare.Stop;
@@ -432,7 +479,7 @@ begin
       // 检查是否有连接
       if not FBridge.Connected then
       begin
-        Sleep(100);
+        TThread.Sleep(100);
         Continue;
       end;
       
@@ -477,7 +524,7 @@ begin
         ScreenRect := FScreenCapture.CaptureRect;
         if (ScreenRect.Width > 0) and (ScreenRect.Height > 0) then
         begin
-          if GetCursorPos(CursorPos) then
+          if TryGetScreenShareCursorPos(CursorPos) then
           begin
             XNorm := (CursorPos.X - ScreenRect.Left) / ScreenRect.Width;
             YNorm := (CursorPos.Y - ScreenRect.Top) / ScreenRect.Height;
@@ -489,7 +536,7 @@ begin
       // 更新统计
       UpdateStats;
       
-      Sleep(FrameInterval);
+      TThread.Sleep(FrameInterval);
     except
       on E: Exception do
         DoLog(TFmt('ScreenShare.CaptureErrorFmt', [E.Message]));
@@ -674,7 +721,7 @@ var
   Elapsed: UInt64;
   Bytes: Int64;
 begin
-  Now := GetTickCount64;
+  Now := GetScreenShareTickCount;
   Elapsed := Now - FLastStatsTime;
   
   if Elapsed >= 1000 then
@@ -712,7 +759,7 @@ begin
     cstMonitor:
       FScreenCapture.SetCaptureMonitor(Integer(AIndex));
     cstWindow:
-      FScreenCapture.SetCaptureWindow(HWND(AIndex));
+      FScreenCapture.SetCaptureWindow(TCaptureWindowHandle(AIndex));
     cstRegion:
       ;
   end;

@@ -41,6 +41,7 @@ type
     FUDPClient: TIdUDPClient;
     FUDPServer: TIdUDPServer;
     FLock: TCriticalSection;
+    FUseStun: Boolean;
     
     FLocalCandidates: TList<TICECandidate>;
     FRemoteCandidates: TList<TICECandidate>;
@@ -60,6 +61,7 @@ type
     procedure DoStateChanged(State: TP2PConnectionState);
     procedure SetState(Value: TP2PConnectionState);
     procedure GatherLocalCandidates;
+    function GetBoundPort: Word;
     procedure StartHolePunching;
     procedure StopHolePunching;
     procedure UDPServerRead(AThread: TIdUDPListenerThread; 
@@ -88,6 +90,7 @@ type
     property RemoteID: string read FRemoteID;
     property State: TP2PConnectionState read FState;
     property Connected: Boolean read FConnected;
+    property UseStun: Boolean read FUseStun write FUseStun;
     
     property OnStateChanged: TOnP2PStateChanged read FOnStateChanged write FOnStateChanged;
     property OnDataReceived: TOnP2PDataReceived read FOnDataReceived write FOnDataReceived;
@@ -105,6 +108,8 @@ type
     destructor Destroy; override;
     
     procedure SendSignal(const ToID, Message: string);
+    procedure RegisterPresence;
+    function PollOnce: Boolean;
     procedure Poll;
     
     property OnMessage: TProc<string, string> read FOnMessage write FOnMessage;
@@ -126,6 +131,9 @@ implementation
 uses
   System.Net.HttpClient, IdException, UniBase.i18n;
 
+const
+  SIGNALING_HTTP_TIMEOUT_MS = 3000;
+
 { TP2PConnection }
 
 constructor TP2PConnection.Create(const ALocalID: string);
@@ -135,6 +143,7 @@ begin
   FState := p2pDisconnected;
   FRunning := False;
   FConnected := False;
+  FUseStun := True;
   
   FLock := TCriticalSection.Create;
   FLocalCandidates := TList<TICECandidate>.Create;
@@ -192,30 +201,47 @@ procedure TP2PConnection.GatherLocalCandidates;
 var
   STUNResult: TSTUNResult;
   Candidate: TICECandidate;
+  BoundPort: Word;
 begin
   FLocalCandidates.Clear;
+  BoundPort := GetBoundPort;
   
   // 1. Host 候选（本地地址）
   Candidate.IP := TSTUNClient.GetLocalIP;
-  Candidate.Port := FUDPServer.DefaultPort;
+  Candidate.Port := BoundPort;
   Candidate.CandidateType := 'host';
   Candidate.Priority := 100;
   FLocalCandidates.Add(Candidate);
   DoLog(TFmt('P2P.HostCandidateFmt', [Candidate.IP, Candidate.Port]));
   
   // 2. Server Reflexive 候选（通过 STUN 获取公网地址）
-  STUNResult := FSTUNClient.GetPublicAddress;
-  if STUNResult.Success then
+  if FUseStun then
   begin
-    Candidate.IP := STUNResult.PublicIP;
-    Candidate.Port := STUNResult.PublicPort;
-    Candidate.CandidateType := 'srflx';
-    Candidate.Priority := 50;
-    FLocalCandidates.Add(Candidate);
-    DoLog(TFmt('P2P.SrflxCandidateFmt', [Candidate.IP, Candidate.Port]));
-  end
+    STUNResult := FSTUNClient.GetPublicAddress;
+    if STUNResult.Success then
+    begin
+      Candidate.IP := STUNResult.PublicIP;
+      Candidate.Port := STUNResult.PublicPort;
+      Candidate.CandidateType := 'srflx';
+      Candidate.Priority := 50;
+      FLocalCandidates.Add(Candidate);
+      DoLog(TFmt('P2P.SrflxCandidateFmt', [Candidate.IP, Candidate.Port]));
+    end
+    else
+      DoLog(TFmt('P2P.STUNQueryFailedFmt', [STUNResult.ErrorMsg]));
+  end;
+end;
+
+function TP2PConnection.GetBoundPort: Word;
+begin
+  Result := 0;
+  if not Assigned(FUDPServer) then
+    Exit;
+
+  if FUDPServer.Active and (FUDPServer.Bindings.Count > 0) then
+    Result := FUDPServer.Bindings[0].Port
   else
-    DoLog(TFmt('P2P.STUNQueryFailedFmt', [STUNResult.ErrorMsg]));
+    Result := FUDPServer.DefaultPort;
 end;
 
 function TP2PConnection.CreateOffer: string;
@@ -224,14 +250,16 @@ var
   CandidatesArray: TJSONArray;
   Candidate: TICECandidate;
   CandObj: TJSONObject;
+  BoundPort: Word;
 begin
   // 启动 UDP 服务器
   if not FUDPServer.Active then
   begin
     FUDPServer.DefaultPort := 0;  // 让系统分配端口
     FUDPServer.Active := True;
-    DoLog(TFmt('P2P.UDPServerStartedFmt', [FUDPServer.DefaultPort]));
   end;
+  BoundPort := GetBoundPort;
+  DoLog(TFmt('P2P.UDPServerStartedFmt', [BoundPort]));
   
   // 收集候选
   GatherLocalCandidates;
@@ -241,7 +269,7 @@ begin
   try
     JSON.AddPair('type', 'offer');
     JSON.AddPair('from', FLocalID);
-    JSON.AddPair('port', TJSONNumber.Create(FUDPServer.DefaultPort));
+    JSON.AddPair('port', TJSONNumber.Create(BoundPort));
     
     CandidatesArray := TJSONArray.Create;
     for Candidate in FLocalCandidates do
@@ -268,6 +296,7 @@ var
   CandObj: TJSONObject;
   Candidate: TICECandidate;
   I: Integer;
+  BoundPort: Word;
 begin
   // 解析 Offer
   OfferJSON := TJSONObject.ParseJSONValue(OfferSDP) as TJSONObject;
@@ -305,8 +334,9 @@ begin
   begin
     FUDPServer.DefaultPort := 0;
     FUDPServer.Active := True;
-    DoLog(TFmt('P2P.UDPServerStartedFmt', [FUDPServer.DefaultPort]));
   end;
+  BoundPort := GetBoundPort;
+  DoLog(TFmt('P2P.UDPServerStartedFmt', [BoundPort]));
   
   // 收集本地候选
   GatherLocalCandidates;
@@ -316,7 +346,7 @@ begin
   try
     JSON.AddPair('type', 'answer');
     JSON.AddPair('from', FLocalID);
-    JSON.AddPair('port', TJSONNumber.Create(FUDPServer.DefaultPort));
+    JSON.AddPair('port', TJSONNumber.Create(BoundPort));
     
     RespCandidates := TJSONArray.Create;
     for Candidate in FLocalCandidates do
@@ -466,9 +496,7 @@ begin
           begin
             Candidate := FRemoteCandidates[I];
             try
-              FUDPClient.Host := Candidate.IP;
-              FUDPClient.Port := Candidate.Port;
-              FUDPClient.SendBuffer(PunchData);
+              FUDPServer.SendBuffer(Candidate.IP, Candidate.Port, PunchData);
             except
             end;
           end;
@@ -689,9 +717,7 @@ begin
   while not FConnected and (MilliSecondsBetween(Now, StartTime) < 2000) do
   begin
     try
-      FUDPClient.Host := IP;
-      FUDPClient.Port := Port;
-      FUDPClient.SendBuffer(PunchData);
+      FUDPServer.SendBuffer(IP, Port, PunchData);
     except
       // 忽略发送错误
     end;
@@ -711,7 +737,9 @@ end;
 constructor TSignalingClient.Create(const AServerURL, ALocalID: string);
 begin
   inherited Create;
-  FServerURL := AServerURL;
+  FServerURL := Trim(AServerURL);
+  while (FServerURL <> '') and (FServerURL[Length(FServerURL)] = '/') do
+    Delete(FServerURL, Length(FServerURL), 1);
   FLocalID := ALocalID;
 end;
 
@@ -728,6 +756,8 @@ var
 begin
   HTTP := THTTPClient.Create;
   try
+    HTTP.ConnectionTimeout := SIGNALING_HTTP_TIMEOUT_MS;
+    HTTP.ResponseTimeout := SIGNALING_HTTP_TIMEOUT_MS;
     JSON := TJSONObject.Create;
     try
       JSON.AddPair('from', FLocalID);
@@ -749,18 +779,56 @@ begin
   end;
 end;
 
-procedure TSignalingClient.Poll;
+procedure TSignalingClient.RegisterPresence;
+var
+  HTTP: THTTPClient;
+  Content: TStringStream;
+  JSON: TJSONObject;
+  Info: TJSONObject;
+begin
+  HTTP := THTTPClient.Create;
+  try
+    HTTP.ConnectionTimeout := SIGNALING_HTTP_TIMEOUT_MS;
+    HTTP.ResponseTimeout := SIGNALING_HTTP_TIMEOUT_MS;
+
+    JSON := TJSONObject.Create;
+    try
+      JSON.AddPair('id', FLocalID);
+      Info := TJSONObject.Create;
+      Info.AddPair('client', 'OmniSync');
+      JSON.AddPair('info', Info);
+
+      Content := TStringStream.Create(JSON.ToJSON, TEncoding.UTF8);
+      try
+        HTTP.ContentType := 'application/json';
+        HTTP.Post(FServerURL + '/register', Content);
+      finally
+        Content.Free;
+      end;
+    finally
+      JSON.Free;
+    end;
+  finally
+    HTTP.Free;
+  end;
+end;
+
+function TSignalingClient.PollOnce: Boolean;
 var
   HTTP: THTTPClient;
   Response: IHTTPResponse;
   JSON: TJSONObject;
   FromID, Msg: string;
 begin
+  Result := False;
   HTTP := THTTPClient.Create;
   try
+    HTTP.ConnectionTimeout := SIGNALING_HTTP_TIMEOUT_MS;
+    HTTP.ResponseTimeout := SIGNALING_HTTP_TIMEOUT_MS;
     Response := HTTP.Get(FServerURL + '/poll?id=' + FLocalID);
     if Response.StatusCode = 200 then
     begin
+      Result := True;
       JSON := TJSONObject.ParseJSONValue(Response.ContentAsString) as TJSONObject;
       if JSON <> nil then
       try
@@ -775,6 +843,11 @@ begin
   finally
     HTTP.Free;
   end;
+end;
+
+procedure TSignalingClient.Poll;
+begin
+  PollOnce;
 end;
 
 end.

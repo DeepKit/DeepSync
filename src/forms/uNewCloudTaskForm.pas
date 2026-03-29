@@ -13,11 +13,8 @@ uses
   FMX.Effects,
   UniBase.i18n,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
-  uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient, uCloudPathBrowserForm
-  {$IFDEF MSWINDOWS}
-  , Winapi.ShellAPI, Winapi.Windows
-  {$ENDIF}
-  ;
+  uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient,
+  uGoogleDriveClient, uCloudPathBrowserForm, uPlatformUtils;
 
 type
   TCloudTaskDirection = (ctdUpload, ctdDownload, ctdTwoWay);
@@ -55,6 +52,9 @@ type
     // Authentication (OneDrive)
     OneDriveClientId: string;
     OneDriveRedirectUri: string;
+    // Authentication (Google Drive)
+    GoogleDriveClientSecret: string;
+    GoogleDriveRedirectUri: string;
     // Authentication (BaiduPan)
     BaiduPanAppKey: string;
     BaiduPanSecretKey: string;
@@ -168,6 +168,7 @@ begin
     cstAliyunDrive: ComboStorageType.ItemIndex := 1;
     cstOneDrive: ComboStorageType.ItemIndex := 2;
     cstBaiduPan: ComboStorageType.ItemIndex := 3;
+    cstGoogleDrive: ComboStorageType.ItemIndex := 4;
   else
     ComboStorageType.ItemIndex := 0;
   end;
@@ -192,6 +193,12 @@ begin
   // OneDrive 回填
   if AData.OneDriveClientId <> '' then
     FClientId := AData.OneDriveClientId;
+
+  if AData.StorageType = cstGoogleDrive then
+  begin
+    EditS3AccessKey.Text := AData.ClientId;
+    EditS3SecretKey.Text := AData.GoogleDriveClientSecret;
+  end;
 
   // 百度网盘回填（复用 S3 的 AppKey/SecretKey 输入框）
   if AData.StorageType = cstBaiduPan then
@@ -297,6 +304,7 @@ begin
   ComboStorageType.Items.Add(Tr('CloudTask.ProviderAliyunDrive', 'Aliyun Drive'));
   ComboStorageType.Items.Add(Tr('CloudTask.ProviderOneDrive', 'OneDrive'));
   ComboStorageType.Items.Add(Tr('CloudTask.ProviderBaiduPan', 'Baidu Netdisk'));
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderGoogleDrive', 'Google Drive'));
   ComboStorageType.ItemIndex := 0;
   ComboStorageType.OnChange := OnStorageTypeChange;
 
@@ -459,6 +467,7 @@ begin
     1: FTaskData.StorageType := cstAliyunDrive;
     2: FTaskData.StorageType := cstOneDrive;
     3: FTaskData.StorageType := cstBaiduPan;
+    4: FTaskData.StorageType := cstGoogleDrive;
   else
     FTaskData.StorageType := cstS3;
   end;
@@ -489,6 +498,12 @@ begin
   begin
     FTaskData.OneDriveClientId := FClientId;
     FTaskData.OneDriveRedirectUri := 'http://localhost';
+  end;
+  if ComboStorageType.ItemIndex = 4 then
+  begin
+    FTaskData.ClientId := Trim(EditS3AccessKey.Text);
+    FTaskData.GoogleDriveClientSecret := Trim(EditS3SecretKey.Text);
+    FTaskData.GoogleDriveRedirectUri := 'http://localhost';
   end;
   // Auth fields (BaiduPan)
   if ComboStorageType.ItemIndex = 3 then
@@ -524,18 +539,21 @@ end;
 
 procedure TNewCloudTaskForm.OnStorageTypeChange(Sender: TObject);
 var
-  IsS3, IsAliyun, IsOneDrive, IsBaiduPan: Boolean;
+  IsS3, IsAliyun, IsOneDrive, IsBaiduPan, IsGoogleDrive: Boolean;
 begin
   IsS3 := (ComboStorageType.ItemIndex = 0);
   IsAliyun := (ComboStorageType.ItemIndex = 1);
   IsOneDrive := (ComboStorageType.ItemIndex = 2);
   IsBaiduPan := (ComboStorageType.ItemIndex = 3);
+  IsGoogleDrive := (ComboStorageType.ItemIndex = 4);
 
   // 设置标签文本
   if IsS3 then
     LblRemoteBucketOrDrive.Text := T('CloudTask.Bucket')
   else if IsOneDrive then
     LblRemoteBucketOrDrive.Text := Tr('CloudTask.DriveId', 'DriveId')
+  else if IsGoogleDrive then
+    LblRemoteBucketOrDrive.Text := Tr('CloudTask.GoogleDriveRootFolderId', 'Root Folder ID')
   else if IsBaiduPan then
     LblRemoteBucketOrDrive.Text := T('CloudTask.BaiduPanRoot')
   else
@@ -545,25 +563,32 @@ begin
   begin
     if IsOneDrive then
       EditRemoteBucketOrDrive.TextPrompt := Tr('CloudTask.OneDriveDriveIdHint', 'Leave empty to use default Drive')
+    else if IsGoogleDrive then
+      EditRemoteBucketOrDrive.TextPrompt := Tr('CloudTask.GoogleDriveRootFolderHint', 'Leave empty to use Drive root')
     else
       EditRemoteBucketOrDrive.TextPrompt := '';
   end;
 
   // S3 字段可见性
-  if Assigned(LblS3AccessKey) then LblS3AccessKey.Visible := IsS3 or IsBaiduPan;
-  if Assigned(EditS3AccessKey) then EditS3AccessKey.Visible := IsS3 or IsBaiduPan;
-  if Assigned(LblS3SecretKey) then LblS3SecretKey.Visible := IsS3 or IsBaiduPan;
-  if Assigned(EditS3SecretKey) then EditS3SecretKey.Visible := IsS3 or IsBaiduPan;
+  if Assigned(LblS3AccessKey) then LblS3AccessKey.Visible := IsS3 or IsBaiduPan or IsGoogleDrive;
+  if Assigned(EditS3AccessKey) then EditS3AccessKey.Visible := IsS3 or IsBaiduPan or IsGoogleDrive;
+  if Assigned(LblS3SecretKey) then LblS3SecretKey.Visible := IsS3 or IsBaiduPan or IsGoogleDrive;
+  if Assigned(EditS3SecretKey) then EditS3SecretKey.Visible := IsS3 or IsBaiduPan or IsGoogleDrive;
   if Assigned(LblS3Endpoint) then LblS3Endpoint.Visible := IsS3;
   if Assigned(EditS3Endpoint) then EditS3Endpoint.Visible := IsS3;
   if Assigned(LblS3Region) then LblS3Region.Visible := IsS3;
   if Assigned(EditS3Region) then EditS3Region.Visible := IsS3;
 
-  // 修改标签文本 (BaiduPan 使用 AppKey/SecretKey)
+  // 修改标签文本
   if IsBaiduPan then
   begin
     if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := T('CloudTask.BaiduPanAppKey');
     if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := T('CloudTask.BaiduPanSecretKey');
+  end
+  else if IsGoogleDrive then
+  begin
+    if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := Tr('CloudTask.GoogleDriveClientId', 'Client ID');
+    if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := Tr('CloudTask.GoogleDriveClientSecret', 'Client Secret');
   end
   else
   begin
@@ -575,9 +600,9 @@ begin
   LblDomainId.Visible := IsAliyun;
   EditDomainId.Visible := IsAliyun;
 
-  // OAuth 按钮可见性（Aliyun、OneDrive、BaiduPan 都需要）
-  if Assigned(BtnAuthorize) then BtnAuthorize.Visible := IsAliyun or IsOneDrive or IsBaiduPan;
-  if Assigned(BtnPasteCode) then BtnPasteCode.Visible := IsAliyun or IsOneDrive or IsBaiduPan;
+  // OAuth 按钮可见性（Aliyun、OneDrive、BaiduPan、Google Drive 都需要）
+  if Assigned(BtnAuthorize) then BtnAuthorize.Visible := IsAliyun or IsOneDrive or IsBaiduPan or IsGoogleDrive;
+  if Assigned(BtnPasteCode) then BtnPasteCode.Visible := IsAliyun or IsOneDrive or IsBaiduPan or IsGoogleDrive;
 end;
 
 procedure TNewCloudTaskForm.OnTestClick(Sender: TObject);
@@ -588,6 +613,8 @@ var
   R: TCloudResult;
   OneDriveCfg: TOneDriveConfig;
   OneDriveCli: TOneDriveClient;
+  GoogleCfg: TGoogleDriveConfig;
+  GoogleCli: TGoogleDriveClient;
   BaiduCfg: TBaiduPanConfig;
   BaiduCli: TBaiduPanClient;
 begin
@@ -650,6 +677,42 @@ begin
         ShowMessage(ResultMsg);
       finally
         // OneDriveCli 拥有 OneDriveCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage(Format(Tr('CloudTask.TestExceptionFmt', 'Test exception: %s'), [E.Message]));
+    end;
+    Exit;
+  end;
+
+  // Google Drive 使用专门的测试方式
+  if ComboStorageType.ItemIndex = 4 then
+  begin
+    if FAccessToken = '' then
+    begin
+      ShowMessage(Tr('CloudTask.GoogleDriveAuthorizeFirst', 'Complete Google Drive authorization first'));
+      Exit;
+    end;
+    GoogleCfg := TGoogleDriveConfig.Create;
+    try
+      GoogleCfg.ClientId := Trim(EditS3AccessKey.Text);
+      GoogleCfg.ClientSecret := Trim(EditS3SecretKey.Text);
+      GoogleCfg.RedirectUri := 'http://localhost';
+      GoogleCfg.AccessToken := FAccessToken;
+      GoogleCfg.RefreshToken := FRefreshToken;
+      GoogleCfg.RootFolderId := Trim(EditRemoteBucketOrDrive.Text);
+      if GoogleCfg.RootFolderId = '' then
+        GoogleCfg.RootFolderId := 'root';
+      GoogleCli := TGoogleDriveClient.Create(GoogleCfg, True);
+      try
+        R := GoogleCli.TestConnection;
+        if R.Success then
+          ResultMsg := Tr('CloudTask.TestConnectionSuccess', 'Connection successful')
+        else
+          ResultMsg := Format(Tr('CloudTask.TestConnectionFailedFmt', 'Connection failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]);
+        ShowMessage(ResultMsg);
+      finally
+        // GoogleCli 拥有 GoogleCfg
       end;
     except
       on E: Exception do
@@ -734,6 +797,25 @@ var
   Values: array[0..0] of string;
   AppKey: string;
 begin
+  // Google Drive 授权
+  if ComboStorageType.ItemIndex = 4 then
+  begin
+    ClientId := Trim(EditS3AccessKey.Text);
+    if ClientId = '' then
+    begin
+      ShowMessage(Tr('CloudTask.FillGoogleDriveClientIdFirst', 'Fill in the Google Drive Client ID first'));
+      Exit;
+    end;
+
+    RedirectURI := 'http://localhost';
+    FCodeVerifier := GenerateCodeVerifier(64);
+    FAuthState := IntToHex(Random(MaxInt), 8);
+    CodeChallenge := CodeChallengeFromVerifier(FCodeVerifier);
+    Url := TGoogleDriveClient.BuildAuthorizeUrl(ClientId, RedirectURI, CodeChallenge, FAuthState);
+    TPlatformUtils.OpenURL(Url);
+    Exit;
+  end;
+
   // BaiduPan 授权
   if ComboStorageType.ItemIndex = 3 then
   begin
@@ -747,10 +829,7 @@ begin
 
     RedirectURI := 'oob';
     Url := TBaiduPanClient.BuildAuthorizeUrl(AppKey, RedirectURI);
-
-    {$IFDEF MSWINDOWS}
-    ShellExecute(0, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
-    {$ENDIF}
+    TPlatformUtils.OpenURL(Url);
     Exit;
   end;
 
@@ -771,17 +850,14 @@ begin
     CodeChallenge := CodeChallengeFromVerifier(FCodeVerifier);
 
     Url := TOneDriveClient.BuildAuthorizeUrl(ClientId, RedirectURI, CodeChallenge, FAuthState);
-
-    {$IFDEF MSWINDOWS}
-    ShellExecute(0, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
-    {$ENDIF}
+    TPlatformUtils.OpenURL(Url);
     Exit;
   end;
 
   // Aliyun 授权
   if ComboStorageType.ItemIndex <> 1 then
   begin
-    ShowMessage(Tr('CloudTask.AuthorizeSupportedOnly', 'Authorization is only required for Aliyun Drive, OneDrive, and Baidu Netdisk'));
+    ShowMessage(Tr('CloudTask.AuthorizeSupportedOnly', 'Authorization is only required for Aliyun Drive, OneDrive, Google Drive, and Baidu Netdisk'));
     Exit;
   end;
   if Trim(EditDomainId.Text) = '' then
@@ -804,12 +880,7 @@ begin
   CodeChallenge := CodeChallengeFromVerifier(FCodeVerifier);
 
   Url := TAliyunDriveClient.BuildAuthorizeUrl(Trim(EditDomainId.Text), ClientId, RedirectURI, CodeChallenge, FAuthState);
-
-  {$IFDEF MSWINDOWS}
-  ShellExecute(0, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
-  {$ELSE}
-  // 默认使用 FMX 平台接口打开浏览器（此处省略代码）
-  {$ENDIF}
+  TPlatformUtils.OpenURL(Url);
 end;
 
 procedure TNewCloudTaskForm.OnPasteCodeClick(Sender: TObject);
@@ -820,6 +891,8 @@ var
   Cli: TAliyunDriveClient;
   OneDriveCfg: TOneDriveConfig;
   OneDriveCli: TOneDriveClient;
+  GoogleCfg: TGoogleDriveConfig;
+  GoogleCli: TGoogleDriveClient;
   BaiduCfg: TBaiduPanConfig;
   BaiduCli: TBaiduPanClient;
   R: TCloudResult;
@@ -831,6 +904,9 @@ begin
   if Code = '' then Exit;
 
   ClientId := FClientId;
+  if ComboStorageType.ItemIndex = 4 then
+    ClientId := Trim(EditS3AccessKey.Text);
+
   if (ClientId = '') and (ComboStorageType.ItemIndex <> 3) then
   begin
     ShowMessage(Tr('CloudTask.FillClientIdFirst', 'Click Authorize first and enter the ClientId'));
@@ -888,6 +964,37 @@ begin
           ShowMessage(Format(Tr('CloudTask.AuthorizationFailedFmt', 'Authorization failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]));
       finally
         // OneDriveCli 持有 OneDriveCfg
+      end;
+    except
+      on E: Exception do
+        ShowMessage(Format(Tr('CloudTask.AuthorizationExceptionFmt', 'Authorization exception: %s'), [E.Message]));
+    end;
+    Exit;
+  end;
+
+  // Google Drive Token 交换
+  if ComboStorageType.ItemIndex = 4 then
+  begin
+    RedirectURI := 'http://localhost';
+    GoogleCfg := TGoogleDriveConfig.Create;
+    try
+      GoogleCfg.ClientId := ClientId;
+      GoogleCfg.ClientSecret := Trim(EditS3SecretKey.Text);
+      GoogleCfg.RedirectUri := RedirectURI;
+      GoogleCli := TGoogleDriveClient.Create(GoogleCfg, True);
+      try
+        R := GoogleCli.ExchangeCodeForToken(Code, FCodeVerifier);
+        if R.Success then
+        begin
+          FAccessToken := GoogleCli.Config.AccessToken;
+          FRefreshToken := GoogleCli.Config.RefreshToken;
+          FTokenExpiresAt := GoogleCli.Config.TokenExpiresAt;
+          ShowMessage(Tr('CloudTask.AuthorizationSuccess', 'Authorization successful. Access token acquired. You can test the connection now.'));
+        end
+        else
+          ShowMessage(Format(Tr('CloudTask.AuthorizationFailedFmt', 'Authorization failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]));
+      finally
+        // GoogleCli 持有 GoogleCfg
       end;
     except
       on E: Exception do

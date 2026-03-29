@@ -112,8 +112,10 @@ function NetworkToHost(const AValue: UInt64): UInt64; overload;
 
 implementation
 
-uses
-  Winapi.Windows;
+function GetScreenShareProtocolTickCount: UInt64;
+begin
+  Result := TThread.GetTickCount;
+end;
 
 function HostToNetwork(const AValue: UInt16): UInt16; overload;
 begin
@@ -271,7 +273,7 @@ begin
   Inc(FSequenceNum);
   
   Packet.FrameType := ftKeyFrame;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := Length(AJpegData);
   Packet.Data := AJpegData;
@@ -287,7 +289,7 @@ begin
   Inc(FSequenceNum);
   
   Packet.FrameType := ftDeltaFrame;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := Length(AJpegData);
   Packet.Data := AJpegData;
@@ -306,7 +308,7 @@ begin
   Inc(FSequenceNum);
   
   Packet.FrameType := ftAudio;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := Length(AAudioData);
   Packet.Data := AAudioData;
@@ -381,7 +383,7 @@ begin
   end;
   
   Packet.FrameType := ftCursor;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := Length(Data);
   Packet.Data := Data;
@@ -397,7 +399,7 @@ begin
   Inc(FSequenceNum);
   
   Packet.FrameType := ftControl;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   
   SetLength(Packet.Data, 5);
@@ -413,7 +415,7 @@ var
   Packet: TScreenSharePacket;
 begin
   Packet.FrameType := ftHeartbeat;
-  Packet.Timestamp := GetTickCount64;
+  Packet.Timestamp := GetScreenShareProtocolTickCount;
   Packet.SequenceNum := FSequenceNum;
   Packet.DataSize := 0;
   SetLength(Packet.Data, 0);

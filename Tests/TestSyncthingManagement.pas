@@ -22,10 +22,19 @@ type
     procedure Test_LoadApiKey_FromConfiguredConfigPath;
 
     [Test]
+    procedure Test_LoadApiKey_FromConfigXmlFilePath;
+
+    [Test]
     procedure Test_LoadApiKey_ReturnsFalse_WhenConfigMissing;
 
     [Test]
+    procedure Test_GetDevices_FallsBack_WhenConfigPathPointsToConfigXmlFile;
+
+    [Test]
     procedure Test_SyncthingProcess_DoesNotOwnProcessByDefault;
+
+    [Test]
+    procedure Test_SyncthingProcess_IsSupported_MatchesPlatform;
 
     [Test]
     procedure Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig;
@@ -128,7 +137,8 @@ function TryReadFolderFromConfig(const AConfigPath, AFolderID: string;
   out APaused: Boolean; out AFolderPath: string): Boolean;
 var
   Doc: IXMLDocument;
-  Root, Node: IXMLNode;
+  Root, Node, PausedNode: IXMLNode;
+  PausedValue: string;
   I: Integer;
 begin
   Result := False;
@@ -151,7 +161,14 @@ begin
     if SameText(Node.NodeName, 'folder') and SameText(VarToStr(Node.Attributes['id']), AFolderID) then
     begin
       AFolderPath := VarToStr(Node.Attributes['path']);
-      APaused := SameText(VarToStr(Node.Attributes['paused']), 'true');
+      PausedValue := VarToStr(Node.Attributes['paused']);
+      if PausedValue = '' then
+      begin
+        PausedNode := Node.ChildNodes.FindNode('paused');
+        if Assigned(PausedNode) then
+          PausedValue := Trim(PausedNode.Text);
+      end;
+      APaused := SameText(PausedValue, 'true');
       Exit(True);
     end;
   end;
@@ -199,6 +216,39 @@ begin
   end;
 end;
 
+procedure TTestSyncthingManagement.Test_LoadApiKey_FromConfigXmlFilePath;
+var
+  TempDir: string;
+  ConfigFile: string;
+  Api: TSyncthingAPI;
+begin
+  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingApiFile_' +
+    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TDirectory.CreateDirectory(TempDir);
+  try
+    ConfigFile := TPath.Combine(TempDir, 'config.xml');
+    TFile.WriteAllText(ConfigFile,
+      '<configuration><gui><ApiKey> file-key-456 </ApiKey></gui></configuration>',
+      TEncoding.UTF8);
+
+    Api := TSyncthingAPI.Create;
+    try
+      Api.ConfigPath := ConfigFile;
+      Api.ApiKey := '';
+
+      Assert.IsTrue(Api.LoadApiKey,
+        'LoadApiKey should succeed when ConfigPath points directly to config.xml');
+      Assert.AreEqual('file-key-456', Api.ApiKey,
+        'ApiKey should be trimmed and loaded from the config.xml file path');
+    finally
+      Api.Free;
+    end;
+  finally
+    if TDirectory.Exists(TempDir) then
+      TDirectory.Delete(TempDir, True);
+  end;
+end;
+
 procedure TTestSyncthingManagement.Test_LoadApiKey_ReturnsFalse_WhenConfigMissing;
 var
   TempDir: string;
@@ -230,6 +280,49 @@ begin
   end;
 end;
 
+procedure TTestSyncthingManagement.Test_GetDevices_FallsBack_WhenConfigPathPointsToConfigXmlFile;
+var
+  TempDir: string;
+  ConfigFile: string;
+  Api: TSyncthingAPI;
+  Devices: TObjectList<TSTDevice>;
+begin
+  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingDevicesFile_' +
+    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TDirectory.CreateDirectory(TempDir);
+  try
+    ConfigFile := TPath.Combine(TempDir, 'config.xml');
+    TFile.WriteAllText(ConfigFile,
+      '<?xml version="1.0" encoding="utf-8"?>' + sLineBreak +
+      '<configuration>' + sLineBreak +
+      '  <device id="device-file" name="Config Device">' + sLineBreak +
+      '    <address>relay://127.0.0.1:23067/?insecure=1</address>' + sLineBreak +
+      '  </device>' + sLineBreak +
+      '</configuration>' + sLineBreak,
+      TEncoding.UTF8);
+
+    Api := TSyncthingAPI.Create('http://127.0.0.1:1', 'test-key');
+    try
+      Api.ConfigPath := ConfigFile;
+      Devices := Api.GetDevices;
+
+      Assert.AreEqual<Integer>(1, Devices.Count,
+        'GetDevices should fall back to config.xml when ConfigPath points to the file itself');
+      Assert.AreEqual('device-file', Devices[0].DeviceID,
+        'Device id should come from config.xml file fallback');
+      Assert.AreEqual('Config Device', Devices[0].Name,
+        'Device name should come from config.xml file fallback');
+      Assert.AreEqual('relay://127.0.0.1:23067/?insecure=1', Devices[0].Addresses[0],
+        'Device address should come from config.xml file fallback');
+    finally
+      Api.Free;
+    end;
+  finally
+    if TDirectory.Exists(TempDir) then
+      TDirectory.Delete(TempDir, True);
+  end;
+end;
+
 procedure TTestSyncthingManagement.Test_SyncthingProcess_DoesNotOwnProcessByDefault;
 var
   Proc: TSyncthingProcess;
@@ -240,6 +333,16 @@ begin
   finally
     Proc.Free;
   end;
+end;
+
+procedure TTestSyncthingManagement.Test_SyncthingProcess_IsSupported_MatchesPlatform;
+begin
+  {$IFDEF MSWINDOWS}
+  Assert.IsTrue(TSyncthingProcess.IsSupported, 'Windows build should expose Syncthing process management');
+  {$ELSE}
+  Assert.IsFalse(TSyncthingProcess.IsSupported,
+    'Non-Windows build should expose explicit degraded Syncthing process management');
+  {$ENDIF}
 end;
 
 procedure TTestSyncthingManagement.Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig;
@@ -265,6 +368,13 @@ var
       TFile.WriteAllText(StageFile, AStage, TEncoding.UTF8);
   end;
 begin
+  if not TSyncthingProcess.IsSupported then
+  begin
+    Assert.IsFalse(TSyncthingProcess.IsSupported,
+      'Non-Windows build keeps Syncthing integration test compile-safe via explicit degraded behavior');
+    Exit;
+  end;
+
   ConfigureQuietLogger;
   DataPath := TPath.Combine(TPath.GetTempPath, 'OmniSync_RemoteTask_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));

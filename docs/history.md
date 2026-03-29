@@ -1,7 +1,7 @@
 # OmniSync 开发历史
 
 **版本**: v1.1.1-dev
-**更新时间**: 2026-03-25
+**更新时间**: 2026-03-27
 
 ---
 
@@ -12,8 +12,8 @@
 | [history-phase-1-6.md](history-phase-1-6.md) | Phase 1-6 | 2025-11-27 ~ 2025-12-02 |
 | [history-phase-7-9.md](history-phase-7-9.md) | Phase 7-9 | 2025-12-03 ~ 2025-12-12 |
 | [history-phase-10-17.md](history-phase-10-17.md) | Phase 10-17 | 2025-12-12 ~ 2025-12-24 |
-| [bugfix.md](bugfix.md) | 代码审查 & Bug 修复 | 2026-02-11 ~ 2026-03-25 |
-| 本文件 (下方) | Phase 18-35 | 2026-02-11 ~ 2026-03-25 |
+| [bugfix.md](bugfix.md) | 代码审查 & Bug 修复 | 2026-02-11 ~ 2026-03-27 |
+| 本文件 (下方) | Phase 18-63 | 2026-02-11 ~ 2026-03-27 |
 
 ---
 
@@ -27,7 +27,7 @@
 | v1.1.0-rc.1 | 2025-12-24 | 设备预览、弹性容错、健康检查、主题系统 |
 | v1.1.0-rc.2 | 2026-02-12 | 文档审计、代码审查、24 个 bug 修复、功能补全、同步引擎优化 |
 | v1.1.0-rc.3 | 2026-02-21 | 安全审计、代码质量改进（进行中） |
-| v1.1.1-dev | 2026-03-24 | UI 编辑流程集成、Sentry 收口、中文手册重写、测试稳定性修复、Syncthing 管理收口、存储路径对齐、重复任务收口、Syncthing config.xml 回退、远程命令工作流接入、主界面快传/屏幕共享入口统一 |
+| v1.1.1-dev | 2026-03-27 | UI 编辑流程集成、Sentry 收口、中文手册重写、测试稳定性修复、Syncthing 管理收口、存储路径对齐、重复任务收口、Syncthing config.xml 回退、远程命令工作流接入、主界面快传/屏幕共享入口统一、对话框 BuildForm 测试化、远程命令弹窗复制回补、对话框 i18n 回退与语言导入刷新、设备管理器 i18n 回退与 UIForms 扩充、Google Drive 主流程、ConnectionManager WebRTC/P2P 后端、屏幕共享 WebRTC/P2P 主路径、屏幕共享 Relay 回落策略显式化、Relay v1 控制面/邀请/session mock 回归、屏幕共享桥接 relay runtime 接线、relay TLS/客户端证书基础、relay host 发现回退、viewer relay 地址发现回退、relay TLS/OpenSSL 错误透传、invitation endpoint fallback 回归、relay 证书发现与 `TSyncthingAPI.ConfigPath=config.xml` 文件路径兼容、屏幕共享设备列表 relay 枚举回退、relay TLS relay-id 前置校验、relay TLS SNI 与证书 relay-id pinning 运行时、同 endpoint relay URL 的 query 合并优先级、非 Windows 屏幕/音频采集编译级降级、非 Windows 直连 TCP 编译级降级、屏幕共享协议/P2P/光标服务编译级清理、屏幕共享 UI 平台能力降级、任务管理/快传/Syncthing API 公共单元编译级清理、原子写入 WinAPI 清理、Syncthing 进程管理 compile-safe 降级、Syncthing 集成测试稳定性恢复与 config.xml `paused` 兼容解析、Syncthing 运行时事件监听解耦、WebRTC signaling/P2P 运行时抽象复用、跨进程 signaling/P2P helper 回归、跨平台基础收口 |
 
 ---
 
@@ -36,7 +36,7 @@
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
 - **测试文件**: 18 个测试单元
 - **测试状态**: 全量 DUnitX 已验证通过 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
-- **功能完成度**: 已完成 Phase 18-35 的阶段归档；当前开放事项见 [tasks.md](tasks.md)
+- **功能完成度**: 已完成 Phase 18-63 的阶段归档；当前开放事项见 [tasks.md](tasks.md)
 - **Bug 修复**: 近期修复项已统一归档到 [bugfix.md](bugfix.md)
 
 ---
@@ -236,3 +236,507 @@
 - `HideTransmitOverlay` 增加 `not FOverlayVisible` 保护，避免旧的异步隐藏动作误关掉刚重新打开的 Overlay
 - `langs/en-US.ini` / `langs/zh-CN.ini` 新增 `LoadingDevices` 文案，等待提示不再依赖回退英文
 - `tests/TestUIForms.pas` 新增 `TFlashWaitForm` 文本与居中定位回归测试；定向复跑 `TestUIForms.TTestUIForms = 18 found / 18 passed / 0 failed`
+
+## Phase 36: 对话框 BuildForm 测试化与远程命令复制回补 — 2026-03-25 ✅ 已完成
+- `uRemoteCommandDialog.pas`、`uSimpleConfirmDialog.pas`、`uRemoteSyncModeDialog.pas` 现统一走无资源 `CreateNew` 构建，修复 `BuildForm` 提取后运行期 `Resource ... not found` 回归
+- `TRemoteCommandDialog` 引入专用对话框窗体，新增弹窗内“再次复制”按钮与提示文本回写；首次复制失败后，用户仍可在模态窗口内显式重试
+- `tests/TestUIForms.pas` 补齐远程命令复制按钮状态回归，并保留远程命令 / 简单确认 / 同步模式对话框的布局边界测试
+- 定向复跑结果更新为：
+  `TestUIForms = 26 found / 26 passed / 0 failed`
+  `TestTaskManager + TestTaskManagerSmoke + TestUIForms = 53 found / 53 passed / 0 failed`
+
+## Phase 37: 对话框 i18n 回退与语言导入刷新 — 2026-03-25 ✅ 已完成
+- `uRemoteCommandDialog.pas` 与 `uRemoteSyncModeDialog.pas` 新增本地 `Tr/TrFmt` 回退，数据库翻译尚未刷新时不再直接显示 `RemoteCommand.*` / `Common.*` 资源键
+- `tests/TestUIForms.pas` 为远程命令弹窗补充复制按钮标题断言，确保无翻译回调场景下仍显示可读文案 `Copy Again`
+- `uLanguageImporter.pas` 将语言导入版本提升到 `1.9`，确保升级后会重新导入近期新增文案
+- `langs/import_i18n.sql` 追加最近缺失的远程命令与主界面状态面板关键文案（`CopyButton` / `CommandCopied` / `CommandCopyFailed` / `LoadingDevices` / `ScreenShareTargetFmt` / `StatusPanelOpened`），补齐 SQL 回退路径
+- 定向复跑 `TestUIForms = 26 found / 26 passed / 0 failed`
+
+## Phase 38: 设备管理器 i18n 回退与 UIForms 扩充 — 2026-03-25 ✅ 已完成
+- `uDeviceManagerForm.pas` 新增本地 `Tr/TrFmt` 回退，设备管理器标题、按钮、输入提示、预览状态、校验提示与默认设备名在翻译表未刷新时不再直接显示 `DeviceManager.*` 资源键
+- `tests/TestUIForms.pas` 新增 3 个设备管理器无网络 UI 回归：设备列表加载与选择、`GetNewDevice` 默认名称/地址、点击新增后清空输入框
+- 已确认 `GetNewDevice` 缺省名称重新回退为可读文案 `Device <ID前7位>`，而不是资源键 `DeviceManager.DeviceDefaultNameFmt`
+- 定向复跑结果更新为：
+  `TestUIForms.TTestUIForms = 29 found / 29 passed / 0 failed`
+  `TestTaskManager.TTestTaskManager + TestTaskManagerSmoke.TTestTaskManagerSmoke + TestUIForms.TTestUIForms = 56 found / 56 passed / 0 failed`
+
+## Phase 39: Google Drive 主流程、ConnectionManager WebRTC/P2P 与跨平台基础收口 — 2026-03-25 ✅ 已完成
+- `uGoogleDriveClient.pas` 已按当前 `ICloudStorage` / `ICloudStorageResumable` 约定重写，补齐 OAuth、列表、信息读取、下载、上传、删除、复制、建目录与基础辅助方法
+- `uCloudStorageFactory.pas`、`uNewCloudTaskForm.pas`、`uTaskManager.pas` 已把 Google Drive 正式接入云任务创建 / 保存 / 执行主流程，任务配置可加密保存 `clientSecret`，授权跳转统一改走 `TPlatformUtils.OpenURL`
+- `uP2PConnection.pas` 修复 UDP 自动绑定后候选端口仍为 `0` 的问题，并补上 signaling register / timeout 容错；`uConnectionManager.pas` 现已接入基于 signaling server 的 offer / answer / poll / hole punching 后端，只会在本地 `LocalDeviceID + SignalingServerURL` 已配置时选择 `ctWebRTC`
+- `uOAuthPKCE.pas`、`uPlatformUtils.pas`、`uConnectionManager.pas`、`uSTUNClient.pas` 移除了这轮核心路径中的 Windows-only 依赖，降低 Linux/macOS bring-up 的首轮阻塞
+- `tests/TestCloudStorage.pas`、`tests/TestUIForms.pas`、`tests/TestTCPTransfer.pas` 已补 Google Drive / ConnectionManager 回归；已验证：
+  `TestCloudStorage.TTestCloudStorageFactory = 7 found / 7 passed / 0 failed`
+  `TestUIForms.TTestUIForms = 30 found / 30 passed / 0 failed`
+  `TestTaskManager = 27 found / 27 passed / 0 failed`
+  `TestTCPTransfer.TTestConnectionManager = 11 found / 11 passed / 0 failed`
+
+## Phase 40: 屏幕共享 WebRTC/P2P 主路径与设置项接线 — 2026-03-26 ✅ 已完成
+- `uSyncScreenShare.pas` 现会把本机设备 ID 与 `WebRTC.SignalingServerURL` 配置传入 `TSyncthingScreenShareBridge`
+- `uSyncthingRelay.pas` 的 `TSyncthingScreenShareBridge` 已从“仅直连 TCP”扩展为“优先直连 TCP，失败后回退 signaling/P2P”，并在服务端支持 signaling presence / poll 监听
+- `uSettingsForm.pas` 新增 WebRTC signaling server URL 设置项，配置已接入读写与 i18n 文案；`uP2PConnection.pas` 追加 `UseStun` 测试开关，并修复“打洞包从临时 UDP client 端口发出，导致连接建立后数据面仍发往错误端口”的问题
+- `tests/TestScreenShare.pas` 新增桥接默认状态与 signaling 配置判定回归，`tests/TestTCPTransfer.pas` 新增本地 signaling server `register + offer/answer round-trip` 与本地 `hole punching + data` 成功回归；已验证：
+  `TestScreenShare = 33 found / 33 passed / 0 failed`
+  `TestCloudStorage.TTestCloudStorageFactory = 7 found / 7 passed / 0 failed`
+  `TestUIForms.TTestUIForms = 30 found / 30 passed / 0 failed`
+  `TestTaskManager = 27 found / 27 passed / 0 failed`
+  `TestTCPTransfer = 33 found / 33 passed / 0 failed`
+
+## Phase 41: 屏幕共享 Relay 回落策略显式化 — 2026-03-26 ✅ 已完成
+- `uSyncthingRelay.pas` 新增 relay-aware 设备标签与连接失败原因：`relay://` 设备在无 signaling 配置时会直接返回明确提示；有 signaling 时会记录“正在尝试 WebRTC/P2P 回退”并在失败时返回专用原因，而不是泛化 `ConnectFailed`
+- `uScreenShareForm.pas` 现会在设备列表中区分“中继，尝试 WebRTC/P2P”与“中继，需配置信令”，并在用户未配置信令时阻止创建必然失败的观看窗口
+- `uScreenViewerForm.pas` 与 `uSyncScreenShare.pas` 已把桥接层的明确失败原因透传到观看端状态栏，避免 relay 场景只看到笼统的“连接失败”
+- `langs/*.ini`、`langs/import_i18n.sql` 与 `uLanguageImporter.pas` 已补齐新文案并提升导入版本到 `2.1`；`tests/TestScreenShare.pas` 新增 relay 文案/失败原因回归；已验证：
+  `TestScreenShare = 35 found / 35 passed / 0 failed`
+  `TestUIForms.TTestUIForms = 30 found / 30 passed / 0 failed`
+  `TestTCPTransfer = 33 found / 33 passed / 0 failed`
+
+## Phase 42: 非 Windows 屏幕/音频采集编译级降级 — 2026-03-26 ✅ 已完成
+- `uScreenCapture.pas` 现已把 `HWND` 暴露面收敛到 `TCaptureWindowHandle`，并为非 Windows 提供可编译的 stub 实现与 `IsSupported=False` 能力判定，不再因为 `Winapi`/`Vcl.Graphics` 直接卡死目标平台编译
+- `uAudioCapture.pas` 为采集与播放两侧新增 `IsSupported`，并在非 Windows 上提供显式 unsupported 降级，而不是依赖 `MMSystem` 直接失败
+- `uSyncScreenShare.pas` 与 `uScreenShareServer.pas` 现会在启动广播/音频路径时检查平台能力；非 Windows 下会给出明确日志并早停或关闭音频分支，而不是进入不确定状态
+- `langs/*.ini`、`langs/import_i18n.sql` 与 `uLanguageImporter.pas` 已补齐平台降级文案并提升导入版本到 `2.2`；`tests/TestScreenShare.pas` 新增平台能力判定回归；已验证：
+  `TestScreenShare = 37 found / 37 passed / 0 failed`
+  `TestUIForms.TTestUIForms = 30 found / 30 passed / 0 failed`
+  `TestTCPTransfer = 33 found / 33 passed / 0 failed`
+
+## Phase 43: 非 Windows 直连 TCP 编译级降级 — 2026-03-26 ✅ 已完成
+- `uSyncthingRelay.pas` 的 `TDirectConnection` 现已将 socket 句柄抽象为 `TDirectSocketHandle`，并增加 `IsSupported`；非 Windows 下不再因为 `Winapi.Winsock2` / `INVALID_SOCKET` / `recv/send` 直接卡死编译
+- 直连 TCP 在非 Windows 下当前会显式记录 `DirectTCPUnsupported`，并返回明确降级结果；屏幕共享桥接层因此可以继续保留 P2P/signaling 路径，而不是被直连实现拖垮整个单元
+- `langs/*.ini`、`langs/import_i18n.sql` 与 `uLanguageImporter.pas` 已补齐直连 TCP 降级文案并提升导入版本到 `2.3`；`tests/TestScreenShare.pas` 新增 `TDirectConnection.IsSupported` 平台判定回归；已验证：
+  `TestScreenShare = 38 found / 38 passed / 0 failed`
+  `TestTCPTransfer = 33 found / 33 passed / 0 failed`
+
+## Phase 44: 屏幕共享残余 WinAPI 绑定继续清理 — 2026-03-26 ✅ 已完成
+- `uScreenShareProtocol.pas` 已移除对 `Winapi.Windows` 的依赖，协议层时间戳改走跨平台 tick helper；纯协议单元不再因为 `GetTickCount64` 绑定 Windows
+- `uSyncScreenShare.pas` 已把主播端光标位置获取从 `GetCursorPos` 切到 FMX `IFMXMouseService.GetMousePos`，并将轮询睡眠统一改为 `TThread.Sleep`
+- `uScreenShareServer.pas` 已把对外窗口句柄参数统一收敛到 `TCaptureWindowHandle`，同时移除剩余 `Winapi.Windows` 依赖
+- `uP2PScreenShare.pas` 已补平台能力检查；非 Windows 下屏幕采集、音频采集、音频播放会明确记录 unsupported，而不是继续走假可用路径
+- 本阶段结果仍是“更多单元可编译 + 更明确降级”，不是已完成的 Linux/macOS 运行期实现；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 38 found / 38 passed / 0 failed`
+  `TestTCPTransfer = 33 found / 33 passed / 0 failed`
+
+## Phase 45: 屏幕共享 UI 平台能力降级继续收口 — 2026-03-26 ✅ 已完成
+- `uScreenShareForm.pas` 现会按平台能力禁用广播相关控件；非 Windows 下不会再把开始广播、采集源刷新、帧率/质量调整、音频采集开关伪装成可用
+- `uScreenShareForm.pas` 在非 Windows 下刷新采集源时会显式显示 `ScreenCaptureUnsupported`，而不是给出空列表或继续暗示可广播
+- `uScreenViewerForm.pas` 现已把“置顶”按钮限制为 Windows 可见，避免非 Windows 下点击后没有任何真实效果
+- `Tests/TestUIForms.pas` 已补平台能力 UI 回归，验证广播控件与观看器置顶按钮会跟随当前平台能力变化；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestUIForms.TTestUIForms = 32 found / 32 passed / 0 failed`
+  `TestScreenShare = 38 found / 38 passed / 0 failed`
+
+## Phase 46: 任务管理与后台轮询公共单元继续清理 — 2026-03-26 ✅ 已完成
+- `uTaskManager.pas` 已移除对 `Winapi.Windows` 的依赖；原先仅用于销毁日志、Syncthing 就绪等待的 `GetTickCount64/Sleep` 现统一改走跨平台 tick helper 与 `TThread.Sleep`
+- `uQuickShareManager.pas` 的后台扫描线程已不再依赖 `Winapi.Windows.Sleep`
+- `uSyncthingAPI.pas` 的事件监听轮询退避已改为 `TThread.Sleep`，不再为了短轮询而引入 Windows-only 依赖
+- 本阶段仍然只是“公共单元 compile-safe 清理”，不是 Syncthing 进程管理或系统托盘等平台能力已经移植完成；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestTaskManager = 27 found / 27 passed / 0 failed`
+  `TestUIForms.TTestUIForms = 32 found / 32 passed / 0 failed`
+
+## Phase 47: 原子写入与 Syncthing 进程管理继续收口 — 2026-03-26 ✅ 已完成
+- `uAtomicWrite.pas` 已抽出统一的 `ReplaceTempFile` 辅助函数，移除对 `Winapi.Windows` 单元的直接依赖；Windows 仍保留 `MoveFileExW/MoveFileW` 替换语义，非 Windows 改走 rename-based 替换路径
+- `uSyncthingProcess.pas` 的公开接口已改为跨平台类型；Windows 保留既有进程发现 / 启动 / 停止逻辑，非 Windows 下新增 compile-safe stub、常见安装路径探测与明确 unsupported 错误文案，不再因为 `Winapi.*` / ToolHelp / PsAPI 直接把主程序公共路径卡死
+- `uTaskManager.pas` 现在会优先检查 Syncthing API 是否已经在运行，并在进程管理不可用时透传 `TSyncthingProcess.LastError`；非 Windows 下不再一律误报“未找到 syncthing.exe”
+- `Tests/TestSyncthingManagement.pas` 新增平台能力判定回归；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestAtomicWrite = 9 found / 9 passed / 0 failed`
+  `TestSyncthingManagement.TTestSyncthingManagement.Test_SyncthingProcess_IsSupported_MatchesPlatform = 1 found / 1 passed / 0 failed`
+  `TestSyncthingManagement.TTestSyncthingManagement.Test_SyncthingProcess_DoesNotOwnProcessByDefault = 1 found / 1 passed / 0 failed`
+- 当前仍未完成的是非 Windows 的真实 Syncthing 进程管理与完整集成夹具释放路径；`TestSyncthingManagement` 的完整集成用例在当前环境仍会停在 `Manager.Free`，尚未作为通过基线
+
+## Phase 48: Syncthing 集成测试稳定性与 config.xml 解析继续收口 — 2026-03-26 ✅ 已完成
+- `uSyncthingAPI.pas` 的事件轮询请求现会保留活动中的 `IHTTPRequest` 句柄，`StopEventListener` 在等待线程退出前会先尝试取消当前长轮询请求，减少退出期纯粹依赖 HTTP 超时返回
+- `uSyncthingAPI.pas` 新增 `AutoStartEventListener` 开关；`Tests/TestSyncthingManagement.pas` 的完整集成夹具现通过受控地关闭自动事件监听恢复为稳定回归，不再在 `Manager.Free` 阶段卡死
+- `uSyncthingAPI.pas` 的 `GetNodeAttr` 现会在属性缺失时回退读取同名子节点文本，补齐 Syncthing 2.x `config.xml` 中 `<paused>true</paused>` 这类实际格式的兼容解析；`Tests/TestSyncthingManagement.pas` 的配置读取辅助函数同步修正
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestSyncthingManagement = 5 found / 5 passed / 0 failed`
+  `TestAtomicWrite = 9 found / 9 passed / 0 failed`
+- 当前仍待继续收口的是运行时自动事件监听的无损关闭路径；本阶段恢复的是“受控测试路径下的稳定基线”，不是宣称事件监听退出问题已经彻底解决
+
+## Phase 49: Syncthing 运行时事件监听解耦 — 2026-03-26 ✅ 已完成
+- `uSyncthingAPI.pas` 现已把事件监听线程改为独立的 `TSyncthingEventListenerThread`：线程内部只持有 baseURL/apiKey、活动请求与回调副本，不再直接把 `TSyncthingAPI` 对象生命周期绑在长轮询线程上
+- `StopEventListener` 现会先请求线程停止、移除已排队回调，再做有限时等待；若请求层仍未及时返回，则线程转为 `FreeOnTerminate` 自清理，不再拖住 `Disconnect` / `Destroy`
+- `OnEvent` / `OnError` / `AutoStartEventListener` 现已接入动态生命周期控制：连接后新增订阅者会自动启动监听，移除订阅或关闭自动启动会自动停止监听，减少 `Connect` 后固定常驻线程的耦合
+- `Tests/TestSyncthingManagement.pas` 已移除 `AutoStartEventListener := False` 的测试侧绕行，完整集成夹具在自动事件监听开启状态下恢复稳定通过；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestSyncthingManagement = 5 found / 5 passed / 0 failed`
+  `TestAtomicWrite = 9 found / 9 passed / 0 failed`
+
+## Phase 50: WebRTC signaling/P2P 运行时抽象复用 — 2026-03-26 ✅ 已完成
+- 新增 `uP2PSignalingRuntime.pas`，把 signaling client 创建、presence 注册、poll 线程、信令消息标准化等重复逻辑抽成共用运行时，避免 `TConnectionManager` 与 `TSyncthingScreenShareBridge` 继续各自维护一套相近状态机
+- `uConnectionManager.pas` 与 `uSyncthingRelay.pas` 现已统一接入该运行时；`LocalDeviceID` / signaling URL 配置变更时会重建 signaling 客户端状态，P2P 连接释放链路也补上回调解绑，降低配置切换后的悬空回调与状态漂移风险
+- 两条链路的 `HandleSignalingMessage` 现不再直接在后台 poll 回调里裸调 `SendSignal`；应答发送失败会转为可控错误处理，避免一侧 silent ignore、另一侧直接抛异常的继续分叉
+- `Tests/TestTCPTransfer.pas` 新增共用运行时回归，覆盖 `NormalizeSignalMessage`、polling 分发与 reconfigure 后 identity 切换；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestTCPTransfer = 36 found / 36 passed / 0 failed`
+  `TestScreenShare = 38 found / 38 passed / 0 failed`
+
+## Phase 51: 跨进程 signaling/P2P helper 回归 — 2026-03-27 ✅ 已完成
+- `Tests/OmniSyncTests.dpr` 新增 `--p2p-helper` helper 模式；同一个测试可执行文件现在可以在 DUnitX 之外切到独立子进程身份，参与 signaling/P2P 联调
+- 新增 `Tests/TestP2PProcessHelper.pas`，在 helper 进程内真实创建 `TSignalingClient + TP2PConnection`，完成 presence 注册、offer->answer 处理、P2P 建连与数据回包
+- `Tests/TestTCPTransfer.pas` 新增跨进程自动回归：父进程起本地 mock signaling server，再拉起 `OmniSyncTests.exe --p2p-helper` 子进程，验证“本地 HTTP signaling + 独立子进程 P2P 数据面”的真实往返，不再局限于单进程内的对象互调
+- 本阶段完成的是“跨进程 + 真实 signaling 回归”收口，不是宣称 NAT/公网/真正 `relay://` 协议已经完成；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+  `TestScreenShare = 38 found / 38 passed / 0 failed`
+
+## Phase 52: Relay 控制面与 mock invitation/session 闭环 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelayProtocol.pas` 新增 `TRelayControlConnection`，补齐 `JoinRelayRequest`、临时 `ConnectRequest -> SessionInvitation` 请求、控制连接后台接收线程，以及 `Ping/Pong`/邀请消息处理
+- `TRelayProtocol` 新增 `Build/TryParseJoinRelayRequest`；当前为 mock/insecure relay 测试保留可选 device-id hint，便于在尚未接入公网 relay 所需 TLS/device-id 前先验证控制面与 session 面闭环
+- `Tests/TestScreenShare.pas` 的 `TRelayMockServer` 已从“只认 `JoinSessionRequest` 的裸中继”扩展为“控制面 + session 面”组合 mock relay，可模拟 `JoinRelay`、`ConnectRequest`、`SessionInvitation` 与 `JoinSession` 全链路
+- `Tests/TestScreenShare.pas` 新增 invitation/session 端到端回归，验证“永久 relay 控制连接收邀请 -> 临时连接申请 session -> 双方进入 session 隧道 -> 原始数据双向收发”的完整闭环；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 42 found / 42 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是 relay v1 的消息层、控制面与 session 面 mock 基础，不是宣称公网 `relay://` 已可直接使用；剩余开放项明确收敛到 TLS/device-id 接入与生产桥接链路
+
+## Phase 53: 屏幕共享桥接 relay runtime 接线 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 现已把 `TRelayControlConnection + TRelaySessionConnection` 真正接入 `TSyncthingScreenShareBridge`：服务端启动时会按当前 Syncthing 连接里已知的 relay 地址加入对应 relay 控制通道，观看端遇到 `relay://` 地址时会优先尝试控制面 `ConnectRequest -> SessionInvitation -> JoinSession`
+- `TSyncthingScreenShareBridge` 新增 relay transport 状态、relay 数据/状态回调与 relay invitation 处理；当 relay session 建立成功后，桥接层的 `Connected` / `Send` / 接收派发都会走真实 relay session，而不再只把 relay 当成“提示后回退 P2P”的死分支
+- `Tests/TestScreenShare.pas` 新增桥接层集成回归：使用 mock Syncthing `/rest/system/connections` + mock relay，直接验证“桥接服务端加入 relay 控制通道 -> 观看端对 `relay://` 设备发起连接 -> 双方桥接层经 relay session 双向收发数据”的完整闭环；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 43 found / 43 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“桥接层已接线到当前 relay runtime”，不是宣称公网 relay 已完成；剩余开放项仍然明确收敛到 TLS/device-id 与真实生产 relay host 发现/接入
+
+## Phase 54: Relay TLS 与客户端证书基础 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelayProtocol.pas` 新增 `TRelayConnectionOptions`，`TRelayControlConnection` / `TRelaySessionConnection` 现已支持可选 TLS、客户端证书与私钥配置
+- `TRelayProtocol.TryParseRelayURL` 现会解析 `tls=` / `insecure=` 参数；非 loopback `relay://` 默认按 TLS 处理，测试侧 loopback/mock relay 显式使用 `?insecure=1` 保持明文回归不变
+- `src/core/uSyncthingRelay.pas` 新增证书发现逻辑：当 relay 目标要求 TLS 时，桥接层会优先从 Syncthing `configPath` 及常见配置目录查找 `cert.pem/key.pem`，为后续公网 relay device-id 身份接入打基础
+- 当前阶段完成的是“TLS/客户端证书基础与本地回归兼容”，不是宣称已经对公网 relay 做过互通验收；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 43 found / 43 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+
+## Phase 55: Relay host 发现回退继续收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `StartRelayListeners` 不再只依赖 `/rest/system/connections`；现在会合并当前在线 relay 地址与 `TSyncthingAPI.GetDevices` 的设备地址，因而在 REST config 不可用时也能通过 `config.xml` 回退发现 relay host
+- relay listener 候选现按 `host:port` 去重，避免同一 relay 同时出现在当前连接和设备地址中时重复建立控制连接
+- `Tests/TestScreenShare.pas` 新增桥接集成回归，验证“广播端当前连接列表没有 relay，但 `config.xml` 设备地址里有 relay -> 仍可先加入 relay 控制通道 -> 观看端继续经 relay session 双向收发”的完整闭环；已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 44 found / 44 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“真实 relay host 发现前的本地工程回退层收口”，不是宣称公网 relay 已完成互通验收；剩余重点仍是公网 relay 实机互通与更完整的 TLS/device-id 验收
+
+## Phase 56: Relay TLS 错误透传与 invitation fallback 回归 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelayProtocol.pas` 的 `TRelayControlConnection.RequestSession` 现会捕获 TLS/OpenSSL 初始化与连接异常，并统一经 `AErrorMessage` 返回；viewer 路径不再因为 Indy/OpenSSL 异常直接中断，而是能稳定落到 `LastConnectError`
+- `Tests/TestScreenShare.pas` 为 `TRelayProtocol.TryParseRelayURL` 补了显式 `tls=1` / `insecure=1` 语义回归，锁定 loopback 与非 loopback 场景下的 TLS 选择规则
+- `Tests/TestScreenShare.pas` 的 mock relay 现支持可控 `SessionInvitation` endpoint；新增桥接集成回归覆盖“invitation address/port 为空时回退 control connection host/port”与“TLS relay 失败时 viewer 会拿到非空错误信息”
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 47 found / 47 passed / 0 failed`
+  `TestScreenShare.TTestRelayBridgeIntegration = 4 found / 4 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“TLS 错误透传与 fallback 边界自动回归”，不是宣称公网 relay 已完成互通；剩余重点仍然是公网 relay 实机联调与 TLS/device-id 生产验收
+
+## Phase 57: Viewer relay 地址发现回退继续收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `TSyncthingDeviceLocator.GetDeviceAddressEx` 现已在活动连接地址缺失时回退到 `TSyncthingAPI.GetDevices`；viewer 侧会从 device addresses / `config.xml` 中继续选择可用地址，并跳过 `dynamic` 之类无法直用的占位地址
+- viewer 地址回退当前会优先选择 `relay://` 地址，再回退到其它可用地址，避免已有 relay 可用时仍被无效占位地址拖偏
+- `Tests/TestScreenShare.pas` 新增桥接集成回归，验证“广播端通过活动连接知道 relay，观看端 `/rest/system/connections` 没有目标地址，但 `config.xml` 的 device addresses 里有 relay”时，观看端仍可经 relay session 成功建链并双向收发
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 48 found / 48 passed / 0 failed`
+  `TestScreenShare.TTestRelayBridgeIntegration = 5 found / 5 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“viewer 侧 relay 地址发现回退收口”，不是宣称公网 relay 已完成互通；剩余重点仍然是公网 relay 实机互通与 TLS/device-id 生产验收
+
+## Phase 58: Relay 证书发现路径继续收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `TryResolveRelayClientCertFiles` 现已兼容 `ConfigPath` 直接指向 `config.xml` 文件的情况，会自动回退到其所在目录查找 `cert.pem/key.pem`
+- 证书发现候选目录已扩展到更接近真实平台的 Syncthing 常见目录，包括 `%LOCALAPPDATA%\\Syncthing`、`%APPDATA%\\Syncthing`、`~/.config/syncthing`、`~/.local/state/syncthing` 和 `~/Library/Application Support/Syncthing`
+- `Tests/TestScreenShare.pas` 新增回归，验证 `ConfigPath=config.xml` 文件路径时，viewer 不会再误报“找不到 cert.pem/key.pem”，而会继续进入后续 TLS 失败路径
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 49 found / 49 passed / 0 failed`
+  `TestScreenShare.TTestRelayBridgeIntegration = 6 found / 6 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“证书发现路径兼容收口”，不是宣称公网 relay 或 Linux/macOS 真实网络实现已完成；剩余重点仍然是公网 relay 实机互通与 TLS/device-id 生产验收
+
+## Phase 59: 屏幕共享设备列表 relay 枚举回退收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `TSyncthingDeviceLocator.GetConnectedDevices` 现已合并 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 两类来源：活动连接项缺地址时会自动回填，而仅存在于 device addresses/config 回退中的 relay 设备也会继续进入屏幕共享设备列表
+- 该回退仅对 config-only 的 `relay://` 设备补枚举，保留 `Connected=False` 语义，避免把普通离线直连设备误标成在线；同时已补齐 `DeviceName` / `Paused` 元数据合并
+- `Tests/TestScreenShare.pas` 新增两条 locator 回归，分别覆盖“connections API 缺设备”与“连接项存在但地址为空”两种场景，锁定后续 UI 列表和桥接层都能稳定拿到 relay 目标
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 51 found / 51 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“screen-share 设备列表对 relay 配置回退的工程收口”，不是宣称公网 relay 已完成互通或 TLS/device-id 验收；剩余重点仍然是公网 relay 实机互通、更完整的 TLS/device-id 生产验收与 NAT-like 自动化验证
+
+## Phase 60: Relay TLS relay-id 前置校验收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `BuildRelayConnectionOptions` 现在会把 TLS relay 的 `host` / `id` 明确收进连接选项，并在 `relay://` URL 缺少 `?id=` 时提前失败，避免 viewer 落到后续网络/TLS 异常才给出模糊错误
+- `src/core/uSyncthingRelayProtocol.pas` 的 `TRelayControlConnection.JoinRelay` 现已把 `JoinRelayRequest` 的 device-id hint 限制在 insecure/mock relay 场景；TLS 路径不再继续携带这个仅供 mock 使用的 hint，和现有注释语义保持一致
+- `Tests/TestScreenShare.pas` 新增 viewer 回归，验证“TLS relay 有客户端证书但 URL 缺少 `?id=`”时，会在桥接层提前失败并产生日志，而不是继续掉到证书/网络错误
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 52 found / 52 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“relay TLS/device-id 前置约束的本地工程收口”，不是宣称已经完成真实证书 device-id 校验或公网 relay 互通；剩余重点仍然是公网 relay 实机互通、更完整的 TLS/device-id 生产验收与 NAT-like 自动化验证
+
+## Phase 61: Relay TLS SNI 与证书 relay-id pinning 收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelayProtocol.pas` 新增 relay TLS verifier 与专用 SSL handler；`ConfigureTCPClientSecurity` 现在会真正把 `TRelayConnectionOptions.ServerName` 接到 TLS `Host`，让 control/session 连接在 invitation endpoint 变化时仍使用原始 relay host 做 SNI/hostname 上下文
+- `TRelayProtocol` 新增 relay-id 归一化与 `SHA-256 -> base32` 编码逻辑；TLS 路径现在会基于对端证书 SHA-256 指纹生成 relay-id 主体，并与 `relay://...?id=` 做 pinning 比对，而不再只是前置检查 URL 里“有没有 id”
+- TLS pinning 失败时，连接异常现在会优先透出更具体的 verifier 错误，便于 viewer 侧区分“证书 relay-id 不匹配”和普通网络/OpenSSL 初始化异常
+- `Tests/TestScreenShare.pas` 新增两条纯逻辑回归，覆盖 56 位 display relay-id 去 check-digit 归一化，以及固定 SHA-256 向量和 relay-id 的匹配判定
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 54 found / 54 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“relay TLS 客户端侧 SNI 与证书 relay-id pinning 运行时收口”，不是宣称已经完成真实公网 relay 实机互通；剩余重点仍然是公网 relay 实机验证、更完整的生产证书验收与 NAT-like 自动化验证
+
+## Phase 62: Relay URL query 合并优先级收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 新增 relay candidate 评分/合并逻辑；当 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 给出同一 `host:port` 的多个 relay URL 版本时，桥接层现在会优先保留带 `id=` / `token` / TLS 语义更完整的那条，而不是先到先得
+- `TSyncthingDeviceLocator.GetConnectedDevices`、`GetDeviceAddressEx` 与 `TSyncthingScreenShareBridge.StartRelayListeners` 现在都已接入同一套合并逻辑，避免“connections API 给了残缺 relay URL，但 config 里其实有完整 query”时，viewer 仍提前报缺少 `?id=`，或 broadcaster 直接跳过 relay listener
+- `Tests/TestScreenShare.pas` 新增两条桥接回归，分别覆盖 viewer connect 和 broadcaster listener 两条路径；同时测试夹具写入 `config.xml` 时已补 XML 转义，确保带 `&` 的 relay URL 能真实进入配置回退链路
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestScreenShare = 56 found / 56 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“同 endpoint relay URL 在多来源之间的 query 合并收口”，不是宣称已经完成公网 relay 实机互通；剩余重点仍然是公网 relay 实机验证、更完整的生产证书验收与 NAT-like 自动化验证
+
+## Phase 63: SyncthingAPI `ConfigPath=config.xml` 运行时回退收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingAPI.pas` 现在把 `ConfigPath` 同时视作“目录或 `config.xml` 文件路径”；`GetConfigFilePath`、`LoadApiKey`、`LoadConfigXml`、`SaveConfigXml` 与 API key 装载都已兼容 file-path 模式，而不是继续无脑拼 `config.xml\config.xml`
+- 这次收口把前面只在 relay 证书发现层支持的 `ConfigPath=config.xml`，扩展到了 `TSyncthingAPI.GetDevices` 等运行时配置回退链路，避免 relay/device 元数据在 file-path 场景下继续失效
+- `Tests/TestSyncthingManagement.pas` 新增两条回归，分别覆盖 `LoadApiKey` 与 `GetDevices` 在 `ConfigPath` 直接指向 `config.xml` 文件时的行为
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `TestSyncthingManagement = 7 found / 7 passed / 0 failed`
+  `TestScreenShare = 56 found / 56 passed / 0 failed`
+  `TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“Syncthing 配置 file-path 运行时回退收口”，不是宣称已经完成公网 relay 实机互通；剩余重点仍然是公网 relay 实机验证、更完整的生产证书验收与 NAT-like 自动化验证
+
+## Phase 64: 外部 Relay 验收入口收口 — 2026-03-27 ✅ 已完成
+- `Tests/TestRelayAcceptanceHelper.pas` 新增 `--relay-acceptance listener|requester` helper mode，不纳入默认 DUnitX；现在可以通过环境变量传入 `relay://` URL、客户端证书路径或 `config.xml`/配置目录、目标 device id、payload/ack 与日志路径，直接跑真实公网 relay 验收
+- 验收入口固定输出关键日志点：relay URL 解析、证书发现候选、TLS/SNI/relay-id pinning 配置、control join / ConnectRequest、invitation endpoint fallback、session join 与 payload/ack 收发结果
+- `Tests/OmniSyncTests.dpr` 现已在 DUnitX 启动前接入 `TryRunRelayAcceptanceMode`，和现有 `--p2p-helper` 一样走独立 helper 路径，不会污染默认回归套
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --relay-acceptance help`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 56 found / 56 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“真实公网 relay 的独立验收入口”，不是宣称已经完成公网 relay 实机互通；剩余重点仍然是拿真实 relay/真实设备证书完成生产验收，以及继续补 NAT-like 自动化验证
+
+## Phase 65: Relay 失败后桥接层 P2P fallback 自动回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增本地 HTTP signaling mock，并补了一条 bridge 级集成回归，覆盖“viewer 先按 `relay://` 地址走 relay control/session，连接失败后自动回退到 signaling/P2P，并在 broadcaster/viewer 双侧切到 `sstP2P` 后继续双向收发”的完整链路
+- 该回归不只是测试层补洞；在联调中暴露出 `TSyncthingScreenShareBridge.TryConnectP2P` 的等待循环只盯 `FP2PConnection.Connected`，没把 queued 状态切换/transport activation 纳入成功判定，导致日志里已经出现 P2P 建链，`ConnectToDevice` 仍可能错误返回失败
+- `src/core/uSyncthingRelay.pas` 现已在 `TryConnectP2P` 的等待期内主动 `CheckSynchronize`，并把 `p2pConnected` / `sstP2P` 也视为成功信号，避免 bridge 在本地 signaling/回退场景下错过已经建立的 P2P 连接
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 57 found / 57 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“relay 失败 -> P2P fallback”的 bridge 自动化与等待链路收口，不是宣称已经覆盖所有 NAT-like 约束；剩余重点仍然是更接近异机/NAT 的自动化场景，以及真实公网 relay 生产验收
+
+## Phase 66: 直连 TCP 失败后桥接层 P2P fallback 自动回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增一条 bridge 级集成回归，覆盖“viewer 能拿到正常 `tcp://` 设备地址，但连接的 screen-share 端口不可达，随后自动回退到 signaling/P2P，并在 broadcaster/viewer 双侧切到 `sstP2P` 后继续双向收发”的完整链路
+- 这条回归复用了本地 HTTP signaling mock 与前一阶段收口过的 `TryConnectP2P` 等待逻辑，当前已把 bridge 层两条最关键的 fallback 主路径都锁住：`relay failure -> P2P` 与 `direct TCP failure -> P2P`
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 58 found / 58 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“直连失败 -> P2P fallback”的 bridge 自动化锁定，不是宣称已经完成更严格的异机/NAT 约束模拟；剩余重点仍然是更接近 NAT 的自动化场景与真实公网 relay 生产验收
+
+## Phase 67: bridge 级跨进程 fallback 自动回归收口 — 2026-03-28 ✅ 已完成
+- 新增 `Tests/TestScreenShareBridgeProcessHelper.pas` 与 `OmniSyncTests.exe --screen-share-bridge-helper` helper mode；同一个测试可执行文件现在可以在 DUnitX 之外切到独立 broadcaster bridge 子进程，真实启动 `TSyncthingScreenShareBridge.StartServer`
+- `Tests/TestScreenShare.pas` 新增两条 bridge 级跨进程回归：父进程保留 viewer + 本地 mock signaling/connections server，子进程承担 broadcaster bridge，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”和“direct TCP connect 失败 -> signaling/P2P fallback 成功”两条主路径
+- 这轮收口顺带修了测试基础设施的两个真问题：bridge helper 原先总超时窗口过短，会在 payload 已经到达后因 fallback 链路较慢而误报失败；临时 helper log 路径只靠时间戳，近同时启动时会撞文件并触发 sharing violation。现在 helper 已改为更长超时、失败写回同一份日志，父测试侧也改为 GUID 日志路径
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 60 found / 60 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge 级跨进程 fallback 自动化”的工程收口，比此前单进程 loopback 更接近 NAT-like 约束，但仍不是公网/NAT/异机网络的最终替代；剩余重点仍然是更逼真的网络约束模拟与真实公网 relay 生产验收
+
+## Phase 68: 保留 host candidate 的 bridge 跨进程 fallback 回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的本地 signaling mock 不再只有“无脑把候选改成 `127.0.0.1`”这一种模式；现在已支持按测试场景切换是否保留原始 host candidate
+- 新增 bridge 级跨进程回归，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”且 signaling mock 保留原始 host candidate，不再依赖强制 loopback candidate 改写；这让同机父子进程场景下只要能拿到真实本地地址，就会真实走更接近异机的 host candidate 路径
+- 这次收口没有改生产 bridge 逻辑，重点是把 NAT-like 自动化从“跨进程 + loopback 重写”再往前推一步，缩小测试约束与真实网络之间的差距
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 61 found / 61 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge 跨进程 fallback 在 preserved host candidate 条件下的自动回归”收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是更严格的候选/网络约束模拟与真实公网 relay 生产验收
+
+## Phase 69: 剥离 loopback candidate 的严格 bridge fallback 回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 signaling mock 现已从简单布尔开关升级为明确的 candidate rewrite mode：可继续把 candidates 改到 `127.0.0.1`，也可保留原值，或显式剥离 loopback candidate
+- 新增 bridge 级跨进程严格回归，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”且 signaling mock 显式去掉 loopback candidate；这让回归不再只是“允许原始 host candidate”，而是能在当前机器暴露非 loopback host candidate 时明确禁止回环捷径
+- 为避免把环境能力问题误判成产品缺陷，该严格回归会先探测当前机器是否具备非 loopback host candidate；若没有，则测试会用显式说明结束，而不是把当前环境的网络能力短板伪装成 bridge 失败
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 61 found / 61 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“显式剥离 loopback candidate 的 bridge NAT-like 自动回归”收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是更严格的候选/网络约束模拟与真实公网 relay 生产验收
+
+## Phase 70: signaling 延迟注入的 bridge fallback 回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 `TMockSignalingServer` 现已给 queued signal 带上最早可投递时间，并新增 `DeliveryDelayMs`；`/poll` 在消息未到时前会稳定返回 `204`，不再只能做“立即送达”的理想信令
+- 新增 bridge 级跨进程回归，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”且 signaling mock 注入 `500ms` 级 delivery delay；这让 NAT-like 自动化从 candidate 约束继续推进到时延约束
+- 这轮没有改生产 bridge/P2P 逻辑，重点是先把 mock 能力和延迟场景回归锁住；当前 `1000ms` 级别仍会明显逼近现有 `SCREEN_SHARE_WEBRTC_TIMEOUT_MS = 10000` 等待窗，因此下一阶段更适合继续做乱序、选择性延迟与丢失/重试，而不是先继续抬高统一延迟
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDelayedSignaling`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 62 found / 62 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“signaling 延迟注入 + delayed fallback 自动回归”的工程收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是更差网络约束模拟与真实公网 relay 生产验收
+
+## Phase 71: 按信令类型延迟覆写的 bridge fallback 回归收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 `TMockSignalingServer` 现已从“统一 delivery delay”进一步扩展到“按信令类型覆写延迟”；除了全局 `DeliveryDelayMs` 之外，还可单独配置 `offer / answer / candidate / bye` 的投递延迟
+- 新增 bridge 级跨进程回归，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”且 signaling mock 只延迟 `answer`；当前已锁定 `1000ms` 级 delayed-answer 场景，证明 bridge 回退不只扛得住对称慢信令，也能扛住更贴近真实网络的单向慢返回
+- 这轮联调顺带暴露出 `Tests/TestScreenShareBridgeProcessHelper.pas` 的新问题：helper 主循环和 bridge log 回调会并发写同一份日志文件，长一点的 delayed signaling 场景下可能触发 sharing violation。现在 helper 已补进程内日志写入串行化，跨进程回归重新恢复稳定
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDelayedAnswerSignaling`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 63 found / 63 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“按信令类型延迟覆写 + delayed-answer fallback 自动回归”的工程收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是信令乱序、选择性丢失/重试与真实公网 relay 生产验收
+
+## Phase 72: dropped-first-offer 恢复与 signaling retry 收口 — 2026-03-28 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 signaling mock 现已支持按信令类型“只丢首条消息”；本轮先补了 dropped-first-answer 与 dropped-first-offer 两条 bridge 级跨进程回归，其中真正暴露生产缺口的是“首条 offer 丢失”
+- `src/core/uSyncthingRelay.pas` 的 `TSyncthingScreenShareBridge.TryConnectP2P` 现已在等待窗口内周期性重发 offer；同时 listener 侧新增 cached answer 复用，重复 offer 不再每次都重新 `CreateAnswer` 触发一整轮 STUN / answer 构造
+- 这轮还把跨进程 helper 成功后的退出等待窗统一放宽，避免在 retry 场景下把 poll 线程收尾误判成 bridge 回归失败；收口后 dropped-first-offer、delayed signaling、delayed-answer、strict candidate 等跨进程回归已重新稳定
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 65 found / 65 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“首条 offer 丢失后的 bridge recovery + signaling retry”工程收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是更强的乱序、重复丢包/退避重试与真实公网 relay 生产验收
+
+## Phase 73: repeated-offer-loss recovery 与等待窗调优收口 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 signaling mock 现已从“按类型只丢首条消息”继续扩展到“按 `offer / answer / candidate / bye` 类型丢前 N 条消息”；在此基础上新增 `drop-first-two-offers` bridge 级跨进程回归，直接覆盖 `relay connect fail -> P2P fallback success` 的重复丢包恢复路径
+- 新回归暴露出另一条真实生产缺口：虽然 viewer 已经会 retry offer，listener 也会复用 cached answer，但 bridge 侧原本只有 10 秒 P2P 等待窗；在“前两条 offer 都丢失”的场景下，本地 signaling/P2P 仍可能因为等待窗过短而在真正建链前先超时失败
+- `src/core/uP2PConnection.pas` 现已补 `TSignalingClient.PollOnce`，`src/core/uP2PSignalingRuntime.pas` 现已在单个 polling 周期内批量 drain 已积压的 signaling 消息；`src/core/uSyncthingRelay.pas` 同时把 bridge 级 P2P 等待窗统一放宽到 20 秒，使 repeated-offer-loss recovery 在跨进程 fallback 下重新稳定
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwoOffersDropped`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 66 found / 66 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“重复 offer 丢失后的 bridge recovery + polling drain + 等待窗调优”工程收口，仍不是公网/NAT/异机网络的最终替代；剩余重点依然是更强的乱序、连续多次丢包下的有限重试/退避策略与真实公网 relay 生产验收
+
+## Phase 74: repeated-answer-loss bridge 自动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `drop-first-two-answers` 的 bridge 级跨进程回归，直接覆盖 “relay connect fail -> P2P fallback success” 下连续两条 `answer` signaling 被吃掉后的恢复路径
+- 这轮没有再暴露新的生产缺口：viewer 侧现有的 offer retry、listener 侧 cached answer 复用、signaling runtime 单周期批量 drain，以及已经放宽到 20 秒的 bridge P2P 等待窗，已经足以覆盖 repeated-answer-loss recovery
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 67 found / 67 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“重复 answer 丢失自动回归补齐”，说明当前 bridge fallback 对轻度 repeated-offer / repeated-answer loss 已具备自恢复能力；剩余重点依然是更强的信令乱序、更多轮连续丢包与有限重试/退避策略
+
+## Phase 75: out-of-order delayed-answer bridge 自动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 的 `TMockSignalingServer` 现已继续扩展：除了统一/按类型延迟和按类型丢前 N 条消息之外，还支持“首条某类型消息额外延迟”，并且 `/poll` 不再被 FIFO 队头阻塞，而是会优先取第一条已到时消息；这让 mock 终于可以真实制造 out-of-order signaling，而不只是“有延迟但仍严格顺序”
+- 在此基础上新增 `out-of-order delayed-first-answer` 的 bridge 级跨进程回归，覆盖“首条 answer 被故意延迟到第二轮 offer retry 之后才到达，第二条 answer 先到并建立连接，旧 answer 随后乱序补到”的恢复路径
+- 这轮没有再暴露新的生产缺口：现有的 offer retry、cached answer、signaling runtime 批量 drain 与 20 秒等待窗已经足以覆盖 delayed-first-answer out-of-order recovery，说明当前 bridge fallback 对轻度乱序 signaling 也具备自恢复能力
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 68 found / 68 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 delayed-first-answer out-of-order 条件下的自动回归补齐”；剩余重点依然是更强的乱序组合、更多轮连续丢包与有限重试/退避策略
+
+## Phase 76: out-of-order delayed-offer bridge 自动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `out-of-order delayed-first-offer` 的 bridge 级跨进程回归，覆盖“首条 offer 被故意延迟到第二轮 retry 之后才到达，第二条 offer 先到并建立连接，旧 offer 随后乱序补到”的恢复路径
+- 这轮验证的是 listener 侧 cached answer 复用的另一半：不仅 delayed-first-answer 的乱序补到不会打坏已建好的 P2P 链路，delayed-first-offer 的乱序补到同样不会把 bridge 从已建立连接拉回失败或不稳定状态
+- 这轮依然没有再暴露新的生产缺口：现有的 offer retry、listener cached answer、signaling runtime 批量 drain与 20 秒等待窗已经足以覆盖 delayed-first-offer out-of-order recovery
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 69 found / 69 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 delayed-first-offer out-of-order 条件下的自动回归补齐”；剩余重点依然是更强的乱序组合、更多轮连续丢包与有限重试/退避策略
+
+## Phase 77: drop + delayed-answer out-of-order 组合扰动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `dropped-first-offer + out-of-order delayed-first-answer` 的 bridge 级跨进程回归，覆盖“首条 offer 丢失后 viewer 触发 retry；第二轮 answer 被故意延迟，第三轮 cached answer 先到建立连接，旧 answer 随后乱序补到”的复合场景
+- 这轮验证的不再只是单一扰动，而是 offer 丢失、offer retry、listener cached answer、delayed-first-answer 与 out-of-order delivery 的组合路径；它把当前 bridge fallback 最核心的几条自恢复机制放进了同一条自动回归里
+- 这轮仍然没有再暴露新的生产缺口：现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗已经足以覆盖这条复合扰动恢复路径
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 70 found / 70 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 drop + delayed-answer out-of-order 组合扰动下的自动回归补齐”；剩余重点依然是更强的乱序组合、更多轮连续丢包与有限重试/退避策略
+
+## Phase 78: drop + delayed-retried-offer out-of-order 组合扰动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `dropped-first-offer + out-of-order delayed-retried-offer` 的 bridge 级跨进程回归，覆盖“首条 offer 丢失后 viewer 触发 retry；第二轮 offer 被故意延迟，第三轮 offer 先到建链，旧 offer 随后乱序补到”的复合场景
+- 这轮把 listener 侧 cached answer 复用再往前推一层：不仅 delayed-first-offer 的单独乱序补到不会打坏连接，在“先丢第一条，再让下一条 retry offer 延迟乱序补到”的复合场景下，bridge 也仍能稳定保持已建好的 P2P 链路
+- 这轮依然没有再暴露新的生产缺口：现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗已经足以覆盖这条复合 offer-side 扰动恢复路径
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  结果：`TestScreenShare = 71 found / 71 passed / 0 failed`、`TestTCPTransfer = 37 found / 37 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 drop + delayed-retried-offer out-of-order 组合扰动下的自动回归补齐”；剩余重点依然是更强的乱序组合、更多轮连续丢包与有限重试/退避策略
+
+## Phase 79: drop + delayed-retried-offer + delayed-first-answer 三重扰动回归补齐 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `dropped-first-offer + delayed-retried-offer + delayed-first-answer` 的 bridge 级跨进程回归，覆盖“首条 offer 丢失后 viewer 触发至少两轮 retry；首个未丢的 retried offer 被延迟，首个 answer 也被延迟，连接先由后续重试轮次建立，旧 offer / answer 再晚到”的三重扰动场景
+- 这轮验证的是 offer-loss、multi-retry、listener cached answer、delayed-retried-offer、delayed-first-answer 与乱序补到同时叠加时，bridge fallback 是否还会被旧消息回灌打坏；结果表明当前的 offer retry、cached answer 与 signaling runtime 批量 drain 组合仍然足以稳定托住该路径
+- 这轮依然没有再暴露新的生产缺口，因此 `bugfix.md` 无新增条目；当前更值得继续推进的是“前 3~4 条 offer / answer 连续丢失后，在 20 秒等待窗内最多还能恢复到什么程度”，以及是否需要把有限重试 / backoff 策略进一步产品化
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDroppedFirstOffer_AndDelayedRetriedOffer_AndDelayedFirstAnswer`
+  结果：`1 found / 1 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 drop + delayed-retried-offer + delayed-first-answer 三重扰动下的自动回归补齐”；剩余重点继续收敛到更长连续丢包、有限重试/退避边界，以及更贴近 NAT/异机网络约束的自动化验证
+
+## Phase 80: repeated-offer-loss + repeated-answer-loss 边界回归继续推进 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `first-four-offers + first-four-answers dropped` 的 bridge 级跨进程回归，覆盖“前 4 条 offer 全部丢失；首个成功到达的 offer 之后，前 4 条 answer 继续全部丢失；viewer 依靠后续连续 retry 与 listener cached answer 最终完成建链”的更强 repeated-loss 场景
+- 这轮验证把连续 offer-loss 与连续 answer-loss 放进同一条自动回归里，不再只是单边 2 次丢包。按当前 `500ms` resend 间隔计算，这条路径要求 bridge 至少稳定撑到第 8 次 `offer retry` 才能恢复；结果表明现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗仍然足以托住该级别的恢复
+- 这轮依然没有再暴露新的生产缺口，因此 `bugfix.md` 仍无新增条目；下一步最有价值的是继续把 repeated-loss 边界往前推到“前 6~8 条 offer / answer 丢失”乃至接近 20 秒等待窗上限，借此决定当前无限等间隔 retry 是否需要显式 max-retry / backoff 策略
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstFourOffersAndFirstFourAnswersDropped`
+  结果：`1 found / 1 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 repeated-offer-loss + repeated-answer-loss 复合边界下的自动回归补齐”；剩余重点继续收敛到 20 秒等待窗内更高丢包阶数的恢复上限，以及有限重试/退避策略的产品化决策
+
+## Phase 81: repeated-loss 边界继续推进到 8+8 丢包 — 2026-03-29 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `first-eight-offers + first-eight-answers dropped` 的 bridge 级跨进程回归，覆盖“前 8 条 offer 全部丢失；首个成功到达的 offer 之后，前 8 条 answer 继续全部丢失；viewer 依靠后续连续 retry 与 listener cached answer 最终完成建链”的更重 repeated-loss 场景
+- 这轮把 repeated-loss 边界继续往 20 秒等待窗上限推进。按当前 `500ms` resend 间隔计算，这条路径要求 bridge 至少稳定撑到第 16 次 `offer retry` 才能恢复；结果表明现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗仍然足以覆盖该级别的恢复
+- 这轮依然没有再暴露新的生产缺口，因此 `bugfix.md` 仍无新增条目；当前最值得继续推进的是再往上试探 `10~12` 级别的 repeated-loss，逼近当前 20 秒窗口内的真实恢复上限，再决定是否要引入显式 max-retry / backoff 策略
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstEightOffersAndFirstEightAnswersDropped`
+  结果：`1 found / 1 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 8+8 repeated-offer-loss / repeated-answer-loss 复合边界下的自动回归补齐”；剩余重点继续收敛到更接近 20 秒等待窗上限的 repeated-loss 边界，以及有限重试/退避策略的产品化决策
+
+## Phase 82: repeated-loss 边界继续推进到 12+12 丢包 — 2026-03-30 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `first-twelve-offers + first-twelve-answers dropped` 的 bridge 级跨进程回归，覆盖“前 12 条 offer 全部丢失；首个成功到达的 offer 之后，前 12 条 answer 继续全部丢失；viewer 依靠后续连续 retry 与 listener cached answer 最终完成建链”的更高 repeated-loss 场景
+- 这轮把 repeated-loss 边界继续推向 20 秒等待窗的后段。按当前 `500ms` resend 间隔计算，这条路径要求 bridge 至少稳定撑到第 24 次 `offer retry` 才能恢复；结果表明现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗仍然足以覆盖该级别的恢复
+- 这轮依然没有再暴露新的生产缺口，因此 `bugfix.md` 仍无新增条目；当前最值得继续推进的是进一步试探 `14~16` 级别 repeated-loss，开始逼近 20 秒窗口的真实恢复上限，再决定是否要引入显式 max-retry / backoff 策略
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwelveOffersAndFirstTwelveAnswersDropped`
+  结果：`1 found / 1 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 12+12 repeated-offer-loss / repeated-answer-loss 复合边界下的自动回归补齐”；剩余重点继续收敛到更接近 20 秒等待窗上限的 repeated-loss 边界，以及有限重试/退避策略的产品化决策
+
+## Phase 83: repeated-loss 边界继续推进到 16+16 丢包 — 2026-03-30 ✅ 已完成
+- `Tests/TestScreenShare.pas` 新增 `first-sixteen-offers + first-sixteen-answers dropped` 的 bridge 级跨进程回归，覆盖“前 16 条 offer 全部丢失；首个成功到达的 offer 之后，前 16 条 answer 继续全部丢失；viewer 依靠后续连续 retry 与 listener cached answer 最终完成建链”的更高 repeated-loss 场景
+- 这轮已经非常接近当前 20 秒等待窗的后段。按当前 `500ms` resend 间隔计算，这条路径要求 bridge 至少稳定撑到第 32 次 `offer retry` 才能恢复；结果表明现有的 offer retry、listener cached answer、signaling runtime 批量 drain 与 20 秒等待窗仍然足以覆盖该级别的恢复
+- 这轮依然没有再暴露新的生产缺口，因此 `bugfix.md` 仍无新增条目；当前最值得继续推进的是直接试探 `18~20` 级别 repeated-loss，开始逼近甚至触碰当前 20 秒窗口的真实恢复上限，再决定是否要引入显式 max-retry / backoff 策略
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped`
+  结果：`1 found / 1 passed / 0 failed`
+- 本阶段完成的是“bridge fallback 在 16+16 repeated-offer-loss / repeated-answer-loss 复合边界下的自动回归补齐”；剩余重点继续收敛到更接近 20 秒等待窗极限的 repeated-loss 边界，以及有限重试/退避策略的产品化决策
+
+## Phase 84: 代码开发结案文档与最终本地回归收口 — 2026-03-30 ✅ 已完成
+- 本阶段按“代码开发结案、外部验收待执行”的口径收口：`docs/tasks.md` 已不再保留新的本地开发项，而是把剩余事项明确收敛为公网 relay、真实 Google 账号、Linux/macOS 实机/CI 与人工验收
+- `docs/history.md`、`docs/tasks.md`、`docs/CHANGELOG.md` 已同步更新到结案状态；`docs/bugfix.md` 本轮无新增条目，说明 repeated-loss 边界继续上探到 `16+16` 后仍未打出新的生产缺口
+- 结案前最后一轮本地可控回归已再次确认：编译仍通过，桥接层最新 `16+16` repeated-loss 极限回归稳定通过，任务管理、原子写、Syncthing 管理、Google Drive factory、UIForms 与 TCPTransfer 关键定向套件全部通过，`--relay-acceptance help` 入口说明可正常输出
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTCPTransfer`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestTaskManager`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestAtomicWrite`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestSyncthingManagement`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestCloudStorage.TTestCloudStorageFactory`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestUIForms.TTestUIForms`
+  `bin\Win64\Debug\OmniSyncTests.exe --relay-acceptance help`
+  结果：`build_tests.bat` 通过；`TestScreenShare...WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`、`TestTCPTransfer = 37/37`、`TestTaskManager = 27/27`、`TestAtomicWrite = 9/9`、`TestSyncthingManagement = 7/7`、`TestCloudStorage.TTestCloudStorageFactory = 7/7`、`TestUIForms.TTestUIForms = 32/32` 全部通过
+- 本阶段完成的是“代码开发结案文档与最终本地回归收口”；项目后续剩余工作已明确收敛到外部环境验收与人工验收，而不再是新的本地代码开发

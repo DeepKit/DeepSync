@@ -7,9 +7,15 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.SyncObjs,
-  Winapi.Windows, Winapi.MMSystem, Winapi.ActiveX;
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows, Winapi.MMSystem, Winapi.ActiveX
+  {$ENDIF};
 
 type
+  {$IFNDEF MSWINDOWS}
+  PWaveHdr = Pointer;
+  {$ENDIF}
+
   TAudioFormat = record
     SampleRate: Integer;
     BitsPerSample: Integer;
@@ -21,8 +27,13 @@ type
 
   TAudioCapture = class
   private
+    {$IFDEF MSWINDOWS}
     FWaveIn: HWAVEIN;
     FBuffers: array[0..1] of PWaveHdr;
+    {$ELSE}
+    FWaveIn: Pointer;
+    FBuffers: array[0..1] of Pointer;
+    {$ENDIF}
     FBufferData: array[0..1] of PByte;
     FCaptureThread: TThread;
     FRunning: Boolean;
@@ -40,6 +51,7 @@ type
 
     function Start: Boolean;
     procedure Stop;
+    class function IsSupported: Boolean; static;
 
     property Format: TAudioFormat read FFormat write FFormat;
     property BufferSize: Integer read FBufferSize write FBufferSize;
@@ -50,7 +62,11 @@ type
 
   TAudioPlayer = class
   private
+    {$IFDEF MSWINDOWS}
     FWaveOut: HWAVEOUT;
+    {$ELSE}
+    FWaveOut: Pointer;
+    {$ENDIF}
     FFormat: TAudioFormat;
     FLock: TCriticalSection;
     FPlaying: Boolean;
@@ -61,6 +77,7 @@ type
     function Open: Boolean;
     procedure Close;
     procedure PlayData(Data: Pointer; Size: Integer);
+    class function IsSupported: Boolean; static;
 
     property Format: TAudioFormat read FFormat write FFormat;
     property Playing: Boolean read FPlaying;
@@ -99,6 +116,17 @@ begin
   FreeAndNil(FLock);
   inherited;
 end;
+
+class function TAudioCapture.IsSupported: Boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := True;
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
+end;
+
+{$IFDEF MSWINDOWS}
 
 procedure TAudioCapture.AllocateBuffers;
 var
@@ -375,5 +403,57 @@ begin
   FreeMem(DataCopy);
   Dispose(Header);
 end;
+
+class function TAudioPlayer.IsSupported: Boolean;
+begin
+  Result := True;
+end;
+
+{$ELSE}
+
+procedure TAudioCapture.AllocateBuffers;
+begin
+end;
+
+procedure TAudioCapture.FreeBuffers;
+begin
+end;
+
+function TAudioCapture.Start: Boolean;
+begin
+  Result := False;
+  if Assigned(FOnError) then
+    FOnError(Self, T('ScreenShare.AudioCaptureUnsupported'));
+end;
+
+procedure TAudioCapture.Stop;
+begin
+  FRunning := False;
+end;
+
+procedure TAudioCapture.ProcessBuffer(Buffer: PWaveHdr);
+begin
+end;
+
+function TAudioPlayer.Open: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TAudioPlayer.Close;
+begin
+  FPlaying := False;
+end;
+
+procedure TAudioPlayer.PlayData(Data: Pointer; Size: Integer);
+begin
+end;
+
+class function TAudioPlayer.IsSupported: Boolean;
+begin
+  Result := False;
+end;
+
+{$ENDIF}
 
 end.

@@ -148,6 +148,14 @@ implementation
 uses
   Winapi.Windows, Winapi.ShellAPI;
 {$ENDIF}
+{$IFDEF MACOS}
+uses
+  Posix.Stdlib, Posix.Unistd;
+{$ENDIF}
+{$IFDEF LINUX}
+uses
+  Posix.Stdlib, Posix.Unistd;
+{$ENDIF}
 
 { TPlatformUtils }
 
@@ -366,12 +374,24 @@ begin
   {$IFDEF MSWINDOWS}
   ShellExecute(0, 'open', PChar(AURL), nil, nil, SW_SHOWNORMAL);
   {$ENDIF}
+  {$IFDEF MACOS}
+  _system(PAnsiChar(AnsiString('open "' + AURL + '" >/dev/null 2>&1 &')));
+  {$ENDIF}
+  {$IFDEF LINUX}
+  _system(PAnsiChar(AnsiString('xdg-open "' + AURL + '" >/dev/null 2>&1 &')));
+  {$ENDIF}
 end;
 
 class procedure TPlatformUtils.OpenFile(const APath: string);
 begin
   {$IFDEF MSWINDOWS}
   ShellExecute(0, 'open', PChar(APath), nil, nil, SW_SHOWNORMAL);
+  {$ENDIF}
+  {$IFDEF MACOS}
+  _system(PAnsiChar(AnsiString('open "' + APath + '" >/dev/null 2>&1 &')));
+  {$ENDIF}
+  {$IFDEF LINUX}
+  _system(PAnsiChar(AnsiString('xdg-open "' + APath + '" >/dev/null 2>&1 &')));
   {$ENDIF}
 end;
 
@@ -392,6 +412,22 @@ begin
   except
   end;
   {$ENDIF}
+  {$IFDEF MACOS}
+  try
+    var Buffer: array[0..255] of AnsiChar;
+    if gethostname(Buffer, SizeOf(Buffer)) = 0 then
+      Result := string(AnsiString(Buffer));
+  except
+  end;
+  {$ENDIF}
+  {$IFDEF LINUX}
+  try
+    var Buffer: array[0..255] of AnsiChar;
+    if gethostname(Buffer, SizeOf(Buffer)) = 0 then
+      Result := string(AnsiString(Buffer));
+  except
+  end;
+  {$ENDIF}
 end;
 
 class function TPlatformUtils.GetUserName: string;
@@ -403,6 +439,22 @@ begin
     var BufferSize: Cardinal := Length(Buffer);
     if Winapi.Windows.GetUserName(Buffer, BufferSize) then
       Result := Buffer;
+  except
+  end;
+  {$ENDIF}
+  {$IFDEF MACOS}
+  try
+    var UserPtr := getenv('USER');
+    if UserPtr <> nil then
+      Result := string(AnsiString(UserPtr));
+  except
+  end;
+  {$ENDIF}
+  {$IFDEF LINUX}
+  try
+    var UserPtr := getenv('USER');
+    if UserPtr <> nil then
+      Result := string(AnsiString(UserPtr));
   except
   end;
   {$ENDIF}

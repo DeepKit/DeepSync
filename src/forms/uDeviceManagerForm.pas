@@ -89,6 +89,18 @@ implementation
 uses
   FMX.Platform, FMX.DialogService, UniBase.i18n;
 
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if Result = AKey then
+    Result := ADefault;
+end;
+
+function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
+begin
+  Result := Format(Tr(AKey, ADefault), Args);
+end;
+
 procedure TDeviceManagerForm.FormCreate(Sender: TObject);
 begin
   FDevices := nil;
@@ -147,7 +159,7 @@ begin
   FLblBtnPreview.HitTest := False;
   FLblBtnPreview.StyledSettings := [];
   FLblBtnPreview.TextSettings.Font.Size := 12;
-  FLblBtnPreview.Text := '🔍 ' + T('DeviceManager.Preview');
+  FLblBtnPreview.Text := '🔍 ' + Tr('DeviceManager.Preview', 'Preview');
   
   // 预览面板 - 放在帮助文本下方
   FRectPreview := TRectangle.Create(Self);
@@ -170,7 +182,7 @@ begin
   FLblPreviewTitle.StyledSettings := [];
   FLblPreviewTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   FLblPreviewTitle.TextSettings.Font.Size := 13;
-  FLblPreviewTitle.Text := T('DeviceManager.PreviewTitle');
+  FLblPreviewTitle.Text := Tr('DeviceManager.PreviewTitle', 'Device Preview');
   
   // 设备ID预览
   FLblPreviewID := TLabel.Create(Self);
@@ -291,26 +303,30 @@ end;
 
 procedure TDeviceManagerForm.InitializeUI;
 begin
-  LblTitle.Text := '📱 ' + T('DeviceManager.Title');
-  LblDeviceListTitle.Text := T('DeviceManager.ConnectedDevices');
-  LblAddDeviceTitle.Text := T('DeviceManager.AddDevice');
-  LblDeviceID.Text := T('DeviceManager.DeviceID');
-  LblDeviceName.Text := T('DeviceManager.DeviceName');
-  LblAddresses.Text := T('DeviceManager.Addresses');
-  LblBtnPaste.Text := '📋 ' + T('Common.Paste');
-  LblBtnAdd.Text := '➕ ' + T('DeviceManager.AddButton');
-  LblBtnRemove.Text := '🗑️ ' + T('DeviceManager.RemoveButton');
-  LblBtnClose.Text := T('Common.Close');
+  LblTitle.Text := '📱 ' + Tr('DeviceManager.Title', 'Manage Devices');
+  LblDeviceListTitle.Text := Tr('DeviceManager.ConnectedDevices', 'Connected Devices');
+  LblAddDeviceTitle.Text := Tr('DeviceManager.AddDevice', 'Add Device');
+  LblDeviceID.Text := Tr('DeviceManager.DeviceID', 'Device ID');
+  LblDeviceName.Text := Tr('DeviceManager.DeviceName', 'Device Name');
+  LblAddresses.Text := Tr('DeviceManager.Addresses', 'Addresses');
+  LblBtnPaste.Text := '📋 ' + Tr('Common.Paste', 'Paste');
+  LblBtnAdd.Text := '➕ ' + Tr('DeviceManager.AddButton', 'Add');
+  LblBtnRemove.Text := '🗑️ ' + Tr('DeviceManager.RemoveButton', 'Remove');
+  LblBtnClose.Text := Tr('Common.Close', 'Close');
   
-  EditDeviceID.TextPrompt := T('DeviceManager.PasteDeviceIDPrompt');
-  EditDeviceName.TextPrompt := T('DeviceManager.DeviceNamePrompt');
-  EditAddresses.TextPrompt := T('DeviceManager.AddressPrompt');
+  EditDeviceID.TextPrompt := Tr('DeviceManager.PasteDeviceIDPrompt',
+    'Paste or enter Syncthing device ID');
+  EditDeviceName.TextPrompt := Tr('DeviceManager.DeviceNamePrompt',
+    'Optional device name');
+  EditAddresses.TextPrompt := Tr('DeviceManager.AddressPrompt',
+    'Optional addresses, comma separated');
   
   BtnRemove.Enabled := False;
   
   // 帮助文本使用i18n
-  FLblHelpTitle.Text := '💡 ' + T('DeviceManager.HelpTitle');
-  FLblHelpText.Text := T('DeviceManager.HelpText');
+  FLblHelpTitle.Text := '💡 ' + Tr('DeviceManager.HelpTitle', 'Tips');
+  FLblHelpText.Text := Tr('DeviceManager.HelpText',
+    'Paste a valid Syncthing device ID, optionally set a custom name and addresses, then add the device.');
   
   // 预览默认隐藏
   FRectPreview.Visible := False;
@@ -360,9 +376,10 @@ begin
   begin
     // 显示格式错误
     FRectPreview.Visible := True;
-    FLblPreviewTitle.Text := T('DeviceManager.PreviewInvalidID');
+    FLblPreviewTitle.Text := Tr('DeviceManager.PreviewInvalidID', 'Invalid Device ID');
     FLblPreviewTitle.TextSettings.FontColor := $FFFF6B6B;  // 红色
-    FLblPreviewID.Text := T('DeviceManager.PreviewIDFormat');
+    FLblPreviewID.Text := Tr('DeviceManager.PreviewIDFormat',
+      'Device ID must contain 56 characters (excluding hyphens).');
     FLblPreviewName.Text := '';
     FLblPreviewAddr.Text := '';
     FLblPreviewStatus.Text := '';
@@ -375,11 +392,12 @@ begin
   
   DevName := Trim(EditDeviceName.Text);
   if DevName = '' then
-    DevName := Format(T('DeviceManager.DeviceDefaultNameFmt'), [Copy(CleanID, 1, 7)]);
+    DevName := TrFmt('DeviceManager.DeviceDefaultNameFmt', 'Device %s',
+      [Copy(CleanID, 1, 7)]);
   
   AddrStr := Trim(EditAddresses.Text);
   if AddrStr = '' then
-    AddrStr := T('DeviceManager.PreviewAddrDynamic');
+    AddrStr := Tr('DeviceManager.PreviewAddrDynamic', 'dynamic');
   
   // 检查设备是否已存在
   ExistingDevice := CheckDeviceExists(Trim(EditDeviceID.Text));
@@ -387,20 +405,22 @@ begin
   begin
     // 设备已存在
     if ExistingDevice.Connected then
-      StatusStr := T('DeviceManager.PreviewStatusExistsOnline')
+      StatusStr := Tr('DeviceManager.PreviewStatusExistsOnline',
+        'Status: already added, online')
     else
-      StatusStr := T('DeviceManager.PreviewStatusExistsOffline');
+      StatusStr := Tr('DeviceManager.PreviewStatusExistsOffline',
+        'Status: already added, offline');
   end
   else
-    StatusStr := T('DeviceManager.PreviewStatusNew');
+    StatusStr := Tr('DeviceManager.PreviewStatusNew', 'Status: new device');
   
   // 显示预览
   FRectPreview.Visible := True;
-  FLblPreviewTitle.Text := T('DeviceManager.PreviewTitle');
+  FLblPreviewTitle.Text := Tr('DeviceManager.PreviewTitle', 'Device Preview');
   FLblPreviewTitle.TextSettings.FontColor := TAppTheme.Primary;
-  FLblPreviewID.Text := Format(T('DeviceManager.PreviewIDLabel'), [DevID]);
-  FLblPreviewName.Text := Format(T('DeviceManager.PreviewNameLabel'), [DevName]);
-  FLblPreviewAddr.Text := Format(T('DeviceManager.PreviewAddrLabel'), [AddrStr]);
+  FLblPreviewID.Text := TrFmt('DeviceManager.PreviewIDLabel', 'ID: %s', [DevID]);
+  FLblPreviewName.Text := TrFmt('DeviceManager.PreviewNameLabel', 'Name: %s', [DevName]);
+  FLblPreviewAddr.Text := TrFmt('DeviceManager.PreviewAddrLabel', 'Address: %s', [AddrStr]);
   FLblPreviewStatus.Text := StatusStr;
 end;
 
@@ -479,20 +499,21 @@ begin
   
   if DevID = '' then
   begin
-    ShowMessage(T('DeviceManager.ErrorEnterDeviceID'));
+    ShowMessage(Tr('DeviceManager.ErrorEnterDeviceID', 'Please enter a device ID'));
     EditDeviceID.SetFocus;
     Exit;
   end;
   
   if not ValidateDeviceID(DevID) then
   begin
-    ShowMessage(T('DeviceManager.ErrorInvalidDeviceID'));
+    ShowMessage(Tr('DeviceManager.ErrorInvalidDeviceID', 'Invalid device ID format'));
     EditDeviceID.SetFocus;
     Exit;
   end;
   
   if DevName = '' then
-    DevName := TFmt('DeviceManager.DeviceDefaultNameFmt', [Copy(DevID, 1, 7)]);
+    DevName := TrFmt('DeviceManager.DeviceDefaultNameFmt', 'Device %s',
+      [Copy(DevID, 1, 7)]);
   
   if Assigned(FOnDeviceAdded) then
     FOnDeviceAdded(Self);
@@ -507,7 +528,8 @@ procedure TDeviceManagerForm.BtnRemoveClick(Sender: TObject);
 begin
   if ListDevices.ItemIndex < 0 then Exit;
   
-  TDialogService.MessageDialog(T('DeviceManager.ConfirmRemove'), 
+  TDialogService.MessageDialog(
+    Tr('DeviceManager.ConfirmRemove', 'Remove the selected device?'),
     TMsgDlgType.mtConfirmation, [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo], 
     TMsgDlgBtn.mbNo, 0,
     procedure(const AResult: TModalResult)
@@ -537,7 +559,8 @@ begin
   Result.Name := Trim(EditDeviceName.Text);
   
   if Result.Name = '' then
-    Result.Name := TFmt('DeviceManager.DeviceDefaultNameFmt', [Copy(Result.DeviceID, 1, 7)]);
+    Result.Name := TrFmt('DeviceManager.DeviceDefaultNameFmt', 'Device %s',
+      [Copy(Result.DeviceID, 1, 7)]);
   
   AddrStr := Trim(EditAddresses.Text);
   if AddrStr <> '' then

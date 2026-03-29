@@ -8,11 +8,21 @@ interface
 uses
   System.SysUtils, System.Classes, System.Types, System.Generics.Collections,
   System.Math,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows, Winapi.GDIPAPI, Winapi.GDIPOBJ, Winapi.Messages,
   Winapi.DwmApi, Winapi.MultiMon,
-  Vcl.Graphics, Vcl.Imaging.jpeg;
+  Vcl.Graphics, Vcl.Imaging.jpeg
+  {$ELSE}
+  FMX.Graphics
+  {$ENDIF};
 
 type
+  {$IFDEF MSWINDOWS}
+  TCaptureWindowHandle = type HWND;
+  {$ELSE}
+  TCaptureWindowHandle = type NativeUInt;
+  {$ENDIF}
+
   // 显示器信息
   TMonitorInfo = record
     Index: Integer;
@@ -23,7 +33,7 @@ type
   
   // 窗口信息
   TWindowInfo = record
-    Handle: HWND;
+    Handle: TCaptureWindowHandle;
     Title: string;
     ClassName: string;
     Bounds: TRect;
@@ -64,7 +74,7 @@ type
     FCaptureRect: TRect;
     FSourceType: TCaptureSourceType;
     FMonitorIndex: Integer;
-    FWindowHandle: HWND;
+    FWindowHandle: TCaptureWindowHandle;
     FMonitors: TList<TMonitorInfo>;
     FWindows: TList<TWindowInfo>;
     FKeyFrameInterval: Integer; // 关键帧间隔（帧数）
@@ -75,7 +85,7 @@ type
     procedure RefreshMonitorList;
     procedure RefreshWindowList;
     function CaptureMonitor(MonitorIndex: Integer): TBitmap;
-    function CaptureWindow(WndHandle: HWND): TBitmap;
+    function CaptureWindow(WndHandle: TCaptureWindowHandle): TBitmap;
     function CompareBitmapBlock(const ACurrent, APrevious: TBitmap; 
       BlockX, BlockY: Integer): Boolean;
     function DetectDirtyBlocks(const ACurrent, APrevious: TBitmap): TArray<TRect>;
@@ -98,7 +108,7 @@ type
     // 设置捕获源
     procedure SetCaptureFullScreen;
     procedure SetCaptureMonitor(MonitorIndex: Integer);
-    procedure SetCaptureWindow(WndHandle: HWND);
+    procedure SetCaptureWindow(WndHandle: TCaptureWindowHandle);
     procedure SetCaptureRegion(const ARect: TRect);
     
     // 获取可用源列表
@@ -109,12 +119,13 @@ type
     class function GetScreenHeight: Integer;
     class function GetScreenRect: TRect;
     class function GetVirtualScreenRect: TRect;
+    class function IsSupported: Boolean; static;
     
     property JPEGQuality: Integer read FJPEGQuality write FJPEGQuality;
     property CaptureRect: TRect read FCaptureRect;
     property SourceType: TCaptureSourceType read FSourceType;
     property MonitorIndex: Integer read FMonitorIndex;
-    property WindowHandle: HWND read FWindowHandle;
+    property WindowHandle: TCaptureWindowHandle read FWindowHandle;
     property KeyFrameInterval: Integer read FKeyFrameInterval write FKeyFrameInterval;
     property BlockSize: Integer read FBlockSize write FBlockSize;
     property DeltaThreshold: Integer read FDeltaThreshold write FDeltaThreshold;
@@ -132,6 +143,15 @@ const
   DEFAULT_KEY_FRAME_INTERVAL = 30; // 每30帧强制关键帧
   DEFAULT_DELTA_THRESHOLD = 10;   // 像素差异阈值
 
+function GetScreenCaptureTickCount: UInt64;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := Winapi.Windows.GetTickCount64;
+  {$ELSE}
+  Result := TThread.GetTickCount;
+  {$ENDIF}
+end;
+
 { TCaptureFrameData }
 
 function TCaptureFrameData.TotalSize: Integer;
@@ -148,6 +168,7 @@ begin
   Result := Length(DirtyRects);
 end;
 
+{$IFDEF MSWINDOWS}
 function PrintWindow(hwnd: HWND; hdcBlt: HDC; nFlags: UINT): BOOL; stdcall; external user32;
 
 var
@@ -313,7 +334,7 @@ begin
   end;
 end;
 
-procedure TScreenCapture.SetCaptureWindow(WndHandle: HWND);
+procedure TScreenCapture.SetCaptureWindow(WndHandle: TCaptureWindowHandle);
 var
   WndRect: TRect;
 begin
@@ -340,7 +361,7 @@ begin
   Result := CaptureScreen;
 end;
 
-function TScreenCapture.CaptureWindow(WndHandle: HWND): TBitmap;
+function TScreenCapture.CaptureWindow(WndHandle: TCaptureWindowHandle): TBitmap;
 var
   WndRect: TRect;
   DesktopDC, MemDC: HDC;
@@ -685,7 +706,7 @@ var
   NeedKeyFrame: Boolean;
 begin
   // 初始化结果
-  Result.Timestamp := GetTickCount64;
+  Result.Timestamp := GetScreenCaptureTickCount;
   Result.Quality := FJPEGQuality;
   Result.DirtyRects := nil;
   Result.FullData := nil;
@@ -842,5 +863,186 @@ procedure TScreenCapture.ForceKeyFrame;
 begin
   FFrameCounter := FKeyFrameInterval;
 end;
+
+class function TScreenCapture.IsSupported: Boolean;
+begin
+  Result := True;
+end;
+
+{$ELSE}
+
+constructor TScreenCapture.Create;
+begin
+  inherited Create;
+  FLastBitmap := TBitmap.Create;
+  FPreviousBitmap := TBitmap.Create;
+  FJPEGQuality := 60;
+  FSourceType := cstFullScreen;
+  FMonitorIndex := 0;
+  FWindowHandle := 0;
+  FCaptureRect := Rect(0, 0, 0, 0);
+  FMonitors := TList<TMonitorInfo>.Create;
+  FWindows := TList<TWindowInfo>.Create;
+  FKeyFrameInterval := DEFAULT_KEY_FRAME_INTERVAL;
+  FFrameCounter := 0;
+  FBlockSize := DEFAULT_BLOCK_SIZE;
+  FDeltaThreshold := DEFAULT_DELTA_THRESHOLD;
+  FEnableDelta := True;
+end;
+
+destructor TScreenCapture.Destroy;
+begin
+  FreeAndNil(FWindows);
+  FreeAndNil(FMonitors);
+  FreeAndNil(FPreviousBitmap);
+  FreeAndNil(FLastBitmap);
+  inherited;
+end;
+
+procedure TScreenCapture.RefreshMonitorList;
+begin
+  FMonitors.Clear;
+end;
+
+procedure TScreenCapture.RefreshWindowList;
+begin
+  FWindows.Clear;
+end;
+
+function TScreenCapture.GetMonitors: TArray<TMonitorInfo>;
+begin
+  RefreshMonitorList;
+  Result := FMonitors.ToArray;
+end;
+
+function TScreenCapture.GetWindows: TArray<TWindowInfo>;
+begin
+  RefreshWindowList;
+  Result := FWindows.ToArray;
+end;
+
+class function TScreenCapture.GetScreenWidth: Integer;
+begin
+  Result := 0;
+end;
+
+class function TScreenCapture.GetScreenHeight: Integer;
+begin
+  Result := 0;
+end;
+
+class function TScreenCapture.GetScreenRect: TRect;
+begin
+  Result := Rect(0, 0, 0, 0);
+end;
+
+class function TScreenCapture.GetVirtualScreenRect: TRect;
+begin
+  Result := Rect(0, 0, 0, 0);
+end;
+
+class function TScreenCapture.IsSupported: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TScreenCapture.SetCaptureFullScreen;
+begin
+  FSourceType := cstFullScreen;
+  FCaptureRect := GetVirtualScreenRect;
+end;
+
+procedure TScreenCapture.SetCaptureMonitor(MonitorIndex: Integer);
+begin
+  FSourceType := cstMonitor;
+  FMonitorIndex := MonitorIndex;
+  FCaptureRect := Rect(0, 0, 0, 0);
+end;
+
+procedure TScreenCapture.SetCaptureWindow(WndHandle: TCaptureWindowHandle);
+begin
+  FSourceType := cstWindow;
+  FWindowHandle := WndHandle;
+  FCaptureRect := Rect(0, 0, 0, 0);
+end;
+
+procedure TScreenCapture.SetCaptureRegion(const ARect: TRect);
+begin
+  FSourceType := cstRegion;
+  FCaptureRect := ARect;
+end;
+
+function TScreenCapture.CaptureMonitor(MonitorIndex: Integer): TBitmap;
+begin
+  Result := TBitmap.Create;
+end;
+
+function TScreenCapture.CaptureWindow(WndHandle: TCaptureWindowHandle): TBitmap;
+begin
+  Result := TBitmap.Create;
+end;
+
+function TScreenCapture.CaptureScreen: TBitmap;
+begin
+  Result := TBitmap.Create;
+end;
+
+function TScreenCapture.CaptureToJPEG: TMemoryStream;
+begin
+  Result := TMemoryStream.Create;
+end;
+
+function TScreenCapture.CaptureToStream(AStream: TStream): Boolean;
+begin
+  Result := False;
+end;
+
+function TScreenCapture.CompareBitmapBlock(const ACurrent, APrevious: TBitmap;
+  BlockX, BlockY: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+function TScreenCapture.DetectDirtyBlocks(const ACurrent,
+  APrevious: TBitmap): TArray<TRect>;
+begin
+  SetLength(Result, 0);
+end;
+
+function TScreenCapture.MergeDirtyBlocks(const ABlocks: TArray<TRect>): TArray<TRect>;
+begin
+  Result := Copy(ABlocks);
+end;
+
+function TScreenCapture.EncodeBitmapRegion(const ABitmap: TBitmap; const ARect: TRect;
+  AQuality: Integer): TBytes;
+begin
+  SetLength(Result, 0);
+end;
+
+function TScreenCapture.CaptureFrame: TCaptureFrameData;
+begin
+  Result.FrameType := cftKeyFrame;
+  Result.Timestamp := GetScreenCaptureTickCount;
+  Result.FullWidth := 0;
+  Result.FullHeight := 0;
+  Result.Quality := FJPEGQuality;
+  SetLength(Result.DirtyRects, 0);
+  SetLength(Result.FullData, 0);
+end;
+
+function TScreenCapture.CaptureFrameToStream(AStream: TStream;
+  out AFrameType: TCaptureFrameType): Boolean;
+begin
+  AFrameType := cftKeyFrame;
+  Result := False;
+end;
+
+procedure TScreenCapture.ForceKeyFrame;
+begin
+  FFrameCounter := FKeyFrameInterval;
+end;
+
+{$ENDIF}
 
 end.

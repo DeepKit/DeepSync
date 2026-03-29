@@ -21,13 +21,25 @@ type
 
 implementation
 
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if Result = AKey then
+    Result := ADefault;
+end;
+
+function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
+begin
+  Result := Format(Tr(AKey, ADefault), Args);
+end;
+
 function GetModeName(const Mode: Integer): string;
 begin
   case Mode of
-    1: Result := T('RemoteTask.SyncTypeSendOnly');
-    2: Result := T('RemoteTask.SyncTypeReceiveOnly');
+    1: Result := Tr('RemoteTask.SyncTypeSendOnly', 'Send only');
+    2: Result := Tr('RemoteTask.SyncTypeReceiveOnly', 'Receive only');
   else
-    Result := T('RemoteTask.SyncTypeSendReceive');
+    Result := Tr('RemoteTask.SyncTypeSendReceive', 'Send and receive');
   end;
 end;
 
@@ -42,12 +54,12 @@ var
   BtnOK: TButton;
   BtnCancel: TButton;
 begin
-  Result := TForm.Create(nil);
+  Result := TForm.CreateNew(nil);
   Result.Width := 420;
   Result.Height := 260;
   Result.Position := TFormPosition.ScreenCenter;
   Result.BorderStyle := TFmxFormBorderStyle.Single;
-  Result.Caption := T('RemoteCommand.SyncModeTitle');
+  Result.Caption := Tr('RemoteCommand.SyncModeTitle', 'Select local sync mode');
 
   Panel := TRectangle.Create(Result);
   Panel.Parent := Result;
@@ -61,7 +73,7 @@ begin
   LblTitle.Position.Y := 12;
   LblTitle.Width := Result.Width - 32;
   LblTitle.Height := 24;
-  LblTitle.Text := T('RemoteCommand.SyncModeTitle');
+  LblTitle.Text := Tr('RemoteCommand.SyncModeTitle', 'Select local sync mode');
   LblTitle.StyledSettings := [];
   LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblTitle.TextSettings.Font.Size := 15;
@@ -74,7 +86,8 @@ begin
   LblHint.Position.Y := 40;
   LblHint.Width := Result.Width - 32;
   LblHint.Height := 20;
-  LblHint.Text := T('RemoteCommand.SyncModeHint');
+  LblHint.Text := Tr('RemoteCommand.SyncModeHint',
+    'Select the local sync mode (can differ from peer)');
   LblHint.StyledSettings := [];
   LblHint.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblHint.TextSettings.Font.Size := 12;
@@ -86,7 +99,8 @@ begin
   LblOwner.Position.Y := 62;
   LblOwner.Width := Result.Width - 32;
   LblOwner.Height := 20;
-  LblOwner.Text := TFmt('RemoteCommand.OwnerModeFmt', [GetModeName(AOwnerMode)]);
+  LblOwner.Text := TrFmt('RemoteCommand.OwnerModeFmt', 'Peer mode: %s',
+    [GetModeName(AOwnerMode)]);
   LblOwner.StyledSettings := [];
   LblOwner.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblOwner.TextSettings.Font.Size := 12;
@@ -97,21 +111,21 @@ begin
   RadioSendReceive.Position.X := 20;
   RadioSendReceive.Position.Y := 94;
   RadioSendReceive.Width := Result.Width - 40;
-  RadioSendReceive.Text := T('RemoteTask.SyncTypeSendReceive');
+  RadioSendReceive.Text := Tr('RemoteTask.SyncTypeSendReceive', 'Send and receive');
 
   ARadioSendOnly := TRadioButton.Create(Result);
   ARadioSendOnly.Parent := Panel;
   ARadioSendOnly.Position.X := 20;
   ARadioSendOnly.Position.Y := 124;
   ARadioSendOnly.Width := Result.Width - 40;
-  ARadioSendOnly.Text := T('RemoteTask.SyncTypeSendOnly');
+  ARadioSendOnly.Text := Tr('RemoteTask.SyncTypeSendOnly', 'Send only');
 
   ARadioReceiveOnly := TRadioButton.Create(Result);
   ARadioReceiveOnly.Parent := Panel;
   ARadioReceiveOnly.Position.X := 20;
   ARadioReceiveOnly.Position.Y := 154;
   ARadioReceiveOnly.Width := Result.Width - 40;
-  ARadioReceiveOnly.Text := T('RemoteTask.SyncTypeReceiveOnly');
+  ARadioReceiveOnly.Text := Tr('RemoteTask.SyncTypeReceiveOnly', 'Receive only');
 
   case AOwnerMode of
     1: ARadioSendOnly.IsChecked := True;
@@ -126,7 +140,7 @@ begin
   BtnOK.Height := 32;
   BtnOK.Position.X := Result.Width - 16 - 100 - 110;
   BtnOK.Position.Y := Result.Height - 16 - 32;
-  BtnOK.Text := T('Common.OK');
+  BtnOK.Text := Tr('Common.OK', 'OK');
   BtnOK.ModalResult := mrOk;
 
   BtnCancel := TButton.Create(Result);
@@ -135,7 +149,7 @@ begin
   BtnCancel.Height := 32;
   BtnCancel.Position.X := Result.Width - 16 - 100;
   BtnCancel.Position.Y := Result.Height - 16 - 32;
-  BtnCancel.Text := T('Common.Cancel');
+  BtnCancel.Text := Tr('Common.Cancel', 'Cancel');
   BtnCancel.ModalResult := mrCancel;
 end;
 

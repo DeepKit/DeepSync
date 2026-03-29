@@ -87,7 +87,7 @@ const
 implementation
 
 uses
-  Winapi.Windows, UniBase.i18n;
+  UniBase.i18n;
 
 { TP2PScreenShare }
 
@@ -145,7 +145,12 @@ begin
       if FMode = psmBroadcaster then
         StartCapture
       else if Assigned(FAudioPlayer) then
-        FAudioPlayer.Open;
+      begin
+        if TAudioPlayer.IsSupported then
+          FAudioPlayer.Open
+        else
+          DoLog(T('ScreenShare.AudioPlaybackUnsupported'));
+      end;
         
       if Assigned(FOnStateChanged) then
         TThread.Queue(nil, procedure
@@ -224,12 +229,25 @@ procedure TP2PScreenShare.StartCapture;
 begin
   if FMode <> psmBroadcaster then Exit;
   if not Assigned(FScreenCapture) then Exit;
+  if not TScreenCapture.IsSupported then
+  begin
+    DoLog(T('ScreenShare.ScreenCaptureUnsupported'));
+    Exit;
+  end;
   
   FScreenCapture.JPEGQuality := FJPEGQuality;
   
   // 启动音频采集
   if FAudioEnabled and Assigned(FAudioCapture) then
-    FAudioCapture.Start;
+  begin
+    if TAudioCapture.IsSupported then
+    begin
+      if not FAudioCapture.Start then
+        DoLog(T('ScreenShare.AudioCaptureStartFailed'));
+    end
+    else
+      DoLog(T('ScreenShare.AudioCaptureUnsupported'));
+  end;
   
   // 启动视频捕获线程
   FCaptureThread := TThread.CreateAnonymousThread(
@@ -257,7 +275,7 @@ begin
             DoLog(TFmt('P2P.CaptureErrorFmt', [E.Message]));
         end;
         
-        Sleep(FrameInterval);
+        TThread.Sleep(FrameInterval);
       end;
     end);
   FCaptureThread.FreeOnTerminate := False;

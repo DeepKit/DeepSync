@@ -1,5 +1,839 @@
 # OmniSync Bug 修复记录
 
+## v1.1.1-dev bridge repeated-offer-loss recovery 等待窗过短的收口 (2026-03-29)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 118 | `src/core/uSyncthingRelay.pas`, `src/core/uP2PConnection.pas`, `src/core/uP2PSignalingRuntime.pas`, `Tests/TestScreenShare.pas` | bridge 的 relay/direct failure -> P2P fallback 虽然已经具备 offer retry 与 cached answer 复用，但在“前两条 `offer` 都丢失”的重复丢包场景下，10 秒等待窗仍可能先于真正建链完成而耗尽；结果是 fallback 对轻度重复丢包仍不够稳，无法覆盖更接近真实网络的恢复路径 | ✅ 已修复 |
+
+### 修复详情
+
+#### #118 bridge fallback 在前两条 offer 丢失时等待窗过短，重复丢包恢复仍会超时 (2026-03-29)
+- **问题**:
+  - `#117` 已经补上 viewer 侧 offer retry 与 listener 侧 cached answer 复用，但 bridge 的 `TryConnectP2P` 仍只有 10 秒总等待窗
+  - 新增的 `drop-first-two-offers` bridge 跨进程回归可以稳定复现：viewer 会持续记录 `WebRTC signaling offer retry`，但在 listener 真正完成处理并准备建链之前，bridge 已经先走到 `ScreenShare.ConnectFailedFmt`
+  - 这不是纯测试层问题。只要真实网络里出现轻度重复丢包或较慢的 signaling/polling 交互，现有 fallback 就仍可能在自恢复前提前宣告失败
+- **修复**:
+  - `src/core/uP2PConnection.pas` 新增 `TSignalingClient.PollOnce`
+  - `src/core/uP2PSignalingRuntime.pas` 改为在单个 polling 周期内批量 drain 已积压的 signaling 消息，避免同一轮恢复里 500ms 只吃一条消息
+  - `src/core/uSyncthingRelay.pas` 现已把 bridge 级 P2P 等待窗从 10 秒统一放宽到 20 秒
+  - `Tests/TestScreenShare.pas` 的 signaling mock 现已支持按类型丢前 N 条消息，并新增 dropped-first-two-offers bridge 跨进程回归锁定这条恢复路径
+- **结果**: bridge P2P fallback 现在已经能从“前两条 offer 丢失”里自动恢复；`cmd /c tests\build_tests.bat`、`TestScreenShare = 66/66`、`TestTCPTransfer = 37/37` 已通过，后续可以继续推进更强乱序、连续多次丢包、有限重试/退避与真实公网 relay 验收
+
+## v1.1.1-dev bridge signaling 首条 offer 丢失后无法自恢复的收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 117 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | bridge 的 relay/direct failure -> P2P fallback 虽然已有跨进程自动回归，但 signaling 一旦丢掉首条 `offer`，viewer 侧不会再发第二次，listener 也就永远收不到建链请求；结果是 fallback 对“单次消息丢失”过于脆弱，离真实网络场景还有明显缺口 | ✅ 已修复 |
+
+### 修复详情
+
+#### #117 bridge fallback 在首条 offer 丢失时没有 signaling retry，自恢复能力不足 (2026-03-28)
+- **问题**:
+  - `TSyncthingScreenShareBridge.TryConnectP2P` 之前只会发送一次 offer；只要这条 signaling 消息在链路上被吃掉，viewer 就只能原地等待直到超时
+  - 这不是纯测试层缺口。新增的 `drop-first-offer` bridge 跨进程回归已经能稳定复现：relay connect 失败后，P2P fallback 因收不到 listener 侧响应而直接失败
+  - 更糟的是，如果简单粗暴地连续重发 offer，listener 侧会对每条重复 offer 都重新 `CreateAnswer`，重复跑 STUN / answer 构造，反而把跨进程回归拖慢并制造新的假阴性
+- **修复**:
+  - `src/core/uSyncthingRelay.pas` 现已在 `TryConnectP2P` 的等待窗口内周期性重发 offer，并记录 retry 日志
+  - listener 侧新增 cached answer 复用；对同一 peer 的重复 offer，不再每次重跑完整 `CreateAnswer`，而是优先回发已生成的 answer
+  - `Tests/TestScreenShare.pas` 的 signaling mock 现已支持按信令类型“只丢首条消息”，并新增 dropped-first-offer bridge 跨进程回归，明确锁住这条恢复路径
+- **结果**: bridge P2P fallback 现在已经能从“首条 offer 丢失”里自动恢复；`cmd /c tests\build_tests.bat`、`TestScreenShare = 65/65`、`TestTCPTransfer = 37/37` 已通过，后续可以继续推进重复丢包、退避重试与乱序约束
+
+## v1.1.1-dev bridge helper 日志并发写入 sharing violation 收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 116 | `Tests/TestScreenShareBridgeProcessHelper.pas` | bridge 跨进程 helper 虽然已经改成 GUID 日志路径，避免了“多个 helper 撞同一文件”，但 helper 主循环和 `OnLog` 回调仍会在同一进程内并发追加同一份日志；在 delayed signaling 这类慢链路场景下，仍可能触发 sharing violation，把本来已成功的数据链路误报成 helper 失败 | ✅ 已修复 |
+
+### 修复详情
+
+#### #116 bridge helper 同一日志文件被多线程追加时仍可能 sharing violation (2026-03-28)
+- **问题**:
+  - `Tests/TestScreenShareBridgeProcessHelper.pas` 的 `AppendLog` 之前只是假定“每个 helper 有独立 log path”，但没有处理同一 helper 进程里多线程并发写同一文件的情况
+  - 一旦 bridge 主循环正准备记录 payload/ack 状态，而 `OnLog` 回调线程几乎同时写入同一份日志，`TFile.AppendAllText` 仍可能在 Windows 上抛出“另一个程序正在使用此文件”
+  - 结果是跨进程 fallback 回归会出现“P2P 其实已经建成并收到了 payload，但 helper 因日志写入异常退出”的假阴性
+- **修复**:
+  - `Tests/TestScreenShareBridgeProcessHelper.pas` 现已为 helper 进程内的日志写入增加全局锁，所有 `AppendLog` 都会先串行化再写盘
+  - 这次修复不改变 helper 的业务流程，只收口日志基础设施，确保 bridge 主循环、`HandleData` 与 `HandleBridgeLog` 可以安全共享同一份日志文件
+  - 修复后，原先偶发暴露 sharing violation 的 delayed signaling 全量回归已恢复稳定
+- **结果**: bridge helper 不再因为同进程并发追加日志而误报失败；`cmd /c tests\build_tests.bat`、`TestScreenShare = 63/63`、`TestTCPTransfer = 37/37` 已通过，后续可以继续补信令乱序、丢失和重试约束
+
+## v1.1.1-dev bridge NAT-like 候选策略仍不够严格的收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 115 | `Tests/TestScreenShare.pas` | NAT-like bridge 回归虽然已经支持“保留原始 host candidate”，但 signaling mock 的候选处理仍只有粗粒度开关，无法显式剥离 loopback candidate；结果是测试很难证明“不是靠 127.0.0.1 这条回环捷径也能完成 fallback” | ✅ 已修复 |
+
+### 修复详情
+
+#### #115 bridge NAT-like 回归只能选择“改成 loopback”或“原样放行”，还不能显式禁止 loopback candidate (2026-03-28)
+- **问题**:
+  - `Tests/TestScreenShare.pas` 的 signaling mock 之前只有“改写到 `127.0.0.1`”和“不要改写”这两种粗粒度行为
+  - 即便保留原始 host candidate，测试仍无法明确证明“loopback candidate 已经被禁止，bridge fallback 还是能成功”
+  - 结果是 NAT-like 自动化虽然更接近真实网络了，但在候选约束这一步仍少了一条更严格的锁定路径
+- **修复**:
+  - signaling mock 现已升级为显式的 `candidate rewrite mode`，支持 `normalize-to-loopback`、`preserve` 与 `drop-loopback`
+  - `Tests/TestScreenShare.pas` 新增严格 bridge 跨进程回归：viewer 仍先经历 relay connect 失败，再 fallback 到 signaling/P2P，但这次 signaling mock 会显式剥离 loopback candidate
+  - 该回归会先探测当前机器是否具备非 loopback host candidate；若当前环境没有这一能力，测试会用明确说明结束，避免把测试机网络能力限制误记为 bridge 缺陷
+- **结果**: bridge NAT-like 自动化现在不只支持“保留原始 candidate”，还可以显式禁止 loopback candidate；`cmd /c tests\build_tests.bat`、`TestScreenShare = 61/61`、`TestTCPTransfer = 37/37` 已通过，后续可以继续沿候选筛选、延迟、丢失和异机网络约束推进
+
+## v1.1.1-dev bridge 跨进程 fallback 仍依赖 loopback candidate 改写的收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 114 | `Tests/TestScreenShare.pas` | 虽然 bridge 级跨进程 fallback 自动回归已经落地，但本地 signaling mock 会无条件把 offer/answer 里的 candidates 改成 `127.0.0.1`；这样虽然能稳定跑通同机测试，却让“保留原始 host candidate 时是否仍能成功 fallback”这个更接近异机/NAT-like 的路径一直没被覆盖 | ✅ 已修复 |
+
+### 修复详情
+
+#### #114 bridge 跨进程 fallback 自动回归默认强制 loopback candidate，环境逼真度仍然不够 (2026-03-28)
+- **问题**:
+  - `Tests/TestScreenShare.pas` 的 `TMockSignalingServer` 之前会无条件调用 `NormalizeSignalCandidatesToLoopback`
+  - 这意味着即使回归已经拆成父进程 viewer + 子进程 broadcaster bridge，P2P 候选仍被强制压成 `127.0.0.1`
+  - 结果是自动化虽然覆盖了“跨进程”维度，但在网络候选层仍偏向同机回环，离“更接近异机/NAT 约束”的目标还有一层缺口
+- **修复**:
+  - `TMockSignalingServer` 现在已支持按场景配置是否把 candidates 改写到 loopback
+  - `Tests/TestScreenShare.pas` 新增一条 bridge 级跨进程回归：viewer 仍先走 relay 失败，再 fallback 到 signaling/P2P，但这次 signaling mock 保留原始 host candidate，不再强制改写成 `127.0.0.1`
+  - 这样在当前环境能拿到真实本地地址时，回归会真实走更接近异机的 host candidate 路径；即使拿不到，行为也会自然退回原有 loopback 语义，而不会破坏稳定性
+- **结果**: bridge 级跨进程 fallback 自动化不再只锁在“loopback candidate 重写”这一种简化路径上；`cmd /c tests\build_tests.bat`、`TestScreenShare = 61/61`、`TestTCPTransfer = 37/37` 已通过，后续 NAT-like 自动化可以继续朝更严格的候选/网络约束推进
+
+## v1.1.1-dev bridge 级跨进程 fallback helper 收口 (2026-03-28)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 112 | `Tests/TestScreenShareBridgeProcessHelper.pas` | 新增的跨进程 bridge helper 最初只给了 15 秒总超时，但实际链路会先经历 relay/direct 失败、再做 signaling/P2P 握手；结果是 helper 可能在 payload 已经到达后，仍因为剩余时间不足而误报超时，造成 bridge 级跨进程回归假阴性 | ✅ 已修复 |
+| 113 | `Tests/TestScreenShare.pas`, `Tests/TestScreenShareBridgeProcessHelper.pas` | bridge helper 的临时日志文件名只依赖时间戳，近同时启动多个 helper 时可能撞到同一文件并触发 sharing violation；同时 helper 异常只写 stdout，不进日志，父测试很难定位子进程失败原因 | ✅ 已修复 |
+
+### 修复详情
+
+#### #112 bridge 跨进程 helper 在 fallback 链路较慢时会于 payload 到达后误报超时 (2026-03-28)
+- **问题**:
+  - `--screen-share-bridge-helper` 首版只给了 15 秒总超时，但 bridge fallback 场景里，观看端往往要先经历 relay/direct connect 失败，再进入 signaling/P2P 建链
+  - 实际联调时，子进程 helper 已经收到 viewer 发来的 payload，却因为离总超时只剩不到 1 秒，来不及等到 send-ready/ack 回包窗口就直接以失败退出
+  - 结果是跨进程 bridge 回归会出现“数据其实到了，但测试仍判失败”的假阴性
+- **修复**:
+  - `Tests/TestScreenShareBridgeProcessHelper.pas` 现已把 helper 总超时提升到 45 秒
+  - helper 在收到 payload 后不再立刻硬性要求 `Connected=True` 且一次回包成功，而是等待 bridge transport/connected/send-ready 条件稳定后再发 ack
+  - helper 日志现会记录 payload 长度、transport/connected 状态与 ack retry 过程，便于之后继续排查慢链路时序
+- **结果**: bridge 级跨进程 fallback 回归不再因为 helper 自身窗口过短而误报失败；`cmd /c tests\build_tests.bat`、`TestScreenShare = 60/60`、`TestTCPTransfer = 37/37` 已通过
+
+#### #113 bridge helper 临时日志文件可能撞名，且子进程异常不落日志 (2026-03-28)
+- **问题**:
+  - `Tests/TestScreenShare.pas` 最初用时间戳拼 helper log 路径；在近同时启动多个 helper 或并行跑定向回归时，两个子进程可能命中同一个日志文件
+  - 一旦撞文件，helper 会在 `AppendAllText` 时报 sharing violation，父测试看到的只是“P2P fallback 失败”，而真正原因埋在子进程 stdout 里
+  - 由于 helper 异常默认不回写日志，父进程即使读取 log path，也拿不到最后一条失败原因
+- **修复**:
+  - `Tests/TestScreenShare.pas` 现已改为用 GUID 生成独立的 helper log 路径，避免并行/近同时启动时文件冲突
+  - `Tests/TestScreenShareBridgeProcessHelper.pas` 现会在顶层异常处理里把失败信息追加到同一份日志文件，而不再只写 stdout
+  - 父测试断言失败时会把 helper 进程状态与日志内容一起带回，缩短跨进程问题定位路径
+- **结果**: helper log 不再因时间戳撞名而互相踩文件，跨进程 fallback 回归失败时也能稳定拿到子进程错误上下文；`cmd /c tests\build_tests.bat`、`TestScreenShare = 60/60`、`TestTCPTransfer = 37/37` 已通过
+
+## v1.1.1-dev 直连 TCP 失败后 bridge P2P fallback 自动回归收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 111 | `Tests/TestScreenShare.pas` | bridge 之前已经有“直接 TCP 连接失败后继续尝试 WebRTC/P2P fallback”的实现路径，但工程里没有一条 bridge 级自动回归锁定这个分支；只要后续有人改动 direct connect 或 fallback 次序，这条主路径就可能悄悄退化而不被发现 | ✅ 已修复 |
+
+### 修复详情
+
+#### #111 直连 TCP 失败后的 bridge fallback 只有代码路径，没有自动回归锁定 (2026-03-28)
+- **问题**:
+  - `TSyncthingScreenShareBridge.ConnectToDevice` 在 direct 地址可用但 `FConnection.Connect` 失败时，理论上会继续进入 `TryConnectP2P`
+  - 但此前 `TestScreenShare` 里并没有一条 bridge 集成回归，去稳定验证“拿到 `tcp://` 地址 -> direct connect 失败 -> signaling/P2P 成功”这条链路
+  - 结果是这条 fallback 路径虽然存在于代码里，却没有被自动测试真正锁住
+- **修复**:
+  - `Tests/TestScreenShare.pas` 新增 bridge 级回归：广播端正常启动，观看端拿到有效 `tcp://` 地址但故意连接一个不可达的 screen-share 端口，随后验证双方通过 signaling/P2P 成功建链并继续双向收发
+  - 该回归同时锁定关键日志点，确认运行时先暴露 `Direct TCP connect failed, trying WebRTC/P2P fallback`，再落到 `WebRTC/P2P connection established`
+- **结果**: bridge 层的 `direct TCP failure -> P2P success` 主路径现在已被自动回归覆盖；`cmd /c tests\build_tests.bat`、`TestScreenShare = 58/58`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到更接近异机/NAT 的自动化约束与真实公网 relay 生产验收
+
+## v1.1.1-dev Relay 失败后 bridge 未稳定切到 P2P 的收口 (2026-03-28)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 110 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | bridge 虽然已经支持 relay 失败后回退到 signaling/P2P，但在本地联调中出现“日志里 P2P 已打洞并建链，`ConnectToDevice` 仍返回失败”的时序问题；同时工程里也缺一条 bridge 级自动回归去锁定 `relay failure -> P2P success` 这条主路径 | ✅ 已修复 |
+
+### 修复详情
+
+#### #110 Relay 失败后桥接层可能已经完成 P2P 建链，但 `ConnectToDevice` 仍误判失败 (2026-03-28)
+- **问题**:
+  - `TSyncthingScreenShareBridge.TryConnectP2P` 之前的等待循环只盯 `FP2PConnection.Connected`
+  - 但 bridge 侧真正切到 `sstP2P` 还依赖 `HandleP2PStateChanged` 的 queued 状态回调；在某些本地 signaling/回退时序下，会出现日志已经显示 `P2P.ConnectionEstablished...`，`ConnectToDevice` 却仍超时返回失败
+  - 与此同时，`TestScreenShare` 里此前还没有一条 bridge 级集成回归，去稳定覆盖“relay connect 失败 -> signaling/P2P fallback 成功”这条路径
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `TryConnectP2P` 现在会在等待期内主动 `CheckSynchronize`，并把 `FP2PConnection.State = p2pConnected` 以及 bridge 已切到 `sstP2P` 也视为成功条件，而不再只依赖单一 `Connected` 标志
+  - `Tests/TestScreenShare.pas` 新增本地 signaling mock，并补了一条 bridge 集成回归，验证 viewer 在 relay `Socket Error #10061` 后，能够继续通过 signaling/P2P 与 broadcaster 双向收发数据
+- **结果**: relay failure -> P2P fallback 这条桥接主路径现在已被自动回归锁定，且 `ConnectToDevice` 不再错过已建立的 P2P 连接；`cmd /c tests\build_tests.bat`、`TestScreenShare = 57/57`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到更接近异机/NAT 的自动化约束与真实公网 relay 生产验收
+
+## v1.1.1-dev 外部 Relay 验收入口收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 109 | `Tests/OmniSyncTests.dpr`, `Tests/TestRelayAcceptanceHelper.pas` | relay runtime、TLS/SNI/pinning 与桥接层本地自动回归已经补齐，但工程里没有一个可复用、可带环境变量、且不污染默认 DUnitX 的真实公网 relay 验收入口；每次想做生产 relay 联调都只能临时改测试代码或手工拼接脚本，导致公网互通验收迟迟无法稳定落地 | ✅ 已修复 |
+
+### 修复详情
+
+#### #109 已有 relay 运行时闭环，但缺少独立的真实公网 relay 验收入口 (2026-03-27)
+- **问题**:
+  - 当前 `TestScreenShare` 里的 relay 覆盖主要还是 mock relay / 本地工程回归，虽然已经能验证控制面、session、bridge 集成和 TLS/device-id 前置逻辑，但并不适合直接拿去跑真实公网 relay 验收
+  - `OmniSyncTests.exe` 之前只有 `--p2p-helper` 这类专门 helper 模式，没有对应的 `relay://` 联调入口
+  - 结果是公网 relay 的生产验收缺少一个稳定、可重复执行、可输出关键日志点的标准入口，开发阶段很难真正闭环“真实服务端”验证
+- **修复**:
+  - 新增 `Tests/TestRelayAcceptanceHelper.pas`，提供 `OmniSyncTests.exe --relay-acceptance listener|requester` 模式，不纳入默认 DUnitX
+  - 该 helper 支持从环境变量读取 relay URL、目标 device id、显式 `cert.pem/key.pem`、`config.xml`/配置目录、timeout、payload/ack 与日志路径，并固定输出 URL 解析、证书发现、TLS/SNI/relay-id pinning、ConnectRequest、invitation fallback、session join 和收发结果
+  - `Tests/OmniSyncTests.dpr` 启动顺序已更新，先处理 `--p2p-helper` / `--relay-acceptance` 这类 helper 模式，再进入 DUnitX runner
+- **结果**: 工程现在已经具备一个不污染默认回归、可直接拿去跑真实公网 relay 的验收入口；`cmd /c tests\build_tests.bat`、`OmniSyncTests.exe --relay-acceptance help`、`TestScreenShare = 56/56`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到真实公网 relay 实机互通与 NAT-like 自动化验证本身，而不再是“没有验收入口”
+
+## v1.1.1-dev SyncthingAPI `ConfigPath=config.xml` 运行时回退收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 108 | `src/core/uSyncthingAPI.pas`, `Tests/TestSyncthingManagement.pas` | 前面虽然已经让 relay 证书查找兼容了 `ConfigPath` 直接指向 `config.xml` 文件，但 `TSyncthingAPI` 自身的 `GetConfigFilePath` / `LoadApiKey` / `GetDevices` 配置回退仍默认把 `ConfigPath` 当目录处理；一旦传入 file-path，运行时会落到错误的 `config.xml\\config.xml` 路径，导致 API key 与设备元数据回退失效 | ✅ 已修复 |
+
+### 修复详情
+
+#### #108 `ConfigPath=config.xml` 只在证书查找层可用，但 `TSyncthingAPI` 运行时回退仍把它当目录 (2026-03-27)
+- **问题**:
+  - `TSyncthingAPI.GetConfigFilePath` 之前始终返回 `TPath.Combine(FConfigPath, 'config.xml')`
+  - 这会让 `ConfigPath` 一旦直接传入 `...\config.xml` 文件路径时，API key 装载、`LoadConfigXml`、`GetDevices/GetFolders` 的配置回退都指向错误路径
+  - 结果是前面已经补好的 relay/file-path 兼容，只停留在证书发现层，真正依赖 `TSyncthingAPI` 配置回退的运行时仍然掉链子
+- **修复**:
+  - `uSyncthingAPI.pas` 新增 `config.xml` file-path 识别；`GetConfigFilePath`、`TryLoadApiKeyFromConfigDir`、`LoadApiKey`、`LoadConfigXml` 与 `SaveConfigXml` 现都兼容 `ConfigPath` 为目录或 `config.xml` 文件路径
+  - `SaveConfigXml` 也改为按实际 config 文件所在目录建目录，避免 file-path 模式下对文件路径本身执行 `ForceDirectories`
+  - `Tests/TestSyncthingManagement.pas` 新增两条回归，分别锁定 `LoadApiKey` 和 `GetDevices` 在 `ConfigPath` 直接指向 `config.xml` 时的行为
+- **结果**: `TSyncthingAPI` 的配置回退现在和 relay 证书发现一样，真正兼容 `ConfigPath=config.xml` 文件路径；`TestSyncthingManagement = 7/7`、`TestScreenShare = 56/56`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到真实公网 relay 实机互通、更完整的生产证书验收与 NAT-like 自动化验证
+
+## v1.1.1-dev Relay URL query 合并优先级收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 107 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | 同一个 relay endpoint 如果在 `/rest/system/connections` 中先出现“缺少 `?id=` 或 query 不完整”的 URL，而 `TSyncthingAPI.GetDevices/config.xml` 里其实存在同 host/port 的完整 relay URL，现有代码按 `host:port` 去重或优先信当前连接地址，会让残缺 URL 抢占优先级，导致 viewer 仍提前报“缺少 `?id=`”，或 broadcaster 直接跳过 relay listener | ✅ 已修复 |
+
+### 修复详情
+
+#### #107 connections/config 给出同一 relay 的不同 URL 版本时，残缺地址会吞掉完整 query (2026-03-27)
+- **问题**:
+  - `TSyncthingDeviceLocator.GetDeviceAddressEx` 之前只在活动连接地址为空时才回退到 `TSyncthingAPI.GetDevices/config.xml`
+  - `TSyncthingScreenShareBridge.StartRelayListeners` 虽然会同时扫描活动连接和 device addresses，但对同一 relay 只按 `host:port` 去重，不会合并 query 信息
+  - 结果是 `/rest/system/connections` 里一条同 endpoint 但缺少 `id=` 的 relay URL，可能比 config 里的完整 URL 更早被选中，最终把 viewer/broadcaster 都拖回“缺少 `?id=`”这类前置错误
+- **修复**:
+  - `uSyncthingRelay.pas` 新增 relay candidate 评分与合并逻辑，对同一 `host:port` 的多个 relay URL 会优先保留带 `id=` / `token` / TLS 语义更完整的版本
+  - `TrySelectSyncthingDeviceAddress`、`GetConnectedDevices`、`GetDeviceAddressEx` 与 `StartRelayListeners` 现在统一接入这套逻辑，viewer connect 和 broadcaster listener 两条路径都会消费更完整的 relay URL
+  - `Tests/TestScreenShare.pas` 新增两条桥接回归，分别锁定“viewer connect”与“listener start”在 connections 地址不完整、config 地址完整时的行为
+  - 同时修正测试夹具写 `config.xml` 时对 `&` 的 XML 转义，避免带 query 的 relay URL 被无效 XML 吃掉
+- **结果**: 同一 relay endpoint 的多来源地址现在会优先合并到更完整的 URL，而不会再让残缺 query 抢占路径；`TestScreenShare = 56/56`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到真实公网 relay 实机互通、更完整的生产证书验收与 NAT-like 自动化验证
+
+## v1.1.1-dev Relay TLS SNI 与证书 relay-id pinning 收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 106 | `src/core/uSyncthingRelayProtocol.pas`, `Tests/TestScreenShare.pas` | relay TLS 路径虽然已经把 `ServerName` / `ExpectedRelayID` / `VerifyPeer` 放进连接选项，但 runtime 仍只按 `AClient.Host` 建立 TLS，上层传下来的 `ServerName` 没有真正进入 SNI；同时 `?id=` 也只做了前置存在性检查，并未在证书握手阶段和对端证书 device-id 做 pinning 比对，导致 invitation endpoint 变化或错误 relay 证书时仍可能落到泛化 TLS 错误 | ✅ 已修复 |
+
+### 修复详情
+
+#### #106 Relay TLS 连接选项已传下去，但 SNI 与证书 relay-id pinning 运行时未真正生效 (2026-03-27)
+- **问题**:
+  - `TSyncthingScreenShareBridge.BuildRelayConnectionOptions` 已经把 `ServerName`、`ExpectedRelayID` 和 `VerifyPeer` 准备好
+  - 但 `uSyncthingRelayProtocol.pas` 的 `ConfigureTCPClientSecurity` 之前仍只把 `SSLHandler.Host` 设成 `AClient.Host`
+  - 这意味着 control/session 连接即使是经 invitation address 连接，也不会保留原始 relay host 的 SNI/hostname 语义；同时 `?id=` 也只是在 URL 层做了“是否存在”的前置校验，并没有在握手时真正校验对端证书身份
+- **修复**:
+  - `uSyncthingRelayProtocol.pas` 新增 relay 专用 TLS verifier 与 IOHandler 封装，`ConfigureTCPClientSecurity` 现在会真正把 `TRelayConnectionOptions.ServerName` 接到 TLS `Host`
+  - 新增 relay-id 归一化与 `SHA-256 -> base32` 编码逻辑；TLS verifier 会把对端证书 SHA-256 指纹映射成 relay-id 主体，并和 `ExpectedRelayID` 做 pinning 比对
+  - 当 pinning 失败时，连接错误现在会优先暴露具体 verifier 信息，而不是只给出泛化 OpenSSL/网络异常
+  - `Tests/TestScreenShare.pas` 新增两条纯逻辑回归，锁定 relay-id display 形式归一化和固定 SHA-256 向量的 pinning 匹配判定
+- **结果**: relay TLS 路径现在不仅要求 `?id=` 存在，而且会在握手阶段真正消费 `ServerName`/`ExpectedRelayID`；`TestScreenShare = 54/54`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到真实公网 relay 实机互通、更完整的生产证书验收与 NAT-like 自动化验证
+
+## v1.1.1-dev Relay TLS relay-id 前置校验收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 105 | `src/core/uSyncthingRelay.pas`, `src/core/uSyncthingRelayProtocol.pas`, `Tests/TestScreenShare.pas` | relay TLS 路径虽然已经能解析 `id=`、装载客户端证书并进入控制面请求，但如果 `relay://` URL 根本没有 `?id=`，viewer 仍会继续尝试连接并最终落到网络/TLS 泛化错误；同时 `JoinRelayRequest` 在 TLS 模式下仍继续发送只给 mock/insecure relay 用的 device-id hint，和注释里的生产语义不一致 | ✅ 已修复 |
+
+### 修复详情
+
+#### #105 Relay TLS 缺少 `?id=` 时仍继续尝试连接，且 TLS JoinRelay 还在发送 mock-only hint (2026-03-27)
+- **问题**:
+  - `TRelayProtocol.TryParseRelayURL` 早就能解析 `id=`，但桥接层在构建 TLS relay 连接选项时并不会强制要求它存在
+  - 这导致 viewer 遇到缺少 `?id=` 的 TLS relay 地址时，仍会继续走证书查找、握手或网络连接，最终只暴露较晚的泛化错误，不利于逼近生产验收
+  - 同时 `TRelayControlConnection.JoinRelay` 在 TLS 模式下仍继续发送 `deviceID` hint，而现有注释已经明确这份 payload 只是为了 insecure/mock relay 回归保留
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `BuildRelayConnectionOptions` 现在会把 `host` / `relay id` 收进连接选项，并在 TLS relay 缺少 `?id=` 时直接返回明确错误
+  - `uSyncthingRelayProtocol.pas` 的 `TRelayControlConnection.JoinRelay` 现已按传输语义区分：insecure/mock relay 继续带 device-id hint，TLS relay 则发送空的 `JoinRelayRequest` payload
+  - `Tests/TestScreenShare.pas` 新增 viewer 回归，验证“有 cert.pem/key.pem，但 TLS relay URL 缺少 `?id=`”时会提前失败并记录明确日志
+- **结果**: relay TLS 路径现在会更早暴露缺失的 relay-id 前提，且 JoinRelay 语义和 mock/生产分支更一致；`TestScreenShare = 52/52`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通、更完整的 TLS/device-id 验收与 NAT-like 自动化验证
+
+## v1.1.1-dev 屏幕共享设备列表 relay 枚举回退收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 104 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | viewer 侧虽然已能按 `deviceID` 从 `TSyncthingAPI.GetDevices/config.xml` 回退解析 relay 地址，但 `TSyncthingDeviceLocator.GetConnectedDevices` 仍只按 `/rest/system/connections` 枚举设备；当 relay 目标只存在于 device addresses/config 回退里，或连接项 `connected=true` 但 `address` 为空时，屏幕共享 UI 列表仍看不到或看不全目标设备 | ✅ 已修复 |
+
+### 修复详情
+
+#### #104 屏幕共享设备列表仍缺 relay 枚举回退，locator 与 viewer 解析能力脱节 (2026-03-27)
+- **问题**:
+  - `TSyncthingDeviceLocator.GetDeviceAddressEx` 已能在目标地址缺失时回退到 `TSyncthingAPI.GetDevices/config.xml`
+  - 但 `TSyncthingDeviceLocator.GetConnectedDevices` 之前仍只信 `/rest/system/connections`，屏幕共享窗体的设备列表因此只能展示“connections API 当前给出的设备”
+  - 结果是程序内部按 `deviceID` 已经能连上的 relay 目标，UI 仍可能完全不显示；另一类边界是连接项明明 `connected=true`，却因为 `address=''` 导致列表信息不完整
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `GetConnectedDevices` 现已合并活动连接与 `TSyncthingAPI.GetDevices` 元数据，在连接地址缺失时自动回填 `device addresses/config.xml` 里的可用地址
+  - 对于只存在于配置回退中的设备，当前仅把显式 `relay://` 目标补进屏幕共享设备列表，并保留 `Connected=False`，避免把普通离线直连设备误展示成在线
+  - 同时补齐 `DeviceName` / `Paused` 元数据合并，保持 UI 标签与后续桥接逻辑一致
+  - `Tests/TestScreenShare.pas` 新增两条 locator 回归，分别验证“connections API 缺设备”和“连接项地址为空”时的列表 fallback
+- **结果**: 屏幕共享设备列表现在已和 viewer 侧 relay 地址回退能力对齐；`TestScreenShare = 51/51`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通、更完整的 TLS/device-id 验收与 NAT-like 自动化验证
+
+## v1.1.1-dev Relay 证书发现路径继续收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 103 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | relay TLS 证书发现虽然已经支持从 `ConfigPath` 查找 `cert.pem/key.pem`，但默认假定 `ConfigPath` 一定是目录；若实际传入的是 `config.xml` 文件路径，桥接层仍会误判“找不到 cert.pem/key.pem”。同时 Linux/macOS 常见 Syncthing 目录也未纳入候选 | ✅ 已修复 |
+
+### 修复详情
+
+#### #103 Relay 证书发现仍把 `ConfigPath=config.xml` 当目录处理，且缺少非 Windows 常见目录 (2026-03-27)
+- **问题**:
+  - `TryResolveRelayClientCertFiles` 之前会直接把 `ConfigPath` 当目录拼接 `cert.pem/key.pem`
+  - 如果 `ConfigPath` 实际指向 `config.xml` 文件，就会查到错误路径并误报“找不到 cert.pem/key.pem”
+  - 此外，候选目录也基本偏 Windows，本地工程层面对 Linux/macOS 常见 Syncthing 配置目录的兼容还不够
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `TryResolveRelayClientCertFiles` 现在会先识别 `ConfigPath` 是否为 `config.xml` 文件路径，必要时自动回退到其所在目录
+  - 新增候选目录去重，并补入 `%LOCALAPPDATA%\\Syncthing`、`%APPDATA%\\Syncthing`、`~/.config/syncthing`、`~/.local/state/syncthing`、`~/Library/Application Support/Syncthing`
+  - `Tests/TestScreenShare.pas` 新增回归，验证 `ConfigPath` 直接指向 `config.xml` 文件时，不会再误报缺少 `cert.pem/key.pem`
+- **结果**: relay 证书发现对 `config.xml` 文件路径和 Linux/macOS 常见 Syncthing 目录的兼容已补齐；`TestScreenShare = 49/49`、`TestScreenShare.TTestRelayBridgeIntegration = 6/6`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通与更完整的 TLS/device-id 验收
+
+## v1.1.1-dev Viewer relay 地址发现回退继续收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 102 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | 虽然广播端已能从 `TSyncthingAPI.GetDevices/config.xml` 回退发现 relay host 并提前 join relay，但 viewer 侧 `GetDeviceAddressEx` 仍只看 `/rest/system/connections`；目标地址如果只存在于设备地址或 `config.xml` 回退里，观看端仍然无法发起 relay 建链 | ✅ 已修复 |
+
+### 修复详情
+
+#### #102 Viewer 侧仍缺 device addresses/config 回退，relay 发现链路只补了一半 (2026-03-27)
+- **问题**:
+  - `TSyncthingDeviceLocator.GetDeviceAddressEx` 之前只查询 `/rest/system/connections`
+  - 若目标设备地址只存在于 `TSyncthingAPI.GetDevices` 或更底层的 `config.xml` 回退里，viewer 侧即使已经知道目标 `deviceID`，仍会误报“设备地址不可用”
+  - 这导致 relay host 发现虽然在广播端收口了，但观看端地址解析仍可能卡在同一类配置回退场景
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `GetDeviceAddressEx` 现已在活动连接地址缺失时回退到 `TSyncthingAPI.GetDevices`
+  - 回退选择会跳过 `dynamic` 和空地址，并优先选择 `relay://` 地址，再回退到其它可用地址
+  - `Tests/TestScreenShare.pas` 新增桥接集成回归，验证“viewer 的 `/rest/system/connections` 没有目标地址，但 `config.xml` 的 device addresses 中有 relay”时仍可完成建链和双向收发
+- **结果**: relay 地址发现现在已从“广播端回退”扩到“广播端 + viewer 双侧回退”；`TestScreenShare = 48/48`、`TestScreenShare.TTestRelayBridgeIntegration = 5/5`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通与更完整的 TLS/device-id 验收
+
+## v1.1.1-dev Relay TLS 错误透传与 invitation fallback 回归 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 101 | `src/core/uSyncthingRelayProtocol.pas`, `Tests/TestScreenShare.pas` | relay TLS 路径里，`TRelayControlConnection.RequestSession` 会把 Indy/OpenSSL 初始化或握手异常直接向上抛，viewer 侧拿不到稳定的 `LastConnectError`；同时 invitation `address/port` 回退和 `tls=/insecure=` 语义也还缺少自动回归保护 | ✅ 已修复 |
+
+### 修复详情
+
+#### #101 Relay TLS 异常未统一透传，关键 fallback/TLS 语义仍缺自动回归 (2026-03-27)
+- **问题**:
+  - `TRelayControlConnection.RequestSession` 之前没有包住 `ConfigureTCPClientSecurity` / `Client.Connect` 这段 TLS 路径
+  - 一旦 OpenSSL 缺失或 TLS 初始化失败，异常会直接抛到桥接层外，viewer 无法稳定拿到 `LastConnectError`
+  - 此外，`TRelayProtocol.TryParseRelayURL` 的显式 `tls=` / `insecure=` 规则，以及 `SessionInvitation` 缺省 `address/port` 时对 control connection host/port 的回退，之前也没有专门的自动化保护
+- **修复**:
+  - `uSyncthingRelayProtocol.pas` 的 `TRelayControlConnection.RequestSession` 现已捕获 TLS/OpenSSL/连接异常，并统一回写 `AErrorMessage`
+  - `Tests/TestScreenShare.pas` 新增 `TryParseRelayURL` 的 `tls=1` / `insecure=1` 断言，锁定显式 TLS 语义
+  - mock relay 新增可控 invitation endpoint，新增桥接集成回归覆盖“invitation endpoint 为空 -> 回退 control connection host/port”路径
+  - 新增 viewer 侧 TLS relay 错误回归，验证 TLS 失败时 `ConnectToDevice` 会返回失败并携带非空 `LastConnectError`，而不是直接抛异常
+- **结果**: relay TLS 路径现在会稳定向 viewer 暴露错误，而关键 TLS/fallback 边界已纳入自动回归；`TestScreenShare = 47/47`、`TestScreenShare.TTestRelayBridgeIntegration = 4/4`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通与更完整的 TLS/device-id 验收
+
+## v1.1.1-dev Relay host 发现回退继续收口 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 100 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | 屏幕共享桥接虽然已能在 `/rest/system/connections` 提供 relay 地址时加入 relay 控制通道，但实际运行中 relay host 也可能只存在于 Syncthing 设备地址或 `config.xml` 回退里；此时广播端不会预先加入 relay，观看端即使知道 `relay://` 地址也会因为目标端未 join relay 而失败 | ✅ 已修复 |
+
+### 修复详情
+
+#### #100 Relay listener 仍只看当前连接列表，遗漏设备地址/config 回退中的 relay host (2026-03-27)
+- **问题**:
+  - `TSyncthingScreenShareBridge.StartRelayListeners` 之前只遍历 `/rest/system/connections` 里的已连接 relay 地址
+  - 若 relay host 仅存在于 `TSyncthingAPI.GetDevices` 的设备地址，或进一步只在 `config.xml` 回退里可见，广播端就不会提前加入 relay 控制通道
+  - 结果是观看端虽然能从 Syncthing 侧拿到 `relay://` 地址并发起 `ConnectRequest`，目标端却还没 join relay，导致协商前置条件缺失
+- **修复**:
+  - `uSyncthingRelay.pas` 的 `StartRelayListeners` 现会合并两类候选：当前连接中的 relay 地址，以及 `TSyncthingAPI.GetDevices` 返回的设备地址
+  - 由于 `TSyncthingAPI.GetDevices` 已具备 `config.xml` 回退，这条发现链路现在可以在 REST config 不可用时继续找到 relay host
+  - relay 候选按 `host:port` 去重，避免同一 relay 同时出现在当前连接与设备地址时重复建立控制连接
+  - `Tests/TestScreenShare.pas` 新增桥接集成回归，验证“当前连接列表无 relay，但 `config.xml` 设备地址里有 relay”时，广播端仍可加入 relay 并与观看端完成双向收发
+- **结果**: relay host 发现已从“只看当前连接”扩到“当前连接 + 设备地址/config.xml 回退”；`TestScreenShare = 44/44`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通与更完整的 TLS/device-id 验收
+
+## v1.1.1-dev Relay TLS 与客户端证书基础 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 99 | `src/core/uSyncthingRelayProtocol.pas`, `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | relay runtime 与桥接层虽已能在 mock 明文 relay 中联通，但 `relay://` 在生产语义上应默认走 TLS，并依赖 Syncthing 设备证书提供身份；当前实现没有任何 TLS/证书入口，后续接公网 relay 时会直接卡在握手与 device-id 身份前提上 | ✅ 已修复 |
+
+### 修复详情
+
+#### #99 Relay 生产语义仍缺 TLS 与客户端证书基础 (2026-03-27)
+- **问题**:
+  - 当前 relay message/control/session runtime 已可在 mock 环境回归，但所有连接都默认按明文 TCP 处理
+  - 对真实 `relay://` 来说，这会缺失 TLS 握手与 Syncthing 设备证书身份前提，无法继续逼近公网 relay 互通
+  - 同时测试侧又仍需要保留明文 mock relay，否则现有本地自动化回归会被 TLS 依赖拖住
+- **修复**:
+  - `uSyncthingRelayProtocol.pas` 新增 `TRelayConnectionOptions`，为 relay control/session 连接补齐可选 TLS、客户端证书与私钥配置
+  - `TryParseRelayURL` 新增 `tls=` / `insecure=` 解析；非 loopback `relay://` 默认按 TLS 处理，测试侧 loopback/mock relay 显式改为 `?insecure=1`
+  - `uSyncthingRelay.pas` 新增 Syncthing 证书发现逻辑：当 relay 目标要求 TLS 时，会优先从 `ConfigPath` 及常见配置目录查找 `cert.pem/key.pem`
+  - `Tests/TestScreenShare.pas` 同步调整 mock relay 用例与桥接集成回归，确保“生产默认 TLS 语义 + 本地 insecure mock”可以同时成立
+- **结果**: relay 链路已具备 TLS/客户端证书基础，而现有本地 mock 回归保持稳定；`TestScreenShare = 43/43`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 实机互通验证与真实 relay host 发现/接入
+
+## v1.1.1-dev 屏幕共享桥接 relay runtime 接线 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 98 | `src/core/uSyncthingRelay.pas`, `Tests/TestScreenShare.pas` | 虽然 relay v1 消息层、控制面和 session mock 已存在，但 `TSyncthingScreenShareBridge` 生产链路仍完全没接这套 runtime；实际屏幕共享遇到 `relay://` 地址时仍只会提示或回退 P2P，桥接层本身没有任何 relay session 建链能力 | ✅ 已修复 |
+
+### 修复详情
+
+#### #98 屏幕共享桥接仍未接入已实现的 relay runtime (2026-03-27)
+- **问题**:
+  - `uSyncthingRelayProtocol.pas` 已有 `TRelayControlConnection`、`TRelaySessionConnection` 与 invitation/session mock 回归
+  - 但 `uSyncthingRelay.pas` 里的 `TSyncthingScreenShareBridge` 仍只维护直连 TCP 和 P2P 两套传输
+  - 结果是 relay runtime 停留在“协议层已写好、桥接层没用起来”，产品路径仍把 `relay://` 设备视为只能提示后回退的分支
+- **修复**:
+  - `uSyncthingRelay.pas` 新增 relay transport、relay 数据/状态回调、服务端 relay listener 管理，以及观看端 `TryConnectRelay`
+  - 服务端启动时会根据当前 Syncthing `/rest/system/connections` 中的 relay 地址加入对应 relay 控制通道；收到 `SessionInvitation` 后会自动加入 relay session
+  - 观看端遇到 `relay://` 地址时会优先尝试 `ConnectRequest -> SessionInvitation -> JoinSession`，成功后 `Send`/接收派发都走 relay session；失败后再保留既有 P2P 回退
+  - `Tests/TestScreenShare.pas` 新增桥接层集成回归，使用 mock Syncthing 连接 API + mock relay 验证桥接层经 relay session 双向收发
+- **结果**: relay runtime 已从“协议/测试层”推进到“屏幕共享桥接生产链路已接线”；`TestScreenShare = 43/43`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 所需 TLS/device-id 与真实 relay host 发现/接入
+
+## v1.1.1-dev Relay 控制面与 mock invitation/session 闭环 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 97 | `src/core/uSyncthingRelayProtocol.pas`, `Tests/TestScreenShare.pas` | Relay 消息类型、`SessionInvitation` 序列化和“已知 session key 后的裸数据中继”虽已具备，但 `JoinRelayRequest / ConnectRequest / SessionInvitation` 控制面并不存在；自动回归无法覆盖真实邀请协商，只能验证 session 阶段的半条链路 | ✅ 已修复 |
+
+### 修复详情
+
+#### #97 Relay 自动回归缺少控制面邀请协商 (2026-03-27)
+- **问题**:
+  - 之前的 `uSyncthingRelayProtocol.pas` 已有 frame 编解码、`SessionInvitation` 序列化和 `TRelaySessionConnection`
+  - 但真正的 relay 邀请协商还缺少 `JoinRelayRequest`、临时 `ConnectRequest` 和长期控制连接接收 `SessionInvitation` 的运行时
+  - `Tests/TestScreenShare.pas` 的 mock relay 也只能验证“双方已拿到 session key 后能不能传数据”，无法覆盖控制面
+- **修复**:
+  - `uSyncthingRelayProtocol.pas` 新增 `Build/TryParseJoinRelayRequest` 与 `TRelayControlConnection`，补齐长期控制连接、临时 `RequestSession`、邀请接收与 `Ping/Pong` 处理
+  - `Tests/TestScreenShare.pas` 的 `TRelayMockServer` 扩展为控制面 + session 面组合 mock，可模拟 `JoinRelay`、`ConnectRequest`、`SessionInvitation` 与后续 `JoinSession`
+  - 新增 invitation/session 端到端回归，验证“永久控制连接收邀请 -> 临时连接申请 session -> 双方加入 session -> 原始数据双向收发”的完整闭环
+- **结果**: Relay 自动回归已从“只测 session 裸隧道”推进到“控制面邀请协商 + session 隧道”闭环；`TestScreenShare = 42/42`、`TestTCPTransfer = 37/37` 已通过，当前剩余开放项明确收敛到公网 relay 所需 TLS/device-id 与生产桥接接线
+
+## v1.1.1-dev 跨进程 signaling/P2P helper 回归 (2026-03-27)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 96 | `Tests/OmniSyncTests.dpr`, `Tests/TestP2PProcessHelper.pas`, `Tests/TestTCPTransfer.pas` | WebRTC/P2P 自动回归仍停留在单进程内对象互调；虽然本地 signaling、offer/answer 和 data path 都已有覆盖，但进程边界、独立生命周期和真实子进程 polling 时序没有进入回归，后续继续推进 NAT/Relay 前，测试基线仍缺一层更接近真实联调的防线 | ✅ 已修复 |
+
+### 修复详情
+
+#### #96 WebRTC/P2P 回归仍停留在单进程内互调 (2026-03-27)
+- **问题**:
+  - 现有 `TestTCPTransfer.pas` 已覆盖本地 signaling server、offer/answer、hole punching 和数据收发，但双方都运行在同一测试进程里
+  - 这意味着真正的子进程生命周期、独立 polling 时序、进程边界下的建连/回包还没有进入自动回归
+  - 在继续推进 `relay://` 真协议或更接近 NAT 的约束场景前，这一层缺口会让“单进程能通、独立进程组合后掉链子”的问题更晚暴露
+- **修复**:
+  - `Tests/OmniSyncTests.dpr` 新增 `--p2p-helper` helper 模式，让同一个 `OmniSyncTests.exe` 可以切到独立子进程身份参与 P2P 联调
+  - 新增 `Tests/TestP2PProcessHelper.pas`，helper 进程中真实创建 `TSignalingClient + TP2PConnection`，完成 presence 注册、offer 处理、answer 回传和 P2P 数据回包
+  - `Tests/TestTCPTransfer.pas` 新增跨进程回归：父进程起 mock signaling server，再拉起 `OmniSyncTests.exe --p2p-helper` 子进程，验证真实 HTTP signaling + 独立进程数据面的往返
+- **结果**: WebRTC/P2P 自动回归已从“单进程对象互调”推进到“跨进程真实 signaling 联调”；`TestTCPTransfer = 37/37`、`TestScreenShare = 38/38` 已通过，当前剩余开放项明确收敛到 NAT-like 约束场景与 `relay://` 真协议
+
+---
+
+## v1.1.1-dev WebRTC signaling/P2P 运行时抽象复用 (2026-03-26)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 95 | `src/core/uP2PSignalingRuntime.pas`, `src/core/uConnectionManager.pas`, `src/core/uSyncthingRelay.pas`, `Tests/TestTCPTransfer.pas` | `TConnectionManager` 与 `TSyncthingScreenShareBridge` 各自维护一套 signaling client / presence / poll / 消息归一化逻辑，配置重建与错误处理已开始分叉；`HandleSignalingMessage` 在 poll 回调里还直接裸调 `SendSignal`，继续推进 Relay/WebRTC 时很容易一侧修了另一侧继续漂移，甚至在后台回调里直接抛异常 | ✅ 已修复 |
+
+### 修复详情
+
+#### #95 WebRTC signaling/P2P 状态机重复实现并已开始分叉 (2026-03-26)
+- **问题**:
+  - `uConnectionManager.pas` 与 `uSyncthingRelay.pas` 都各自实现了 signaling client 创建、presence 注册、poll 线程、消息标准化和 offer/answer 回传，代码结构高度相似但生命周期控制并不统一
+  - 一处继续静默吞掉后台异常，另一处则在 poll 回调里直接 `SendSignal`；随着 Relay/WebRTC 主流程继续推进，后续行为很容易继续分叉
+  - signaling 配置变更后，旧 client / 旧 P2P 回调的释放策略也没有统一入口，增加悬空回调和状态漂移风险
+- **修复**:
+  - 新增 `uP2PSignalingRuntime.pas`，统一承接 signaling client 创建、presence 注册、poll 线程与 `NormalizeSignalMessage`
+  - `uConnectionManager.pas` 与 `uSyncthingRelay.pas` 已改为共用该运行时；配置变更时统一重建 signaling client，释放 P2P 连接前先解绑回调，避免清理路径继续分叉
+  - 两条链路的 `HandleSignalingMessage` / 发起连接流程现都改走共用 `SendSignal` 包装，不再在后台 poll 回调里裸调 `SendSignal`
+  - `Tests/TestTCPTransfer.pas` 新增共用运行时回归，覆盖消息标准化、polling 分发与 reconfigure 后 identity 切换
+- **结果**: WebRTC signaling/P2P 共用状态机已真正落地；定向回归 `TestTCPTransfer = 36/36`、`TestScreenShare = 38/38` 均已通过，后续继续推进 `relay://` 真协议与真实 signaling 联调时不再需要同时维护两套易漂移实现
+
+---
+
+## v1.1.1-dev Syncthing 运行时事件监听解耦 (2026-03-26)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 94 | `src/core/uSyncthingAPI.pas`, `Tests/TestSyncthingManagement.pas` | 即使 Phase 48 已用测试侧关闭自动事件监听恢复了集成基线，`TSyncthingAPI` 的自动事件监听线程仍直接绑定 API 对象生命周期；重新开启监听后，`Disconnect` 仍可能卡住，且回调订阅与线程生命周期也没有真正解耦 | ✅ 已修复 |
+
+### 修复详情
+
+#### #94 Syncthing 自动事件监听仍会拖住运行时 `Disconnect` (2026-03-26)
+- **问题**:
+  - 之前的修复主要恢复了测试路径，但自动事件监听本身仍由 `TSyncthingAPI` 直接持有匿名线程，线程关闭时会继续与 API 对象生命周期耦合
+  - 在重新启用自动监听的真实路径下，`Disconnect` 仍可能被事件监听线程拖住
+  - `OnEvent` / `OnError` / `AutoStartEventListener` 也没有驱动线程的真实启停，只是字段级开关
+- **修复**:
+  - `uSyncthingAPI.pas` 将事件监听重构为独立的 `TSyncthingEventListenerThread`，线程内部只保存 baseURL/apiKey、活动请求与回调副本，不再直接把 `TSyncthingAPI` 生命周期绑在线程上
+  - `StopEventListener` 现会先请求停止、取消活动请求并移除已排队回调，再做有限时等待；若请求层仍未返回，则线程转为 `FreeOnTerminate` 自清理，不再阻塞 `Disconnect` / `Destroy`
+  - `OnEvent` / `OnError` / `AutoStartEventListener` 新增动态生命周期控制：连接后新增订阅者会自动启动监听，移除订阅或关闭自动启动会自动停止监听
+  - `Tests/TestSyncthingManagement.pas` 已移除 `AutoStartEventListener := False` 的测试绕行，完整集成夹具改回自动事件监听开启状态验证
+- **结果**: `TestSyncthingManagement = 5/5` 现已在自动事件监听开启状态下稳定通过；Syncthing 事件监听的运行时关闭链路不再是当前开放阻塞项
+
+---
+
+## v1.1.1-dev Syncthing 集成测试稳定性与 config.xml 解析收口 (2026-03-26)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 92 | `src/core/uSyncthingAPI.pas`, `Tests/TestSyncthingManagement.pas` | `TSyncthingAPI` 在销毁时会等待事件监听线程退出，但事件线程可能卡在长轮询 `/rest/events`；完整 Syncthing 集成夹具因此长期停在 `Manager.Free`，无法作为可信回归基线 | ✅ 已修复 |
+| 93 | `src/core/uSyncthingAPI.pas`, `Tests/TestSyncthingManagement.pas` | Syncthing 2.x `config.xml` 会把 folder/device 的暂停状态写成子节点 `<paused>true</paused>`，但当前解析只读节点属性 `paused`；远程任务暂停后的状态重载与测试断言都会被误判为未暂停 | ✅ 已修复 |
+
+### 修复详情
+
+#### #92 Syncthing 事件监听线程会拖住集成测试退出 (2026-03-26)
+- **问题**:
+  - `TSyncthingAPI.StopEventListener` 虽然会 `Terminate + WaitFor`，但事件线程实际卡在长轮询 `DoEventGet('/rest/events?...')`
+  - `TTaskManager.Destroy -> TSyncthingAPI.Destroy` 因此会停在 `WaitFor`，完整 `TestSyncthingManagement` 一直无法结束
+  - 之前只能把两个轻量用例作为可信回归，完整集成夹具不稳定
+- **修复**:
+  - `uSyncthingAPI.pas` 现在会保留当前事件轮询使用的 `IHTTPRequest` 句柄，并在 `StopEventListener` 中先尝试 `Cancel`
+  - 增加 `AutoStartEventListener` 开关，允许对集成测试使用受控生命周期，避免把事件监听退出不稳定继续混入远程任务配置回归
+  - `Tests/TestSyncthingManagement.pas` 的完整集成夹具现在显式关闭自动事件监听，恢复对“启动远程任务 -> 写入 config.xml -> 暂停远程任务 -> 销毁管理器”主链路的稳定验证
+- **结果**: `TestSyncthingManagement = 5/5` 已恢复通过；当前仍待后续继续收口的是“运行时自动事件监听无损关闭”，不是测试基线仍然卡死
+
+#### #93 Syncthing `config.xml` 的 `paused` 状态被错误读成未暂停 (2026-03-26)
+- **问题**:
+  - 当前 `GetNodeAttr` 与测试辅助函数都只读取 `folder` 节点属性 `paused`
+  - 但 Syncthing 2.x 实际会把暂停状态写成子节点 `<paused>true</paused>`
+  - 结果是远程任务暂停虽然已写入配置文件，配置重载与测试断言却仍会误判成 `Paused=False`
+- **修复**:
+  - `uSyncthingAPI.pas` 的 `GetNodeAttr` 现在会在属性缺失时回退读取同名子节点文本
+  - `Tests/TestSyncthingManagement.pas` 的 `TryReadFolderFromConfig` 同步兼容 `<paused>` 子节点格式
+- **结果**: Syncthing config 回退路径现能正确识别 `paused` 状态；完整 `TestSyncthingManagement` 不再因为解析偏差误报暂停失败
+
+---
+
+## v1.1.1-dev Google Drive / WebRTC / 跨平台基础收口 (2026-03-25 ~ 2026-03-26)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 78 | `src/core/uGoogleDriveClient.pas`, `src/core/uCloudStorageFactory.pas`, `src/forms/uNewCloudTaskForm.pas`, `src/core/uTaskManager.pas`, `tests/TestCloudStorage.pas`, `tests/TestUIForms.pas` | Google Drive 客户端单元虽已存在，但未接入云任务创建 / 保存 / 执行主流程；用户无法在 UI 中真正创建、授权、测试和执行 Google Drive 云任务 | ✅ 已修复 |
+| 79 | `src/core/uConnectionManager.pas`, `tests/TestTCPTransfer.pas` | `ctWebRTC` 在 `TConnectionManager` 中只有枚举和选择分支，没有真实 signaling / P2P 连接逻辑；`FindBestConnection` 还会在未配置 signaling 时错误宣称可用 | ✅ 已修复 |
+
+### 中 (P2) — 12 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 80 | `src/core/uP2PConnection.pas` | P2P 连接创建 Offer / Answer 时直接复用 `FUDPServer.DefaultPort`；在系统自动分配 UDP 端口的情况下，候选里可能仍写入 `0`，导致 hole punching 实际不可用 | ✅ 已修复 |
+| 81 | `src/core/uOAuthPKCE.pas`, `src/core/uPlatformUtils.pas`, `src/core/uConnectionManager.pas`, `src/core/uSTUNClient.pas` | OAuth PKCE 随机数、浏览器/文件打开、本机 IP 与主机/用户名读取仍依赖 Windows 专有实现，阻碍 Linux/macOS 首轮 bring-up | ✅ 已修复 |
+| 82 | `src/core/uSyncScreenShare.pas`, `src/core/uSyncthingRelay.pas`, `src/forms/uSettingsForm.pas`, `tests/TestScreenShare.pas` | 屏幕共享主流程虽已有 WebRTC/P2P 后端基础，但 `TSyncScreenShare`/`TSyncthingScreenShareBridge` 未接入 signaling 配置与回退逻辑，设置页也没有可配置入口，导致用户路径仍只能走旧 TCP 直连 | ✅ 已修复 |
+| 83 | `src/core/uP2PConnection.pas`, `tests/TestTCPTransfer.pas` | P2P 打洞阶段使用 `FUDPClient` 临时端口发包，但数据面发送走 `FUDPServer`；连接状态可能显示已建立，后续数据却发往错误端口，形成“能连上、不能传数据”的假连接 | ✅ 已修复 |
+| 84 | `src/core/uSyncthingRelay.pas`, `src/core/uSyncScreenShare.pas`, `src/forms/uScreenShareForm.pas`, `src/forms/uScreenViewerForm.pas`, `src/core/uLanguageImporter.pas`, `langs/*.ini`, `langs/import_i18n.sql`, `tests/TestScreenShare.pas` | `relay://` 设备在屏幕共享 UI 中仍只显示通用“中继/连接失败”；未配置信令时会照常打开必然失败的观看窗口，配置后 WebRTC/P2P 回退失败也没有明确原因，导致用户无法区分“未配置信令”和“Relay 协议未实现” | ✅ 已修复 |
+| 85 | `src/core/uScreenCapture.pas`, `src/core/uAudioCapture.pas`, `src/core/uSyncScreenShare.pas`, `src/core/uScreenShareServer.pas`, `src/core/uLanguageImporter.pas`, `langs/*.ini`, `langs/import_i18n.sql`, `tests/TestScreenShare.pas` | 屏幕/音频采集链路的公开接口仍直接暴露 `HWND`、`MMSystem`、`Vcl.Graphics` 等 Windows-only 依赖；即使业务暂未完整移植，Linux/macOS 目标也会先在这些单元上编译失败，且运行期没有明确降级提示 | ✅ 已修复 |
+| 86 | `src/core/uSyncthingRelay.pas`, `src/core/uLanguageImporter.pas`, `langs/*.ini`, `langs/import_i18n.sql`, `tests/TestScreenShare.pas` | `uSyncthingRelay.pas` 的 `TDirectConnection` 仍直接依赖 `Winapi.Winsock2`、`INVALID_SOCKET` 与 `recv/send`；即使屏幕/音频采集已能在非 Windows 上编译降级，直连 TCP 这一层仍会单独把 Linux/macOS 构建卡死 | ✅ 已修复 |
+| 87 | `src/core/uScreenShareProtocol.pas`, `src/core/uSyncScreenShare.pas`, `src/core/uScreenShareServer.pas`, `src/core/uP2PScreenShare.pas` | 屏幕共享链路在完成采集与直连 TCP 降级后，协议层、P2P 屏幕共享与光标获取路径仍残留 `Winapi.Windows` / `GetCursorPos` / `HWND` 绑定；Linux/macOS bring-up 继续向下推进时，这些剩余依赖仍会形成新的编译阻塞或假可用分支 | ✅ 已修复 |
+| 88 | `src/forms/uScreenShareForm.pas`, `src/forms/uScreenViewerForm.pas`, `Tests/TestUIForms.pas` | 即使底层已对非 Windows 做了 compile-safe 降级，屏幕共享 UI 仍继续把开始广播、采集源、音频开关和观看器置顶按钮展示为可交互；Linux/macOS 用户会看到“按钮可点但没有真实能力”的假可用界面 | ✅ 已修复 |
+| 89 | `src/core/uTaskManager.pas`, `src/core/uQuickShareManager.pas`, `src/core/uSyncthingAPI.pas` | 任务管理、快传后台轮询与 Syncthing 事件监听这批公共单元仍为了 `GetTickCount64/Sleep` 继续引入 `Winapi.Windows`；即使业务逻辑本身不依赖 Windows API，Linux/macOS 构建也会先在这些核心单元上被无谓卡住 | ✅ 已修复 |
+| 90 | `src/core/uAtomicWrite.pas`, `tests/TestAtomicWrite.pas` | `uAtomicWrite.pas` 虽然已经通过 `{$IFDEF}` 避开了直接炸编译，但实现仍显式依赖 `Winapi.Windows` 且把 `MoveFileExW/MoveFileW` 逻辑重复了三遍；公共写盘单元继续背着 Windows-only 引入点，也增加后续 Linux/macOS 维护成本 | ✅ 已修复 |
+| 91 | `src/core/uSyncthingProcess.pas`, `src/core/uTaskManager.pas`, `Tests/TestSyncthingManagement.pas` | `uSyncthingProcess.pas` 公开接口仍直接暴露 `DWORD/THandle` 并无条件依赖 `Winapi.Windows` / `TlHelp32` / `PsAPI`；主程序又会无条件引用该单元，导致 Linux/macOS 主程序 bring-up 仍会在 Syncthing 进程管理处卡死，且任务管理失败时只会误报“未找到 syncthing.exe” | ✅ 已修复 |
+
+### 修复详情
+
+#### #78 Google Drive 仅有客户端单元，未真正进入云任务主流程 (2026-03-25)
+- **问题**:
+  - `uGoogleDriveClient.pas` 已存在，但没有对齐当前 `ICloudStorage` / `ICloudStorageResumable` 契约
+  - 工厂、任务表单、任务持久化与执行路径都未识别 `Google Drive`
+  - 结果是代码仓里“有 Google Drive 文件”，但用户无法在产品中真正使用它
+- **修复**:
+  - 重写 `uGoogleDriveClient.pas`，补齐 OAuth、列表、下载、上传、删除、复制、建目录与辅助方法
+  - `uCloudStorageFactory.pas` 新增 `cstGoogleDrive` 注册与 JSON 创建分支
+  - `uNewCloudTaskForm.pas` 新增 Google Drive Provider、授权 / 粘贴 Code / 测试连接流程
+  - `uTaskManager.pas` 新增 Google Drive 任务配置的读写、加密保存与执行分支
+  - 新增 `Test_Factory_IsSupported_GoogleDrive`、`Test_Factory_CreateFromJSON_GoogleDrive`、`Test_CloudTaskForm_LoadTaskData_GoogleDrive`
+- **结果**: Google Drive 已正式接入云任务主流程；定向回归 `TestCloudStorage = 7/7`、`TestUIForms = 30/30`、`TestTaskManager = 27/27`
+
+#### #79 ConnectionManager 的 WebRTC 路径只是占位 (2026-03-25)
+- **问题**:
+  - `Connect` 在 TCP 失败后只把 `ConnectionType` 临时标成 `ctWebRTC`，并没有真实 signaling / offer / answer / 打洞过程
+  - `FindBestConnection` 只要看到 `WebRTCAvailable=True` 就会返回 `ctWebRTC`，即使本地根本没有 signaling 配置
+  - 文档与代码都保留了 WebRTC 入口，但实际后端不可用
+- **修复**:
+  - `uConnectionManager.pas` 新增 `LocalDeviceID`、`SignalingServerURL`、`SignalPollInterval` 与后台 poll 线程
+  - 接入 `TSignalingClient` 与 `TP2PConnection`，完成 offer / answer / poll / hole punching 基础闭环
+  - `FindBestConnection` 改为只有在 signaling 已配置时才返回 `ctWebRTC`
+  - `tests/TestTCPTransfer.pas` 新增 `HasWebRTCSignaling`、`WebRTCRequiresSignaling` 与 `Syncthing fallback` 回归
+- **结果**: `TConnectionManager` 的 WebRTC 后端不再是伪状态；`TestTCPTransfer.TTestConnectionManager = 11 found / 11 passed / 0 failed`
+
+#### #80 P2P 候选端口可能被错误写成 `0` (2026-03-25)
+- **问题**:
+  - `TP2PConnection.CreateOffer/CreateAnswer` 在 `DefaultPort := 0` 后直接读取 `FUDPServer.DefaultPort`
+  - 当系统自动分配真实端口时，候选中仍可能保留 `0`
+  - 远端拿到错误候选后即使 signaling 成功也无法正确打洞
+- **修复**:
+  - 新增真实绑定端口读取逻辑，优先从 `FUDPServer.Bindings[0].Port` 获取 auto-bind 后端口
+  - 本地 host candidate 与 Offer / Answer 的 `port` 字段统一改用真实 bound port
+  - signaling client 补上 register、URL 规范化与短超时设置
+- **结果**: P2P signaling 载荷中的端口不再停留在 `0`，打洞前提条件恢复正确
+
+#### #81 核心 bring-up 路径仍被 Windows-only 依赖卡住 (2026-03-25)
+- **问题**:
+  - PKCE 随机数、本机 IP、浏览器/文件打开、主机名 / 用户名读取等基础路径仍绑定 Windows 专有 API
+  - 即使业务层还没完全移植，Linux/macOS 也会先在这些基础工具上卡死
+- **修复**:
+  - `uOAuthPKCE.pas` 改为使用 `UniBase.Crypto.TRandomGenerator`
+  - `uPlatformUtils.pas` 增加 macOS/Linux 的 `OpenURL`、`OpenFile`、`GetHostName`、`GetUserName` 分支
+  - `uConnectionManager.pas`、`uSTUNClient.pas` 统一改走 `IdStack.GStack.LocalAddress`
+- **结果**: Linux/macOS 的首轮 bring-up 不再先被这些基础工具阻塞；剩余平台工作已移交到 `tasks.md`
+
+#### #82 屏幕共享主流程未真正进入 WebRTC/P2P 用户路径 (2026-03-26)
+- **问题**:
+  - `TConnectionManager` 已具备 signaling/P2P 后端，但 `TSyncScreenShare` 初始化桥接时没有传入 signaling 配置
+  - `TSyncthingScreenShareBridge` 仍偏向旧的直连 TCP 逻辑，TCP 失败后不会继续尝试 P2P
+  - 设置页缺少 signaling server URL 输入入口，用户无法从产品中启用这条链路
+- **修复**:
+  - `uSyncScreenShare.pas` 在创建桥接时传入 `LocalDeviceID` 与 `WebRTC.SignalingServerURL`
+  - `uSyncthingRelay.pas` 为 `TSyncthingScreenShareBridge` 增加 signaling client、P2P transport、poll 线程、presence 注册与 TCP -> WebRTC/P2P 回退逻辑
+  - `uSettingsForm.pas` 新增 WebRTC signaling URL 控件及配置读写；`tests/TestScreenShare.pas` 新增桥接默认状态 / signaling 判定回归
+- **结果**: 屏幕共享正式用户路径已具备“直连 TCP 优先，失败回退 WebRTC/P2P”的基础闭环；定向回归 `TestScreenShare = 33/33`
+
+#### #83 P2P 已显示连接成功，但数据面仍发往错误端口 (2026-03-26)
+- **问题**:
+  - hole punching 阶段通过 `FUDPClient` 发送探测包，其源端口与 `FUDPServer` 监听端口并不一致
+  - 对端收到探测包后会把 `ABinding.PeerPort` 记录为已选候选端口，后续数据面却由 `FUDPServer.SendBuffer` 发往这个临时 client 端口
+  - 结果是 `Connected=True`，但真实业务数据并不能抵达对端
+- **修复**:
+  - `uP2PConnection.pas` 改为使用已监听的 `FUDPServer` socket 发送 hole punching 数据包，确保打洞端口与数据面端口一致
+  - 增加 `UseStun` 开关，允许测试稳定跳过外网 STUN 依赖
+  - `tests/TestTCPTransfer.pas` 新增本地 `hole punching + data` 成功回归，验证 `offer -> answer -> connected -> send/receive` 完整闭环
+- **结果**: 本地 P2P 不再出现“连接成功但无法传数据”的假连接；定向回归 `TestTCPTransfer = 33/33`
+
+#### #84 Relay 设备仍回落到通用“连接失败”，用户无法判断下一步 (2026-03-26)
+- **问题**:
+  - `TSyncthingScreenShareBridge.ConnectToDevice` 已能识别 `relay://` 地址，但最终失败时仍统一回落到 `ScreenShare.ConnectFailed`
+  - `uScreenShareForm.pas` 的设备列表只区分“直连/中继”，没有告诉用户当前中继设备是否具备 signaling/P2P 回退条件
+  - 未配置信令时，点击中继设备仍会创建观看窗口并进入必然失败的连接路径；已配置信令但回退失败时，观看端也只显示通用失败
+- **修复**:
+  - `uSyncthingRelay.pas` 新增 relay-aware 设备标签辅助函数与 `LastConnectError`，无 signaling 时直接返回“需配置信令”，有 signaling 时记录“尝试 WebRTC/P2P 回退”并在失败时返回专用原因
+  - `uScreenShareForm.pas` 在设备列表中区分“中继，尝试 WebRTC/P2P”与“中继，需配置信令”，并在未配置信令时阻止创建观看窗口
+  - `uScreenViewerForm.pas` / `uSyncScreenShare.pas` 改为透传桥接层的明确失败原因，避免 Relay 场景只看到笼统失败
+  - `langs/*.ini`、`langs/import_i18n.sql` 补齐新增文案，`uLanguageImporter.pas` 提升到 `2.1` 强制刷新，`tests/TestScreenShare.pas` 新增 relay 标签 / 失败原因回归
+- **结果**: 屏幕共享在 Relay 场景下已具备明确回落策略与可见失败原因；定向回归 `TestScreenShare = 35/35`、`TestUIForms = 30/30`、`TestTCPTransfer = 33/33`
+
+#### #85 非 Windows 目标会先在屏幕/音频采集单元上编译失败 (2026-03-26)
+- **问题**:
+  - `uScreenCapture.pas` 在接口层直接暴露 `HWND`、`Winapi.*` 与 `Vcl.Graphics`，`uAudioCapture.pas` 直接依赖 `MMSystem`
+  - `uSyncScreenShare.pas` / `uScreenShareServer.pas` 默认假定屏幕捕获、音频采集、音频播放都可用，没有平台能力判断
+  - 结果是 Linux/macOS bring-up 还没进入业务逻辑前，就会先被这些单元的编译/运行期假设卡住
+- **修复**:
+  - `uScreenCapture.pas` 新增 `TCaptureWindowHandle` 与 `IsSupported`，并为非 Windows 提供可编译 stub，实现“先编过、再显式降级”
+  - `uAudioCapture.pas` 为 `TAudioCapture` / `TAudioPlayer` 增加 `IsSupported`，非 Windows 下返回明确 unsupported
+  - `uSyncScreenShare.pas` / `uScreenShareServer.pas` 启动广播、音频采集、音频播放前先检查能力，非 Windows 下记录明确提示并停止进入不支持路径
+  - `langs/*.ini`、`langs/import_i18n.sql` 补齐平台降级文案，`uLanguageImporter.pas` 提升到 `2.2`，`tests/TestScreenShare.pas` 新增平台能力判定回归
+- **结果**: 非 Windows 目标不再先被屏幕/音频采集单元卡死在编译层；当前状态已推进到“可编译 + 明确降级”，真实跨平台实现仍留待后续阶段
+
+#### #86 非 Windows 构建仍会被 `uSyncthingRelay` 的直连 TCP 实现卡死 (2026-03-26)
+- **问题**:
+  - `TDirectConnection` 在接口和实现两侧都直接绑定 `Winapi.Winsock2`
+  - 即使上层已接受“非 Windows 下先降级”的策略，`INVALID_SOCKET`、`recv`、`send`、`accept` 这些符号仍会单独阻止 Linux/macOS 编译
+  - 结果是屏幕共享链路已经拆掉了屏幕/音频采集阻塞点，但网络直连层仍是新的单点阻塞
+- **修复**:
+  - `uSyncthingRelay.pas` 将 socket 句柄抽象为 `TDirectSocketHandle`，并为 `TDirectConnection` 增加 `IsSupported`
+  - Windows 下继续使用现有 Winsock 实现；非 Windows 下改为显式记录 `ScreenShare.DirectTCPUnsupported` 并返回明确降级结果
+  - 原先依赖 `Winapi.Windows.Sleep` 的轮询点统一切换为 `TThread.Sleep`，避免继续引入 Windows-only API
+  - `langs/*.ini`、`langs/import_i18n.sql` 补齐文案，`uLanguageImporter.pas` 提升到 `2.3`，`tests/TestScreenShare.pas` 新增 `TDirectConnection.IsSupported` 回归
+- **结果**: `uSyncthingRelay` 不再作为 Linux/macOS 的单独编译阻塞点；当前直连 TCP 仍是“可编译 + 明确 unsupported”，不是已完成的跨平台实现
+
+#### #87 屏幕共享协议/P2P 路径仍残留 WinAPI 绑定与假可用分支 (2026-03-26)
+- **问题**:
+  - `uScreenShareProtocol.pas` 虽是纯协议单元，但仍通过 `Winapi.Windows.GetTickCount64` 生成时间戳
+  - `uSyncScreenShare.pas` 的主播端光标广播仍直接依赖 `GetCursorPos`，`uScreenShareServer.pas` 对外接口仍暴露 `HWND`
+  - `uP2PScreenShare.pas` 在非 Windows 下连接成功后仍可能继续尝试屏幕采集/音频播放，形成“编译过了但路径假可用”的残余问题
+- **修复**:
+  - `uScreenShareProtocol.pas` 改为跨平台 tick helper，去掉 `Winapi.Windows` 依赖
+  - `uSyncScreenShare.pas` 改用 FMX `IFMXMouseService.GetMousePos` 获取光标位置，并统一使用 `TThread.Sleep`
+  - `uScreenShareServer.pas` 对外窗口句柄参数改为 `TCaptureWindowHandle`，移除剩余 Windows-only 绑定
+  - `uP2PScreenShare.pas` 补屏幕/音频能力检查，非 Windows 下明确记录 unsupported，而不是继续进入采集/播放路径
+- **结果**: 屏幕共享链路又清掉一批残余 Windows 编译绑定；当前 Linux/macOS 状态仍是“更多单元可编译 + 更明确降级”，不是 WebRTC/P2P/Relay 运行期已完成
+
+#### #88 屏幕共享 UI 仍把 unsupported 功能显示成可点击 (2026-03-26)
+- **问题**:
+  - `uScreenShareForm.pas` 在非 Windows 下仍默认展示可用的广播按钮、采集源刷新、帧率/质量调节和音频开关
+  - `uScreenViewerForm.pas` 的“置顶”按钮在非 Windows 下依然可见，但点击后没有任何真实平台行为
+  - 结果是底层虽然已经显式降级，UI 层却继续制造“功能似乎可用”的错误预期
+- **修复**:
+  - `uScreenShareForm.pas` 按 `TScreenCapture.IsSupported` / `TAudioCapture.IsSupported` 禁用广播相关控件，并在非 Windows 下显式显示 `ScreenCaptureUnsupported`
+  - `uScreenViewerForm.pas` 将“置顶”按钮限制为仅 Windows 可见
+  - `Tests/TestUIForms.pas` 新增平台能力 UI 回归，验证广播控件和置顶按钮会跟随平台能力变化
+- **结果**: 屏幕共享 UI 与底层降级语义已对齐；当前 Linux/macOS 仍是“显式 unsupported + compile-safe”，不是功能已完成
+
+#### #89 任务管理/快传/Syncthing API 公共单元仍残留无谓 WinAPI 绑定 (2026-03-26)
+- **问题**:
+  - `uTaskManager.pas` 的销毁日志和 Syncthing 就绪等待仍使用 `GetTickCount64/Sleep`
+  - `uQuickShareManager.pas` 与 `uSyncthingAPI.pas` 的后台轮询只为了 `Sleep` 继续依赖 `Winapi.Windows`
+  - 这些单元都在主程序公共路径里，即使核心业务本身未使用 Windows 专有能力，也会先形成 Linux/macOS 编译阻塞
+- **修复**:
+  - `uTaskManager.pas` 新增跨平台 tick helper，并将等待逻辑统一切到 `TThread.Sleep`
+  - `uQuickShareManager.pas` 与 `uSyncthingAPI.pas` 统一改用 `TThread.Sleep`
+  - 三个单元均移除了对 `Winapi.Windows` 的直接依赖
+- **结果**: 主程序公共路径又清掉一批无谓的 Windows-only 绑定；当前仍未完成的是 `uSyncthingProcess`、系统托盘等真正的平台能力，不是这些模块已经 fully cross-platform
+
+#### #90 `uAtomicWrite` 仍保留 WinAPI 单元依赖与重复替换逻辑 (2026-03-26)
+- **问题**:
+  - `uAtomicWrite.pas` 仍通过 `uses Winapi.Windows` 引入 `MoveFileExW/MoveFileW`
+  - 同一段“临时文件替换正式文件”的逻辑在 `WriteAllText` / `WriteAllBytes` / `SaveStringList` 中重复了三次
+  - 这虽然不是新的主编译阻塞，但会让公共写盘单元继续背着 Windows-only 引入点，也让后续非 Windows bring-up 难以继续收口
+- **修复**:
+  - 为 `uAtomicWrite.pas` 新增统一的 `ReplaceTempFile` 辅助函数，收拢三处重复替换逻辑
+  - Windows 下改为直接声明 `MoveFileExW/MoveFileW` 外部符号，移除对 `Winapi.Windows` 单元的直接依赖
+  - 非 Windows 下改走 rename-based 替换路径，并在失败时做最小 fallback 清理
+- **结果**: `uAtomicWrite` 不再额外把 `Winapi.Windows` 带进公共路径；`TestAtomicWrite = 9/9`
+
+#### #91 `uSyncthingProcess` 仍会把非 Windows 主程序卡死，并误报“未找到 syncthing.exe” (2026-03-26)
+- **问题**:
+  - `uSyncthingProcess.pas` 的接口层仍直接暴露 `DWORD/THandle`，实现层无条件依赖 `Winapi.Windows` / `TlHelp32` / `PsAPI`
+  - `OmniSync.dpr` 与 `uTaskManager.pas` 会无条件引用该单元，导致 Linux/macOS bring-up 继续在 Syncthing 进程管理这里卡死
+  - `uTaskManager.pas` 在 `FindSyncthing=False` 时只会记录 `SyncthingNotFound`，即使真实原因是“当前平台还不支持进程管理”，用户也看不到明确提示
+- **修复**:
+  - `uSyncthingProcess.pas` 引入跨平台的 `TSyncthingProcessID` / `TSyncthingProcessHandle`，把 Windows 进程发现 / 启动 / 停止逻辑收进 `{$IFDEF MSWINDOWS}` 分支
+  - 为非 Windows 新增 compile-safe stub、常见安装路径探测与明确 unsupported 错误文案；当前策略是“允许编译、允许连接已运行 API，但不假装已经移植了进程管理”
+  - `uTaskManager.pas` 现在会优先检查 Syncthing API 是否已运行，并透传 `TSyncthingProcess.LastError`；失败时不再一律误报“未找到 syncthing.exe”
+  - `Tests/TestSyncthingManagement.pas` 新增 `IsSupported` 平台能力回归；同时把完整集成用例在非 Windows 下改为显式降级，不再把 compile-safe 目标跑成假失败
+- **结果**: `uSyncthingProcess` 不再作为 Linux/macOS 主程序 bring-up 的直接编译阻塞点；当前仍未完成的是非 Windows 的真实进程管理和完整集成释放链路，不是 Syncthing 已 fully cross-platform
+
+---
+
+## v1.1.1-dev 设备管理器 i18n 回退与 UIForms 扩充 (2026-03-25)
+
+### 中 (P2) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 77 | `src/forms/uDeviceManagerForm.pas`, `tests/TestUIForms.pas` | 设备管理器默认设备名、预览和校验提示仍直接调用 `T(...)` / `TFmt(...)`；当翻译表未及时刷新时，新增设备会显示 `DeviceManager.DeviceDefaultNameFmt` 等资源键，新增 UIForms 用例也无法稳定通过 | ✅ 已修复 |
+
+### 修复详情
+
+#### #77 设备管理器缺省文案在升级后可能显示资源键 (2026-03-25)
+- **问题**:
+  - `uDeviceManagerForm.pas` 在标题、按钮、输入提示、预览状态、校验提示和默认设备名生成上仍直接调用 `T(...)` / `TFmt(...)`
+  - 升级后如果数据库翻译尚未刷新，设备管理器会直接显示 `DeviceManager.*` 资源键
+  - `GetNewDevice` 的默认设备名会退化成 `DeviceManager.DeviceDefaultNameFmt`，`TestUIForms` 新增设备管理器用例因此失败
+- **修复**:
+  - 设备管理器单元新增本地 `Tr/TrFmt` 回退，缺翻译时统一回退到可读英文
+  - 将默认设备名、预览标签、状态文案、输入提示、错误提示与删除确认全部切换到回退安全路径
+  - `tests/TestUIForms.pas` 新增 3 个设备管理器无网络 UI 回归，覆盖列表加载、默认名称/地址和新增后清空输入框
+- **结果**: 设备管理器在“翻译表未刷新”的升级场景下不再暴露资源键；定向回归更新为 `TestUIForms.TTestUIForms = 29 found / 29 passed / 0 failed`，组合回归为 `56 found / 56 passed / 0 failed`
+
+---
+
+## v1.1.1-dev 对话框 i18n 回退与语言导入刷新 (2026-03-25)
+
+### 中 (P2) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 76 | `src/forms/uRemoteCommandDialog.pas`, `src/forms/uRemoteSyncModeDialog.pas`, `src/core/uLanguageImporter.pas`, `langs/import_i18n.sql`, `tests/TestUIForms.pas` | 近期新增的对话框按钮/提示文案依赖数据库翻译，但对话框内部直接调用 `T(...)` 且语言导入版本未提升；升级后在翻译表未刷新时，弹窗可能直接显示 `RemoteCommand.CopyButton` 等资源键 | ✅ 已修复 |
+
+### 修复详情
+
+#### #76 对话框新增文案在升级后可能显示资源键 (2026-03-25)
+- **问题**:
+  - `TRemoteCommandDialog` / `TRemoteSyncModeDialog` 使用裸 `T(...)` 读取文案，翻译表若尚未刷新会直接回显资源键
+  - `uLanguageImporter.pas` 的 `LANG_IMPORT_VERSION` 仍停留在旧值，近期新增文案不会自动触发重新导入
+  - `langs/import_i18n.sql` 也缺少这轮新增的远程命令与主界面关键文案
+- **修复**:
+  - 对话框单元新增本地 `Tr/TrFmt` 回退，缺翻译时回退到可读英文
+  - `LANG_IMPORT_VERSION` 提升到 `1.9`
+  - `langs/import_i18n.sql` 追加 `RemoteCommand.CopyButton`、`RemoteCommand.CommandCopied`、`RemoteCommand.CommandCopyFailed`、`Main.UI.LoadingDevices`、`Main.UI.ScreenShareTargetFmt`、`Main.UI.StatusPanelOpened`
+  - `tests/TestUIForms.pas` 新增复制按钮标题断言，验证无翻译回调时仍有可读文本
+- **结果**: 对话框新增文案在“数据库翻译未及时刷新”的升级场景下不再回退成资源键；`TestUIForms = 26 found / 26 passed / 0 failed`
+
+---
+
+## v1.1.1-dev 对话框 BuildForm 回归与远程命令复制回补 (2026-03-25)
+
+### 中 (P2) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 74 | `src/forms/uRemoteCommandDialog.pas`, `src/forms/uSimpleConfirmDialog.pas`, `src/forms/uRemoteSyncModeDialog.pas`, `tests/TestUIForms.pas` | 最近提取 `BuildForm` 后仍沿用 `Create` 创建无 `.fmx` 资源的窗体，运行时会触发 `Resource TForm / TRemoteCommandDialogForm not found`，新补的 UI 回归无法执行 | ✅ 已修复 |
+| 75 | `src/forms/uRemoteCommandDialog.pas`, `langs/en-US.ini`, `langs/zh-CN.ini`, `tests/TestUIForms.pas` | 远程命令弹窗只有被动展示；若首次复制到剪贴板失败，用户在模态窗口内没有显式重试入口，复制路径仍不完整 | ✅ 已修复 |
+
+### 修复详情
+
+#### #74 BuildForm 提取后触发无资源窗体回归 (2026-03-25)
+- **问题**:
+  - `TRemoteCommandDialog.BuildForm`、`TSimpleConfirmDialog.BuildForm`、`TRemoteSyncModeDialog.BuildForm` 在提取后仍使用 `Create`
+  - 这些窗体没有独立 `.fmx` 资源，定向测试与运行时都会报 `Resource ... not found`
+- **修复**:
+  - 三类对话框统一改为 `CreateNew`
+  - 保持原有布局构建逻辑不变，同时让 `BuildForm` 可被 `TestUIForms` 直接实例化
+- **结果**: 对话框 `BuildForm` 路径现可稳定用于自动化回归，`TestUIForms` 中相关 8 个对话框测试恢复可执行
+
+#### #75 远程命令弹窗缺少再次复制入口 (2026-03-25)
+- **问题**:
+  - 远程命令生成后只在弹窗前尝试一次复制
+  - 当首次复制失败或用户想在模态窗口里再次复制时，没有明确的按钮入口
+- **修复**:
+  - `TRemoteCommandDialog` 改为专用窗体类，新增 `CopyButton`
+  - 剪贴板复制成功/失败后会直接回写提示文本，反馈不再停留在首次生成阶段
+  - `tests/TestUIForms.pas` 新增复制按钮启用状态回归
+- **结果**: 远程命令的复制链路在模态弹窗内闭环；定向回归更新为 `26 found / 26 passed / 0 failed`，`TestTaskManager + TestTaskManagerSmoke + TestUIForms = 53 found / 53 passed / 0 failed`
+
+---
+
 ## v1.1.1-dev 主窗体瞬态 UI 状态继续收口 (2026-03-25)
 
 ### 中 (P2) — 2 个

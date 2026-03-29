@@ -10,8 +10,9 @@ uses
   UniBase.i18n,
   uConflictResolveForm, uFilterRulesForm, uAppTheme,
   uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
-  uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm,
-  uScreenShareForm, uFlashWaitForm, uSyncthingModels,
+  uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
+  uScreenShareForm, uScreenViewerForm, uFlashWaitForm, uSyncthingModels,
+  uScreenCapture, uAudioCapture,
   uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
   FMX.Memo, FMX.ScrollBox;
 
@@ -62,10 +63,28 @@ type
     procedure Test_CloudTaskForm_LoadTaskData;
 
     [Test]
+    procedure Test_CloudTaskForm_LoadTaskData_GoogleDrive;
+
+    [Test]
     procedure Test_DeviceCard_SetDeviceInfo_And_ActionCallbacks;
 
     [Test]
+    procedure Test_DeviceManagerForm_LoadDevices_RendersListAndSelection;
+
+    [Test]
+    procedure Test_DeviceManagerForm_GetNewDevice_DefaultsNameAndAddress;
+
+    [Test]
+    procedure Test_DeviceManagerForm_AddClick_ValidInput_ClearsEditors;
+
+    [Test]
     procedure Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection;
+
+    [Test]
+    procedure Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport;
+
+    [Test]
+    procedure Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform;
 
     [Test]
     procedure Test_FlashWaitForm_UpdateMessage_RendersLabelText;
@@ -92,6 +111,9 @@ type
     procedure Test_RemoteCommandDialog_BuildForm_SetsHintText;
 
     [Test]
+    procedure Test_RemoteCommandDialog_BuildForm_CopyButtonState;
+
+    [Test]
     procedure Test_SimpleConfirmDialog_BuildForm_Dimensions;
 
     [Test]
@@ -105,6 +127,11 @@ type
   end;
 
 implementation
+
+function BuildTestDeviceID(const ASeed: Char): string;
+begin
+  Result := StringOfChar(ASeed, 56);
+end;
 
 procedure CollectLabelTexts(AParent: TFmxObject; ATexts: TStrings);
 var
@@ -438,6 +465,41 @@ begin
   end;
 end;
 
+procedure TTestUIForms.Test_CloudTaskForm_LoadTaskData_GoogleDrive;
+var
+  Form: TNewCloudTaskForm;
+  Data: TCloudTaskData;
+  Loaded: TCloudTaskData;
+begin
+  Form := TNewCloudTaskForm.Create(nil);
+  try
+    Data := Default(TCloudTaskData);
+    Data.TaskName := 'GoogleEdit';
+    Data.StorageType := cstGoogleDrive;
+    Data.LocalPath := 'C:\Data';
+    Data.RemoteBucketOrDrive := 'root';
+    Data.RemotePath := '/docs';
+    Data.Direction := ctdUpload;
+    Data.Enabled := True;
+    Data.ClientId := 'google-client';
+    Data.GoogleDriveClientSecret := 'google-secret';
+    Data.GoogleDriveRedirectUri := 'http://localhost';
+    Data.AccessToken := 'token';
+    Data.RefreshToken := 'refresh';
+
+    Form.LoadTaskData(Data);
+    Loaded := Form.TaskData;
+
+    Assert.IsTrue(Form.IsEdit, 'Google Drive load should keep edit mode');
+    Assert.AreEqual(Ord(cstGoogleDrive), Ord(Loaded.StorageType));
+    Assert.AreEqual(Data.TaskName, Loaded.TaskName);
+    Assert.AreEqual(Data.ClientId, Loaded.ClientId);
+    Assert.AreEqual(Data.GoogleDriveClientSecret, Loaded.GoogleDriveClientSecret);
+  finally
+    Form.Free;
+  end;
+end;
+
 procedure TTestUIForms.HandleDeviceCardQuickShareClick(Sender: TObject);
 begin
   if Assigned(FDeviceCardActions) then
@@ -528,6 +590,97 @@ begin
   end;
 end;
 
+procedure TTestUIForms.Test_DeviceManagerForm_LoadDevices_RendersListAndSelection;
+var
+  Form: TDeviceManagerForm;
+  Devices: TObjectList<TSTDevice>;
+  DeviceA: TSTDevice;
+  DeviceB: TSTDevice;
+begin
+  Form := TDeviceManagerForm.Create(nil);
+  Devices := TObjectList<TSTDevice>.Create(True);
+  try
+    DeviceA := TSTDevice.Create;
+    DeviceA.DeviceID := BuildTestDeviceID('A');
+    DeviceA.Name := 'Office Laptop';
+    DeviceA.Connected := True;
+    Devices.Add(DeviceA);
+
+    DeviceB := TSTDevice.Create;
+    DeviceB.DeviceID := BuildTestDeviceID('B');
+    DeviceB.Name := 'NAS';
+    DeviceB.Connected := False;
+    Devices.Add(DeviceB);
+
+    Form.LoadDevices(Devices);
+
+    Assert.AreEqual(2, Form.ListDevices.Count, 'Device list should render all devices');
+    Assert.AreEqual(DeviceA.DeviceID, Form.ListDevices.ListItems[0].TagString);
+    Assert.AreEqual(DeviceB.DeviceID, Form.ListDevices.ListItems[1].TagString);
+    Assert.IsFalse(Form.BtnRemove.Enabled, 'Remove button should stay disabled before selection');
+
+    Form.ListDevices.ItemIndex := 1;
+    if Assigned(Form.ListDevices.OnChange) then
+      Form.ListDevices.OnChange(Form.ListDevices);
+
+    Assert.IsTrue(Form.BtnRemove.Enabled, 'Remove button should be enabled after a device is selected');
+    Assert.AreEqual(DeviceB.DeviceID, Form.GetSelectedDeviceID, 'Selected device ID should track the list selection');
+    Assert.IsTrue(Form.ListDevices.ListItems[1].ItemData.Detail.Contains('BBBBBBB'),
+      'Device detail should include the truncated device ID');
+  finally
+    Devices.Free;
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_DeviceManagerForm_GetNewDevice_DefaultsNameAndAddress;
+var
+  Form: TDeviceManagerForm;
+  Device: TSTDevice;
+begin
+  Form := TDeviceManagerForm.Create(nil);
+  try
+    Form.EditDeviceID.Text := BuildTestDeviceID('C');
+    Form.EditDeviceName.Text := '';
+    Form.EditAddresses.Text := '';
+
+    Device := Form.GetNewDevice;
+    try
+      Assert.AreEqual(BuildTestDeviceID('C'), Device.DeviceID);
+      Assert.AreEqual('Device ' + Copy(BuildTestDeviceID('C'), 1, 7), Device.Name,
+        'Missing name should fall back to the default device label');
+      Assert.AreEqual(1, Integer(Length(Device.Addresses)));
+      Assert.AreEqual('dynamic', Device.Addresses[0],
+        'Missing addresses should fall back to the dynamic Syncthing token');
+    finally
+      Device.Free;
+    end;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_DeviceManagerForm_AddClick_ValidInput_ClearsEditors;
+var
+  Form: TDeviceManagerForm;
+begin
+  Form := TDeviceManagerForm.Create(nil);
+  try
+    Form.EditDeviceID.Text := BuildTestDeviceID('D');
+    Form.EditDeviceName.Text := 'Desk PC';
+    Form.EditAddresses.Text := 'tcp://127.0.0.1:22000';
+
+    Assert.IsTrue(Assigned(Form.BtnAdd.OnClick), 'Add button should be wired');
+    Form.BtnAdd.OnClick(Form.BtnAdd);
+
+    Assert.AreEqual('', Form.EditDeviceID.Text, 'Add flow should clear the device ID editor');
+    Assert.AreEqual('', Form.EditDeviceName.Text, 'Add flow should clear the device name editor');
+    Assert.AreEqual('', Form.EditAddresses.Text, 'Add flow should clear the address editor');
+  finally
+    Form.Free;
+  end;
+end;
+
 procedure TTestUIForms.Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection;
 var
   Form: TScreenShareForm;
@@ -567,6 +720,47 @@ begin
     Assert.AreEqual(0, Form.ListDevices.ItemIndex, 'List selection should move with the new target');
   finally
     Devices.Free;
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport;
+var
+  Form: TScreenShareForm;
+begin
+  Form := TScreenShareForm.Create(nil);
+  try
+    Assert.AreEqual(TScreenCapture.IsSupported, Form.BtnStartStop.Enabled,
+      'Broadcast start button should follow screen capture support');
+    Assert.AreEqual(TScreenCapture.IsSupported, Form.ComboSource.Enabled,
+      'Capture source selector should follow screen capture support');
+    Assert.AreEqual(TScreenCapture.IsSupported, Form.BtnRefreshSource.Enabled,
+      'Capture source refresh button should follow screen capture support');
+    Assert.AreEqual(TScreenCapture.IsSupported, Form.TrackFrameRate.Enabled,
+      'Frame rate control should follow screen capture support');
+    Assert.AreEqual(TScreenCapture.IsSupported, Form.TrackQuality.Enabled,
+      'Quality control should follow screen capture support');
+    Assert.AreEqual(TScreenCapture.IsSupported and TAudioCapture.IsSupported, Form.ChkAudio.Enabled,
+      'Audio toggle should only be available when both capture and audio are supported');
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform;
+var
+  Form: TScreenViewerForm;
+begin
+  Form := TScreenViewerForm.Create(nil);
+  try
+    {$IFDEF MSWINDOWS}
+    Assert.IsTrue(Form.BtnTopMost.Visible,
+      'Top-most button should stay visible on Windows');
+    {$ELSE}
+    Assert.IsFalse(Form.BtnTopMost.Visible,
+      'Top-most button should be hidden on non-Windows platforms');
+    {$ENDIF}
+  finally
     Form.Free;
   end;
 end;
@@ -789,6 +983,32 @@ begin
     end;
   finally
     Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_RemoteCommandDialog_BuildForm_CopyButtonState;
+var
+  EmptyForm: TForm;
+  FilledForm: TForm;
+  CopyButton: TButton;
+begin
+  EmptyForm := TRemoteCommandDialog.BuildForm('', 'hint');
+  try
+    CopyButton := FindButtonByName(EmptyForm, 'BtnCopy');
+    Assert.IsNotNull(CopyButton, 'Copy button should be created');
+    Assert.IsFalse(CopyButton.Enabled, 'Copy button should be disabled without commands');
+  finally
+    EmptyForm.Free;
+  end;
+
+  FilledForm := TRemoteCommandDialog.BuildForm('cmd', 'hint');
+  try
+    CopyButton := FindButtonByName(FilledForm, 'BtnCopy');
+    Assert.IsNotNull(CopyButton, 'Copy button should be created');
+    Assert.IsTrue(CopyButton.Enabled, 'Copy button should be enabled when commands exist');
+    Assert.AreEqual('Copy Again', CopyButton.Text, 'Copy button should have a readable fallback caption');
+  finally
+    FilledForm.Free;
   end;
 end;
 
