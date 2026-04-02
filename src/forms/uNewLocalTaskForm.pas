@@ -209,6 +209,10 @@ begin
   // 调整面板高度
   RectPanel.Height := RectPanel.Height + 85;
   LayoutContent.Height := LayoutContent.Height + 85;
+
+  // 同步扩展内容后，宿主窗体也要跟着增高，否则底部边框会被裁掉。
+  if ClientHeight < Round(LayoutContent.Height + 56) then
+    ClientHeight := Round(LayoutContent.Height + 56);
 end;
 
 procedure TNewLocalTaskForm.ComboSyncDirectionChange(Sender: TObject);
@@ -236,6 +240,9 @@ begin
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
+  RectPanel.Stroke.Kind := TBrushKind.Solid;
+  RectPanel.Stroke.Color := TAppTheme.Border;
+  RectPanel.Stroke.Thickness := 1;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
   

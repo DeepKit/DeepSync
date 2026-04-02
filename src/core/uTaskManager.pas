@@ -14,6 +14,7 @@ uses
 type
   TOmniTaskType = (ottLocal, ottRemote, ottCloud);
   TOmniTaskStatus = (otsIdle, otsRunning, otsPaused, otsError, otsComplete);
+  TOmniTaskRuntimePhase = (otrpNone, otrpPreparing, otrpWatchingAndScanning);
   
   TOmniTask = class
   private
@@ -27,6 +28,7 @@ type
     FCurrentFile: string;
     FEnabled: Boolean;
     FLastSync: TDateTime;
+    FRuntimePhase: TOmniTaskRuntimePhase;
     FLocalTaskData: TLocalTaskData;
     FRemoteTaskData: TRemoteTaskData;
     FCloudTaskData: TCloudTaskData;
@@ -41,6 +43,7 @@ type
     property CurrentFile: string read FCurrentFile write FCurrentFile;
     property Enabled: Boolean read FEnabled write FEnabled;
     property LastSync: TDateTime read FLastSync write FLastSync;
+    property RuntimePhase: TOmniTaskRuntimePhase read FRuntimePhase write FRuntimePhase;
     property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
     property RemoteTaskData: TRemoteTaskData read FRemoteTaskData write FRemoteTaskData;
     property CloudTaskData: TCloudTaskData read FCloudTaskData write FCloudTaskData;
@@ -103,6 +106,8 @@ type
     FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
     FCompleteHelpers: TObjectDictionary<string, TSyncCompleteHelper>;  // 完成回调辅助类
     FLogHelpers: TObjectDictionary<string, TSyncLogHelper>;  // 日志回调辅助类
+    FLocalTaskResumeState: TDictionary<string, Boolean>;
+    FHasLocalTaskResumeState: Boolean;
     FIsDestroying: Boolean;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
@@ -132,11 +137,18 @@ type
     procedure ReleaseSyncthingWarmupThread;
     function BuildLocalTaskSignature(const Data: TLocalTaskData): string;
     function FindDuplicateLocalTask(const Data: TLocalTaskData; const IgnoreTaskID: string = ''): TOmniTask;
+    function GetLocalTaskResumeStateFilePath: string;
+    procedure LoadLocalTaskResumeState;
+    procedure SaveLocalTaskResumeState;
+    procedure CleanupLocalTaskResumeState;
+    procedure SetLocalTaskResumeState(const TaskID: string; AShouldResume: Boolean);
+    function ShouldResumeLocalTask(ATask: TOmniTask): Boolean;
   public
     constructor Create(const ADataPath: string);
     destructor Destroy; override;
     procedure BeginShutdown;                 // 快速关闭：仅发送取消信号
     procedure WarmupSyncthing;
+    procedure RestorePersistedLocalTasks;
     
     function AddLocalTask(const Data: TLocalTaskData): TOmniTask;
     function UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
@@ -160,6 +172,8 @@ type
     function AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
     function RemoveSyncthingDevice(const ADeviceID: string): Boolean;
     function GetSyncthingDeviceList: TObjectList<TSTDevice>;
+    function GetSyncthingDeviceSnapshot: TObjectList<TSTDevice>;
+    function GetSyncthingLocalDeviceID: string;
     procedure ConfigureSyncthingPaths(const ASyncthingPath, AConfigPath: string; const ABaseURL: string = '');
     
     function GetLocalTasks: TArray<TOmniTask>;
@@ -175,7 +189,8 @@ type
     procedure CancelTask(const TaskID: string);
     function IsSyncthingInstalled: Boolean;
     function GetSyncthingPath: string;
-    
+    function GetSyncthingStatusDetail: string;
+
     property OnTaskAdded: TTaskChangeEvent read FOnTaskAdded write FOnTaskAdded;
     property OnTaskRemoved: TTaskChangeEvent read FOnTaskRemoved write FOnTaskRemoved;
     property OnTaskUpdated: TTaskChangeEvent read FOnTaskUpdated write FOnTaskUpdated;
@@ -505,6 +520,8 @@ begin
     FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
     FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
     FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
+    FLocalTaskResumeState := TDictionary<string, Boolean>.Create;
+    FHasLocalTaskResumeState := False;
     FIsDestroying := False;
     FSyncthingWarmupThread := nil;
 
@@ -596,6 +613,8 @@ begin
 
     InitStage := 'load-tasks';
     LoadLocalTasks;
+    LoadLocalTaskResumeState;
+    CleanupLocalTaskResumeState;
     LoadCloudTasks;
   except
     on E: Exception do
@@ -656,10 +675,18 @@ end;
 procedure TTaskManager.BeginShutdown;
 var
   CancelEvent: TEvent;
+  Task: TOmniTask;
 begin
   if FIsDestroying then
     Exit;
   FIsDestroying := True;
+  if Assigned(FLocalTasks) then
+    for Task in FLocalTasks do
+      if Assigned(Task) and (Task.TaskType = ottLocal) and Task.Enabled and
+         (Task.LocalTaskData.SyncMode = 1) and
+         ((Task.Status = otsRunning) or FRunningTaskIDs.Contains(Task.ID) or
+          FRealtimeEngines.ContainsKey(Task.ID)) then
+        SetLocalTaskResumeState(Task.ID, True);
   if Assigned(FSyncthingWarmupThread) then
   begin
     try
@@ -718,6 +745,158 @@ begin
   end;
 end;
 
+function TTaskManager.GetLocalTaskResumeStateFilePath: string;
+begin
+  Result := TPath.Combine(FDataPath, 'local_task_runtime.json');
+end;
+
+procedure TTaskManager.LoadLocalTaskResumeState;
+var
+  FilePath: string;
+  JsonText: string;
+  RootObj: TJSONObject;
+  ResumeArr: TJSONArray;
+  I: Integer;
+  TaskID: string;
+begin
+  if not Assigned(FLocalTaskResumeState) then
+    Exit;
+
+  FLocalTaskResumeState.Clear;
+  FHasLocalTaskResumeState := False;
+  FilePath := GetLocalTaskResumeStateFilePath;
+  if not TFile.Exists(FilePath) then
+    Exit;
+
+  try
+    JsonText := TFile.ReadAllText(FilePath, TEncoding.UTF8);
+    RootObj := TJSONObject.ParseJSONValue(JsonText) as TJSONObject;
+    if not Assigned(RootObj) then
+      Exit;
+    try
+      ResumeArr := RootObj.GetValue<TJSONArray>('resumeTasks');
+      if Assigned(ResumeArr) then
+      begin
+        for I := 0 to ResumeArr.Count - 1 do
+        begin
+          TaskID := Trim(ResumeArr.Items[I].Value);
+          if TaskID <> '' then
+            FLocalTaskResumeState.AddOrSetValue(TaskID, True);
+        end;
+      end;
+      FHasLocalTaskResumeState := True;
+    finally
+      RootObj.Free;
+    end;
+  except
+    on E: Exception do
+      DoLog('Failed to load local task runtime state: ' + E.Message, 1);
+  end;
+end;
+
+procedure TTaskManager.SaveLocalTaskResumeState;
+var
+  FilePath: string;
+  RootObj: TJSONObject;
+  ResumeArr: TJSONArray;
+  Pair: TPair<string, Boolean>;
+begin
+  if not Assigned(FLocalTaskResumeState) then
+    Exit;
+
+  FilePath := GetLocalTaskResumeStateFilePath;
+  RootObj := TJSONObject.Create;
+  try
+    ResumeArr := TJSONArray.Create;
+    for Pair in FLocalTaskResumeState do
+      if Pair.Value and (Trim(Pair.Key) <> '') then
+        ResumeArr.Add(Pair.Key);
+    RootObj.AddPair('resumeTasks', ResumeArr);
+    TFile.WriteAllText(FilePath, RootObj.ToJSON, TEncoding.UTF8);
+    FHasLocalTaskResumeState := True;
+  finally
+    RootObj.Free;
+  end;
+end;
+
+procedure TTaskManager.CleanupLocalTaskResumeState;
+var
+  ExistingTaskIDs: TDictionary<string, Boolean>;
+  Task: TOmniTask;
+  Pair: TPair<string, Boolean>;
+  RemoveKeys: TList<string>;
+  Key: string;
+begin
+  if not Assigned(FLocalTaskResumeState) then
+    Exit;
+
+  ExistingTaskIDs := TDictionary<string, Boolean>.Create;
+  RemoveKeys := TList<string>.Create;
+  try
+    for Task in FLocalTasks do
+      ExistingTaskIDs.AddOrSetValue(Task.ID, True);
+
+    for Pair in FLocalTaskResumeState do
+      if not ExistingTaskIDs.ContainsKey(Pair.Key) then
+        RemoveKeys.Add(Pair.Key);
+
+    for Key in RemoveKeys do
+      FLocalTaskResumeState.Remove(Key);
+
+    if RemoveKeys.Count > 0 then
+      SaveLocalTaskResumeState;
+  finally
+    RemoveKeys.Free;
+    ExistingTaskIDs.Free;
+  end;
+end;
+
+procedure TTaskManager.SetLocalTaskResumeState(const TaskID: string; AShouldResume: Boolean);
+var
+  Changed: Boolean;
+begin
+  if not Assigned(FLocalTaskResumeState) or (Trim(TaskID) = '') then
+    Exit;
+
+  Changed := False;
+  if AShouldResume then
+  begin
+    if (not FLocalTaskResumeState.ContainsKey(TaskID)) or (not FLocalTaskResumeState[TaskID]) then
+    begin
+      FLocalTaskResumeState.AddOrSetValue(TaskID, True);
+      Changed := True;
+    end;
+  end
+  else if FLocalTaskResumeState.ContainsKey(TaskID) then
+  begin
+    FLocalTaskResumeState.Remove(TaskID);
+    Changed := True;
+  end;
+
+  if Changed then
+  begin
+    try
+      SaveLocalTaskResumeState;
+    except
+      on E: Exception do
+        DoLog('Failed to save local task runtime state: ' + E.Message, 1);
+    end;
+  end;
+end;
+
+function TTaskManager.ShouldResumeLocalTask(ATask: TOmniTask): Boolean;
+begin
+  Result := False;
+  if not Assigned(ATask) or not ATask.Enabled then
+    Exit;
+
+  if FHasLocalTaskResumeState then
+    Exit(Assigned(FLocalTaskResumeState) and FLocalTaskResumeState.ContainsKey(ATask.ID));
+
+  // Backward compatibility: if no runtime-state file exists yet, resume enabled realtime tasks.
+  Result := ATask.LocalTaskData.SyncMode = 1;
+end;
+
 procedure TTaskManager.ReleaseSyncthingWarmupThread;
 begin
   if not Assigned(FSyncthingWarmupThread) then
@@ -739,6 +918,38 @@ begin
   end;
 
   FreeAndNil(FSyncthingWarmupThread);
+end;
+
+procedure TTaskManager.RestorePersistedLocalTasks;
+var
+  Task: TOmniTask;
+  RestoredCount: Integer;
+begin
+  if FIsDestroying then
+    Exit;
+
+  RestoredCount := 0;
+  for Task in FLocalTasks do
+  begin
+    if not ShouldResumeLocalTask(Task) then
+      Continue;
+    if IsTaskRunning(Task.ID) then
+      Continue;
+
+    try
+      StartLocalTask(Task.ID);
+      Inc(RestoredCount);
+    except
+      on E: Exception do
+      begin
+        SetLocalTaskResumeState(Task.ID, False);
+        DoLog(Format('Failed to restore local task "%s": %s', [Task.Name, E.Message]), 2);
+      end;
+    end;
+  end;
+
+  if RestoredCount > 0 then
+    DoLog(Format('Restored %d local task(s) from previous session', [RestoredCount]), 0);
 end;
 
 destructor TTaskManager.Destroy;
@@ -798,6 +1009,14 @@ begin
       for var WorkerPair in WorkerPairs do
         ReleaseLocalWorkerThread(WorkerPair.Key, WorkerPair.Value);
       FreeAndNil(FLocalWorkerThreads);
+    end;
+
+    DestroyStage := 'flush-queued-events';
+    try
+      CheckSynchronize(50);
+      CheckSynchronize(50);
+      CheckSynchronize(50);
+    except
     end;
 
     // 清理所有实时同步引擎（先 Stop，再 Free）
@@ -910,6 +1129,8 @@ begin
     FreeAndNil(FRemoteTasks);
     DestroyStage := 'free-cloud-tasks';
     FreeAndNil(FCloudTasks);
+    DestroyStage := 'free-local-task-resume-state';
+    FreeAndNil(FLocalTaskResumeState);
 
     DestroyStage := 'log-end';
     try
@@ -918,8 +1139,11 @@ begin
     end;
   except
     on E: Exception do
-      raise Exception.CreateFmt('TTaskManager.Destroy failed at [%s]: %s: %s',
-        [DestroyStage, E.ClassName, E.Message]);
+      try
+        UBLogger.Error(Format('TTaskManager.Destroy failed at [%s]: %s: %s',
+          [DestroyStage, E.ClassName, E.Message]), 'OmniSync.TaskManager');
+      except
+      end;
   end;
 
   inherited;
@@ -1898,6 +2122,8 @@ begin
   
   Result := True;
   DoLog(TFmt('TaskManager.Core.UpdatedLocalTask', [Data.TaskName]), 0);
+  if not NormData.Enabled then
+    SetLocalTaskResumeState(TaskID, False);
   
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -1921,6 +2147,7 @@ begin
         StopLocalTask(Task.ID);
       except
       end;
+      SetLocalTaskResumeState(Task.ID, False);
       
       // 先尝试删除数据库记录
       if TryStrToInt(Task.ID, DbID) then
@@ -1983,6 +2210,7 @@ begin
   
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
+  SetLocalTaskResumeState(TaskID, True);
   DoLog(TFmt('TaskManager.Core.StartedLocalTask', [Task.Name]), 0);
   
   if Assigned(FOnTaskUpdated) then
@@ -1998,6 +2226,10 @@ begin
   var TaskSyncDirection := Task.LocalTaskData.SyncDirection;
   var TaskSyncMode := Task.LocalTaskData.SyncMode;
   IsRealtimeMode := (TaskSyncMode = 1);
+  if IsRealtimeMode then
+    Task.FRuntimePhase := otrpPreparing
+  else
+    Task.FRuntimePhase := otrpNone;
   
   // 异步执行同步任务
   WorkerThread := TThread.CreateAnonymousThread(
@@ -2102,6 +2334,15 @@ begin
                     var IsNew := not FRealtimeEngines.ContainsKey(TaskID);
                     FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
                     FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                    LocalTask := GetTaskByID(TaskID);
+                    if Assigned(LocalTask) then
+                    begin
+                      LocalTask.FStatus := otsRunning;
+                      LocalTask.FRuntimePhase := otrpWatchingAndScanning;
+                      LocalTask.FLastSync := Now;
+                      if Assigned(FOnTaskUpdated) then
+                        FOnTaskUpdated(Self, LocalTask);
+                    end;
                     if IsNew then
                       DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
                   end);
@@ -2151,26 +2392,40 @@ begin
                 if WasCancelled then
                 begin
                   LocalTask.FStatus := otsPaused;
+                  LocalTask.FRuntimePhase := otrpNone;
+                  if FIsDestroying and IsRealtimeMode then
+                    SetLocalTaskResumeState(TaskID, True)
+                  else
+                    SetLocalTaskResumeState(TaskID, False);
                   DoLog(TFmt('TaskManager.Core.CancelledLocalTask', [TaskName]), 1);
                 end
                 else if IsActiveRealtime then
                 begin
                   // 实时模式：保持运行状态（仅当仍处于实时运行）
                   LocalTask.FStatus := otsRunning;
+                  LocalTask.FRuntimePhase := otrpNone;
                   LocalTask.FLastSync := Now;
+                  SetLocalTaskResumeState(TaskID, True);
                   DoLog(TFmt('TaskManager.Core.StartedRealtimeSync', [TaskName]), 0);
                 end
                 else if IsRealtimeMode then
                 begin
                   // 实时任务已被停止/删除（避免队列回调把状态改回 Running）
                   LocalTask.FStatus := otsPaused;
+                  LocalTask.FRuntimePhase := otrpNone;
+                  if FIsDestroying then
+                    SetLocalTaskResumeState(TaskID, True)
+                  else
+                    SetLocalTaskResumeState(TaskID, False);
                 end
                 else
                 begin
                   // 手动模式：完成后清理
                   LocalTask.FStatus := otsComplete;
                   LocalTask.FProgress := 100;
+                  LocalTask.FRuntimePhase := otrpNone;
                   LocalTask.FLastSync := Now;
+                  SetLocalTaskResumeState(TaskID, False);
                   DoLog(TFmt('TaskManager.Core.CompletedLocalTask', [TaskName]), 0);
                   RecordTaskMRU(LocalTask);  // Record to MRU history
                 end;
@@ -2212,6 +2467,8 @@ begin
                 if Assigned(LocalTask) then
                 begin
                   LocalTask.FStatus := otsError;
+                  LocalTask.FRuntimePhase := otrpNone;
+                  SetLocalTaskResumeState(TaskID, False);
                   DoLog(TFmt('TaskManager.Core.FailedLocalTask', [TaskName, E.Message]), 2);
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
@@ -2261,6 +2518,7 @@ begin
   if FRealtimeEngines.TryGetValue(TaskID, RealtimeEngine) then
   begin
     DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 1);
+    SetLocalTaskResumeState(TaskID, False);
 
     // 先发出取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来
     if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
@@ -2297,6 +2555,7 @@ begin
     
     FRunningTaskIDs.Remove(TaskID);
     Task.FStatus := otsPaused;
+    Task.FRuntimePhase := otrpNone;
     DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 0);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
@@ -2304,9 +2563,11 @@ begin
   // 发送取消信号（用于普通同步任务）
   else if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
   begin
+    SetLocalTaskResumeState(TaskID, False);
     CancelEvent.SetEvent;
     // 立即更新状态为暂停，不等待线程响应
     Task.FStatus := otsPaused;
+    Task.FRuntimePhase := otrpNone;
     DoLog(TFmt('TaskManager.Core.SendingCancelSignal', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
@@ -2314,7 +2575,9 @@ begin
   else
   begin
     // 任务未在运行，直接更新状态
+    SetLocalTaskResumeState(TaskID, False);
     Task.FStatus := otsPaused;
+    Task.FRuntimePhase := otrpNone;
     DoLog(TFmt('TaskManager.Core.PausedLocalTask', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
@@ -2336,6 +2599,7 @@ begin
   if FRunningTaskIDs.Contains(TaskID) then
   begin
     FRunningTaskIDs.Remove(TaskID);
+    SetLocalTaskResumeState(TaskID, False);
     Task.FStatus := otsPaused;
     DoLog(TFmt('TaskManager.Core.CancelledTask', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
@@ -2345,12 +2609,35 @@ end;
 
 function TTaskManager.IsSyncthingInstalled: Boolean;
 begin
-  Result := FSyncthingProcess.FindSyncthing;
+  Result := False;
+  try
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Enter;
+    try
+      Result := Assigned(FSyncthingProcess) and FSyncthingProcess.FindSyncthing;
+    finally
+      if Assigned(FSyncthingConnectLock) then
+        FSyncthingConnectLock.Leave;
+    end;
+  except
+  end;
 end;
 
 function TTaskManager.GetSyncthingPath: string;
 begin
-  Result := FSyncthingProcess.SyncthingPath;
+  Result := '';
+  try
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Enter;
+    try
+      if Assigned(FSyncthingProcess) then
+        Result := FSyncthingProcess.SyncthingPath;
+    finally
+      if Assigned(FSyncthingConnectLock) then
+        FSyncthingConnectLock.Leave;
+    end;
+  except
+  end;
 end;
 
 function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
@@ -4107,6 +4394,69 @@ begin
   end;
 end;
 
+function TTaskManager.GetSyncthingDeviceSnapshot: TObjectList<TSTDevice>;
+var
+  SourceDevices: TObjectList<TSTDevice>;
+  SourceDevice: TSTDevice;
+  CopyDevice: TSTDevice;
+begin
+  Result := TObjectList<TSTDevice>.Create(True);
+  try
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Enter;
+    try
+      SourceDevices := nil;
+      if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
+        SourceDevices := FSyncthingAPI.Devices;
+
+      if not Assigned(SourceDevices) then
+        Exit;
+
+      for SourceDevice in SourceDevices do
+      begin
+        CopyDevice := TSTDevice.Create;
+        CopyDevice.DeviceID := SourceDevice.DeviceID;
+        CopyDevice.Name := SourceDevice.Name;
+        CopyDevice.Addresses := Copy(SourceDevice.Addresses);
+        CopyDevice.Connected := SourceDevice.Connected;
+        CopyDevice.Paused := SourceDevice.Paused;
+        CopyDevice.LastSeen := SourceDevice.LastSeen;
+        CopyDevice.ConnectionState := SourceDevice.ConnectionState;
+        Result.Add(CopyDevice);
+      end;
+    finally
+      if Assigned(FSyncthingConnectLock) then
+        FSyncthingConnectLock.Leave;
+    end;
+  except
+    on E: Exception do
+    begin
+      Result.Free;
+      Result := nil;
+      DoLog(TFmt('TaskManager.Core.SyncthingDeviceListGetFailed', [E.Message]), 2);
+    end;
+  end;
+end;
+
+function TTaskManager.GetSyncthingLocalDeviceID: string;
+begin
+  Result := '';
+  try
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Enter;
+    try
+      if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
+        Result := Trim(FSyncthingAPI.SystemStatus.MyID);
+    finally
+      if Assigned(FSyncthingConnectLock) then
+        FSyncthingConnectLock.Leave;
+    end;
+  except
+    on E: Exception do
+      DoLog(TFmt('TaskManager.Core.SyncthingDeviceListGetFailed', [E.Message]), 2);
+  end;
+end;
+
 procedure TTaskManager.ConfigureSyncthingPaths(const ASyncthingPath, AConfigPath: string; const ABaseURL: string);
 begin
   if ASyncthingPath <> '' then
@@ -4214,6 +4564,36 @@ end;
 function TTaskManager.GetTotalTaskCount: Integer;
 begin
   Result := FLocalTasks.Count + FRemoteTasks.Count + FCloudTasks.Count;
+end;
+
+function TTaskManager.GetSyncthingStatusDetail: string;
+begin
+  Result := '';
+  try
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Enter;
+    try
+      Result := Trim(GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI));
+      if Result <> '' then
+        Exit;
+
+      if not Assigned(FSyncthingProcess) then
+        Exit('');
+
+      if not FSyncthingProcess.FindSyncthing then
+        Exit(Trim(FSyncthingProcess.LastError));
+
+      if Assigned(FSyncthingAPI) and not FSyncthingAPI.Connected and FSyncthingAPI.IsRunning and
+         (Trim(FSyncthingAPI.LastError) <> '') then
+        Exit(Trim(FSyncthingAPI.LastError));
+    finally
+      if Assigned(FSyncthingConnectLock) then
+        FSyncthingConnectLock.Leave;
+    end;
+  except
+    on E: Exception do
+      Result := E.Message;
+  end;
 end;
 
 end.

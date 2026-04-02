@@ -52,6 +52,7 @@ uses System.Math, System.IOUtils;
 constructor TFrameQuickTransmit.Create(AOwner: TComponent);
 begin
   inherited;
+  Name := '';
   FOnCloseClick := nil;
   FQuickShareManager := nil;
   BtnAttach.OnClick := BtnAttachClick;

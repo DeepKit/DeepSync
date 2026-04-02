@@ -187,10 +187,22 @@ end;
 
 destructor TSyncDatabase.Destroy;
 begin
-  Disconnect;
-  FreeAndNil(FQuery);
-  FreeAndNil(FConnection);
-  FreeAndNil(FDatabaseLock);
+  try
+    Disconnect;
+  except
+  end;
+  try
+    FreeAndNil(FQuery);
+  except
+  end;
+  try
+    FreeAndNil(FConnection);
+  except
+  end;
+  try
+    FreeAndNil(FDatabaseLock);
+  except
+  end;
   inherited Destroy;
 end;
 
@@ -233,11 +245,17 @@ end;
 
 procedure TSyncDatabase.Disconnect;
 begin
-  if FConnected then
+  if FConnected and Assigned(FConnection) then
   begin
-    FConnection.Connected := False;
+    try
+      FConnection.Connected := False;
+    except
+    end;
     FConnected := False;
-    LogInfo(T('Database.Disconnected'));
+    try
+      LogInfo(T('Database.Disconnected'));
+    except
+    end;
   end;
 end;
 

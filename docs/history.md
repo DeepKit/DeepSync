@@ -1,7 +1,7 @@
 # OmniSync 开发历史
 
 **版本**: v1.1.1-dev
-**更新时间**: 2026-03-27
+**更新时间**: 2026-04-02
 
 ---
 
@@ -21,13 +21,13 @@
 
 | 版本 | 日期 | 主要功能 |
 |------|------|----------|
-| v1.0.0 | 2025-12-14 | 初始发布：同步引擎、快传、屏幕共享 |
+| v1.0.0 | 2025-12-14 | 初始发布：同步引擎、快传、分享屏幕 |
 | v1.1.0-beta.1 | 2025-12-15 | S3 云存储、20 语言支持 |
 | v1.1.0-beta.2 | 2025-12-16 | UniBase 集成、百度网盘、OneDrive |
 | v1.1.0-rc.1 | 2025-12-24 | 设备预览、弹性容错、健康检查、主题系统 |
 | v1.1.0-rc.2 | 2026-02-12 | 文档审计、代码审查、24 个 bug 修复、功能补全、同步引擎优化 |
 | v1.1.0-rc.3 | 2026-02-21 | 安全审计、代码质量改进（进行中） |
-| v1.1.1-dev | 2026-03-27 | UI 编辑流程集成、Sentry 收口、中文手册重写、测试稳定性修复、Syncthing 管理收口、存储路径对齐、重复任务收口、Syncthing config.xml 回退、远程命令工作流接入、主界面快传/屏幕共享入口统一、对话框 BuildForm 测试化、远程命令弹窗复制回补、对话框 i18n 回退与语言导入刷新、设备管理器 i18n 回退与 UIForms 扩充、Google Drive 主流程、ConnectionManager WebRTC/P2P 后端、屏幕共享 WebRTC/P2P 主路径、屏幕共享 Relay 回落策略显式化、Relay v1 控制面/邀请/session mock 回归、屏幕共享桥接 relay runtime 接线、relay TLS/客户端证书基础、relay host 发现回退、viewer relay 地址发现回退、relay TLS/OpenSSL 错误透传、invitation endpoint fallback 回归、relay 证书发现与 `TSyncthingAPI.ConfigPath=config.xml` 文件路径兼容、屏幕共享设备列表 relay 枚举回退、relay TLS relay-id 前置校验、relay TLS SNI 与证书 relay-id pinning 运行时、同 endpoint relay URL 的 query 合并优先级、非 Windows 屏幕/音频采集编译级降级、非 Windows 直连 TCP 编译级降级、屏幕共享协议/P2P/光标服务编译级清理、屏幕共享 UI 平台能力降级、任务管理/快传/Syncthing API 公共单元编译级清理、原子写入 WinAPI 清理、Syncthing 进程管理 compile-safe 降级、Syncthing 集成测试稳定性恢复与 config.xml `paused` 兼容解析、Syncthing 运行时事件监听解耦、WebRTC signaling/P2P 运行时抽象复用、跨进程 signaling/P2P helper 回归、跨平台基础收口 |
+| v1.1.1-dev | 2026-03-27 | UI 编辑流程集成、Sentry 收口、中文手册重写、测试稳定性修复、Syncthing 管理收口、存储路径对齐、重复任务收口、Syncthing config.xml 回退、远程命令工作流接入、主界面快传/分享屏幕入口统一、对话框 BuildForm 测试化、远程命令弹窗复制回补、对话框 i18n 回退与语言导入刷新、设备管理器 i18n 回退与 UIForms 扩充、Google Drive 主流程、ConnectionManager WebRTC/P2P 后端、分享屏幕 WebRTC/P2P 主路径、分享屏幕 Relay 回落策略显式化、Relay v1 控制面/邀请/session mock 回归、分享屏幕桥接 relay runtime 接线、relay TLS/客户端证书基础、relay host 发现回退、viewer relay 地址发现回退、relay TLS/OpenSSL 错误透传、invitation endpoint fallback 回归、relay 证书发现与 `TSyncthingAPI.ConfigPath=config.xml` 文件路径兼容、分享屏幕设备列表 relay 枚举回退、relay TLS relay-id 前置校验、relay TLS SNI 与证书 relay-id pinning 运行时、同 endpoint relay URL 的 query 合并优先级、非 Windows 屏幕/音频采集编译级降级、非 Windows 直连 TCP 编译级降级、分享屏幕协议/P2P/光标服务编译级清理、分享屏幕 UI 平台能力降级、任务管理/快传/Syncthing API 公共单元编译级清理、原子写入 WinAPI 清理、Syncthing 进程管理 compile-safe 降级、Syncthing 集成测试稳定性恢复与 config.xml `paused` 兼容解析、Syncthing 运行时事件监听解耦、WebRTC signaling/P2P 运行时抽象复用、跨进程 signaling/P2P helper 回归、跨平台基础收口 |
 
 ---
 
@@ -36,8 +36,30 @@
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
 - **测试文件**: 18 个测试单元
 - **测试状态**: 全量 DUnitX 已验证通过 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
-- **功能完成度**: 已完成 Phase 18-63 的阶段归档；当前开放事项见 [tasks.md](tasks.md)
+- **功能完成度**: 已完成 Phase 18-63 的阶段归档；2026-04-02 起继续记录主界面与稳定性收口；当前开放事项见 [tasks.md](tasks.md)
 - **Bug 修复**: 近期修复项已统一归档到 [bugfix.md](bugfix.md)
+
+---
+
+## Phase 64: 主界面交互与同步恢复收口 — 2026-04-02 ✅ 已完成
+- `uAddMachineWizardForm.pas` 改为 `CreateNew` 代码构建路径，修复 `Resource TAddMachineWizardForm not found`
+- 新增 `uImportRemoteSyncWizardForm.pas`，把“导入远程同步”收口为两步向导：粘贴命令 -> 预览 -> 导入
+- `uMainForm.pas` 中机器列表点击 `同步` 后，远程同步任务现在会创建并立即启动
+- 机器列表离线设备已禁用 `快传` / `同步`，避免用户在离线目标上执行无效动作
+- `uScreenShareForm.pas` 已移除旧的“查看远程屏幕”下半区显示路径，目标设备列表会排除本机，并允许选择离线设备
+- `uScreenShareToolbarForm.pas` 已补拖动支持；`uMainForm.pas` 日志窗口新增 `屏幕共享` 子页签，并汇总屏幕共享日志
+- `uTaskManager.pas` 已补关闭期本机实时同步任务恢复意图保留，修复“上次已启动任务二次启动后又变成关闭”的主要持久化缺口
+- `uMainForm.pas` 关闭流程由“先隐藏再异步 Close”收口为直接关闭，减少退出期卡住与后续 AV 风险
+- 已重新执行 `cmd /c tests\build_tests.bat`，确认当前源码可编译
+
+---
+
+## Phase 65: 测试包发布前 i18n 与文档收口 — 2026-04-02 ✅ 已完成
+- `uMainForm.pas` 顶部本机状态已增加第二行链式代理摘要，直接显示未启用 / 待就绪 / 已配置 / 运行中
+- `uRemoteProxyTunnel.pas` / `uMainForm.pas` / `uImportRemoteSyncWizardForm.pas` / `uScreenShareForm.pas` 当前引用的语言键已在 `langs/en-US.ini` 与 `langs/zh-CN.ini` 对齐补齐
+- 已补主界面动作失败、快传浮层、远程同步导入向导、屏幕共享权限变化、云同步生命周期日志、冲突状态与 Google Drive 新字段的中英文文案
+- 已新增 [测试包外测清单.md](测试包外测清单.md)，并在 [Testing.md](Testing.md) 中建立引用，方便直接发给外部测试者
+- 已再次执行 `cmd /c tests\\build_tests.bat`；同时完成代码引用语言键对照检查，当前 `en-US.ini` / `zh-CN.ini` 均为 `0 missing`
 
 ---
 
@@ -48,19 +70,19 @@
 ## Phase 19: 功能补全 — 2026-02-11
 - Unlock 模块默认全功能解锁 (uOmniSyncUnlock.pas)
 - 剪贴板快捷键 haQuickSendClipboard — WinAPI 读取剪贴板自动发送
-- 屏幕共享增量编码 — CaptureFrame 自动判断关键帧/增量帧，脏矩形广播
+- 分享屏幕增量编码 — CaptureFrame 自动判断关键帧/增量帧，脏矩形广播
 - 同步切换快捷键 haToggleSync — 一键暂停/启动所有任务
 - 局域网自动同步审查，修复 5 个 bug (1×P0 + 2×P1 + 2×P2)
 
 ## Phase 20: 功能树深度审计与同步引擎优化 — 2026-02-11~12
 ### 20.1 全功能树深度审计
-- 覆盖 10 个分支（文件操作/数据库/云存储/快传/屏幕共享/连接/任务/安全/基础设施/UI）
+- 覆盖 10 个分支（文件操作/数据库/云存储/快传/分享屏幕/连接/任务/安全/基础设施/UI）
 - 修复 3 个问题 (1×P0 + 1×P1 + 1×P2)
 
 ### 20.2 稳定性与性能优化
 - 传输协议 payload size 上限防护（`MAX_TRANSFER_PAYLOAD`）
 - 传输协议端序显式化（统一网络字节序 BE）
-- 屏幕共享协议统一/去重（TCP 直连与 P2P 统一使用 uScreenShareProtocol）
+- 分享屏幕协议统一/去重（TCP 直连与 P2P 统一使用 uScreenShareProtocol）
 - 传输层异常包/超时测试用例补齐
 
 ### 20.3 核心同步引擎优化
@@ -221,7 +243,7 @@
 ## Phase 34: 远程命令工作流收口与主界面共享入口统一 — 2026-03-24 ✅ 已完成
 - `uMainForm.pas` 中远程同步命令工作流已正式归档：从远程任务生成 `TRemoteSyncCommand`、主界面粘贴导入、模式选择、表单回填、最终落到 `AddRemoteTask` / `UpdateRemoteTask`
 - 主界面设备列表与顶部 `Quick Share` 入口已统一改走 `Quick Transmit Overlay`，不再与设备卡片分裂为两套快传交互
-- 屏幕共享入口现已对齐设备卡片 / 设备列表反馈：`OpenScreenShareForDevice` 支持携带目标设备上下文，`TScreenShareForm.SelectTargetDevice` 可预选目标设备并维持单选行为
+- 分享屏幕入口现已对齐设备卡片 / 设备列表反馈：`OpenScreenShareForDevice` 支持携带目标设备上下文，`TScreenShareForm.SelectTargetDevice` 可预选目标设备并维持单选行为
 - `uMainForm.pas` 已移除对旧 `TQuickShareForm` 的直接依赖；`langs/en-US.ini` 与 `langs/zh-CN.ini` 已补 `ScreenShareTargetFmt` / `StatusPanelOpened`；定向测试验证 `TestTaskManager + TestUIForms = 43 passed / 0 failed`
 - `uMainForm.pas` 已把 `TStatusPanelForm` 接入主窗体：状态栏摘要可直接打开悬浮状态面板，任务摘要来自 `TTaskManager.GetAllTasks`，并与 Overlay 共用 `DismissTransientUI`
 - 状态面板的文本 / 图片 / 文件快捷入口与拖拽已统一回落到当前 `Quick Transmit Overlay` / 快传链路，避免再次分叉出独立旧路径
@@ -231,7 +253,7 @@
 
 ## Phase 35: 主窗体瞬态 UI 状态继续收口 — 2026-03-25 ✅ 已完成
 - `uMainForm.pas` 新增 `TFlashWaitForm` 接线：`EnsureFlashWaitForm` / `ShowFlashWait` / `HideFlashWait` / `ExecuteDeferredTransientAction` 统一协调等待提示生命周期
-- 设备管理、屏幕共享、远程同步入口现统一先关闭已有瞬态 UI，再显示轻量等待提示，避免主窗体路径继续分散
+- 设备管理、分享屏幕、远程同步入口现统一先关闭已有瞬态 UI，再显示轻量等待提示，避免主窗体路径继续分散
 - 主界面顶部 / 设备卡片 / 设备列表 / 状态面板回落到快传时，现统一经由 `OpenQuickShareForDevice` 收口，确保先关闭状态面板或其它瞬态 UI，再打开 Overlay
 - `HideTransmitOverlay` 增加 `not FOverlayVisible` 保护，避免旧的异步隐藏动作误关掉刚重新打开的 Overlay
 - `langs/en-US.ini` / `langs/zh-CN.ini` 新增 `LoadingDevices` 文案，等待提示不再依赖回退英文
@@ -271,7 +293,7 @@
   `TestTaskManager = 27 found / 27 passed / 0 failed`
   `TestTCPTransfer.TTestConnectionManager = 11 found / 11 passed / 0 failed`
 
-## Phase 40: 屏幕共享 WebRTC/P2P 主路径与设置项接线 — 2026-03-26 ✅ 已完成
+## Phase 40: 分享屏幕 WebRTC/P2P 主路径与设置项接线 — 2026-03-26 ✅ 已完成
 - `uSyncScreenShare.pas` 现会把本机设备 ID 与 `WebRTC.SignalingServerURL` 配置传入 `TSyncthingScreenShareBridge`
 - `uSyncthingRelay.pas` 的 `TSyncthingScreenShareBridge` 已从“仅直连 TCP”扩展为“优先直连 TCP，失败后回退 signaling/P2P”，并在服务端支持 signaling presence / poll 监听
 - `uSettingsForm.pas` 新增 WebRTC signaling server URL 设置项，配置已接入读写与 i18n 文案；`uP2PConnection.pas` 追加 `UseStun` 测试开关，并修复“打洞包从临时 UDP client 端口发出，导致连接建立后数据面仍发往错误端口”的问题
@@ -282,7 +304,7 @@
   `TestTaskManager = 27 found / 27 passed / 0 failed`
   `TestTCPTransfer = 33 found / 33 passed / 0 failed`
 
-## Phase 41: 屏幕共享 Relay 回落策略显式化 — 2026-03-26 ✅ 已完成
+## Phase 41: 分享屏幕 Relay 回落策略显式化 — 2026-03-26 ✅ 已完成
 - `uSyncthingRelay.pas` 新增 relay-aware 设备标签与连接失败原因：`relay://` 设备在无 signaling 配置时会直接返回明确提示；有 signaling 时会记录“正在尝试 WebRTC/P2P 回退”并在失败时返回专用原因，而不是泛化 `ConnectFailed`
 - `uScreenShareForm.pas` 现会在设备列表中区分“中继，尝试 WebRTC/P2P”与“中继，需配置信令”，并在用户未配置信令时阻止创建必然失败的观看窗口
 - `uScreenViewerForm.pas` 与 `uSyncScreenShare.pas` 已把桥接层的明确失败原因透传到观看端状态栏，避免 relay 场景只看到笼统的“连接失败”
@@ -302,12 +324,12 @@
 
 ## Phase 43: 非 Windows 直连 TCP 编译级降级 — 2026-03-26 ✅ 已完成
 - `uSyncthingRelay.pas` 的 `TDirectConnection` 现已将 socket 句柄抽象为 `TDirectSocketHandle`，并增加 `IsSupported`；非 Windows 下不再因为 `Winapi.Winsock2` / `INVALID_SOCKET` / `recv/send` 直接卡死编译
-- 直连 TCP 在非 Windows 下当前会显式记录 `DirectTCPUnsupported`，并返回明确降级结果；屏幕共享桥接层因此可以继续保留 P2P/signaling 路径，而不是被直连实现拖垮整个单元
+- 直连 TCP 在非 Windows 下当前会显式记录 `DirectTCPUnsupported`，并返回明确降级结果；分享屏幕桥接层因此可以继续保留 P2P/signaling 路径，而不是被直连实现拖垮整个单元
 - `langs/*.ini`、`langs/import_i18n.sql` 与 `uLanguageImporter.pas` 已补齐直连 TCP 降级文案并提升导入版本到 `2.3`；`tests/TestScreenShare.pas` 新增 `TDirectConnection.IsSupported` 平台判定回归；已验证：
   `TestScreenShare = 38 found / 38 passed / 0 failed`
   `TestTCPTransfer = 33 found / 33 passed / 0 failed`
 
-## Phase 44: 屏幕共享残余 WinAPI 绑定继续清理 — 2026-03-26 ✅ 已完成
+## Phase 44: 分享屏幕残余 WinAPI 绑定继续清理 — 2026-03-26 ✅ 已完成
 - `uScreenShareProtocol.pas` 已移除对 `Winapi.Windows` 的依赖，协议层时间戳改走跨平台 tick helper；纯协议单元不再因为 `GetTickCount64` 绑定 Windows
 - `uSyncScreenShare.pas` 已把主播端光标位置获取从 `GetCursorPos` 切到 FMX `IFMXMouseService.GetMousePos`，并将轮询睡眠统一改为 `TThread.Sleep`
 - `uScreenShareServer.pas` 已把对外窗口句柄参数统一收敛到 `TCaptureWindowHandle`，同时移除剩余 `Winapi.Windows` 依赖
@@ -317,7 +339,7 @@
   `TestScreenShare = 38 found / 38 passed / 0 failed`
   `TestTCPTransfer = 33 found / 33 passed / 0 failed`
 
-## Phase 45: 屏幕共享 UI 平台能力降级继续收口 — 2026-03-26 ✅ 已完成
+## Phase 45: 分享屏幕 UI 平台能力降级继续收口 — 2026-03-26 ✅ 已完成
 - `uScreenShareForm.pas` 现会按平台能力禁用广播相关控件；非 Windows 下不会再把开始广播、采集源刷新、帧率/质量调整、音频采集开关伪装成可用
 - `uScreenShareForm.pas` 在非 Windows 下刷新采集源时会显式显示 `ScreenCaptureUnsupported`，而不是给出空列表或继续暗示可广播
 - `uScreenViewerForm.pas` 现已把“置顶”按钮限制为 Windows 可见，避免非 Windows 下点击后没有任何真实效果
@@ -393,7 +415,7 @@
   `TestTCPTransfer = 37 found / 37 passed / 0 failed`
 - 本阶段完成的是 relay v1 的消息层、控制面与 session 面 mock 基础，不是宣称公网 `relay://` 已可直接使用；剩余开放项明确收敛到 TLS/device-id 接入与生产桥接链路
 
-## Phase 53: 屏幕共享桥接 relay runtime 接线 — 2026-03-27 ✅ 已完成
+## Phase 53: 分享屏幕桥接 relay runtime 接线 — 2026-03-27 ✅ 已完成
 - `src/core/uSyncthingRelay.pas` 现已把 `TRelayControlConnection + TRelaySessionConnection` 真正接入 `TSyncthingScreenShareBridge`：服务端启动时会按当前 Syncthing 连接里已知的 relay 地址加入对应 relay 控制通道，观看端遇到 `relay://` 地址时会优先尝试控制面 `ConnectRequest -> SessionInvitation -> JoinSession`
 - `TSyncthingScreenShareBridge` 新增 relay transport 状态、relay 数据/状态回调与 relay invitation 处理；当 relay session 建立成功后，桥接层的 `Connected` / `Send` / 接收派发都会走真实 relay session，而不再只把 relay 当成“提示后回退 P2P”的死分支
 - `Tests/TestScreenShare.pas` 新增桥接层集成回归：使用 mock Syncthing `/rest/system/connections` + mock relay，直接验证“桥接服务端加入 relay 控制通道 -> 观看端对 `relay://` 设备发起连接 -> 双方桥接层经 relay session 双向收发数据”的完整闭环；已验证：
@@ -453,8 +475,8 @@
   `TestTCPTransfer = 37 found / 37 passed / 0 failed`
 - 本阶段完成的是“证书发现路径兼容收口”，不是宣称公网 relay 或 Linux/macOS 真实网络实现已完成；剩余重点仍然是公网 relay 实机互通与 TLS/device-id 生产验收
 
-## Phase 59: 屏幕共享设备列表 relay 枚举回退收口 — 2026-03-27 ✅ 已完成
-- `src/core/uSyncthingRelay.pas` 的 `TSyncthingDeviceLocator.GetConnectedDevices` 现已合并 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 两类来源：活动连接项缺地址时会自动回填，而仅存在于 device addresses/config 回退中的 relay 设备也会继续进入屏幕共享设备列表
+## Phase 59: 分享屏幕设备列表 relay 枚举回退收口 — 2026-03-27 ✅ 已完成
+- `src/core/uSyncthingRelay.pas` 的 `TSyncthingDeviceLocator.GetConnectedDevices` 现已合并 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 两类来源：活动连接项缺地址时会自动回填，而仅存在于 device addresses/config 回退中的 relay 设备也会继续进入分享屏幕设备列表
 - 该回退仅对 config-only 的 `relay://` 设备补枚举，保留 `Connected=False` 语义，避免把普通离线直连设备误标成在线；同时已补齐 `DeviceName` / `Paused` 元数据合并
 - `Tests/TestScreenShare.pas` 新增两条 locator 回归，分别覆盖“connections API 缺设备”与“连接项存在但地址为空”两种场景，锁定后续 UI 列表和桥接层都能稳定拿到 relay 目标
 - 已验证：
@@ -740,3 +762,33 @@
   `bin\Win64\Debug\OmniSyncTests.exe --relay-acceptance help`
   结果：`build_tests.bat` 通过；`TestScreenShare...WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`、`TestTCPTransfer = 37/37`、`TestTaskManager = 27/27`、`TestAtomicWrite = 9/9`、`TestSyncthingManagement = 7/7`、`TestCloudStorage.TTestCloudStorageFactory = 7/7`、`TestUIForms.TTestUIForms = 32/32` 全部通过
 - 本阶段完成的是“代码开发结案文档与最终本地回归收口”；项目后续剩余工作已明确收敛到外部环境验收与人工验收，而不再是新的本地代码开发
+
+## Phase 85: 远程代理出口 / 代理共享隧道 MVP — 2026-04-01 ✅ 已完成
+- 本阶段按真实需求重新开启开发：不直接跳到系统级 VPN，而是先补“消费机借代理机的代理出口”这条更贴近用户场景的能力
+- 新增 `src/core/uRemoteProxyTunnel.pas`，在既有 Syncthing direct/relay bridge 之上实现 TCP 多路复用隧道；代理机端负责把隧道流量转发到本机已有代理入口，消费机端负责暴露本地监听端口给分流代理软件使用
+- 代理隧道 v1 明确限定为 TCP 字节流转发，不引入虚拟网卡、系统路由注入、DNS 接管、虚拟 IP 或整机 VPN 语义；WebRTC/P2P 也未作为 v1 数据面目标
+- `src/forms/uSettingsForm.pas` 已新增代理共享 / 使用配置项；`src/forms/uMainForm.pas` 已接入运行时 `TRemoteProxyRuntimeManager`，设置保存后可自动重载
+- 新增 `Tests/TestRemoteProxyTunnel.pas`，用 loopback transport 模拟代理机/消费机两端，覆盖 frame parser 拆包重组，以及“消费机本地监听 -> OmniSync 隧道 -> 代理机本地代理出口 -> 回包”的端到端 mock 回归
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -b -cm:quiet -exit:continue -r:TestRemoteProxyTunnel`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  结果：`TestRemoteProxyTunnel = 2/2` 通过，主程序 Debug Win64 编译通过
+- 本阶段完成的是“远程代理出口 / 代理共享隧道 MVP + 设置页接线 + mock 回归”；后续剩余重点已收敛到真实双机 direct/relay 联调、分流规则实机验收，以及是否继续向系统级 VPN 演进
+
+## Phase 86: 主界面页签化与机器列表收口 — 2026-04-02 ✅ 已完成
+- 主界面已从堆叠面板收口为一级页签：`同步列表 | 机器列表 | 日志窗口`
+- `同步列表` 内已新增二级页签：`局域网同步任务 | 远程同步任务`，远程任务不再继续混在本机同步区
+- 顶栏已收口到 `分享屏幕 | 复制本机ID | 设置`，原 `其它电脑` / `粘贴命令` 顶栏入口已移出
+- 机器列表已强制切到全宽列表模式，并补上 `复制设备ID` / `删除` 等常驻按钮；“添加机器 / 导入远程同步”已移入机器列表页内
+- 一级/二级页签切换时已先显示“正在刷新中...”提示条，再触发对应区域刷新，避免无提示刷新
+
+## Phase 87: 添加机器轻向导、日志分类子页与两处 UI 运行时异常收口 — 2026-04-02 ✅ 已完成
+- `src/forms/uAddMachineWizardForm.pas` 新增独立浮动轻向导，机器列表内的“添加机器”已不再绕回旧 `uDeviceManagerForm`；当前流程收口为 `输入设备 ID -> 可选命名 -> 完成并测试连接`
+- `src/forms/uMainForm.pas` 已接入向导结果写入 Syncthing 设备配置，并在完成后异步刷新机器列表、记录“已加入 / 已在线 / 等待对端接受”三类测试结果
+- 日志窗口已增加二级子页签：`全部 | 同步 | 机器/连接 | 错误`，UI 日志现已按消息类型做基础分流，便于从噪声里直接定位同步问题或机器连接问题
+- `src/frames/uFrameQuickTransmit.fmx` 已修复 `BgRectangle.Fill.Color: Invalid property value` 运行时报错；`快传` 覆盖层相关 frame 也补上匿名实例名，减少重复创建时的命名冲突
+- `src/frames/uFrameDeviceCard.pas` 已补 `Name := ''`，收口后台刷新时偶发 `A component named FrameDeviceCard already exists`
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  结果：编译通过

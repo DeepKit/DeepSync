@@ -1,7 +1,7 @@
 ﻿object ScreenViewerForm: TScreenViewerForm
   Left = 0
   Top = 0
-  Caption = 'Screen Viewer'
+  Caption = 'Share Screen Viewer'
   ClientHeight = 600
   ClientWidth = 800
   Position = ScreenCenter

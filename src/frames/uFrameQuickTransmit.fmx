@@ -4,7 +4,7 @@ object FrameQuickTransmit: TFrameQuickTransmit
   Size.PlatformDefault = False
   object BgRectangle: TRectangle
     Align = Client
-    Fill.Color = $FFF0F2F5
+    Fill.Color = xFFF0F2F5
     Size.Width = 360.000000000000000000
     Size.Height = 500.000000000000000000
     Size.PlatformDefault = False

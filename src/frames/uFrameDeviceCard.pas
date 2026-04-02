@@ -82,6 +82,7 @@ implementation
 constructor TFrameDeviceCard.Create(AOwner: TComponent);
 begin
   inherited;
+  Name := '';
   FState := dcsIdle;
   FActionsEnabled := True;
   FQuickShareEnabled := True;
@@ -105,14 +106,26 @@ begin
   BtnQuickShare.Text := T('DeviceCard.QuickShare');
   if (BtnQuickShare.Text = '') or SameText(BtnQuickShare.Text, 'DeviceCard.QuickShare') then
     BtnQuickShare.Text := 'Quick';
+  BtnQuickShare.Hint := T('DeviceCard.QuickShareHint');
+  if (BtnQuickShare.Hint = '') or SameText(BtnQuickShare.Hint, 'DeviceCard.QuickShareHint') then
+    BtnQuickShare.Hint := 'Quick share with this computer';
+  BtnQuickShare.ShowHint := True;
 
   BtnSync.Text := T('DeviceCard.Sync');
   if (BtnSync.Text = '') or SameText(BtnSync.Text, 'DeviceCard.Sync') then
     BtnSync.Text := 'Sync';
+  BtnSync.Hint := T('DeviceCard.SyncHint');
+  if (BtnSync.Hint = '') or SameText(BtnSync.Hint, 'DeviceCard.SyncHint') then
+    BtnSync.Hint := 'Create or manage sync with this computer';
+  BtnSync.ShowHint := True;
 
   BtnScreenShare.Text := T('DeviceCard.ScreenShare');
   if (BtnScreenShare.Text = '') or SameText(BtnScreenShare.Text, 'DeviceCard.ScreenShare') then
     BtnScreenShare.Text := 'Share';
+  BtnScreenShare.Hint := T('DeviceCard.ScreenShareHint');
+  if (BtnScreenShare.Hint = '') or SameText(BtnScreenShare.Hint, 'DeviceCard.ScreenShareHint') then
+    BtnScreenShare.Hint := 'Open share screen with this computer';
+  BtnScreenShare.ShowHint := True;
 end;
 
 procedure TFrameDeviceCard.SetDeviceInfo(const ADeviceID, ADeviceName,

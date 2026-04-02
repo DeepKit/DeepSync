@@ -9,24 +9,26 @@ uses
   FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms,
   UniBase.i18n,
   uConflictResolveForm, uFilterRulesForm, uAppTheme,
-  uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
+  uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
   uScreenShareForm, uScreenViewerForm, uFlashWaitForm, uSyncthingModels,
-  uScreenCapture, uAudioCapture,
+  uScreenCapture, uAudioCapture, uTaskManager, uMainForm,
   uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
-  FMX.Memo, FMX.ScrollBox;
+  FMX.Memo, FMX.ScrollBox, FMX.ListBox;
 
 type
   [TestFixture]
   TTestUIForms = class
   private
     FDeviceCardActions: TStringList;
+    FTaskRowActions: TStringList;
     FStatusPanelDropInvoked: Boolean;
     FStatusPanelDropFileCount: Integer;
     function FindButtonByName(AParent: TFmxObject; const AName: string): TButton;
     procedure HandleDeviceCardQuickShareClick(Sender: TObject);
     procedure HandleDeviceCardSyncClick(Sender: TObject);
     procedure HandleDeviceCardScreenShareClick(Sender: TObject);
+    procedure HandleTaskRowButtonClick(Sender: TObject);
     procedure HandleStatusPanelDrop(Sender: TObject; const Data: TDragObject);
   public
     [Test]
@@ -91,6 +93,18 @@ type
 
     [Test]
     procedure Test_FlashWaitForm_ShowCentered_PositionsRelativeToOwner;
+
+    [Test]
+    [Category('ui-mock')]
+    procedure Test_MainForm_LocalTaskListItem_BuildsFiveButtons;
+
+    [Test]
+    [Category('ui-mock')]
+    procedure Test_MainForm_LocalTaskListItem_RunningTask_UsesPauseCaption;
+
+    [Test]
+    [Category('ui-mock')]
+    procedure Test_MainForm_BuildLocalTaskOverviewText_PrefersActiveRealtimeTask;
 
     [Test]
     procedure Test_StatusPanelFrame_SetTasks_RendersRows;
@@ -518,6 +532,12 @@ begin
     FDeviceCardActions.Add('screen');
 end;
 
+procedure TTestUIForms.HandleTaskRowButtonClick(Sender: TObject);
+begin
+  if Assigned(FTaskRowActions) and (Sender is TButton) then
+    FTaskRowActions.Add(TButton(Sender).Name);
+end;
+
 procedure TTestUIForms.HandleStatusPanelDrop(Sender: TObject; const Data: TDragObject);
 begin
   FStatusPanelDropInvoked := True;
@@ -809,6 +829,166 @@ begin
   finally
     Form.Free;
     OwnerForm.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_MainForm_LocalTaskListItem_BuildsFiveButtons;
+var
+  ListBox: TListBox;
+  Task: TOmniTask;
+  TaskData: TLocalTaskData;
+  Item: TListBoxItem;
+  BtnOpenSource: TButton;
+  BtnOpenTarget: TButton;
+  BtnToggle: TButton;
+  BtnEdit: TButton;
+  BtnDelete: TButton;
+begin
+  ListBox := TListBox.Create(nil);
+  Task := TOmniTask.Create;
+  FTaskRowActions := TStringList.Create;
+  try
+    Task.ID := 'task-001';
+    Task.TaskType := ottLocal;
+    Task.Name := 'Code Sync';
+    Task.SourcePath := 'C:\Src';
+    Task.TargetPath := 'D:\Dst';
+    Task.Status := otsIdle;
+    TaskData := Default(TLocalTaskData);
+    TaskData.SyncMode := 0;
+    TaskData.SyncDirection := 0;
+    Task.LocalTaskData := TaskData;
+
+    Item := TMainForm.BuildLocalTaskListItem(nil, ListBox, Task,
+      HandleTaskRowButtonClick,
+      HandleTaskRowButtonClick,
+      HandleTaskRowButtonClick,
+      HandleTaskRowButtonClick,
+      HandleTaskRowButtonClick);
+
+    Assert.IsNotNull(Item, 'Task row item should be created');
+    Assert.AreEqual(Integer(52), Integer(Round(Item.Height)), 'Task row height should stay compact');
+
+    BtnOpenSource := FindButtonByName(Item, 'BtnOpenSource');
+    BtnOpenTarget := FindButtonByName(Item, 'BtnOpenTarget');
+    BtnToggle := FindButtonByName(Item, 'BtnToggle');
+    BtnEdit := FindButtonByName(Item, 'BtnEdit');
+    BtnDelete := FindButtonByName(Item, 'BtnDelete');
+
+    Assert.IsNotNull(BtnOpenSource, 'Source button should exist');
+    Assert.IsNotNull(BtnOpenTarget, 'Target button should exist');
+    Assert.IsNotNull(BtnToggle, 'Toggle button should exist');
+    Assert.IsNotNull(BtnEdit, 'Edit button should exist');
+    Assert.IsNotNull(BtnDelete, 'Delete button should exist');
+
+    Assert.IsTrue(BtnOpenSource.HitTest, 'Source button should be clickable');
+    Assert.IsTrue(BtnOpenTarget.HitTest, 'Target button should be clickable');
+    Assert.IsTrue(BtnToggle.HitTest, 'Toggle button should be clickable');
+    Assert.IsTrue(BtnEdit.HitTest, 'Edit button should be clickable');
+    Assert.IsTrue(BtnDelete.HitTest, 'Delete button should be clickable');
+    Assert.AreEqual(Integer(22), Integer(Round(BtnOpenSource.Height)), 'Task row buttons should stay compact');
+    Assert.AreEqual(Integer(50), Integer(Round(BtnDelete.Width)), 'Task row buttons should keep the reduced width');
+
+    Assert.AreEqual('Source', BtnOpenSource.Text, 'Source button should use readable caption');
+    Assert.AreEqual('Target', BtnOpenTarget.Text, 'Target button should use readable caption');
+    Assert.AreEqual('Start', BtnToggle.Text, 'Idle task should render start caption');
+
+    BtnOpenSource.OnClick(BtnOpenSource);
+    BtnOpenTarget.OnClick(BtnOpenTarget);
+    BtnToggle.OnClick(BtnToggle);
+    BtnEdit.OnClick(BtnEdit);
+    BtnDelete.OnClick(BtnDelete);
+
+    Assert.AreEqual(5, FTaskRowActions.Count, 'All five task-row buttons should invoke handlers');
+    Assert.AreEqual('BtnOpenSource', FTaskRowActions[0]);
+    Assert.AreEqual('BtnOpenTarget', FTaskRowActions[1]);
+    Assert.AreEqual('BtnToggle', FTaskRowActions[2]);
+    Assert.AreEqual('BtnEdit', FTaskRowActions[3]);
+    Assert.AreEqual('BtnDelete', FTaskRowActions[4]);
+  finally
+    FTaskRowActions.Free;
+    Task.Free;
+    ListBox.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_MainForm_LocalTaskListItem_RunningTask_UsesPauseCaption;
+var
+  ListBox: TListBox;
+  Task: TOmniTask;
+  TaskData: TLocalTaskData;
+  Item: TListBoxItem;
+  BtnToggle: TButton;
+begin
+  ListBox := TListBox.Create(nil);
+  Task := TOmniTask.Create;
+  try
+    Task.ID := 'task-002';
+    Task.TaskType := ottLocal;
+    Task.Name := 'Realtime Sync';
+    Task.SourcePath := 'C:\Realtime';
+    Task.TargetPath := 'D:\Realtime';
+    Task.Status := otsRunning;
+    TaskData := Default(TLocalTaskData);
+    TaskData.SyncMode := 1;
+    TaskData.SyncDirection := 0;
+    Task.LocalTaskData := TaskData;
+
+    Item := TMainForm.BuildLocalTaskListItem(nil, ListBox, Task, nil, nil, nil, nil, nil);
+    BtnToggle := FindButtonByName(Item, 'BtnToggle');
+
+    Assert.IsNotNull(BtnToggle, 'Toggle button should exist for running task');
+    Assert.AreEqual('Pause', BtnToggle.Text, 'Running task should render pause caption');
+  finally
+    Task.Free;
+    ListBox.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_MainForm_BuildLocalTaskOverviewText_PrefersActiveRealtimeTask;
+var
+  Tasks: TArray<TOmniTask>;
+  RunningTask: TOmniTask;
+  PausedTask: TOmniTask;
+  TaskData: TLocalTaskData;
+  Summary: string;
+begin
+  SetLength(Tasks, 2);
+  RunningTask := TOmniTask.Create;
+  PausedTask := TOmniTask.Create;
+  try
+    TaskData := Default(TLocalTaskData);
+    TaskData.SyncMode := 1;
+    TaskData.SyncDirection := 0;
+
+    RunningTask.ID := 'task-run';
+    RunningTask.TaskType := ottLocal;
+    RunningTask.Name := 'Code Sync';
+    RunningTask.Status := otsRunning;
+    RunningTask.RuntimePhase := otrpWatchingAndScanning;
+    RunningTask.Progress := 42;
+    RunningTask.LocalTaskData := TaskData;
+
+    PausedTask.ID := 'task-pause';
+    PausedTask.TaskType := ottLocal;
+    PausedTask.Name := 'Archive Sync';
+    PausedTask.Status := otsPaused;
+    PausedTask.LocalTaskData := TaskData;
+
+    Tasks[0] := PausedTask;
+    Tasks[1] := RunningTask;
+
+    Summary := TMainForm.BuildLocalTaskOverviewText(Tasks);
+
+    Assert.IsTrue(Summary.Contains('Total 2'), 'Summary should include total task count');
+    Assert.IsTrue(Summary.Contains('Running 1'), 'Summary should include running task count');
+    Assert.IsTrue(Summary.Contains('Paused 1'), 'Summary should include paused task count');
+    Assert.IsTrue(Summary.Contains('Code Sync'), 'Summary should focus the active realtime task');
+    Assert.IsTrue(Summary.Contains('initial scan 42%'),
+      'Summary should describe the realtime task as actively watching and scanning');
+  finally
+    RunningTask.Free;
+    PausedTask.Free;
   end;
 end;
 

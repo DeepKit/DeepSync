@@ -15,6 +15,8 @@ uses
   uSyncScreenShare, uSyncthingRelay, uScreenShareToolbarForm;
 
 type
+  TScreenShareFormLogEvent = procedure(Sender: TObject; const Msg: string) of object;
+
   TScreenShareForm = class(TForm)
     RectBackground: TRectangle;
     LayoutContent: TLayout;
@@ -62,6 +64,7 @@ type
     FIsSharing: Boolean;
     FCaptureSources: TList<TPair<string, NativeInt>>;  // Name -> Handle/Index
     FToolbar: TScreenShareToolbarForm;
+    FOnExternalLog: TScreenShareFormLogEvent;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure RefreshCaptureSources;
@@ -76,6 +79,8 @@ type
     procedure HandleScreenShareStats(Sender: TObject; FPS: Single; Bitrate: Integer; Latency: Integer);
     procedure OnDeviceCheckChange(Sender: TObject);
     function HasWebRTCSignalingConfigured: Boolean;
+    function GetLocalDeviceID: string;
+    function GetSelectedDeviceIDs: TArray<string>;
     function GetSelectedDeviceID: string;
     function GetDeviceDisplayName(const ADeviceID: string): string;
     function TryGetConnectedDeviceInfo(const ADeviceID: string; out AInfo: TDeviceConnectionInfo): Boolean;
@@ -87,6 +92,7 @@ type
     procedure RefreshDeviceList(ADevices: TObjectList<TSTDevice>);
     procedure SelectTargetDevice(const ADeviceID: string);
     property IsSharing: Boolean read FIsSharing;
+    property OnExternalLog: TScreenShareFormLogEvent read FOnExternalLog write FOnExternalLog;
   end;
 
 var
@@ -98,6 +104,13 @@ implementation
 
 uses
   uScreenViewerForm, UniBase.i18n, UniBase.Config;
+
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if (Result = '') or SameText(Result, AKey) then
+    Result := ADefault;
+end;
 
 procedure TScreenShareForm.FormCreate(Sender: TObject);
 begin
@@ -151,7 +164,6 @@ begin
   Locator := TSyncthingDeviceLocator.Create(FSyncthingAPI);
   try
     FConnectedDevices := Locator.GetConnectedDevices;
-    LoadConnectedDevices;
     AddLog(TFmt('ScreenShare.DevicesRefreshed', [Length(FConnectedDevices)]));
   finally
     Locator.Free;
@@ -220,12 +232,8 @@ begin
   // 设备列表标题
   LblDeviceListTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
   
-  // 观看区域
-  LblViewTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
-  BtnConnect.Fill.Color := TAppTheme.Primary;
-  BtnConnect.XRadius := 8;
-  BtnConnect.YRadius := 8;
-  LblBtnConnect.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  // 旧的观看区已废弃，保留控件但隐藏
+  LayoutViewSection.Visible := False;
   
   // 日志区域
   LblLogTitle.TextSettings.FontColor := TAppTheme.TextMuted;
@@ -243,16 +251,11 @@ begin
   LblQuality.Text := T('ScreenShare.Quality') + ':';
   ChkAudio.Text := T('ScreenShare.IncludeAudio');
   LblDeviceListTitle.Text := T('ScreenShare.DeviceList');
-  LblViewTitle.Text := T('ScreenShare.ViewSection');
-  EditHostIP.TextPrompt := T('ScreenShare.HostIP');
-  LblBtnConnect.Text := T('ScreenShare.ConnectBtn');
   LblLogTitle.Text := T('ScreenShare.LogTitle');
   TrackFrameRate.Value := 15;
   TrackQuality.Value := 60;
   LblFrameRateValue.Text := TFmt('ScreenShare.FrameRateValueFmt', [Round(TrackFrameRate.Value)]);
   LblQualityValue.Text := TFmt('ScreenShare.QualityValueFmt', [Round(TrackQuality.Value)]);
-  EditHostIP.Text := '';
-  
   // 刷新按钮样式
   BtnRefreshSource.Fill.Color := TAppTheme.BgInput;
   BtnRefreshSource.Stroke.Color := TAppTheme.Border;
@@ -265,6 +268,9 @@ begin
   
   // 音频复选框
   ChkAudio.TextSettings.FontColor := TAppTheme.TextSecondary;
+
+  LayoutViewSection.Visible := False;
+  LayoutViewSection.Height := 0;
 end;
 
 procedure TScreenShareForm.RefreshCaptureSources;
@@ -419,9 +425,14 @@ begin
 end;
 
 procedure TScreenShareForm.AddLog(const Msg: string);
+var
+  Line: string;
 begin
-  MemoLog.Lines.Add(FormatDateTime('hh:nn:ss', Now) + ' ' + Msg);
+  Line := FormatDateTime('hh:nn:ss', Now) + ' ' + Msg;
+  MemoLog.Lines.Add(Line);
   MemoLog.GoToTextEnd;
+  if Assigned(FOnExternalLog) then
+    FOnExternalLog(Self, Msg);
 end;
 
 procedure TScreenShareForm.HandleScreenShareLog(Sender: TObject; const Msg: string);
@@ -455,6 +466,8 @@ var
   Device: TSTDevice;
   Item: TListBoxItem;
   CheckBox: TCheckBox;
+  DeviceName: string;
+  StatusText: string;
 begin
   ListDevices.Clear;
   FDeviceCheckBoxes.Clear;
@@ -463,6 +476,9 @@ begin
   
   for Device in ADevices do
   begin
+    if SameText(Device.DeviceID, GetLocalDeviceID) then
+      Continue;
+
     Item := TListBoxItem.Create(ListDevices);
     Item.Parent := ListDevices;
     Item.Height := 44;
@@ -478,8 +494,18 @@ begin
     CheckBox.OnChange := OnDeviceCheckChange;
     CheckBox.StyledSettings := [];
     CheckBox.TextSettings.FontColor := TAppTheme.TextPrimary;
-    
-    CheckBox.Text := Device.Name;
+
+    if Trim(Device.Name) <> '' then
+      DeviceName := Device.Name
+    else
+      DeviceName := Copy(Device.DeviceID, 1, 12) + '...';
+    if Device.Connected then
+      StatusText := Tr('Main.UI.DeviceOnline', 'Online')
+    else
+      StatusText := Tr('Main.UI.DeviceOffline', 'Offline');
+    CheckBox.Text := DeviceName + '  [' + StatusText + ']';
+    CheckBox.Hint := Device.DeviceID;
+    CheckBox.ShowHint := True;
     
     FDeviceCheckBoxes.Add(Device.DeviceID, CheckBox);
   end;
@@ -513,23 +539,9 @@ begin
 end;
 
 procedure TScreenShareForm.OnDeviceCheckChange(Sender: TObject);
-var
-  Pair: TPair<string, TCheckBox>;
-  ActiveCheckBox: TCheckBox;
 begin
   if not (Sender is TCheckBox) then
     Exit;
-
-  ActiveCheckBox := TCheckBox(Sender);
-  if not ActiveCheckBox.IsChecked then
-    Exit;
-
-  for Pair in FDeviceCheckBoxes do
-    if Pair.Value <> ActiveCheckBox then
-      Pair.Value.IsChecked := False;
-
-  if Assigned(ActiveCheckBox.Parent) then
-    ListDevices.ItemIndex := ActiveCheckBox.Parent.Index;
 end;
 
 function TScreenShareForm.HasWebRTCSignalingConfigured: Boolean;
@@ -537,19 +549,38 @@ begin
   Result := Trim(GetConfig('WebRTC.SignalingServerURL', '')) <> '';
 end;
 
-function TScreenShareForm.GetSelectedDeviceID: string;
-var
-  Pair: TPair<string, TCheckBox>;
+function TScreenShareForm.GetLocalDeviceID: string;
 begin
   Result := '';
+  if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
+    Result := Trim(FSyncthingAPI.SystemStatus.MyID);
+end;
+
+function TScreenShareForm.GetSelectedDeviceIDs: TArray<string>;
+var
+  Pair: TPair<string, TCheckBox>;
+  Count: Integer;
+begin
+  Count := 0;
+  SetLength(Result, FDeviceCheckBoxes.Count);
   for Pair in FDeviceCheckBoxes do
-  begin
     if Pair.Value.IsChecked then
     begin
-      Result := Pair.Key;
-      Exit;
+      Result[Count] := Pair.Key;
+      Inc(Count);
     end;
-  end;
+  SetLength(Result, Count);
+end;
+
+function TScreenShareForm.GetSelectedDeviceID: string;
+var
+  SelectedDeviceIDs: TArray<string>;
+begin
+  SelectedDeviceIDs := GetSelectedDeviceIDs;
+  if Length(SelectedDeviceIDs) > 0 then
+    Result := SelectedDeviceIDs[0]
+  else
+    Result := '';
 end;
 
 function TScreenShareForm.GetDeviceDisplayName(const ADeviceID: string): string;
@@ -591,6 +622,10 @@ begin
 end;
 
 procedure TScreenShareForm.BtnStartStopClick(Sender: TObject);
+var
+  SelectedDeviceIDs: TArray<string>;
+  DeviceID: string;
+  DeviceInfo: TDeviceConnectionInfo;
 begin
   if not Assigned(FSyncthingAPI) then
   begin
@@ -600,6 +635,13 @@ begin
   
   if not FIsSharing then
   begin
+    SelectedDeviceIDs := GetSelectedDeviceIDs;
+    if Length(SelectedDeviceIDs) = 0 then
+    begin
+      AddLog(T('ScreenShare.SelectDeviceFirst'));
+      Exit;
+    end;
+
     // 创建广播服务
     if Assigned(FScreenShare) then
       FreeAndNil(FScreenShare);
@@ -638,6 +680,15 @@ begin
     begin
       FIsSharing := True;
       UpdateStatus;
+      for DeviceID in SelectedDeviceIDs do
+      begin
+        if TryGetConnectedDeviceInfo(DeviceID, DeviceInfo) and DeviceInfo.Connected then
+          AddLog(TFmt('ScreenShare.ConnectingTo', [GetDeviceDisplayName(DeviceID)]))
+        else
+          AddLog(GetDeviceDisplayName(DeviceID) + ' ' +
+            Tr('ScreenShare.TargetOfflineAllowed',
+              'is offline now and stays in the allowed list. It can connect after it comes online.'));
+      end;
       if Assigned(FToolbar) then
       begin
         FToolbar.UpdateUnlockInfo;

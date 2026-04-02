@@ -384,7 +384,7 @@ end;
 
 procedure TScreenViewerForm.TimerFPSTimer(Sender: TObject);
 begin
-  // 由屏幕共享层统计 FPS，这里只更新显示
+  // 由分享屏幕层统计 FPS，这里只更新显示
   if Assigned(FCursorOverlay) then
     FCursorOverlay.Tick;
 end;

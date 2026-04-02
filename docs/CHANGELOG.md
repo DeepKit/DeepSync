@@ -10,10 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### ✨ Changed
+- Main UI machine flow now uses a dedicated two-step add-machine wizard instead of routing users back through the legacy device-manager window
+- Realtime log page now includes secondary tabs for `All | Sync | Machines | Errors`
+- Main header local-machine summary now renders a second line for proxy-chain status so testers can directly see `disabled / configured / pending / running`
+- English and Simplified Chinese language packs were aligned with all currently referenced runtime keys, including remote-sync import wizard, proxy-chain summary, screen-share permission logs, cloud-task logs, and conflict-state text
+- Added a remote proxy tunnel MVP so the consumer host can expose a local TCP port and forward selected traffic through the proxy host's existing local proxy endpoint
+- Settings now expose remote proxy sharing / remote proxy usage fields, and the main form now hot-reloads the runtime tunnel manager after settings changes
 - Project status is now documented as code-complete pending external validation; remaining open items are limited to public relay acceptance, real Google account verification, Linux/macOS real-machine validation, and manual acceptance
 - Google Drive is now wired into cloud-task create/auth/test/execute flow (`uGoogleDriveClient`, factory, form, task manager)
 - `TConnectionManager` now includes signaling-based WebRTC/P2P backend polling and fallback gating instead of a placeholder `ctWebRTC` branch
-- `TSyncScreenShare` / `TSyncthingScreenShareBridge` now route screen share through direct TCP first and WebRTC/P2P fallback when `WebRTC.SignalingServerURL` is configured
+- `TSyncScreenShare` / `TSyncthingScreenShareBridge` now route detach-screen traffic through direct TCP first and WebRTC/P2P fallback when `WebRTC.SignalingServerURL` is configured
 - Screen-share Relay devices now expose signaling-aware labels and explicit failure reasons instead of falling back to a generic `ConnectFailed`
 - `uScreenCapture` / `uAudioCapture` now expose platform capability checks and non-Windows compile-safe fallback stubs instead of hard failing on Windows-only types
 - `uSyncthingRelay.TDirectConnection` now exposes platform capability checks and non-Windows compile-safe direct-TCP degradation instead of hard failing on Winsock-only symbols
@@ -35,7 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Actions test job now compiles and runs `tests\OmniSyncTests.dpr` (replacing stale `tests\TestRunner.exe` path)
 - `TTaskManager` now tracks local task worker threads and removes their queued main-thread callbacks before shutdown, preventing exit-phase hangs in combined suites
 
+### 🐛 Fixed
+- Fixed the Quick Share overlay runtime error `BgRectangle.Fill.Color: Invalid property value`
+- Fixed intermittent `FrameDeviceCard already exists` errors during machine-list background refresh
+
 ### 🧪 Testing
+- Revalidated build after the add-machine wizard, log sub-tabs, and UI runtime-fix pass on 2026-04-02:
+  `build_tests.bat`
+- Revalidated i18n-complete packaging pass on 2026-04-02:
+  `build_tests.bat`
+  language-key diff `0 missing / 0 missing` for `en-US.ini` and `zh-CN.ini`
+- Added targeted remote-proxy tunnel regression coverage on 2026-04-01:
+  `TestRemoteProxyTunnel = 2/2`
+  `build_tests.bat`
+  `OmniSync.dproj Debug Win64 build`
 - Added final local closure regression pass on 2026-03-30:
   `build_tests.bat`
   `TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`
@@ -66,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Current baseline: 322 found, 319 passed, 3 ignored, 0 failed, 0 errored
 
 ### 📝 Documentation
+- Updated `tasks.md`, `history.md`, `bugfix.md`, and `CHANGELOG.md` for the add-machine wizard, log sub-tabs, and UI runtime-fix pass
+- Added `测试包外测清单.md` for friend/external testers and linked it from `Testing.md`
+- Reopened `tasks.md` / `history.md` / `CHANGELOG.md` for the new remote-proxy tunnel workstream and documented that this MVP is TCP tunnel forwarding, not a system VPN
 - Updated `tasks.md`, `history.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
 - Aligned `README.md`, `tasks.md`, `history.md`, `Testing.md`, and `API_Reference.md` with current implementation status
 - Updated status of QuickShare `TThread.Queue` optimization (#34) to completed
@@ -194,7 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2025-12-14
 
 ### 🎉 Highlights
-- **Initial Release**: Core sync engine, QuickShare, Screen Share
+- **Initial Release**: Core sync engine, QuickShare, Share Screen
 - **Syncthing Integration**: P2P encrypted sync
 - **Multi-platform**: Windows primary, macOS/Android planned
 
@@ -203,7 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 🔄 Syncthing integration for remote sync
 - 📡 WebDAV sync for NAS/cloud storage
 - ⚡ QuickShare: Text/file/image quick transfer
-- 🖥️ Screen Share: Multi-cursor collaborative viewing
+- 🖥️ Share Screen: Multi-cursor collaborative viewing
 - 🗑️ Delayed delete with recycle bin management
 - 📊 Sync history and statistics
 - 🔔 System tray with notifications

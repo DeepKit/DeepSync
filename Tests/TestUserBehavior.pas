@@ -128,6 +128,10 @@ type
     [Test]
     procedure Test_User_NavigateSequence;
 
+    [Test]
+    [Category('ui-mock')]
+    procedure Test_User_ClickMainHeaderButtons;
+
     // 任务创建测试
     [Test]
     procedure Test_User_CreateLocalTask_ValidInput;
@@ -149,6 +153,10 @@ type
     procedure Test_User_StartAllTasks;
     [Test]
     procedure Test_User_PauseAllTasks;
+
+    [Test]
+    [Category('ui-mock')]
+    procedure Test_User_ClickLocalTaskRowButtons;
 
     // 表单交互测试
     [Test]
@@ -244,6 +252,20 @@ begin
   
   if AButtonName = 'BtnNewTask' then
     RecordAction('Dialog', 'NewTaskForm', 'Open')
+  else if AButtonName = 'BtnLocalSync' then
+    RecordAction('Dialog', 'NewLocalTaskForm', 'Open')
+  else if AButtonName = 'BtnPasteCommand' then
+    RecordAction('Action', 'PasteRemoteCommand', 'ParseClipboard')
+  else if AButtonName = 'BtnAddDevice' then
+    RecordAction('Dialog', 'DeviceManagerForm', 'Open')
+  else if AButtonName = 'BtnQuickShare' then
+    RecordAction('Overlay', 'QuickTransmit', 'Open')
+  else if AButtonName = 'BtnSettings' then
+    RecordAction('Dialog', 'SettingsForm', 'Open')
+  else if AButtonName = 'BtnOpenSource' then
+    RecordAction('OpenPath', 'Source', '')
+  else if AButtonName = 'BtnOpenTarget' then
+    RecordAction('OpenPath', 'Target', '')
   else if AButtonName = 'BtnCancel' then
     RecordAction('Dialog', 'NewTaskForm', 'Close')
   else if AButtonName = 'BtnCreate' then
@@ -468,6 +490,22 @@ begin
   Assert.AreEqual(4, FUIController.GetActionCount);
 end;
 
+procedure TTestUserBehavior.Test_User_ClickMainHeaderButtons;
+begin
+  FUIController.SimulateClick('BtnLocalSync');
+  FUIController.SimulateClick('BtnPasteCommand');
+  FUIController.SimulateClick('BtnAddDevice');
+  FUIController.SimulateClick('BtnQuickShare');
+  FUIController.SimulateClick('BtnSettings');
+
+  Assert.AreEqual(10, FUIController.GetActionCount, 'Each header button should record click plus resulting UI action');
+  Assert.AreEqual('Dialog', FUIController.Actions[1].ActionType);
+  Assert.AreEqual('Action', FUIController.Actions[3].ActionType);
+  Assert.AreEqual('Dialog', FUIController.Actions[5].ActionType);
+  Assert.AreEqual('Overlay', FUIController.Actions[7].ActionType);
+  Assert.AreEqual('Dialog', FUIController.Actions[9].ActionType);
+end;
+
 { Task Creation Tests }
 
 procedure TTestUserBehavior.Test_User_CreateLocalTask_ValidInput;
@@ -644,6 +682,22 @@ begin
   FUIController.SimulateClick('BtnPauseAll');
   
   Assert.AreEqual(0, FUIController.RunningCount);
+end;
+
+procedure TTestUserBehavior.Test_User_ClickLocalTaskRowButtons;
+begin
+  FUIController.SimulateClick('BtnOpenSource');
+  FUIController.SimulateClick('BtnOpenTarget');
+  FUIController.SimulateClick('BtnEdit');
+  FUIController.SimulateClick('BtnDelete');
+  FUIController.SimulateClick('BtnStart');
+
+  Assert.AreEqual(7, FUIController.GetActionCount, 'Task-row mock flow should record source/target open plus edit/delete/start');
+  Assert.AreEqual('OpenPath', FUIController.Actions[1].ActionType);
+  Assert.AreEqual('OpenPath', FUIController.Actions[3].ActionType);
+  Assert.AreEqual('Click', FUIController.Actions[4].ActionType);
+  Assert.AreEqual('Click', FUIController.Actions[5].ActionType);
+  Assert.AreEqual('Click', FUIController.Actions[6].ActionType);
 end;
 
 { Form Interaction Tests }

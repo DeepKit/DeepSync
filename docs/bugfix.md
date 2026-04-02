@@ -1,5 +1,125 @@
 # OmniSync Bug 修复记录
 
+## v1.1.1-dev 测试包前 i18n 与主界面链式代理状态收口 (2026-04-02)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 126 | `src/forms/uMainForm.pas`, `src/core/uRemoteProxyTunnel.pas` | 链式代理虽已接入设置与运行时，但主界面本机信息区没有直接显示状态，外测用户无法判断当前是未启用、待就绪还是已运行 | ✅ 已修复 |
+| 127 | `langs/en-US.ini`, `langs/zh-CN.ini`, `src/forms/*.pas`, `src/core/*.pas` | 测试包前仍有一批当前代码正在引用的语言键未落入中英文语言包，运行时会回退为默认文案甚至直接露出 key | ✅ 已修复 |
+
+### 修复详情
+
+#### #126 主界面缺少链式代理状态摘要，用户无法判断代理共享链路是否已工作 (2026-04-02)
+- **问题**:
+  - 链式代理配置已经存在于设置页和运行时
+  - 但主界面顶部只显示机器名、任务数、在线数和设备服务状态
+  - 外测用户无法快速判断链式代理到底是未启用、只是已配置、还在等待 Syncthing 就绪，还是已经真正运行
+- **修复**:
+  - `uMainForm.pas` 新增 `BuildProxyChainStatusText`
+  - 顶部本机状态标签改为两行显示，第二行专门展示链式代理摘要
+- **结果**: 用户打开软件即可直接看到链式代理状态，不需要先翻设置页或盯日志判断
+
+#### #127 当前代码引用的语言键未完全进语言包，测试包会出现回退文案或裸 key (2026-04-02)
+- **问题**:
+  - 远程同步导入向导、链式代理日志、屏幕共享权限变更、Google Drive 新字段、云同步日志、冲突状态等新能力已接代码
+  - 但 `langs/en-US.ini` 与 `langs/zh-CN.ini` 还缺部分当前代码真实引用的键
+- **修复**:
+  - 对 `en-US.ini` / `zh-CN.ini` 做了代码引用键对照补齐
+  - 同时整理了错放的 section，并修正 `uMainForm.pas` 一处远程任务更新提示使用了错误 section key 的问题
+- **结果**: 当前代码引用语言键已完成对齐；静态对照结果为 `en-US = 0 missing`、`zh-CN = 0 missing`；`cmd /c tests\\build_tests.bat` 已通过
+
+## v1.1.1-dev 主界面向导、同步恢复与屏幕共享交互收口 (2026-04-02)
+
+### 高 (P1) — 5 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 121 | `src/forms/uAddMachineWizardForm.pas` | 点击 `Add Machine` 会报 `Resource TAddMachineWizardForm not found`，因为代码构建窗体仍错误走资源加载路径 | ✅ 已修复 |
+| 122 | `src/forms/uMainForm.pas`, `src/forms/uImportRemoteSyncWizardForm.pas` | `Import Remote Sync` 直接从剪贴板生硬解析，失败时只抛原始错误，用户不知道入口和步骤 | ✅ 已修复 |
+| 123 | `src/core/uTaskManager.pas` | 已启动的本机实时同步任务关闭应用后会在下次启动丢失恢复意图，表现为“明明上次开着，这次又是关的” | ✅ 已修复 |
+| 124 | `src/forms/uMainForm.pas`, `src/forms/uScreenShareForm.pas`, `src/forms/uScreenShareToolbarForm.pas` | 屏幕共享目标列表混入本机、旧观看区域仍显示、主窗体缺少屏幕共享日志分类、浮动工具条不能拖动 | ✅ 已修复 |
+| 125 | `src/forms/uMainForm.pas` | 关闭主窗体时先隐藏再异步二次 `Close`，容易造成“隐藏后无法真正退出”，并放大退出期 AV 风险 | ✅ 已修复 |
+
+### 修复详情
+
+#### #121 “添加机器”向导仍按资源窗体实例化，运行时直接报资源缺失 (2026-04-02)
+- **问题**:
+  - `uAddMachineWizardForm.pas` 是纯代码构建窗体，但构造仍走 `inherited Create(AOwner)`
+  - FMX 会尝试装载不存在的 `.fmx` 资源，点击 `Add Machine` 立即报 `Resource TAddMachineWizardForm not found`
+- **修复**:
+  - 改为 `CreateNew` 路径，避免资源查找
+- **结果**: `Add Machine` 已恢复可打开状态；`cmd /c tests\build_tests.bat` 已通过
+
+#### #122 远程同步导入入口缺少向导，失败反馈过于生硬 (2026-04-02)
+- **问题**:
+  - 机器列表里的 `Import Remote Sync` 之前直接读取剪贴板并立即解析
+  - 只要命令不完整或剪贴板不是目标内容，用户拿到的就是原始错误或空白失败
+- **修复**:
+  - 新增 `uImportRemoteSyncWizardForm.pas`
+  - 导入流程改为两步：先粘贴/确认命令，再预览 folder / source / target / path，最后再导入
+- **结果**: 用户现在可以明确看到入口和步骤；`cmd /c tests\build_tests.bat` 已通过
+
+#### #123 本机实时同步任务在关闭应用后丢失恢复状态 (2026-04-02)
+- **问题**:
+  - 关闭应用时，实时同步线程收到取消信号后会走“已取消”分支，并把 resume-state 清掉
+  - 下次启动时 `RestorePersistedLocalTasks` 就认为这些任务不该恢复
+- **修复**:
+  - `BeginShutdown` 先保留运行中实时任务的恢复意图
+  - 关闭期回调若只是因应用销毁而取消，不再把 realtime task 的 resume-state 清掉
+- **结果**: 已启动的本机实时同步任务不会再普遍在重启后掉回关闭态；`cmd /c tests\build_tests.bat` 已通过
+
+#### #124 屏幕共享交互仍保留旧 UI 残留，且主窗体缺少专门日志分类 (2026-04-02)
+- **问题**:
+  - 目标设备列表会混入本机
+  - 下半区旧的“查看远程屏幕”入口仍显示
+  - 屏幕共享日志只留在子窗体内部，主窗体没有独立日志分类
+  - 开始共享后弹出的浮动工具条不能拖动
+- **修复**:
+  - 目标设备列表排除本机，保留离线设备为可选目标
+  - 旧观看区域隐藏，不再占用界面
+  - 主窗体日志新增 `屏幕共享` 子页签，并接入屏幕共享窗体日志转发
+  - 浮动工具条补齐鼠标拖动逻辑
+- **结果**: 屏幕共享主流程更聚焦，也更接近用户要求的“先选机器再共享”；`cmd /c tests\build_tests.bat` 已通过
+
+#### #125 主窗体关闭流程“先隐藏再异步 Close”会让程序像是关不掉 (2026-04-02)
+- **问题**:
+  - 旧逻辑在 `FormClose` 里先 `Hide`、再后台延时触发二次 `Close`
+  - 这会让用户直观看到“窗口没了但进程还在”，也更容易和销毁期队列回调打架
+- **修复**:
+  - 关闭流程收口为直接 `caFree`
+  - 关闭前只保留必要的 `BeginShutdown` 与瞬态 UI 清理
+- **结果**: 关闭行为更符合“真正退出”的预期，并减少退出期卡住与后续 AV 风险；`cmd /c tests\build_tests.bat` 已通过
+
+## v1.1.1-dev 主界面重构阶段 UI 运行时异常收口 (2026-04-02)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 119 | `src/frames/uFrameQuickTransmit.fmx`, `src/frames/uFrameQuickTransmit.pas` | 点击 `快传` 时会抛出 `Error reading BgRectangle.Fill.Color: Invalid property value`，导致快速传输覆盖层无法正常打开 | ✅ 已修复 |
+| 120 | `src/frames/uFrameDeviceCard.pas` | 后台刷新机器列表时偶发 `A component named FrameDeviceCard already exists`，导致日志持续刷错并影响设备列表稳定刷新 | ✅ 已修复 |
+
+### 修复详情
+
+#### #119 `快传` 覆盖层的 FMX 颜色值格式不兼容，运行时直接抛属性读取异常 (2026-04-02)
+- **问题**:
+  - `uFrameQuickTransmit.fmx` 中 `BgRectangle.Fill.Color` 使用的颜色字面量在当前 FMX 运行时会触发 `Invalid property value`
+  - 用户一点击 `快传` 就会在主界面日志与弹窗里直接看到异常，实际覆盖层打不开
+- **修复**:
+  - 将 `src/frames/uFrameQuickTransmit.fmx` 的背景色字面量改为兼容格式
+  - `src/frames/uFrameQuickTransmit.pas` 额外补上匿名实例名，避免后续重复创建 frame 时再引入命名冲突
+- **结果**: `快传` 覆盖层恢复可打开状态；`cmd /c tests\build_tests.bat` 已通过
+
+#### #120 设备卡片 frame 保留默认组件名，重复创建时会污染后台刷新 (2026-04-02)
+- **问题**:
+  - 主界面后台刷新机器列表时会重复创建 `TFrameDeviceCard`
+  - 某些 FMX 生命周期下，frame 默认组件名 `FrameDeviceCard` 会参与命名冲突检查，最终在日志里持续报出 `A component named FrameDeviceCard already exists`
+- **修复**:
+  - `src/frames/uFrameDeviceCard.pas` 在构造后立即清空实例名，确保运行时创建的机器卡片不再占用同一个组件名
+- **结果**: 机器列表后台刷新不再因重复组件名抛错；`cmd /c tests\build_tests.bat` 已通过
+
 ## v1.1.1-dev bridge repeated-offer-loss recovery 等待窗过短的收口 (2026-03-29)
 
 ### 高 (P1) — 1 个

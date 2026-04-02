@@ -1,30 +1,73 @@
 # OmniSync 全能同步 - 当前任务
 
 **创建日期**: 2025-12-05
-**更新日期**: 2026-03-30
-**状态**: ✅ 代码开发已结案；本地可控范围内的 Google Drive 主流程、屏幕共享 WebRTC/P2P 主路径、Relay 回落策略与 relay v1 消息/控制/session runtime、桥接接线及 TLS/客户端证书基础、基于 Syncthing device addresses/config.xml 的 relay host、viewer relay 地址与屏幕共享设备列表枚举回退、relay TLS/OpenSSL 错误透传与 invitation endpoint fallback 回归、relay 证书发现与 `TSyncthingAPI.ConfigPath=config.xml` 运行时回退对文件路径的兼容、relay TLS 端点 `?id=` 前置校验、TLS JoinRelay hint 语义收口、relay TLS `ServerName`/SNI 接线、基于证书 SHA-256 的 relay-id pinning 运行时、同 endpoint relay URL 在 connections/config 回退间的 query 合并优先级、外部公网 Relay 验收入口、relay 失败后桥接层 P2P fallback 自动回归与 `TryConnectP2P` 等待链路收口、直连 TCP 失败后桥接层 P2P fallback 自动回归、bridge 级跨进程 relay/direct failure -> P2P fallback 自动回归与 `--screen-share-bridge-helper` helper、跨进程 bridge fallback 在可配置候选改写策略、显式剥离 loopback candidate、可注入 signaling delivery delay、按信令类型延迟覆写、按信令类型丢前 N 条消息、支持乱序投递与“前两条 offer / answer 丢失、首条 delayed-answer 或 delayed-offer 乱序到达、以及 dropped-first-offer + delayed-first-answer / delayed-retried-offer / delayed-retried-offer + delayed-first-answer、前四条 offer + 前四条 answer、前八条 offer + 前八条 answer、前十二条 offer + 前十二条 answer、前十六条 offer + 前十六条 answer 连续丢失后仍可恢复”条件下的自动回归、signaling runtime 批量 drain 与 bridge 级 20 秒 P2P 等待窗收口、非 Windows 屏幕/音频/直连 TCP/协议/P2P/观看器 UI，以及任务管理/快传/Syncthing API、`uAtomicWrite`、`uSyncthingProcess` 的编译级清理已全部收口；当前剩余事项只包括外部环境验收、真实账号验证、非 Windows 实机验证与人工验收
+**更新日期**: 2026-04-02
+**状态**: 🔄 代码开发继续推进中。本轮新增完成“主界面第二行链式代理状态展示 + 当前代码引用文案 i18n 补齐 + 外部测试包清单整理”。当前未结事项继续收敛到真实双机验收、关闭期 AV 的实机回归、以及代理共享能力联调
 
 ## 当前事实
 
 - **当前版本**: `v1.1.1-dev`
-- **开发状态**: ✅ 代码开发结案；当前不再保留新的本地功能开发项，剩余事项仅依赖公网 relay、真实 Google 账号、Linux/macOS 实机/CI 或人工验收
-- **编译状态**: ✅ 主程序与测试程序可编译
-- **测试状态**: ✅ 最新可信全量 DUnitX 基线仍为 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored`（2026-03-11）；2026-03-29 既有定向回归已验证 `TestScreenShare = 71/71`、`TestCloudStorage.TTestCloudStorageFactory = 7/7`、`TestUIForms.TTestUIForms = 32/32`、`TestTaskManager = 27/27`、`TestTCPTransfer = 37/37`、`TestAtomicWrite = 9/9`、`TestSyncthingManagement = 7/7`，且 `OmniSyncTests.exe --relay-acceptance help` 可正常输出验收入口说明；2026-03-29/30 新增 `TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDroppedFirstOffer_AndDelayedRetriedOffer_AndDelayedFirstAnswer = 1/1`、`TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstFourOffersAndFirstFourAnswersDropped = 1/1`、`TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstEightOffersAndFirstEightAnswersDropped = 1/1`、`TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwelveOffersAndFirstTwelveAnswersDropped = 1/1` 与 `TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1` 已通过；2026-03-30 结案前最终本地回归再次验证 `build_tests.bat`、`TestTCPTransfer = 37/37`、`TestTaskManager = 27/27`、`TestAtomicWrite = 9/9`、`TestSyncthingManagement = 7/7`、`TestCloudStorage.TTestCloudStorageFactory = 7/7`、`TestUIForms.TTestUIForms = 32/32`、`TestScreenShare...WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`，且 `OmniSyncTests.exe --relay-acceptance help` 仍可正常输出验收入口说明
-- **文档状态**: ✅ `tasks.md` / `history.md` / `bugfix.md` / `CHANGELOG.md` 已按 2026-03-30 代码现状重新对齐，并持续补齐到 Phase 84 / bug `#78`~`#118`
+- **开发状态**: ✅ `远程代理出口 / 代理共享隧道` MVP 已完成代码落地；当前新的本地开发主项已经从“无新增功能”调整为“继续验证并决定是否向系统级 VPN 演进”
+- **编译状态**: ✅ 2026-04-01 已再次验证主程序与测试程序可编译
+- **测试状态**: ✅ 在保留既有 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored` 历史可信基线之外，2026-04-01 新增 `TestRemoteProxyTunnel = 2/2`，覆盖远程代理隧道 frame parser 拆包重组，以及 loopback mock 下“消费机本地监听 -> OmniSync 隧道 -> 代理机本地代理出口 -> 回包”的端到端链路；同日 `build_tests.bat` 与主程序 Debug Win64 编译均已通过
+- **文档状态**: ✅ `tasks.md` / `history.md` / `bugfix.md` 已按 2026-04-02 的主界面/同步恢复/链式代理状态与 i18n 收口现状再次对齐；外测清单见 [测试包外测清单.md](测试包外测清单.md)
 - **历史归档**: ✅ 已完成阶段与里程碑已归档到 [history.md](history.md)
 - **缺陷归档**: ✅ 已修复问题统一记录到 [bugfix.md](bugfix.md)
+
+## 当前开发焦点
+
+### P1：远程代理出口 / 代理共享隧道
+- [x] 明确当前需求先做“消费机借代理机的代理出口”，而不是直接跳到 Tailscale/WireGuard 类系统 VPN
+- [x] 新增 `uRemoteProxyTunnel.pas`，基于既有 Syncthing direct/relay bridge 实现 TCP 多路复用隧道
+- [x] 代理机端支持共享本机已有代理入口（默认 `127.0.0.1:7890`）
+- [x] 消费机端支持暴露本地监听端口（默认 `127.0.0.1:17890`），供第三方分流代理软件作为上游使用
+- [x] 设置页已新增代理共享/使用配置，并接入主窗体运行时重载
+- [x] 新增 `TestRemoteProxyTunnel` mock 回归，验证 frame parser 与 loopback 端到端链路
+- [ ] 用真实双机验证 direct/relay 两条链路下的 SOCKS/HTTP 上游代理互通
+- [ ] 验证典型分流场景：国内直连、国外走代理机、指定 IP/CIDR 强制走代理机
+- [ ] 决定下一阶段是否继续做 UDP 转发、虚拟网卡、路由注入、DNS 与整机 VPN
+
+### 当前范围边界
+- [x] v1 只转发 TCP 字节流，不负责系统路由、虚拟网卡、虚拟 IP、整机 DNS 或全局代理接管
+- [x] v1 面向“消费机上已有分流代理软件”的使用模式；分流规则本身仍由用户的代理软件维护
+- [x] WebRTC/P2P 仍不是远程代理隧道 v1 的目标路径；当前实现明确复用更稳的 direct/relay 桥接
+
+### P1：主界面信息架构重构
+- [x] 主界面已切换为一级页签：`同步列表 | 机器列表 | 日志窗口`
+- [x] `同步列表` 已增加二级页签：`局域网同步任务 | 远程同步任务`
+- [x] 顶栏已收口到 `分享屏幕 | 复制本机ID | 设置`
+- [x] 机器列表已接管“添加机器 / 导入远程同步 / 复制设备ID / 删除机器”主入口
+- [x] 进入一级/二级页签时已增加异步刷新提示条，避免无提示地直接刷新
+- [x] “添加机器”已从旧设备管理窗收口为两步轻向导：输入设备 ID -> 可选命名 -> 完成并测试连接
+- [x] 日志窗口已拆成分类子页签：`全部 | 同步 | 机器/连接 | 错误`
+- [x] 已修复 `快传` 打开时报错 `BgRectangle.Fill.Color: Invalid property value`
+- [x] 已修复后台刷新时偶发 `A component named FrameDeviceCard already exists`
+- [x] 已修复“添加机器”点击时报错 `Resource TAddMachineWizardForm not found`
+- [x] “导入远程同步”已改为两步向导：粘贴/确认命令 -> 预览设备与目录 -> 导入
+- [x] 从机器列表点击 `同步` 创建远程同步后，任务会立即启动，不再只是被动写入配置
+- [x] 机器列表中离线机器已禁用 `快传` 与 `同步`
+- [x] 日志窗口已新增 `屏幕共享` 子页签，主窗体可汇总分享屏幕日志
+- [x] 屏幕共享目标列表已排除本机，并允许保留离线设备作为可选目标
+- [x] 屏幕共享浮动工具条已支持拖动
+- [x] 本机实时同步任务关闭应用后会保留自动恢复意图，二次启动不再普遍丢失运行态
+- [x] 主界面本机信息已增加第二行链式代理状态摘要，便于用户直接看到未启用/待就绪/已配置/运行中
+- [x] `en-US` / `zh-CN` 语言包已补齐当前代码引用的全部语言键，避免这轮测试包出现明显的 key 回退或硬编码漏翻
+- [x] 已新增对外测试清单，便于朋友按同一口径做启动、同步、分享屏幕与链式代理验收
+- [ ] 继续做主界面人工验收，确认新页签布局、机器向导与日志分类在真实使用流下无二次交互阻塞
+- [ ] 实机回归关闭流程，确认退出期 `EAccessViolation` 已消失，且不再出现“隐藏后无法真正退出”
+- [ ] 继续验证屏幕共享中“离线目标上线后加入观看”的产品闭环；当前已允许选离线机器并保留在允许列表，但仍需补真实通知/连接确认策略
 
 ## 待外部验收与结案后事项
 
 ### P1：WebRTC 主流程收口
-- [ ] 完成 `relay://` 主路径的真实公网 Relay 实机互通与生产验收；当前已完成 relay v1 消息层、`JoinRelayRequest / ConnectRequest / SessionInvitation` 控制面、session 隧道、`TSyncthingScreenShareBridge` 的 relay runtime 接线、基于 Syncthing `cert.pem/key.pem` 的 TLS 客户端证书基础、`RequestSession` 的 TLS/OpenSSL 异常错误透传、广播端/观看端从 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 的 relay 地址发现回退、屏幕共享设备列表在“缺设备/缺地址”场景下对 `TSyncthingAPI.GetDevices/config.xml` 的 relay 枚举回退、TLS relay 缺少 `?id=` 时的前置拦截、`ServerName`/SNI 与基于证书 SHA-256 的 relay-id pinning 运行时、同 endpoint relay URL 在 connections/config 回退间的 query 合并优先级、`TSyncthingAPI.ConfigPath=config.xml` 文件路径下的 devices/config 回退兼容，以及 `OmniSyncTests.exe --relay-acceptance listener|requester` 的外部验收入口；剩余重点是用真实 relay 验证 TLS-device-id、SNI/pinning、invitation endpoint fallback 与错误透传
+- [ ] 完成 `relay://` 主路径的真实公网 Relay 实机互通与生产验收；当前已完成 relay v1 消息层、`JoinRelayRequest / ConnectRequest / SessionInvitation` 控制面、session 隧道、`TSyncthingScreenShareBridge` 的 relay runtime 接线、基于 Syncthing `cert.pem/key.pem` 的 TLS 客户端证书基础、`RequestSession` 的 TLS/OpenSSL 异常错误透传、广播端/观看端从 `/rest/system/connections` 与 `TSyncthingAPI.GetDevices/config.xml` 的 relay 地址发现回退、分享屏幕设备列表在“缺设备/缺地址”场景下对 `TSyncthingAPI.GetDevices/config.xml` 的 relay 枚举回退、TLS relay 缺少 `?id=` 时的前置拦截、`ServerName`/SNI 与基于证书 SHA-256 的 relay-id pinning 运行时、同 endpoint relay URL 在 connections/config 回退间的 query 合并优先级、`TSyncthingAPI.ConfigPath=config.xml` 文件路径下的 devices/config 回退兼容，以及 `OmniSyncTests.exe --relay-acceptance listener|requester` 的外部验收入口；剩余重点是用真实 relay 验证 TLS-device-id、SNI/pinning、invitation endpoint fallback 与错误透传
 - [ ] 在现有本地 `offer / answer + hole punching + data` 回归基础上，继续补更接近 NAT 场景的自动化验证
   当前已新增基于 `OmniSyncTests.exe --p2p-helper` 的跨进程 signaling/P2P 自动回归，真实走本地 HTTP signaling + 独立子进程数据面收发；另外 `TestScreenShare` 现已新增 `--screen-share-bridge-helper` 驱动的 bridge 级跨进程自动回归，覆盖“relay connect 失败 -> signaling/P2P fallback 成功”和“直连 TCP connect 失败 -> signaling/P2P fallback 成功”，且 signaling mock 现在既支持保留原始 candidate、显式剥离 loopback candidate，也支持统一 delivery delay、按 `offer / answer / candidate / bye` 类型覆写延迟、按类型丢前 N 条消息，以及绕过 FIFO 头阻塞的乱序投递；生产 bridge 则已补 viewer 侧 offer retry、listener 侧 cached answer 复用、signaling runtime 单周期批量 drain，与 20 秒 P2P 等待窗收口，现已锁定 dropped-first-offer、dropped-first-two-offers、dropped-first-two-answers、out-of-order delayed-first-answer、out-of-order delayed-first-offer、dropped-first-offer + out-of-order delayed-first-answer、dropped-first-offer + out-of-order delayed-retried-offer、dropped-first-offer + delayed-retried-offer + delayed-first-answer、first-four-offers + first-four-answers dropped、first-eight-offers + first-eight-answers dropped、first-twelve-offers + first-twelve-answers dropped，以及 first-sixteen-offers + first-sixteen-answers dropped recovery。剩余重点是更强的信令乱序、连续多次丢包后的有限重试/退避策略，以及更贴近 NAT/异机网络约束的自动化场景，而不只是同机父子进程 loopback
 
 ### P1：Linux/macOS 继续收口
 - [ ] 继续拆分 Linux/macOS 剩余真实平台阻塞，补平台适配层或降级路径
   当前已完成 `uScreenCapture` / `uAudioCapture` / `uSyncScreenShare` / `uScreenShareServer` / `uSyncthingRelay` / `uScreenShareProtocol` / `uP2PScreenShare` / `uScreenShareForm` / `uScreenViewerForm` / `uTaskManager` / `uQuickShareManager` / `uSyncthingAPI` / `uAtomicWrite` 的非 Windows 编译级清理，以及 `uSyncthingProcess` 的 compile-safe stub 与显式 unsupported 错误透传；`uSyncScreenShare` 光标获取已切到 FMX 平台服务，广播控件与观看器置顶按钮也已按平台能力显式降级。当前剩余重点已收敛到真实直连 TCP / Relay 网络实现、真正的 Syncthing 进程管理、系统托盘 / 单实例 / 自启动等运行期平台能力
-- [ ] 优先补 Linux/macOS 目标的编译烟测，验证屏幕共享协议、P2P 屏幕共享、查看器窗体与桥接链路在非 Windows 下至少可编译并按预期降级
+- [ ] 优先补 Linux/macOS 目标的编译烟测，验证分享屏幕协议、P2P 分享屏幕、查看器窗体与桥接链路在非 Windows 下至少可编译并按预期降级
 - [ ] 在编译烟测稳定后，补托盘、单实例、自启动、全局热键、音频捕获、屏幕捕获等模块的运行期降级策略
 - [ ] 梳理非 Windows 下的打包、默认数据目录、浏览器/文件打开、用户目录与主机信息读取验证
 

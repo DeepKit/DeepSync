@@ -6,7 +6,7 @@
 interface
 
 uses
-  DUnitX.TestFramework, System.SysUtils, System.IOUtils, System.NetEncoding,
+  DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils, System.NetEncoding,
   uTaskManager, uNewLocalTaskForm, uNewRemoteTaskForm, uRemoteSyncCommand, uMainForm,
   uLogger;
 
@@ -97,6 +97,9 @@ type
     
     [Test]
     procedure Test_TaskPersistence;
+
+    [Test]
+    procedure Test_LocalTaskResumeState_PersistsAcrossRestart;
   end;
 
 implementation
@@ -866,6 +869,63 @@ begin
   end;
   
   // 重新创建用于 TearDown
+  FTaskManager := TTaskManager.Create(FTestDataPath);
+end;
+
+procedure TTestTaskManager.Test_LocalTaskResumeState_PersistsAcrossRestart;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  RuntimeStateFile: string;
+  RuntimeStateJson: string;
+  NewTaskManager: TTaskManager;
+  SourceDir: string;
+  TargetDir: string;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'resume-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'resume-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := '恢复测试任务';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+  RuntimeStateFile := TPath.Combine(TPath.Combine(FTestDataPath, 'data'), 'local_task_runtime.json');
+  FTaskManager.StopLocalTask(TaskID);
+  Sleep(120);
+  TFile.WriteAllText(RuntimeStateFile,
+    Format('{"resumeTasks":["%s"]}', [TaskID]), TEncoding.UTF8);
+
+  FreeAndNil(FTaskManager);
+
+  NewTaskManager := TTaskManager.Create(FTestDataPath);
+  try
+    NewTaskManager.RestorePersistedLocalTasks;
+
+    Task := NewTaskManager.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'Task should still exist after restart');
+    Assert.AreEqual(otsRunning, Task.Status,
+      'Persisted realtime task should restore into running state after restart');
+
+    NewTaskManager.StopLocalTask(TaskID);
+    Sleep(120);
+    RuntimeStateJson := TFile.ReadAllText(RuntimeStateFile, TEncoding.UTF8);
+    Assert.IsFalse(RuntimeStateJson.Contains(TaskID),
+      'Paused task should be removed from persisted runtime state');
+  finally
+    NewTaskManager.Free;
+  end;
+
   FTaskManager := TTaskManager.Create(FTestDataPath);
 end;
 

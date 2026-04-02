@@ -21,6 +21,7 @@ uses
   TestScreenShareBridgeProcessHelper in 'TestScreenShareBridgeProcessHelper.pas',
   TestP2PProcessHelper in 'TestP2PProcessHelper.pas',
   TestStoragePaths in 'TestStoragePaths.pas',
+  TestRemoteProxyTunnel in 'TestRemoteProxyTunnel.pas',
   TestTaskManager in 'TestTaskManager.pas',
   TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
   TestSyncthingManagement in 'TestSyncthingManagement.pas',
