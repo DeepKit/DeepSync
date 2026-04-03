@@ -1,5 +1,92 @@
 # OmniSync Bug 修复记录
 
+## v1.1.1-dev 主界面页签懒加载、i18n 与远程同步列表对齐收口 (2026-04-03)
+
+### 高 (P1) — 4 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 130 | `src/forms/uMainForm.pas` | 机器列表顶部两个按钮与日志窗口 5 个子标签采用懒创建，但创建后没有立即赋文案，导致用户看到空白按钮和空白标签 | ✅ 已修复 |
+| 131 | `src/forms/uMainForm.pas`, `src/core/uLanguageImporter.pas`, `langs/zh-CN.ini`, `langs/en-US.ini` | 主界面设备服务状态、链式代理摘要与状态栏仍残留英文 fallback，且语言导入版本没有推进，旧空值无法被新语言包覆盖 | ✅ 已修复 |
+| 132 | `src/forms/uMainForm.pas` | 远程同步任务列表的行高、信息层级和按钮尺寸与局域网同步任务明显不一致，用户很难快速扫读 | ✅ 已修复 |
+| 133 | `src/forms/uMainForm.pas` | 主界面缺少统一“功能介绍”入口，且机器列表/日志窗口在首屏即挂载，既不利于自解释，也增加了非当前页的启动开销 | ✅ 已修复 |
+
+### 修复详情
+
+#### #130 机器列表按钮与日志子标签在懒创建后保持空白 (2026-04-03)
+- **问题**:
+  - `CreateMachineActionBar` 与 `CreateLogTabs` 都是延迟执行
+  - 但控件创建完成后没有立刻设置 `Text`
+  - 用户切到对应页后会直接看到空白按钮和空白 tab
+- **修复**:
+  - 在创建时直接写入 `添加机器 / 导入远程同步 / 全部 / 同步 / 机器 / 屏幕共享 / 错误` 的默认文案
+  - 创建后的控件继续由 `ApplyLocalizedText` 统一刷新
+- **结果**: 机器列表与日志窗口不再出现空白按钮/标签；`cmd /c tests\\build_tests.bat` 已通过
+
+#### #131 主界面关键状态仍有英文 fallback，旧语言库无法自动覆盖 (2026-04-03)
+- **问题**:
+  - 顶部本机状态、设备服务状态、链式代理摘要、状态栏等仍有多处英文 fallback
+  - 同时语言导入版本未推进，数据库里既有空值不会被这轮语言包自动覆盖
+- **修复**:
+  - `uMainForm.pas` 将上述关键 fallback 改为中文
+  - `langs/zh-CN.ini` / `langs/en-US.ini` 新增本轮 UI 需要的键
+  - `uLanguageImporter.pas` 将 `LANG_IMPORT_VERSION` 升级到 `2.4`
+- **结果**: `zh-CN` 下主界面关键状态不再残留明显英文；语言库会在下次启动时重导；`cmd /c tests\\build_tests.bat` 已通过
+
+#### #132 远程同步任务列表与局域网同步任务列表视觉割裂 (2026-04-03)
+- **问题**:
+  - 远程同步列表原先使用更高的行高、更少的信息行和更大的按钮
+  - 与局域网同步列表放在同一二级页签下时，整体明显不对齐
+- **修复**:
+  - 远程同步任务行改为与局域网任务一致的紧凑三段结构
+  - 对齐了行高、字体层级、状态区、按钮尺寸
+  - 同时新增本地目录打开按钮，并补上共享标识与设备数信息
+- **结果**: 同步列表的两种任务在视觉和操作密度上已基本一致；`cmd /c tests\\build_tests.bat` 已通过
+
+#### #133 主界面缺少产品自解释页，且非当前页过早挂载 (2026-04-03)
+- **问题**:
+  - 用户进入主界面后，看不到产品独特能力的集中介绍
+  - 机器列表和日志窗口内容在首屏就参与挂载，也增加了不必要的启动负担
+- **修复**:
+  - 新增一级页签 `功能介绍`
+  - 机器列表、日志窗口、功能介绍页继续按需挂载；首屏默认占位卡片也从启动路径移除
+  - 同时补回动态状态栏，保证主窗体可编译并维持状态摘要
+- **结果**: 产品自解释能力增强，且启动路径进一步收轻；`cmd /c tests\\build_tests.bat` 已通过
+
+## v1.1.1-dev DataDB 持久化收口与遗留 JSON 清理 (2026-04-02)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 128 | `src/core/uTaskManager.pas`, `src/core/uSyncDatabase.pas` | 本机实时同步任务恢复状态仍依赖 `data/local_task_runtime.json`，导致重启后的恢复逻辑与数据库任务配置脱节 | ✅ 已修复 |
+| 129 | `src/core/uTaskManager.pas`, `src/core/uSyncDatabase.pas` | 云同步任务和凭据仍写入 `data/cloud_tasks.json`，造成“任务参数在数据库、云任务却还在 JSON 文件” 的持久化分裂 | ✅ 已修复 |
+
+### 修复详情
+
+#### #128 本机实时同步任务恢复状态仍依赖运行态 JSON，二次启动时容易丢失恢复意图 (2026-04-02)
+- **问题**:
+  - 本机同步任务主体已经进入 `DataDB.sync_tasks`
+  - 但“程序退出后下次是否自动恢复”这件事仍走 `data/local_task_runtime.json`
+  - 一旦这个临时 JSON 没有被正确更新，用户就会看到“上次明明是开着的，这次又关了”
+- **修复**:
+  - `uSyncDatabase.pas` 为 `sync_tasks` 新增 `auto_resume`
+  - `uTaskManager.pas` 将 `SetLocalTaskResumeState/ShouldResumeLocalTask` 收口到数据库字段
+  - `uTaskManager.pas` 中旧的运行态 JSON 路径已从源码删除
+- **结果**: 本机实时同步任务的恢复意图与任务主体配置现在统一存入同一个数据库模型；`cmd /c tests\\build_tests.bat` 已通过
+
+#### #129 云同步任务与凭据仍写入 JSON 文件，持久化模型不一致 (2026-04-02)
+- **问题**:
+  - 本地同步任务已经走数据库
+  - 但云同步任务、Token、远端路径等仍写到 `data/cloud_tasks.json`
+  - 这会导致持久化入口分裂，也不利于后续状态收口和问题排查
+- **修复**:
+  - `uSyncDatabase.pas` 新增 `cloud_tasks` 表及读写接口
+  - `uTaskManager.pas` 将 `LoadCloudTasks/SaveCloudTasks` 改为数据库读写
+  - `uTaskManager.pas` 中云任务 JSON 持久化与迁移分支已从源码删除
+  - 当前工作区中的遗留 `data/cloud_tasks.json` 已删除
+- **结果**: 云同步任务与凭据现已统一进入 `DataDB.cloud_tasks`；运行态不再写 `cloud_tasks.json`；`cmd /c tests\\build_tests.bat` 已通过
+
 ## v1.1.1-dev 测试包前 i18n 与主界面链式代理状态收口 (2026-04-02)
 
 ### 高 (P1) — 2 个

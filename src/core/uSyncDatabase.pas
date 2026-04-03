@@ -53,6 +53,18 @@ type
     FileType: TFileCategory; // 文件类型分类
     UseHashComparison: Boolean; // 是否使用哈希比较
     HashOption: Integer; // 哈希选项：0=全量，1=抽样，2=快速
+    AutoResume: Boolean; // 程序重启后是否自动恢复实时同步
+    CreatedAt: TDateTime;
+    UpdatedAt: TDateTime;
+  end;
+
+  TCloudTaskRecord = record
+    TaskID: string;
+    Name: string;
+    LocalPath: string;
+    RemotePath: string;
+    IsEnabled: Boolean;
+    PayloadJSON: string;
     CreatedAt: TDateTime;
     UpdatedAt: TDateTime;
   end;
@@ -133,6 +145,12 @@ type
     function GetSyncTask(const ATaskID: Integer): TSyncTask;
     function GetAllSyncTasks: TArray<TSyncTask>;
     function GetEnabledSyncTasks: TArray<TSyncTask>;
+    function UpdateSyncTaskAutoResume(const ATaskID: Integer; AAutoResume: Boolean): Boolean;
+
+    // 云任务管理
+    function UpsertCloudTask(const ATask: TCloudTaskRecord): Boolean;
+    function DeleteCloudTask(const ATaskID: string): Boolean;
+    function GetAllCloudTasks: TArray<TCloudTaskRecord>;
     
     // 预设模板管理
     function CreatePreset(const APreset: TSyncPreset): Integer;
@@ -316,6 +334,7 @@ begin
       '  sync_mode INTEGER NOT NULL DEFAULT 0,' + // 0=manual, 1=realtime
       '  conflict_strategy INTEGER NOT NULL DEFAULT 0,' + // 0=source, 1=target, 2=newer, 3=ask
       '  is_enabled BOOLEAN NOT NULL DEFAULT 1,' +
+      '  auto_resume BOOLEAN,' +
       '  filter_rules TEXT,' + // JSON格式
       '  preset_id INTEGER,' +
       '  file_type INTEGER NOT NULL DEFAULT 0,' + // 0=自定义, 1=图片, 2=音乐, 3=视频, 4=文档, 5=开发
@@ -362,6 +381,38 @@ begin
     except
       // 字段已存在，忽略错误
     end;
+
+    try
+      FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN auto_resume BOOLEAN';
+      FQuery.ExecSQL;
+      LogDebug('CreateTables: auto_resume column added to sync_tasks');
+    except
+      // 字段已存在，忽略错误
+    end;
+    try
+      FQuery.SQL.Text :=
+        'UPDATE sync_tasks ' +
+        'SET auto_resume = CASE WHEN sync_mode = 1 AND is_enabled = 1 THEN 1 ELSE 0 END ' +
+        'WHERE auto_resume IS NULL';
+      FQuery.ExecSQL;
+    except
+      // 升级旧库失败时保持继续启动
+    end;
+
+    LogDebug('CreateTables: Creating cloud_tasks table...');
+    FQuery.SQL.Text :=
+      'CREATE TABLE IF NOT EXISTS cloud_tasks (' +
+      '  task_id TEXT PRIMARY KEY,' +
+      '  name TEXT NOT NULL,' +
+      '  local_path TEXT NOT NULL,' +
+      '  remote_path TEXT,' +
+      '  is_enabled BOOLEAN NOT NULL DEFAULT 1,' +
+      '  payload_json TEXT NOT NULL,' +
+      '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
+      '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
+      ')';
+    FQuery.ExecSQL;
+    LogDebug('CreateTables: cloud_tasks table created successfully');
     
     // 创建预设模板表
     LogDebug('CreateTables: Creating sync_presets table...');
@@ -448,6 +499,8 @@ begin
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_enabled ON sync_tasks(is_enabled)';
     FQuery.ExecSQL;
+    FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_auto_resume ON sync_tasks(auto_resume)';
+    FQuery.ExecSQL;
     try
       FQuery.SQL.Text := 'DELETE FROM sync_tasks WHERE id NOT IN (' +
         'SELECT MAX(id) FROM sync_tasks GROUP BY ' +
@@ -480,6 +533,8 @@ begin
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_task_id ON recycle_items(task_id)';
     FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_purged ON recycle_items(is_purged, scheduled_purge)';
+    FQuery.ExecSQL;
+    FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_cloud_tasks_enabled ON cloud_tasks(is_enabled)';
     FQuery.ExecSQL;
     LogDebug('CreateTables: Indexes created successfully');
     
@@ -571,15 +626,15 @@ begin
       if ATask.PresetID > 0 then
         FQuery.SQL.Text :=
           'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
+          'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
           'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :filter_rules, :preset_id, :file_type, :use_hash_comparison, :hash_option)'
+          ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, :preset_id, :file_type, :use_hash_comparison, :hash_option)'
       else
         FQuery.SQL.Text :=
           'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
+          'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
           'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :filter_rules, NULL, :file_type, :use_hash_comparison, :hash_option)';
+          ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, NULL, :file_type, :use_hash_comparison, :hash_option)';
       
       LogDebug('CreateSyncTask: Setting parameters for task: ' + ATask.Name);
       FQuery.ParamByName('name').AsString := ATask.Name;
@@ -589,6 +644,7 @@ begin
       FQuery.ParamByName('sync_direction').AsInteger := Integer(ATask.SyncDirection);
       FQuery.ParamByName('conflict_strategy').AsInteger := Integer(ATask.ConflictStrategy);
       FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
+      FQuery.ParamByName('auto_resume').AsBoolean := ATask.AutoResume;
       FQuery.ParamByName('filter_rules').AsString := ATask.FilterRules;
       if ATask.PresetID > 0 then
       begin
@@ -653,7 +709,7 @@ begin
       FQuery.SQL.Text :=
         'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
-        'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, ' +
+        'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, auto_resume = :auto_resume, ' +
         'filter_rules = :filter_rules, preset_id = :preset_id, ' +
         'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
         'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
@@ -661,7 +717,7 @@ begin
       FQuery.SQL.Text :=
         'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
-        'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, ' +
+        'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, auto_resume = :auto_resume, ' +
         'filter_rules = :filter_rules, preset_id = NULL, ' +
         'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
         'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
@@ -675,6 +731,7 @@ begin
     FQuery.ParamByName('sync_direction').AsInteger := Integer(ATask.SyncDirection);
     FQuery.ParamByName('conflict_strategy').AsInteger := Integer(ATask.ConflictStrategy);
     FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
+    FQuery.ParamByName('auto_resume').AsBoolean := ATask.AutoResume;
     FQuery.ParamByName('filter_rules').AsString := ATask.FilterRules;
     if ATask.PresetID > 0 then
       FQuery.ParamByName('preset_id').AsInteger := ATask.PresetID;
@@ -749,7 +806,7 @@ begin
     try
       FQuery.SQL.Text := 
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
         'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id';
       
       FQuery.ParamByName('id').AsInteger := ATaskID;
@@ -765,6 +822,10 @@ begin
         Result.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
         Result.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
         Result.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        if not FQuery.FieldByName('auto_resume').IsNull then
+          Result.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
+        else
+          Result.AutoResume := False;
         Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
         Result.PresetID := FQuery.FieldByName('preset_id').AsInteger;
         Result.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
@@ -797,7 +858,7 @@ begin
     try
       FQuery.SQL.Text := 
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
         'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name';
       
       FQuery.Open;
@@ -811,6 +872,10 @@ begin
         Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
         Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
         Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        if not FQuery.FieldByName('auto_resume').IsNull then
+          Task.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
+        else
+          Task.AutoResume := False;
         Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
         Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
         Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
@@ -852,7 +917,7 @@ begin
     try
       FQuery.SQL.Text := 
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-        'conflict_strategy, is_enabled, filter_rules, preset_id, ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
         'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
       
       FQuery.Open;
@@ -866,6 +931,10 @@ begin
         Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
         Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
         Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        if not FQuery.FieldByName('auto_resume').IsNull then
+          Task.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
+        else
+          Task.AutoResume := False;
         Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
         Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
         Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
@@ -889,6 +958,130 @@ begin
     except
       on E: Exception do
         LogError(TFmt('Database.GetEnabledSyncTasksFailedFmt', [E.Message]));
+    end;
+  finally
+    FDatabaseLock.Leave;
+    List.Free;
+  end;
+end;
+
+function TSyncDatabase.UpdateSyncTaskAutoResume(const ATaskID: Integer;
+  AAutoResume: Boolean): Boolean;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    try
+      FQuery.SQL.Text :=
+        'UPDATE sync_tasks SET auto_resume = :auto_resume, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
+      FQuery.ParamByName('id').AsInteger := ATaskID;
+      FQuery.ParamByName('auto_resume').AsBoolean := AAutoResume;
+      FQuery.ExecSQL;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError('UpdateSyncTaskAutoResume failed: ' + E.Message);
+        raise;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.UpsertCloudTask(const ATask: TCloudTaskRecord): Boolean;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    try
+      FQuery.SQL.Text :=
+        'INSERT INTO cloud_tasks (task_id, name, local_path, remote_path, is_enabled, payload_json, updated_at) ' +
+        'VALUES (:task_id, :name, :local_path, :remote_path, :is_enabled, :payload_json, CURRENT_TIMESTAMP) ' +
+        'ON CONFLICT(task_id) DO UPDATE SET ' +
+        'name = excluded.name, ' +
+        'local_path = excluded.local_path, ' +
+        'remote_path = excluded.remote_path, ' +
+        'is_enabled = excluded.is_enabled, ' +
+        'payload_json = excluded.payload_json, ' +
+        'updated_at = CURRENT_TIMESTAMP';
+      FQuery.ParamByName('task_id').AsString := ATask.TaskID;
+      FQuery.ParamByName('name').AsString := ATask.Name;
+      FQuery.ParamByName('local_path').AsString := ATask.LocalPath;
+      FQuery.ParamByName('remote_path').AsString := ATask.RemotePath;
+      FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
+      FQuery.ParamByName('payload_json').AsString := ATask.PayloadJSON;
+      FQuery.ExecSQL;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError('UpsertCloudTask failed: ' + E.Message);
+        raise;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.DeleteCloudTask(const ATaskID: string): Boolean;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    try
+      FQuery.SQL.Text := 'DELETE FROM cloud_tasks WHERE task_id = :task_id';
+      FQuery.ParamByName('task_id').AsString := ATaskID;
+      FQuery.ExecSQL;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError('DeleteCloudTask failed: ' + E.Message);
+        raise;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.GetAllCloudTasks: TArray<TCloudTaskRecord>;
+var
+  List: TList<TCloudTaskRecord>;
+  Task: TCloudTaskRecord;
+begin
+  List := TList<TCloudTaskRecord>.Create;
+  FDatabaseLock.Enter;
+  try
+    try
+      FQuery.SQL.Text :=
+        'SELECT task_id, name, local_path, remote_path, is_enabled, payload_json, created_at, updated_at ' +
+        'FROM cloud_tasks ORDER BY name';
+      FQuery.Open;
+      while not FQuery.Eof do
+      begin
+        Task.TaskID := FQuery.FieldByName('task_id').AsString;
+        Task.Name := FQuery.FieldByName('name').AsString;
+        Task.LocalPath := FQuery.FieldByName('local_path').AsString;
+        Task.RemotePath := FQuery.FieldByName('remote_path').AsString;
+        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
+        Task.PayloadJSON := FQuery.FieldByName('payload_json').AsString;
+        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
+        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+        List.Add(Task);
+        FQuery.Next;
+      end;
+      FQuery.Close;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError('GetAllCloudTasks failed: ' + E.Message);
+        raise;
+      end;
     end;
   finally
     FDatabaseLock.Leave;

@@ -228,6 +228,9 @@ begin
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
+  RectPanel.Stroke.Kind := TBrushKind.Solid;
+  RectPanel.Stroke.Color := TAppTheme.Border;
+  RectPanel.Stroke.Thickness := 1;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
   

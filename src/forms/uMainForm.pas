@@ -22,7 +22,7 @@ uses
   FMX.Ani,
   uNewLocalTaskForm
   {$IFDEF MSWINDOWS}
-  , FireDAC.UI.Intf, FireDAC.FMXUI.Wait, FireDAC.Stan.Intf, FireDAC.Comp.UI
+  , uTrayIcon
   {$ENDIF};
 
 type
@@ -72,12 +72,15 @@ type
     FTabSyncList: TTabItem;
     FTabMachineList: TTabItem;
     FTabLogWindow: TTabItem;
+    FTabFeatureIntro: TTabItem;
     FLogTabs: TTabControl;
     FTabLogAll: TTabItem;
     FTabLogSync: TTabItem;
     FTabLogMachine: TTabItem;
     FTabLogScreenShare: TTabItem;
     FTabLogError: TTabItem;
+    FFeatureIntroScroll: TVertScrollBox;
+    FFeatureIntroLayout: TLayout;
     FMemoLogSync: TMemo;
     FMemoLogMachine: TMemo;
     FMemoLogScreenShare: TMemo;
@@ -126,7 +129,7 @@ type
     FDeviceListItemMap: TDictionary<string, TListBoxItem>;
     FOnlineDeviceCount: Integer;
     {$IFDEF MSWINDOWS}
-    FFDGUIxWaitCursor: TFDGUIxWaitCursor;
+    FTrayIcon: TTrayIcon;
     {$ENDIF}
     procedure InitializeLanguage;
     procedure InitializeTaskManager;
@@ -152,8 +155,15 @@ type
     procedure CreateTaskPanel;
     procedure CreateRemoteTaskPanel;
     procedure CreateMachineActionBar;
+    procedure CreateFeatureIntroPage;
+    procedure CreateStatusBar;
+    procedure PopulateFeatureIntroPage;
     procedure CreateDeviceListBox;
     procedure CreateMachineStatusPanel;
+    procedure EnsureMachinePageCreated;
+    procedure EnsureRemoteSyncPageCreated;
+    procedure EnsureLogPageCreated;
+    procedure EnsureFeatureIntroPageCreated;
     procedure LoadDeviceViewMode;
     procedure ApplyDeviceViewMode;
     function IsSyncthingServiceReachable: Boolean;
@@ -258,6 +268,7 @@ type
     procedure HandleLocalTaskToggleClick(Sender: TObject);
     procedure HandleLocalTaskEditClick(Sender: TObject);
     procedure HandleLocalTaskDeleteClick(Sender: TObject);
+    procedure HandleRemoteTaskOpenFolderClick(Sender: TObject);
     procedure HandleRemoteTaskToggleClick(Sender: TObject);
     procedure HandleRemoteTaskDeleteClick(Sender: TObject);
     procedure HandleCardQuickShareClick(Sender: TObject);
@@ -279,6 +290,17 @@ type
     procedure HandleBackgroundRefreshTimer(Sender: TObject);
     procedure HandlePlaceholderActionClick(Sender: TObject);
     procedure Log(const AMessage: string; ALevel: Integer = 0);
+    procedure StartAllTasks;
+    procedure PauseAllTasks;
+    {$IFDEF MSWINDOWS}
+    procedure EnsureTrayIcon;
+    procedure HandleTrayToggle(Sender: TObject);
+    procedure HandleTrayShow(Sender: TObject);
+    procedure HandleTrayExit(Sender: TObject);
+    procedure HandleTrayStartAll(Sender: TObject);
+    procedure HandleTrayPauseAll(Sender: TObject);
+    procedure HandleTrayQueryTooltip(Sender: TObject; var ATooltip: string);
+    {$ENDIF}
     // --- Overlay Management ---
     procedure EnsureOverlayComponents;
     procedure ShowTransmitOverlay(const ADeviceID, ADeviceName: string;
@@ -391,12 +413,15 @@ begin
   FTabSyncList := nil;
   FTabMachineList := nil;
   FTabLogWindow := nil;
+  FTabFeatureIntro := nil;
   FLogTabs := nil;
   FTabLogAll := nil;
   FTabLogSync := nil;
   FTabLogMachine := nil;
   FTabLogScreenShare := nil;
   FTabLogError := nil;
+  FFeatureIntroScroll := nil;
+  FFeatureIntroLayout := nil;
   FMemoLogSync := nil;
   FMemoLogMachine := nil;
   FMemoLogScreenShare := nil;
@@ -414,6 +439,8 @@ begin
   FLblTaskTitle := nil;
   FLblTaskSummary := nil;
   FTaskListBox := nil;
+  StatusBar := nil;
+  LblStatusInfo := nil;
   FRemoteTaskPanel := nil;
   FLblRemoteTaskTitle := nil;
   FLblRemoteTaskSummary := nil;
@@ -421,9 +448,17 @@ begin
   FDeviceCardMap := TDictionary<string, TFrameDeviceCard>.Create;
   FDeviceListItemMap := TDictionary<string, TListBoxItem>.Create;
   FOnlineDeviceCount := 0;
+  {$IFDEF MSWINDOWS}
+  FTrayIcon := nil;
+  {$ENDIF}
 
   if Assigned(ScrollBoxDeviceFlow) then
+  begin
     ScrollBoxDeviceFlow.ClipChildren := True;
+    ScrollBoxDeviceFlow.Visible := False;
+  end;
+  if Assigned(LayoutLog) then
+    LayoutLog.Visible := False;
   if Assigned(OverlayRegion) then
     OverlayRegion.Visible := False;
 
@@ -432,27 +467,24 @@ begin
   FLocalTaskLogState := TDictionary<string, string>.Create;
   CreateInfoBanner;
   CreateMainTabs;
-  CreateLogTabs;
   CreateSyncTabs;
-  CreateMachineActionBar;
-  CreateDeviceListBox;
   CreateTaskPanel;
   CreateLocalSyncButton;
-  CreateRemoteTaskPanel;
   CreatePasteRemoteCommandButton;
+  CreateStatusBar;
   CreateBackgroundRefreshTimer;
-  {$IFDEF MSWINDOWS}
-  FFDGUIxWaitCursor := TFDGUIxWaitCursor.Create(Self);
-  {$ENDIF}
 
   AppendStartupTrace('FormCreate init-theme');
   TAppTheme.Initialize;
   ConfigureTopBar;
   ApplyTheme;
 
-  AppendStartupTrace('FormCreate init-language');
-  InitializeLanguage;
+  AppendStartupTrace('FormCreate apply-default-text');
+  ApplyLocalizedText;
   LoadDeviceViewMode;
+  {$IFDEF MSWINDOWS}
+  EnsureTrayIcon;
+  {$ENDIF}
 
   if Assigned(FBtnLocalSync) then
     FBtnLocalSync.OnClick := HandleHeaderLocalSyncClick;
@@ -478,17 +510,8 @@ begin
   AppendStartupTrace('FormCreate cleanup-temp');
   TAtomicWrite.CleanupAppTempFiles;
 
-  AppendStartupTrace('FormCreate placeholder');
-  Log(Tr('Main.UI.Loaded', 'Device-first interface loaded. Background services initialize on demand.'), 0);
-  try
-    AddPlaceholderCard;
-  except
-    on E: Exception do
-    begin
-      AppendStartupTrace('AddPlaceholderCard failed: ' + E.ClassName + ': ' + E.Message);
-      Log(TrFmt('Main.UI.PlaceholderCreateFailedFmt', 'Failed to create placeholder card: %s', [E.Message]), 2);
-    end;
-  end;
+  AppendStartupTrace('FormCreate placeholder deferred');
+  Log(Tr('Main.UI.Loaded', '主界面已加载，后台服务会按需初始化。'), 0);
 
   AppendStartupTrace('FormCreate statusbar');
   UpdateStatusBar;
@@ -496,6 +519,16 @@ begin
   RefreshRemoteTaskList;
   QueueStartupAutoInitialization;
   AppendStartupTrace('FormCreate end');
+
+  TThread.Queue(nil,
+    procedure
+    begin
+      if FIsDestroying then
+        Exit;
+      AppendStartupTrace('Deferred init-language begin');
+      InitializeLanguage;
+      AppendStartupTrace('Deferred init-language end');
+    end);
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
@@ -511,6 +544,9 @@ begin
   FreeAndNil(FScreenShareForm);
   FreeAndNil(FStatusPanelForm);
   FreeAndNil(FFlashWaitForm);
+  {$IFDEF MSWINDOWS}
+  FreeAndNil(FTrayIcon);
+  {$ENDIF}
   FreeAndNil(FQuickShareManager);
   if Assigned(FTaskManager) then
   begin
@@ -552,6 +588,7 @@ end;
 procedure TMainForm.InitializeLanguage;
 var
   UB: TUniBaseManager;
+  LangMode: string;
   Lang: string;
 begin
   UB := UniBase.Manager.UniBase;
@@ -559,17 +596,21 @@ begin
     Exit;
 
   ImportLanguageFiles;
+  LangMode := Trim(GetConfig('UI.LanguageMode', 'auto'));
   Lang := Trim(UB.I18n.CurrentLanguage);
   if Lang = '' then
     Lang := Trim(GetConfig('App.Language', ''));
   if Lang = '' then
     Lang := Trim(GetConfig('UI.Language', ''));
+  if (Lang = '') and SameText(LangMode, 'auto') then
+    Lang := 'zh-CN';
   if Lang = '' then
-    Lang := 'en-US';
+    Lang := 'zh-CN';
 
   SetConfig('UI.Language', Lang);
   SetConfig('App.Language', Lang);
-  UB.I18n.CurrentLanguage := Lang;
+  if not SameText(Trim(UB.I18n.CurrentLanguage), Lang) then
+    UB.I18n.CurrentLanguage := Lang;
   ApplyLocalizedText;
 end;
 
@@ -616,35 +657,22 @@ begin
   FTabSyncList := TTabItem.Create(Self);
   FTabSyncList.Parent := FMainTabs;
   FTabSyncList.Stored := False;
+  FTabSyncList.Text := Tr('Main.UI.TabSyncList', '同步列表');
 
   FTabMachineList := TTabItem.Create(Self);
   FTabMachineList.Parent := FMainTabs;
   FTabMachineList.Stored := False;
+  FTabMachineList.Text := Tr('Main.UI.TabMachineList', '机器列表');
 
   FTabLogWindow := TTabItem.Create(Self);
   FTabLogWindow.Parent := FMainTabs;
   FTabLogWindow.Stored := False;
+  FTabLogWindow.Text := Tr('Main.UI.TabLogWindow', '日志窗口');
 
-  if Assigned(ScrollBoxDeviceFlow) then
-  begin
-    ScrollBoxDeviceFlow.Parent := FTabMachineList;
-    ScrollBoxDeviceFlow.Align := TAlignLayout.Client;
-    ScrollBoxDeviceFlow.Margins.Left := 0;
-    ScrollBoxDeviceFlow.Margins.Top := 0;
-    ScrollBoxDeviceFlow.Margins.Right := 0;
-    ScrollBoxDeviceFlow.Margins.Bottom := 0;
-    ScrollBoxDeviceFlow.Visible := True;
-  end;
-
-  if Assigned(LayoutLog) then
-  begin
-    LayoutLog.Parent := FTabLogWindow;
-    LayoutLog.Align := TAlignLayout.Client;
-    LayoutLog.Margins.Left := 0;
-    LayoutLog.Margins.Top := 0;
-    LayoutLog.Margins.Right := 0;
-    LayoutLog.Margins.Bottom := 0;
-  end;
+  FTabFeatureIntro := TTabItem.Create(Self);
+  FTabFeatureIntro.Parent := FMainTabs;
+  FTabFeatureIntro.Stored := False;
+  FTabFeatureIntro.Text := Tr('Main.UI.TabFeatureIntro', '功能介绍');
 
   if Assigned(FMainTabs) and Assigned(FTabSyncList) then
     FMainTabs.ActiveTab := FTabSyncList;
@@ -669,10 +697,12 @@ begin
   FTabLocalSync := TTabItem.Create(Self);
   FTabLocalSync.Parent := FSyncTabs;
   FTabLocalSync.Stored := False;
+  FTabLocalSync.Text := Tr('Main.UI.TabLocalSyncTasks', '局域网同步任务');
 
   FTabRemoteSync := TTabItem.Create(Self);
   FTabRemoteSync.Parent := FSyncTabs;
   FTabRemoteSync.Stored := False;
+  FTabRemoteSync.Text := Tr('Main.UI.TabRemoteSyncTasks', '远程同步任务');
 
   FSyncTabs.ActiveTab := FTabLocalSync;
 end;
@@ -705,22 +735,27 @@ begin
   FTabLogAll := TTabItem.Create(Self);
   FTabLogAll.Parent := FLogTabs;
   FTabLogAll.Stored := False;
+  FTabLogAll.Text := Tr('Main.UI.LogTabAll', '全部');
 
   FTabLogSync := TTabItem.Create(Self);
   FTabLogSync.Parent := FLogTabs;
   FTabLogSync.Stored := False;
+  FTabLogSync.Text := Tr('Main.UI.LogTabSync', '同步');
 
   FTabLogMachine := TTabItem.Create(Self);
   FTabLogMachine.Parent := FLogTabs;
   FTabLogMachine.Stored := False;
+  FTabLogMachine.Text := Tr('Main.UI.LogTabMachine', '机器');
 
   FTabLogScreenShare := TTabItem.Create(Self);
   FTabLogScreenShare.Parent := FLogTabs;
   FTabLogScreenShare.Stored := False;
+  FTabLogScreenShare.Text := Tr('Main.UI.LogTabScreenShare', '屏幕共享');
 
   FTabLogError := TTabItem.Create(Self);
   FTabLogError.Parent := FLogTabs;
   FTabLogError.Stored := False;
+  FTabLogError.Text := Tr('Main.UI.LogTabError', '错误');
 
   if Assigned(MemoLog) then
   begin
@@ -738,6 +773,7 @@ begin
   FMemoLogScreenShare := CreateLogMemo(FTabLogScreenShare);
   FMemoLogError := CreateLogMemo(FTabLogError);
   FLogTabs.ActiveTab := FTabLogAll;
+  ApplyTheme;
 end;
 
 procedure TMainForm.CreateMachineActionBar;
@@ -763,6 +799,10 @@ begin
   FBtnMachineImport.Width := 132;
   FBtnMachineImport.Height := 34;
   FBtnMachineImport.Stored := False;
+  FBtnMachineImport.Text := Tr('Main.UI.ImportRemoteSync', '导入远程同步');
+  FBtnMachineImport.Hint := Tr('Main.UI.ImportRemoteSyncHint',
+    '从剪贴板导入远程同步邀请');
+  FBtnMachineImport.ShowHint := True;
 
   FBtnMachineAdd := TButton.Create(Self);
   FBtnMachineAdd.Parent := FMachineActionBar;
@@ -771,15 +811,69 @@ begin
   FBtnMachineAdd.Width := 124;
   FBtnMachineAdd.Height := 34;
   FBtnMachineAdd.Stored := False;
+  FBtnMachineAdd.Text := Tr('Main.UI.AddMachine', '添加机器');
+  FBtnMachineAdd.Hint := Tr('Main.UI.AddMachineHint',
+    '在机器列表中添加或管理另一台电脑');
+  FBtnMachineAdd.ShowHint := True;
 
   CreateMachineStatusPanel;
+  if Assigned(FLblMachineStatusTitle) then
+    FLblMachineStatusTitle.Text := Tr('Main.UI.LocalMachineStatusTitle', '本机 Syncthing 状态');
 
   if Assigned(ScrollBoxDeviceFlow) then
   begin
     ScrollBoxDeviceFlow.Parent := FMachinePageLayout;
     ScrollBoxDeviceFlow.Align := TAlignLayout.Client;
     ScrollBoxDeviceFlow.Margins.Top := 8;
+    ScrollBoxDeviceFlow.Visible := True;
   end;
+
+  ApplyTheme;
+  UpdateMachineStatusSummary;
+end;
+
+procedure TMainForm.CreateFeatureIntroPage;
+begin
+  if Assigned(FFeatureIntroScroll) or not Assigned(FTabFeatureIntro) then
+    Exit;
+
+  FFeatureIntroScroll := TVertScrollBox.Create(Self);
+  FFeatureIntroScroll.Parent := FTabFeatureIntro;
+  FFeatureIntroScroll.Align := TAlignLayout.Client;
+  FFeatureIntroScroll.Stored := False;
+  FFeatureIntroScroll.ShowScrollBars := True;
+
+  FFeatureIntroLayout := TLayout.Create(Self);
+  FFeatureIntroLayout.Parent := FFeatureIntroScroll;
+  FFeatureIntroLayout.Align := TAlignLayout.Top;
+  FFeatureIntroLayout.Stored := False;
+  FFeatureIntroLayout.Height := 32;
+
+  PopulateFeatureIntroPage;
+end;
+
+procedure TMainForm.CreateStatusBar;
+begin
+  if Assigned(StatusBar) or not Assigned(LayoutRoot) then
+    Exit;
+
+  StatusBar := TLayout.Create(Self);
+  StatusBar.Parent := LayoutRoot;
+  StatusBar.Align := TAlignLayout.Bottom;
+  StatusBar.Height := 24;
+  StatusBar.Stored := False;
+  StatusBar.Margins.Left := 20;
+  StatusBar.Margins.Right := 20;
+  StatusBar.Margins.Bottom := 8;
+
+  LblStatusInfo := TLabel.Create(Self);
+  LblStatusInfo.Parent := StatusBar;
+  LblStatusInfo.Align := TAlignLayout.Client;
+  LblStatusInfo.Stored := False;
+  LblStatusInfo.StyledSettings := [];
+  LblStatusInfo.HitTest := True;
+  LblStatusInfo.Text := Tr('Main.UI.StatusPending',
+    '总任务 0 | 运行 0 | 暂停 0 | 在线设备 0 | 服务待初始化');
 end;
 
 procedure TMainForm.CreateMachineStatusPanel;
@@ -816,6 +910,216 @@ begin
   FLblMachineStatusSummary.StyledSettings := [];
   FLblMachineStatusSummary.WordWrap := True;
   FLblMachineStatusSummary.HitTest := False;
+end;
+
+procedure TMainForm.EnsureMachinePageCreated;
+begin
+  if not Assigned(FMachineActionBar) then
+    CreateMachineActionBar;
+  if not Assigned(FDeviceListBox) then
+    CreateDeviceListBox;
+  if Assigned(ScrollBoxDeviceFlow) and (ScrollBoxDeviceFlow.Parent <> FMachinePageLayout) then
+  begin
+    ScrollBoxDeviceFlow.Parent := FMachinePageLayout;
+    ScrollBoxDeviceFlow.Align := TAlignLayout.Client;
+    ScrollBoxDeviceFlow.Margins.Top := 8;
+    ScrollBoxDeviceFlow.Visible := True;
+  end;
+  ApplyDeviceViewMode;
+end;
+
+procedure TMainForm.EnsureRemoteSyncPageCreated;
+begin
+  if not Assigned(FRemoteTaskPanel) then
+    CreateRemoteTaskPanel;
+end;
+
+procedure TMainForm.EnsureLogPageCreated;
+begin
+  if not Assigned(FLogTabs) then
+  begin
+    if Assigned(LayoutLog) and Assigned(FTabLogWindow) then
+    begin
+      LayoutLog.Parent := FTabLogWindow;
+      LayoutLog.Align := TAlignLayout.Client;
+      LayoutLog.Margins.Left := 0;
+      LayoutLog.Margins.Top := 0;
+      LayoutLog.Margins.Right := 0;
+      LayoutLog.Margins.Bottom := 0;
+      LayoutLog.Visible := True;
+    end;
+    CreateLogTabs;
+  end;
+end;
+
+procedure TMainForm.EnsureFeatureIntroPageCreated;
+begin
+  if not Assigned(FFeatureIntroScroll) then
+    CreateFeatureIntroPage;
+end;
+
+procedure TMainForm.PopulateFeatureIntroPage;
+var
+  TopPos: Single;
+
+  procedure ClearIntroContent;
+  begin
+    while Assigned(FFeatureIntroLayout) and (FFeatureIntroLayout.ControlsCount > 0) do
+      FFeatureIntroLayout.Controls[0].Free;
+  end;
+
+  procedure AddHero;
+  var
+    Card: TRectangle;
+    TitleLabel: TLabel;
+    BodyLabel: TLabel;
+  begin
+    Card := TRectangle.Create(Self);
+    Card.Parent := FFeatureIntroLayout;
+    Card.Position.X := 0;
+    Card.Position.Y := TopPos;
+    Card.Width := FFeatureIntroLayout.Width;
+    Card.Height := 152;
+    Card.Stored := False;
+    Card.Fill.Color := TAppTheme.BgCard;
+    Card.Stroke.Color := TAppTheme.Border;
+    Card.XRadius := 14;
+    Card.YRadius := 14;
+
+    TitleLabel := TLabel.Create(Self);
+    TitleLabel.Parent := Card;
+    TitleLabel.Position.X := 18;
+    TitleLabel.Position.Y := 18;
+    TitleLabel.Width := 760;
+    TitleLabel.Height := 30;
+    TitleLabel.Stored := False;
+    TitleLabel.StyledSettings := [];
+    TitleLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+    TitleLabel.TextSettings.Font.Size := 20;
+    TitleLabel.TextSettings.Font.Style := [TFontStyle.fsBold];
+    TitleLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
+    TitleLabel.WordWrap := True;
+    TitleLabel.Text := Tr('Main.UI.FeatureIntroHeroTitle',
+      '一套界面，打通局域网同步、远程同步、快传、链式代理和分享屏幕');
+    TitleLabel.HitTest := False;
+
+    BodyLabel := TLabel.Create(Self);
+    BodyLabel.Parent := Card;
+    BodyLabel.Position.X := 18;
+    BodyLabel.Position.Y := 58;
+    BodyLabel.Width := 780;
+    BodyLabel.Height := 72;
+    BodyLabel.Stored := False;
+    BodyLabel.StyledSettings := [];
+    BodyLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+    BodyLabel.TextSettings.Font.Size := 12;
+    BodyLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
+    BodyLabel.WordWrap := True;
+    BodyLabel.Text := Tr('Main.UI.FeatureIntroHeroBody',
+      '全能同步把本机文件夹同步、多机器协作、代理机/消费机链式代理、快传与分享屏幕放进同一套工作流里。用户不需要在多个工具之间切换，就能看清当前设备、任务和链路是否在线。');
+    BodyLabel.HitTest := False;
+
+    TopPos := TopPos + Card.Height + 14;
+  end;
+
+  procedure AddCard(const ATitleKey, ATitleDefault, ABodyKey, ABodyDefault: string;
+    const AAccentColor: TAlphaColor);
+  var
+    Card: TRectangle;
+    Accent: TRectangle;
+    TitleLabel: TLabel;
+    BodyLabel: TLabel;
+  begin
+    Card := TRectangle.Create(Self);
+    Card.Parent := FFeatureIntroLayout;
+    Card.Position.X := 0;
+    Card.Position.Y := TopPos;
+    Card.Width := FFeatureIntroLayout.Width;
+    Card.Height := 96;
+    Card.Stored := False;
+    Card.Fill.Color := TAppTheme.BgCard;
+    Card.Stroke.Color := TAppTheme.Border;
+    Card.XRadius := 12;
+    Card.YRadius := 12;
+
+    Accent := TRectangle.Create(Self);
+    Accent.Parent := Card;
+    Accent.Position.X := 0;
+    Accent.Position.Y := 0;
+    Accent.Width := 6;
+    Accent.Height := Card.Height;
+    Accent.Stored := False;
+    Accent.Fill.Color := AAccentColor;
+    Accent.Stroke.Kind := TBrushKind.None;
+    Accent.XRadius := 12;
+    Accent.YRadius := 12;
+
+    TitleLabel := TLabel.Create(Self);
+    TitleLabel.Parent := Card;
+    TitleLabel.Position.X := 20;
+    TitleLabel.Position.Y := 14;
+    TitleLabel.Width := 760;
+    TitleLabel.Height := 22;
+    TitleLabel.Stored := False;
+    TitleLabel.StyledSettings := [];
+    TitleLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+    TitleLabel.TextSettings.Font.Size := 14;
+    TitleLabel.TextSettings.Font.Style := [TFontStyle.fsBold];
+    TitleLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
+    TitleLabel.Text := Tr(ATitleKey, ATitleDefault);
+    TitleLabel.HitTest := False;
+
+    BodyLabel := TLabel.Create(Self);
+    BodyLabel.Parent := Card;
+    BodyLabel.Position.X := 20;
+    BodyLabel.Position.Y := 42;
+    BodyLabel.Width := 780;
+    BodyLabel.Height := 38;
+    BodyLabel.Stored := False;
+    BodyLabel.StyledSettings := [];
+    BodyLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+    BodyLabel.TextSettings.Font.Size := 11;
+    BodyLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
+    BodyLabel.WordWrap := True;
+    BodyLabel.Text := Tr(ABodyKey, ABodyDefault);
+    BodyLabel.HitTest := False;
+
+    TopPos := TopPos + Card.Height + 12;
+  end;
+
+begin
+  if not Assigned(FFeatureIntroLayout) or not Assigned(FTabFeatureIntro) then
+    Exit;
+
+  FFeatureIntroLayout.Width := FTabFeatureIntro.Width - 24;
+  if FFeatureIntroLayout.Width < 720 then
+    FFeatureIntroLayout.Width := 720;
+  ClearIntroContent;
+  TopPos := 0;
+
+  AddHero;
+  AddCard('Main.UI.FeatureIntroSyncTitle', '同步列表一眼看清',
+    'Main.UI.FeatureIntroSyncBody',
+    '同步列表拆分为局域网同步任务和远程同步任务。每个任务行直接展示状态、最近同步时间和常用操作，便于判断它到底是在运行、首次扫描，还是需要处理。',
+    $FF0EA5E9);
+  AddCard('Main.UI.FeatureIntroMachinesTitle', '机器列表就是远程能力入口',
+    'Main.UI.FeatureIntroMachinesBody',
+    '机器列表集中展示在线状态、本机 Syncthing 服务状态、添加机器、导入远程同步和复制设备 ID，用户不再需要猜“其它电脑”按钮到底属于哪里。',
+    $FF10B981);
+  AddCard('Main.UI.FeatureIntroProxyTitle', '代理机/消费机链式代理',
+    'Main.UI.FeatureIntroProxyBody',
+    '一台机器可作为代理机输出海外代理，另一台消费机按规则把目标流量转给它。链式代理状态直接显示在主界面顶部，便于确认是否真正可用。',
+    $FFF59E0B);
+  AddCard('Main.UI.FeatureIntroFastTitle', '快传与分享屏幕不打断协作',
+    'Main.UI.FeatureIntroFastBody',
+    '不需要建同步任务时，可直接做临时快传；需要协作时，可把本机屏幕分享给指定机器。两个能力都围绕“机器”工作流展开，不再各自为战。',
+    $FF8B5CF6);
+  AddCard('Main.UI.FeatureIntroLogTitle', '日志按场景分类，排障更快',
+    'Main.UI.FeatureIntroLogBody',
+    '日志窗口分为全部、同步、机器、屏幕共享和错误。用户可以直接定位是哪条链路出问题，而不是在一大段混合日志里盲找。',
+    $FFEF4444);
+
+  FFeatureIntroLayout.Height := TopPos + 8;
 end;
 
 procedure TMainForm.InitializeTaskManager;
@@ -915,35 +1219,37 @@ end;
 
 procedure TMainForm.ApplyLocalizedText;
 begin
-  Caption := Tr('App.Name', 'OmniSync');
+  Caption := Tr('App.Name', '全能同步');
   if Assigned(LblLogo) then
-    LblLogo.Text := Tr('App.Name', 'OmniSync');
+    LblLogo.Text := Tr('App.Name', '全能同步');
   if Assigned(FTabSyncList) then
-    FTabSyncList.Text := Tr('Main.UI.TabSyncList', 'Sync List');
+    FTabSyncList.Text := Tr('Main.UI.TabSyncList', '同步列表');
   if Assigned(FTabMachineList) then
-    FTabMachineList.Text := Tr('Main.UI.TabMachineList', 'Machine List');
+    FTabMachineList.Text := Tr('Main.UI.TabMachineList', '机器列表');
   if Assigned(FTabLogWindow) then
-    FTabLogWindow.Text := Tr('Main.UI.TabLogWindow', 'Log Window');
+    FTabLogWindow.Text := Tr('Main.UI.TabLogWindow', '日志窗口');
+  if Assigned(FTabFeatureIntro) then
+    FTabFeatureIntro.Text := Tr('Main.UI.TabFeatureIntro', '功能介绍');
   if Assigned(FTabLogAll) then
-    FTabLogAll.Text := Tr('Main.UI.LogTabAll', 'All');
+    FTabLogAll.Text := Tr('Main.UI.LogTabAll', '全部');
   if Assigned(FTabLogSync) then
-    FTabLogSync.Text := Tr('Main.UI.LogTabSync', 'Sync');
+    FTabLogSync.Text := Tr('Main.UI.LogTabSync', '同步');
   if Assigned(FTabLogMachine) then
-    FTabLogMachine.Text := Tr('Main.UI.LogTabMachine', 'Machine');
+    FTabLogMachine.Text := Tr('Main.UI.LogTabMachine', '机器');
   if Assigned(FTabLogScreenShare) then
-    FTabLogScreenShare.Text := Tr('Main.UI.LogTabScreenShare', 'Screen Share');
+    FTabLogScreenShare.Text := Tr('Main.UI.LogTabScreenShare', '屏幕共享');
   if Assigned(FTabLogError) then
-    FTabLogError.Text := Tr('Main.UI.LogTabError', 'Error');
+    FTabLogError.Text := Tr('Main.UI.LogTabError', '错误');
   if Assigned(FTabLocalSync) then
-    FTabLocalSync.Text := Tr('Main.UI.TabLocalSyncTasks', 'Local Sync Tasks');
+    FTabLocalSync.Text := Tr('Main.UI.TabLocalSyncTasks', '局域网同步任务');
   if Assigned(FTabRemoteSync) then
-    FTabRemoteSync.Text := Tr('Main.UI.TabRemoteSyncTasks', 'Remote Sync Tasks');
+    FTabRemoteSync.Text := Tr('Main.UI.TabRemoteSyncTasks', '远程同步任务');
   if Assigned(FLblTaskTitle) then
-    FLblTaskTitle.Text := Tr('Main.UI.LocalTasksTitle', 'Local Sync Tasks');
+    FLblTaskTitle.Text := Tr('Main.UI.LocalTasksTitle', '局域网同步任务');
   if Assigned(FLblRemoteTaskTitle) then
-    FLblRemoteTaskTitle.Text := Tr('Main.UI.RemoteTasksTitle', 'Remote Sync Tasks');
+    FLblRemoteTaskTitle.Text := Tr('Main.UI.RemoteTasksTitle', '远程同步任务');
   if Assigned(FLblMachineStatusTitle) then
-    FLblMachineStatusTitle.Text := Tr('Main.UI.LocalMachineStatusTitle', 'Local Syncthing Status');
+    FLblMachineStatusTitle.Text := Tr('Main.UI.LocalMachineStatusTitle', '本机 Syncthing 状态');
   if Assigned(FLblTaskSummary) then
   begin
     FLblTaskSummary.Hint := Tr('Main.UI.TaskSummaryHint',
@@ -952,59 +1258,61 @@ begin
   end;
   if Assigned(FBtnLocalSync) then
   begin
-    FBtnLocalSync.Text := Tr('Main.UI.LocalSync', 'Local Sync');
+    FBtnLocalSync.Text := Tr('Main.UI.LocalSync', '本机同步');
     FBtnLocalSync.Hint := Tr('Main.UI.LocalSyncHint',
       'Create a sync task between two folders on this PC');
     FBtnLocalSync.ShowHint := True;
   end;
   if Assigned(FBtnPasteRemoteCommand) then
   begin
-    FBtnPasteRemoteCommand.Text := Tr('Main.UI.ImportRemoteSync', 'Import Remote Sync');
+    FBtnPasteRemoteCommand.Text := Tr('Main.UI.ImportRemoteSync', '导入远程同步');
     FBtnPasteRemoteCommand.Hint := Tr('Main.UI.ImportRemoteSyncHint',
       'Import a remote sync invitation from the clipboard');
     FBtnPasteRemoteCommand.ShowHint := True;
   end;
   if Assigned(FBtnMachineAdd) then
   begin
-    FBtnMachineAdd.Text := Tr('Main.UI.AddMachine', 'Add Machine');
+    FBtnMachineAdd.Text := Tr('Main.UI.AddMachine', '添加机器');
     FBtnMachineAdd.Hint := Tr('Main.UI.AddMachineHint',
       'Add or manage another computer in the machine list');
     FBtnMachineAdd.ShowHint := True;
   end;
   if Assigned(FBtnMachineImport) then
   begin
-    FBtnMachineImport.Text := Tr('Main.UI.ImportRemoteSync', 'Import Remote Sync');
+    FBtnMachineImport.Text := Tr('Main.UI.ImportRemoteSync', '导入远程同步');
     FBtnMachineImport.Hint := Tr('Main.UI.ImportRemoteSyncHint',
       'Import a remote sync invitation from the clipboard');
     FBtnMachineImport.ShowHint := True;
   end;
   if Assigned(BtnAddDevice) then
   begin
-    BtnAddDevice.Text := Tr('Nav.ScreenShare', 'Share Screen');
+    BtnAddDevice.Text := Tr('Nav.ScreenShare', '分享屏幕');
     BtnAddDevice.Hint := Tr('Nav.ScreenShareDesc',
       'Share your local screen with other devices');
     BtnAddDevice.ShowHint := True;
   end;
   if Assigned(BtnWebDrop) then
   begin
-    BtnWebDrop.Text := Tr('Main.UI.CopyLocalDeviceID', 'Copy Local ID');
+    BtnWebDrop.Text := Tr('Main.UI.CopyLocalDeviceID', '复制本机ID');
     BtnWebDrop.Hint := Tr('Main.UI.CopyLocalDeviceIDHint',
       'Copy this computer device ID to the clipboard');
     BtnWebDrop.ShowHint := True;
   end;
   if Assigned(BtnSettings) then
   begin
-    BtnSettings.Text := Tr('Nav.Settings', 'Settings');
+    BtnSettings.Text := Tr('Nav.Settings', '设置');
     BtnSettings.Hint := Tr('Main.UI.SettingsHint',
       'Open app, path and device service settings');
     BtnSettings.ShowHint := True;
   end;
   if Assigned(LblLogTitle) then
-    LblLogTitle.Text := Tr('Main.UI.LogTitle', 'Realtime Log');
+    LblLogTitle.Text := Tr('Main.UI.LogTitle', '实时日志');
   if Assigned(LblBtnClearLog) then
-    LblBtnClearLog.Text := Tr('Common.Clear', 'Clear');
+    LblBtnClearLog.Text := Tr('Common.Clear', '清空');
   if Assigned(LblBtnExportLog) then
-    LblBtnExportLog.Text := Tr('Common.Export', 'Export');
+    LblBtnExportLog.Text := Tr('Common.Export', '导出');
+  if Assigned(FFeatureIntroScroll) then
+    PopulateFeatureIntroPage;
   RefreshLocalTaskList;
   RefreshRemoteTaskList;
   UpdateTaskSummary;
@@ -1276,7 +1584,7 @@ begin
   if Assigned(FTaskListBox) then
     FTaskListBox.ItemHeight := 52;
   if Assigned(FRemoteTaskListBox) then
-    FRemoteTaskListBox.ItemHeight := 58;
+    FRemoteTaskListBox.ItemHeight := 52;
 end;
 
 procedure TMainForm.CheckSyncthingStatus;
@@ -1364,14 +1672,22 @@ begin
           begin
             AppendStartupTrace('Startup auto-init ui-refresh');
             Log(Tr('Main.UI.AutoInitCompleted', 'Background services are ready.'), 0);
-            RefreshDeviceCards;
+            if Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList) then
+            begin
+              EnsureMachinePageCreated;
+              RefreshDeviceCards;
+            end;
           end
           else
           begin
             AppendStartupTrace('Startup auto-init ui-refresh-timeout');
             Log(Tr('Main.UI.AutoInitWaiting',
               'Background services are still starting. The device list will refresh automatically when ready.'), 1);
-            RefreshDeviceCards;
+            if Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList) then
+            begin
+              EnsureMachinePageCreated;
+              RefreshDeviceCards;
+            end;
           end;
 
           UpdateSelfStatus;
@@ -1392,7 +1708,7 @@ begin
   FBtnLocalSync.Width := 118;
   FBtnLocalSync.Height := 28;
   FBtnLocalSync.Stored := False;
-  FBtnLocalSync.Text := 'Local Sync';
+  FBtnLocalSync.Text := Tr('Main.UI.LocalSync', '本机同步');
 end;
 
 procedure TMainForm.CreatePasteRemoteCommandButton;
@@ -1433,7 +1749,7 @@ begin
   FLblTaskTitle.Stored := False;
   FLblTaskTitle.StyledSettings := [];
   FLblTaskTitle.HitTest := False;
-  FLblTaskTitle.Text := 'Local Tasks';
+  FLblTaskTitle.Text := Tr('Main.UI.LocalTasksTitle', '局域网同步任务');
 
   FLblTaskSummary := TLabel.Create(Self);
   FLblTaskSummary.Parent := FTaskPanel;
@@ -1445,7 +1761,7 @@ begin
   FLblTaskSummary.StyledSettings := [];
   FLblTaskSummary.HitTest := True;
   FLblTaskSummary.ShowHint := True;
-  FLblTaskSummary.Text := 'Waiting for local task service...';
+  FLblTaskSummary.Text := Tr('Main.UI.TaskSummaryPending', '正在等待本机同步服务...');
 
   FTaskListBox := TListBox.Create(Self);
   FTaskListBox.Parent := FTaskPanel;
@@ -1488,7 +1804,7 @@ begin
   FLblRemoteTaskTitle.Stored := False;
   FLblRemoteTaskTitle.StyledSettings := [];
   FLblRemoteTaskTitle.HitTest := False;
-  FLblRemoteTaskTitle.Text := 'Remote Sync Tasks';
+  FLblRemoteTaskTitle.Text := Tr('Main.UI.RemoteTasksTitle', '远程同步任务');
 
   FLblRemoteTaskSummary := TLabel.Create(Self);
   FLblRemoteTaskSummary.Parent := FRemoteTaskPanel;
@@ -1499,7 +1815,7 @@ begin
   FLblRemoteTaskSummary.Stored := False;
   FLblRemoteTaskSummary.StyledSettings := [];
   FLblRemoteTaskSummary.HitTest := False;
-  FLblRemoteTaskSummary.Text := 'Waiting for remote sync tasks...';
+  FLblRemoteTaskSummary.Text := Tr('Main.UI.RemoteTaskSummaryPending', '正在等待远程同步任务...');
 
   FRemoteTaskListBox := TListBox.Create(Self);
   FRemoteTaskListBox.Parent := FRemoteTaskPanel;
@@ -1608,17 +1924,17 @@ function TMainForm.GetServiceStateText: string;
 begin
   case GetServiceHealthState of
     shMissing:
-      Result := Tr('Main.UI.ServiceStateMissing', 'Missing');
+      Result := Tr('Main.UI.ServiceStateMissing', '未找到');
     shStarting:
-      Result := Tr('Main.UI.ServiceStateStarting', 'Starting');
+      Result := Tr('Main.UI.ServiceStateStarting', '启动中');
     shConnecting:
-      Result := Tr('Main.UI.ServiceStateConnecting', 'Connecting');
+      Result := Tr('Main.UI.ServiceStateConnecting', '连接中');
     shApiError:
-      Result := Tr('Main.UI.ServiceStateError', 'Needs attention');
+      Result := Tr('Main.UI.ServiceStateError', '需处理');
     shReady:
-      Result := Tr('Main.UI.ServiceStateReady', 'Ready');
+      Result := Tr('Main.UI.ServiceStateReady', '已就绪');
   else
-    Result := Tr('Main.UI.ServiceStatePending', 'Pending');
+    Result := Tr('Main.UI.ServiceStatePending', '待初始化');
   end;
 end;
 
@@ -1640,7 +1956,7 @@ var
 begin
   Settings := TRemoteProxySettings.LoadFromConfig;
   if not Settings.ShareEnabled and not Settings.ClientEnabled then
-    Exit(Tr('Main.UI.ProxyChainDisabled', 'Proxy chain: disabled'));
+    Exit(Tr('Main.UI.ProxyChainDisabled', '链式代理: 未启用'));
 
   Parts := TStringList.Create;
   try
@@ -1650,13 +1966,13 @@ begin
     if Settings.ShareEnabled then
     begin
       if Assigned(FRemoteProxyRuntime) and FRemoteProxyRuntime.HasHostService then
-        StateText := Tr('Main.UI.ProxyChainStateRunning', 'running')
+        StateText := Tr('Main.UI.ProxyChainStateRunning', '运行中')
       else if IsSyncthingServiceConnected then
-        StateText := Tr('Main.UI.ProxyChainStateConfigured', 'configured')
+        StateText := Tr('Main.UI.ProxyChainStateConfigured', '已配置')
       else
-        StateText := Tr('Main.UI.ProxyChainStatePending', 'pending');
+        StateText := Tr('Main.UI.ProxyChainStatePending', '待就绪');
 
-      Parts.Add(TrFmt('Main.UI.ProxyChainHostFmt', 'Host %s %s:%d',
+      Parts.Add(TrFmt('Main.UI.ProxyChainHostFmt', '代理机 %s %s:%d',
         [StateText, Settings.ShareTargetHost, Settings.ShareTargetPort]));
     end;
 
@@ -1665,20 +1981,20 @@ begin
       ListenPort := Settings.ClientListenPort;
       if Assigned(FRemoteProxyRuntime) and FRemoteProxyRuntime.HasClientService then
       begin
-        StateText := Tr('Main.UI.ProxyChainStateRunning', 'running');
+        StateText := Tr('Main.UI.ProxyChainStateRunning', '运行中');
         ListenPort := FRemoteProxyRuntime.GetClientEffectiveListenPort;
       end
       else if IsSyncthingServiceConnected then
-        StateText := Tr('Main.UI.ProxyChainStateConfigured', 'configured')
+        StateText := Tr('Main.UI.ProxyChainStateConfigured', '已配置')
       else
-        StateText := Tr('Main.UI.ProxyChainStatePending', 'pending');
+        StateText := Tr('Main.UI.ProxyChainStatePending', '待就绪');
 
-      Parts.Add(TrFmt('Main.UI.ProxyChainClientFmt', 'Consumer %s %s:%d -> %s',
+      Parts.Add(TrFmt('Main.UI.ProxyChainClientFmt', '消费机 %s %s:%d -> %s',
         [StateText, Settings.ClientListenHost, ListenPort,
          ShortDisplayDeviceID(Settings.ClientDeviceID)]));
     end;
 
-    Result := TrFmt('Main.UI.ProxyChainSummaryFmt', 'Proxy chain: %s',
+    Result := TrFmt('Main.UI.ProxyChainSummaryFmt', '链式代理: %s',
       [StringReplace(Parts.DelimitedText, '|', ' | ', [rfReplaceAll])]);
   finally
     Parts.Free;
@@ -1782,47 +2098,47 @@ begin
 
   if HealthState = shPending then
   begin
-    ATitle := Tr('Main.UI.ServiceStartingTitle', 'Preparing Other Computers');
+    ATitle := Tr('Main.UI.ServiceStartingTitle', '正在准备机器列表');
     AHint := Tr('Main.UI.ServiceStartingHint',
-      'This area shows other computers and device status. The background service is still starting and will load here automatically.');
+      '这里用于显示机器和设备状态。后台服务仍在启动，准备好后会自动加载。');
     Exit;
   end;
 
   if HealthState = shMissing then
   begin
-    ATitle := Tr('Main.UI.ServiceMissingTitle', 'Cannot Show Other Computers');
+    ATitle := Tr('Main.UI.ServiceMissingTitle', '暂时无法显示机器列表');
     AHint := Tr('Main.UI.ServiceMissingHint',
-      'Syncthing is not available yet. This area is used to show other computers, not a separate page. Please check the service path in Settings.');
+      '尚未找到 Syncthing。这里用于显示机器列表，请到设置中检查服务路径。');
     if DetailText <> '' then
-      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', 'Reason: %s', [DetailText]);
+      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
     Exit;
   end;
 
   if HealthState = shApiError then
   begin
-    ATitle := Tr('Main.UI.ServiceApiErrorTitle', 'Device Service Needs Attention');
+    ATitle := Tr('Main.UI.ServiceApiErrorTitle', '设备服务需要处理');
     AHint := Tr('Main.UI.ServiceApiErrorHint',
-      'Syncthing is already running, but OmniSync could not finish connecting to its API. Check the API address, config and key in Settings, then retry.');
+      'Syncthing 已启动，但 OmniSync 尚未完成 API 连接。请到设置中检查 API 地址、配置目录与密钥。');
     if DetailText <> '' then
-      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', 'Reason: %s', [DetailText]);
+      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
     Exit;
   end;
 
   if HealthState = shConnecting then
   begin
-    ATitle := Tr('Main.UI.ServiceConnectingTitle', 'Connecting Other Computers');
+    ATitle := Tr('Main.UI.ServiceConnectingTitle', '正在连接机器列表');
     AHint := Tr('Main.UI.ServiceConnectingHint',
-      'The device service is running and OmniSync is connecting to it. Other computers will appear here after the connection is ready.');
+      '设备服务已启动，OmniSync 正在连接它。连接完成后，这里会显示机器列表。');
     if DetailText <> '' then
-      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', 'Reason: %s', [DetailText]);
+      AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
     Exit;
   end;
 
-  ATitle := Tr('Main.UI.ServiceStartingTitle', 'Preparing Other Computers');
+  ATitle := Tr('Main.UI.ServiceStartingTitle', '正在准备机器列表');
   AHint := Tr('Main.UI.ServiceStartingHint',
-    'This area shows other computers and device status. The background service is still starting and will load here automatically.');
+    '这里用于显示机器和设备状态。后台服务仍在启动，准备好后会自动加载。');
   if DetailText <> '' then
-    AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', 'Reason: %s', [DetailText]);
+    AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
 end;
 
 function TMainForm.GetLocalDeviceID: string;
@@ -2009,11 +2325,11 @@ begin
   Card.Margins.Bottom := 16;
 
   if ADevice.Connected then
-    StatusText := Tr('Main.UI.DeviceOnline', 'Online')
+    StatusText := Tr('Main.UI.DeviceOnline', '在线')
   else if ADevice.Paused then
-    StatusText := Tr('Main.UI.DevicePaused', 'Paused')
+    StatusText := Tr('Main.UI.DevicePaused', '已暂停')
   else
-    StatusText := Tr('Main.UI.DeviceOffline', 'Offline');
+    StatusText := Tr('Main.UI.DeviceOffline', '离线');
 
   Card.SetDeviceInfo(ADevice.DeviceID, ADevice.Name, 'computer', StatusText);
   Card.ActionsEnabled := ADevice.DeviceID <> '';
@@ -2049,11 +2365,11 @@ begin
     Exit;
 
   if ADevice.Connected then
-    StatusText := Tr('Main.UI.DeviceOnline', 'Online')
+    StatusText := Tr('Main.UI.DeviceOnline', '在线')
   else if ADevice.Paused then
-    StatusText := Tr('Main.UI.DevicePaused', 'Paused')
+    StatusText := Tr('Main.UI.DevicePaused', '已暂停')
   else
-    StatusText := Tr('Main.UI.DeviceOffline', 'Offline');
+    StatusText := Tr('Main.UI.DeviceOffline', '离线');
 
   Item := TListBoxItem.Create(FDeviceListBox);
   Item.Parent := FDeviceListBox;
@@ -2113,7 +2429,7 @@ begin
   if ADevice.DeviceID <> '' then
     DetailLabel.Text := Copy(ADevice.DeviceID, 1, 12) + '...'
   else
-    DetailLabel.Text := Tr('Main.UI.DevicePending', 'Pending');
+    DetailLabel.Text := Tr('Main.UI.DevicePending', '待处理');
   DetailLabel.HitTest := False;
 
   ButtonLayout := TLayout.Create(Item);
@@ -2172,9 +2488,9 @@ begin
   BtnCopyID.Position.Y := 28;
   BtnCopyID.Width := 72;
   BtnCopyID.Height := 26;
-  BtnCopyID.Text := Tr('Main.UI.CopyDeviceID', 'Copy ID');
+  BtnCopyID.Text := Tr('Main.UI.CopyDeviceID', '复制ID');
   BtnCopyID.TagString := ADevice.DeviceID;
-  BtnCopyID.Hint := Tr('Main.UI.CopyDeviceIDHint', 'Copy this machine device ID');
+  BtnCopyID.Hint := Tr('Main.UI.CopyDeviceIDHint', '复制这台机器的设备 ID');
   BtnCopyID.ShowHint := True;
   BtnCopyID.Enabled := ADevice.DeviceID <> '';
   BtnCopyID.OnClick := HandleListCopyDeviceIDClick;
@@ -2186,7 +2502,7 @@ begin
   BtnDelete.Position.Y := 28;
   BtnDelete.Width := 66;
   BtnDelete.Height := 26;
-  BtnDelete.Text := Tr('Common.Delete', 'Delete');
+  BtnDelete.Text := Tr('Common.Delete', '删除');
   BtnDelete.TagString := ADevice.DeviceID;
   BtnDelete.Hint := ADevice.Name;
   BtnDelete.ShowHint := True;
@@ -2285,9 +2601,9 @@ begin
         begin
           // Update existing card status
           var StatusText: string;
-          if Device.Connected then StatusText := Tr('Main.UI.DeviceOnline', 'Online')
-          else if Device.Paused then StatusText := Tr('Main.UI.DevicePaused', 'Paused')
-          else StatusText := Tr('Main.UI.DeviceOffline', 'Offline');
+          if Device.Connected then StatusText := Tr('Main.UI.DeviceOnline', '在线')
+          else if Device.Paused then StatusText := Tr('Main.UI.DevicePaused', '已暂停')
+          else StatusText := Tr('Main.UI.DeviceOffline', '离线');
           ExistingCard.SetDeviceInfo(Device.DeviceID, Device.Name, 'computer', StatusText);
           ExistingCard.ActionsEnabled := Device.DeviceID <> '';
           ExistingCard.QuickShareEnabled := (Device.DeviceID <> '') and Device.Connected;
@@ -2415,7 +2731,7 @@ end;
 class function TMainForm.GetTaskStatusText(ATask: TOmniTask): string;
 begin
   if not Assigned(ATask) then
-    Exit(Tr('Main.UI.TaskStatusUnknown', 'Unknown'));
+    Exit(Tr('Main.UI.TaskStatusUnknown', '未知'));
 
   case ATask.Status of
     otsRunning:
@@ -2423,52 +2739,52 @@ begin
         if ATask.LocalTaskData.SyncMode = 1 then
         begin
           if ATask.RuntimePhase = otrpPreparing then
-            Result := Tr('Main.UI.TaskPreparingRealtime', 'Preparing watch and initial scan')
+            Result := Tr('Main.UI.TaskPreparingRealtime', '正在建立监听并准备首次扫描')
           else if ATask.RuntimePhase = otrpWatchingAndScanning then
           begin
             if (ATask.Progress > 0) and (ATask.Progress < 100) then
               Result := TrFmt('Main.UI.TaskWatchingAndScanFmt',
-                'Watching changes, initial scan %.0f%%', [ATask.Progress])
+                '已建立监听，首次扫描 %.0f%%', [ATask.Progress])
             else
               Result := Tr('Main.UI.TaskWatchingAndScan',
-                'Watching changes, initial scan running');
+                '已建立监听，后台仍在首次扫描');
           end
           else if (ATask.Progress > 0) and (ATask.Progress < 100) then
           begin
             if Trim(ATask.CurrentFile) <> '' then
-              Result := TrFmt('Main.UI.TaskSyncingFmt', 'Syncing %.0f%%', [ATask.Progress])
+              Result := TrFmt('Main.UI.TaskSyncingFmt', '同步中 %.0f%%', [ATask.Progress])
             else
-              Result := TrFmt('Main.UI.TaskInitialScanFmt', 'Initial scan %.0f%%', [ATask.Progress]);
+              Result := TrFmt('Main.UI.TaskInitialScanFmt', '首次扫描 %.0f%%', [ATask.Progress]);
           end
           else if ATask.LastSync > 0 then
-            Result := Tr('Main.UI.TaskWatching', 'Watching for changes')
+            Result := Tr('Main.UI.TaskWatching', '正在监听文件变化')
           else
-            Result := Tr('Main.UI.TaskPreparingRealtime', 'Preparing watch and initial scan');
+            Result := Tr('Main.UI.TaskPreparingRealtime', '正在建立监听并准备首次扫描');
         end
         else
-          Result := TrFmt('Main.UI.TaskRunningFmt', 'Running %.0f%%', [ATask.Progress]);
+          Result := TrFmt('Main.UI.TaskRunningFmt', '运行中 %.0f%%', [ATask.Progress]);
       end;
     otsPaused:
-      Result := Tr('Main.UI.TaskPaused', 'Paused');
+      Result := Tr('Main.UI.TaskPaused', '已暂停');
     otsComplete:
-      Result := Tr('Main.UI.TaskCompleted', 'Completed');
+      Result := Tr('Main.UI.TaskCompleted', '已完成');
     otsError:
-      Result := Tr('Main.UI.TaskError', 'Error');
+      Result := Tr('Main.UI.TaskError', '错误');
   else
-    Result := Tr('Main.UI.TaskIdle', 'Idle');
+    Result := Tr('Main.UI.TaskIdle', '待机');
   end;
 end;
 
 class function TMainForm.GetTaskLastSyncText(ATask: TOmniTask): string;
 begin
   if not Assigned(ATask) then
-    Exit(Tr('Main.UI.TaskNeverSynced', 'No completed sync yet'));
+    Exit(Tr('Main.UI.TaskNeverSynced', '尚未完成同步'));
 
   if ATask.LastSync > 0 then
-    Result := TrFmt('Main.UI.TaskLastSyncFmt', 'Recent sync %s',
+    Result := TrFmt('Main.UI.TaskLastSyncFmt', '最近同步 %s',
       [FormatDateTime('yyyy-mm-dd hh:nn', ATask.LastSync)])
   else
-    Result := Tr('Main.UI.TaskNeverSynced', 'No completed sync yet');
+    Result := Tr('Main.UI.TaskNeverSynced', '尚未完成同步');
 end;
 
 class function TMainForm.GetTaskDisplayFileName(const APath: string): string;
@@ -2491,7 +2807,7 @@ var
 begin
   if Length(ATasks) = 0 then
     Exit(Tr('Main.UI.TaskSummaryNoTasks',
-      'No local sync tasks yet. Click Local Sync to create your first task.'));
+      '还没有本机同步任务。点击“本机同步”创建第一个任务。'));
 
   RunningCount := 0;
   PausedCount := 0;
@@ -2537,7 +2853,7 @@ begin
   end;
 
   Result := TrFmt('Main.UI.TaskSummaryCountsFmt',
-    'Total %d | Running %d | Paused %d | Error %d',
+    '共 %d 个任务 | 运行 %d | 暂停 %d | 错误 %d',
     [Length(ATasks), RunningCount, PausedCount, ErrorCount]);
 
   if Assigned(FocusTask) then
@@ -2545,11 +2861,11 @@ begin
     FocusText := GetTaskStatusText(FocusTask);
     if Trim(FocusTask.CurrentFile) <> '' then
       FocusText := FocusText + ' | ' + TrFmt('Main.UI.TaskCurrentFileFmt',
-        'File: %s', [GetTaskDisplayFileName(FocusTask.CurrentFile)])
+        '文件: %s', [GetTaskDisplayFileName(FocusTask.CurrentFile)])
     else
       FocusText := FocusText + ' | ' + GetTaskLastSyncText(FocusTask);
     Result := Result + ' | ' + TrFmt('Main.UI.TaskSummaryFocusFmt',
-      'Focus: %s - %s', [FocusTask.Name, FocusText]);
+      '当前关注: %s - %s', [FocusTask.Name, FocusText]);
   end;
 end;
 
@@ -2679,7 +2995,7 @@ end;
 class function TMainForm.GetLocalTaskModeText(ATask: TOmniTask): string;
 begin
   if not Assigned(ATask) then
-    Exit(Tr('Main.UI.TaskModeUnknown', 'Unknown'));
+    Exit(Tr('Main.UI.TaskModeUnknown', '未知'));
 
   if ATask.LocalTaskData.SyncMode = 1 then
     Result := T('SyncMode.Realtime')
@@ -2687,15 +3003,15 @@ begin
     Result := T('SyncMode.Manual');
 
   if (Result = '') or SameText(Result, 'SyncMode.Realtime') then
-    Result := Tr('Main.UI.TaskModeRealtime', 'Realtime')
+    Result := Tr('Main.UI.TaskModeRealtime', '实时')
   else if SameText(Result, 'SyncMode.Manual') then
-    Result := Tr('Main.UI.TaskModeManual', 'Manual');
+    Result := Tr('Main.UI.TaskModeManual', '手动');
 end;
 
 class function TMainForm.GetLocalTaskDirectionText(ATask: TOmniTask): string;
 begin
   if not Assigned(ATask) then
-    Exit(Tr('Main.UI.TaskDirectionUnknown', 'Unknown'));
+    Exit(Tr('Main.UI.TaskDirectionUnknown', '未知'));
 
   case ATask.LocalTaskData.SyncDirection of
     1: Result := T('LocalTask.DirectionReverse');
@@ -2705,11 +3021,11 @@ begin
   end;
 
   if (Result = '') or SameText(Result, 'LocalTask.DirectionOneWay') then
-    Result := Tr('Main.UI.TaskDirectionOneWay', 'One-way')
+    Result := Tr('Main.UI.TaskDirectionOneWay', '单向')
   else if SameText(Result, 'LocalTask.DirectionReverse') then
-    Result := Tr('Main.UI.TaskDirectionReverse', 'Reverse')
+    Result := Tr('Main.UI.TaskDirectionReverse', '反向')
   else if SameText(Result, 'LocalTask.DirectionTwoWay') then
-    Result := Tr('Main.UI.TaskDirectionTwoWay', 'Two-way');
+    Result := Tr('Main.UI.TaskDirectionTwoWay', '双向');
 end;
 
 class function TMainForm.BuildLocalTaskListItem(AOwner: TComponent; AListBox: TListBox;
@@ -2775,7 +3091,7 @@ begin
   PathLabel.TextSettings.Font.Size := 9;
   PathLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
   PathLabel.WordWrap := False;
-  PathText := TrFmt('Main.UI.TaskPathFmt', 'A: %s | B: %s', [ATask.SourcePath, ATask.TargetPath]);
+  PathText := TrFmt('Main.UI.TaskPathFmt', '来源: %s -> 目标: %s', [ATask.SourcePath, ATask.TargetPath]);
   PathLabel.Text := PathText;
   PathLabel.Hint := PathText;
   PathLabel.ShowHint := True;
@@ -2794,7 +3110,7 @@ begin
   MetaText := TrFmt('Main.UI.TaskMetaFmt', '%s | %s', [GetLocalTaskModeText(ATask), GetLocalTaskDirectionText(ATask)]);
   if Trim(ATask.CurrentFile) <> '' then
     MetaText := MetaText + ' | ' +
-      TrFmt('Main.UI.TaskCurrentFileFmt', 'File: %s', [ExtractFileName(ATask.CurrentFile)]);
+      TrFmt('Main.UI.TaskCurrentFileFmt', '文件: %s', [ExtractFileName(ATask.CurrentFile)]);
   MetaLabel.Text := MetaText;
   MetaLabel.HitTest := False;
 
@@ -2833,7 +3149,7 @@ begin
   BtnOpenTarget.Width := 50;
   BtnOpenTarget.Height := 22;
   BtnOpenTarget.Name := 'BtnOpenTarget';
-  BtnOpenTarget.Text := Tr('Main.UI.OpenTarget', 'Target');
+  BtnOpenTarget.Text := Tr('Main.UI.OpenTarget', '目标');
   BtnOpenTarget.HitTest := True;
   BtnOpenTarget.Cursor := crHandPoint;
   BtnOpenTarget.Hint := Tr('Main.UI.OpenTargetHint', 'Open target folder');
@@ -2848,7 +3164,7 @@ begin
   BtnOpenSource.Width := 50;
   BtnOpenSource.Height := 22;
   BtnOpenSource.Name := 'BtnOpenSource';
-  BtnOpenSource.Text := Tr('Main.UI.OpenSource', 'Source');
+  BtnOpenSource.Text := Tr('Main.UI.OpenSource', '来源');
   BtnOpenSource.HitTest := True;
   BtnOpenSource.Cursor := crHandPoint;
   BtnOpenSource.Hint := Tr('Main.UI.OpenSourceHint', 'Open source folder');
@@ -2863,7 +3179,7 @@ begin
   BtnDelete.Width := 50;
   BtnDelete.Height := 22;
   BtnDelete.Name := 'BtnDelete';
-  BtnDelete.Text := Tr('Common.Delete', 'Delete');
+  BtnDelete.Text := Tr('Common.Delete', '删除');
   BtnDelete.HitTest := True;
   BtnDelete.Cursor := crHandPoint;
   BtnDelete.Hint := Tr('Main.UI.DeleteTaskHint', 'Delete this local sync task');
@@ -2878,7 +3194,7 @@ begin
   BtnEdit.Width := 50;
   BtnEdit.Height := 22;
   BtnEdit.Name := 'BtnEdit';
-  BtnEdit.Text := Tr('Common.Edit', 'Edit');
+  BtnEdit.Text := Tr('Common.Edit', '编辑');
   BtnEdit.HitTest := True;
   BtnEdit.Cursor := crHandPoint;
   BtnEdit.Hint := Tr('Main.UI.EditTaskHint', 'Edit this local sync task');
@@ -2894,9 +3210,9 @@ begin
   BtnToggle.Height := 22;
   BtnToggle.Name := 'BtnToggle';
   if ATask.Status = otsRunning then
-    BtnToggle.Text := Tr('Main.UI.TaskPauseAction', 'Pause')
+    BtnToggle.Text := Tr('Main.UI.TaskPauseAction', '暂停')
   else
-    BtnToggle.Text := Tr('Main.UI.TaskStartAction', 'Start');
+    BtnToggle.Text := Tr('Main.UI.TaskStartAction', '启动');
   BtnToggle.HitTest := True;
   BtnToggle.Cursor := crHandPoint;
   BtnToggle.Hint := Tr('Main.UI.ToggleTaskHint', 'Start or pause this local sync task');
@@ -2922,18 +3238,23 @@ var
   Bg: TRectangle;
   NameLabel: TLabel;
   PathLabel: TLabel;
+  MetaLabel: TLabel;
   StatusLabel: TLabel;
   ButtonLayout: TLayout;
+  BtnOpenFolder: TButton;
   BtnToggle: TButton;
   BtnDelete: TButton;
+  LocalPath: string;
   PathText: string;
+  MetaText: string;
+  StatusText: string;
 begin
   if not Assigned(FRemoteTaskListBox) or not Assigned(ATask) then
     Exit;
 
   Item := TListBoxItem.Create(FRemoteTaskListBox);
   Item.Parent := FRemoteTaskListBox;
-  Item.Height := 58;
+  Item.Height := 52;
   Item.Selectable := False;
   Item.StyledSettings := [];
 
@@ -2949,9 +3270,9 @@ begin
   NameLabel := TLabel.Create(Item);
   NameLabel.Parent := Bg;
   NameLabel.Position.X := 12;
-  NameLabel.Position.Y := 8;
-  NameLabel.Width := 320;
-  NameLabel.Height := 18;
+  NameLabel.Position.Y := 6;
+  NameLabel.Width := 210;
+  NameLabel.Height := 16;
   NameLabel.StyledSettings := [];
   NameLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
   NameLabel.TextSettings.Font.Size := 12;
@@ -2963,62 +3284,107 @@ begin
   PathLabel := TLabel.Create(Item);
   PathLabel.Parent := Bg;
   PathLabel.Position.X := 12;
-  PathLabel.Position.Y := 30;
-  PathLabel.Width := 420;
+  PathLabel.Position.Y := 21;
+  PathLabel.Width := 280;
   PathLabel.Height := 14;
   PathLabel.StyledSettings := [];
   PathLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
   PathLabel.TextSettings.Font.Size := 9;
   PathLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
-  PathText := ATask.SourcePath;
-  if Assigned(ATask) and (ATask.RemoteTaskData.FolderID <> '') then
-    PathText := PathText + ' | ' + ATask.RemoteTaskData.FolderID;
+  LocalPath := Trim(ATask.RemoteTaskData.LocalPath);
+  if LocalPath = '' then
+    LocalPath := Trim(ATask.SourcePath);
+  PathText := TrFmt('Main.UI.RemoteTaskPathFmt', '本地目录: %s', [LocalPath]);
   PathLabel.Text := PathText;
+  PathLabel.Hint := PathText;
+  PathLabel.ShowHint := True;
   PathLabel.HitTest := False;
+
+  MetaLabel := TLabel.Create(Item);
+  MetaLabel.Parent := Bg;
+  MetaLabel.Position.X := 12;
+  MetaLabel.Position.Y := 35;
+  MetaLabel.Width := 280;
+  MetaLabel.Height := 12;
+  MetaLabel.StyledSettings := [];
+  MetaLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+  MetaLabel.TextSettings.Font.Size := 9;
+  MetaLabel.TextSettings.FontColor := TAppTheme.TextMuted;
+  MetaText := TrFmt('Main.UI.RemoteTaskFolderFmt', '共享标识: %s',
+    [ATask.RemoteTaskData.FolderID]);
+  if Trim(ATask.RemoteTaskData.FolderLabel) <> '' then
+    MetaText := Trim(ATask.RemoteTaskData.FolderLabel) + ' | ' + MetaText;
+  MetaText := MetaText + ' | ' + TrFmt('Main.UI.RemoteTaskDeviceCountFmt', '设备 %d',
+    [Length(ATask.RemoteTaskData.DeviceIDs)]);
+  MetaLabel.Text := MetaText;
+  MetaLabel.HitTest := False;
 
   StatusLabel := TLabel.Create(Item);
   StatusLabel.Parent := Bg;
-  StatusLabel.Position.X := 438;
-  StatusLabel.Position.Y := 8;
-  StatusLabel.Width := 160;
-  StatusLabel.Height := 18;
+  StatusLabel.Position.X := 206;
+  StatusLabel.Position.Y := 6;
+  StatusLabel.Width := 190;
+  StatusLabel.Height := 14;
   StatusLabel.StyledSettings := [];
   StatusLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
-  StatusLabel.TextSettings.Font.Size := 10;
-  StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
+  StatusLabel.TextSettings.Font.Size := 9;
   StatusLabel.TextSettings.HorzAlign := TTextAlign.Trailing;
-  StatusLabel.Text := GetTaskStatusText(ATask);
+  case ATask.Status of
+    otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
+    otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
+    otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+  else
+    StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
+  end;
+  StatusText := GetTaskStatusText(ATask) + ' | ' + GetTaskLastSyncText(ATask);
+  StatusLabel.Text := StatusText;
   StatusLabel.HitTest := False;
 
   ButtonLayout := TLayout.Create(Item);
   ButtonLayout.Parent := Bg;
   ButtonLayout.Align := TAlignLayout.Right;
-  ButtonLayout.Width := 146;
+  ButtonLayout.Width := 162;
+
+  BtnOpenFolder := TButton.Create(Item);
+  BtnOpenFolder.Parent := ButtonLayout;
+  BtnOpenFolder.Position.X := 0;
+  BtnOpenFolder.Position.Y := 14;
+  BtnOpenFolder.Width := 50;
+  BtnOpenFolder.Height := 22;
+  BtnOpenFolder.Text := Tr('Main.UI.OpenFolder', '目录');
+  BtnOpenFolder.TagString := LocalPath;
+  BtnOpenFolder.OnClick := HandleRemoteTaskOpenFolderClick;
+  BtnOpenFolder.HitTest := True;
+  BtnOpenFolder.Cursor := crHandPoint;
+  BtnOpenFolder.Hint := Tr('Main.UI.OpenRemoteFolderHint', '打开这个远程同步任务在本机的文件夹');
+  BtnOpenFolder.ShowHint := True;
 
   BtnDelete := TButton.Create(Item);
   BtnDelete.Parent := ButtonLayout;
-  BtnDelete.Position.X := 76;
-  BtnDelete.Position.Y := 16;
-  BtnDelete.Width := 64;
-  BtnDelete.Height := 24;
-  BtnDelete.Text := Tr('Common.Delete', 'Delete');
+  BtnDelete.Position.X := 112;
+  BtnDelete.Position.Y := 14;
+  BtnDelete.Width := 50;
+  BtnDelete.Height := 22;
+  BtnDelete.Text := Tr('Common.Delete', '删除');
   BtnDelete.TagString := ATask.ID;
   BtnDelete.OnClick := HandleRemoteTaskDeleteClick;
   BtnDelete.HitTest := True;
+  BtnDelete.Cursor := crHandPoint;
 
   BtnToggle := TButton.Create(Item);
   BtnToggle.Parent := ButtonLayout;
-  BtnToggle.Position.X := 0;
-  BtnToggle.Position.Y := 16;
-  BtnToggle.Width := 68;
-  BtnToggle.Height := 24;
+  BtnToggle.Position.X := 56;
+  BtnToggle.Position.Y := 14;
+  BtnToggle.Width := 50;
+  BtnToggle.Height := 22;
   if ATask.Status = otsRunning then
-    BtnToggle.Text := Tr('Main.UI.TaskPauseAction', 'Pause')
+    BtnToggle.Text := Tr('Main.UI.TaskPauseAction', '暂停')
   else
-    BtnToggle.Text := Tr('Main.UI.TaskStartAction', 'Start');
+    BtnToggle.Text := Tr('Main.UI.TaskStartAction', '启动');
   BtnToggle.TagString := ATask.ID;
   BtnToggle.OnClick := HandleRemoteTaskToggleClick;
   BtnToggle.HitTest := True;
+  BtnToggle.Cursor := crHandPoint;
 end;
 
 procedure TMainForm.UpdateTaskSummary;
@@ -3034,7 +3400,7 @@ begin
   if not Assigned(FTaskManager) then
   begin
     FLblTaskSummary.Text := Tr('Main.UI.TaskSummaryPending',
-      'Waiting for local task service...');
+      '正在等待本机同步服务就绪...');
     Exit;
   end;
 
@@ -3054,7 +3420,7 @@ begin
   if not Assigned(FTaskManager) then
   begin
     FLblRemoteTaskSummary.Text := Tr('Main.UI.RemoteTaskSummaryPending',
-      'Waiting for remote sync tasks...');
+      '正在等待远程同步任务...');
     Exit;
   end;
 
@@ -3064,7 +3430,7 @@ begin
     if Assigned(Tasks[I]) and (Tasks[I].Status = otsRunning) then
       Inc(RunningCount);
   FLblRemoteTaskSummary.Text := TrFmt('Main.UI.RemoteTaskSummaryFmt',
-    'Total %d | Running %d', [Length(Tasks), RunningCount]);
+    '共 %d 个远程任务 | 运行 %d', [Length(Tasks), RunningCount]);
 end;
 
 procedure TMainForm.UpdateMachineStatusSummary;
@@ -3080,15 +3446,15 @@ begin
   if LocalID <> '' then
     LocalID := Copy(LocalID, 1, 12) + '...'
   else
-    LocalID := Tr('Main.UI.DevicePending', 'Pending');
+    LocalID := Tr('Main.UI.DevicePending', '待处理');
 
   SummaryText := TrFmt('Main.UI.LocalMachineStatusSummaryFmt',
-    'Device service: %s | Local ID: %s | Remote sync depends on this service being online',
+    '设备服务: %s | 本机 ID: %s | 远程同步是否可工作取决于这个服务是否在线',
     [GetServiceStateText, LocalID]);
 
   DetailText := GetServiceDiagnosticText;
   if DetailText <> '' then
-    SummaryText := SummaryText + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', 'Reason: %s', [DetailText]);
+    SummaryText := SummaryText + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
 
   FLblMachineStatusSummary.Text := SummaryText;
 end;
@@ -3105,7 +3471,7 @@ begin
 
   if not EnsureTaskManagerReady then
   begin
-    AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', 'Loading local tasks...'));
+    AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', '正在加载本机同步任务...'));
     UpdateTaskSummary;
     Exit;
   end;
@@ -3114,7 +3480,7 @@ begin
   if Length(Tasks) = 0 then
   begin
     AddTaskListPlaceholder(Tr('Main.UI.NoLocalTasksHint',
-      'No local sync tasks yet. Click Local Sync to create your first task.'));
+      '还没有本机同步任务。点击“本机同步”创建第一个任务。'));
     UpdateTaskSummary;
     Exit;
   end;
@@ -3138,7 +3504,7 @@ begin
   if not EnsureTaskManagerReady then
   begin
     AddRemoteTaskListPlaceholder(Tr('Main.UI.RemoteTaskListLoading',
-      'Loading remote sync tasks...'));
+      '正在加载远程同步任务...'));
     UpdateRemoteTaskSummary;
     Exit;
   end;
@@ -3147,7 +3513,7 @@ begin
   if Length(Tasks) = 0 then
   begin
     AddRemoteTaskListPlaceholder(Tr('Main.UI.NoRemoteTasksHint',
-      'No remote sync tasks yet. Add a machine or import a remote sync invitation in Machine List.'));
+      '还没有远程同步任务。请先在“机器列表”中添加机器，或导入远程同步邀请。'));
     UpdateRemoteTaskSummary;
     Exit;
   end;
@@ -3188,7 +3554,7 @@ begin
 
   if Assigned(LblSelfStatus) then
   begin
-    SummaryText := TrFmt('Main.UI.SelfStatusFmt', '[This PC] %s | %d tasks | %d online | Service: %s',
+    SummaryText := TrFmt('Main.UI.SelfStatusFmt', '[本机] %s | %d 个任务 | %d 台在线 | 设备服务: %s',
       [GetMachineName, TaskCount, OnlineCount, GetServiceStateText]);
     LblSelfStatus.Text := SummaryText + sLineBreak + BuildProxyChainStatusText;
   end;
@@ -3284,8 +3650,14 @@ begin
     RefreshCurrentSyncTabAsync(AReason);
     Exit;
   end;
+  if Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabFeatureIntro) then
+  begin
+    EnsureFeatureIntroPageCreated;
+    HideInfoBanner;
+    Exit;
+  end;
 
-  BannerText := Tr('Main.UI.Refreshing', 'Refreshing...');
+  BannerText := Tr('Main.UI.Refreshing', '正在刷新...');
   if AReason <> '' then
     BannerText := AReason;
   ShowInfoBanner(BannerText);
@@ -3300,9 +3672,15 @@ begin
             if FIsDestroying then
               Exit;
             if Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList) then
+            begin
+              EnsureMachinePageCreated;
               RefreshDeviceCards
+            end
             else
+            begin
+              EnsureLogPageCreated;
               UpdateStatusBar;
+            end;
           finally
             HideInfoBanner;
           end;
@@ -3317,7 +3695,7 @@ begin
   if FIsDestroying then
     Exit;
 
-  BannerText := Tr('Main.UI.Refreshing', 'Refreshing...');
+  BannerText := Tr('Main.UI.Refreshing', '正在刷新...');
   if AReason <> '' then
     BannerText := AReason;
   ShowInfoBanner(BannerText);
@@ -3332,7 +3710,10 @@ begin
             if FIsDestroying then
               Exit;
             if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
+            begin
+              EnsureRemoteSyncPageCreated;
               RefreshRemoteTaskList
+            end
             else
               RefreshLocalTaskList;
             UpdateSelfStatus;
@@ -3366,13 +3747,22 @@ begin
           'Device service detail: %s', [DiagnosticText]), 1);
     end;
 
-    if (not IsSyncthingServiceConnected) or IsSyncthingServiceReachable then
+    if ((not IsSyncthingServiceConnected) or IsSyncthingServiceReachable) and
+       ((Assigned(FMachineActionBar)) or
+        (Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList))) then
+    begin
+      if Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList) then
+        EnsureMachinePageCreated;
       RefreshDeviceCards;
+    end;
 
     if FTaskManager.GetRunningCount > 0 then
       RefreshLocalTaskList;
     if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
+    begin
+      EnsureRemoteSyncPageCreated;
       RefreshRemoteTaskList;
+    end;
 
     UpdateSelfStatus;
     UpdateStatusBar;
@@ -3647,7 +4037,7 @@ end;
 procedure TMainForm.OpenScreenShareForDevice(const ADeviceID, ADeviceName: string);
 begin
   ExecuteDeferredTransientAction(
-    Tr('Main.UI.LoadingDevices', 'Loading devices...'),
+    Tr('Main.UI.LoadingDevices', '正在加载设备...'),
     procedure
     begin
       OpenScreenShareForDeviceCore(ADeviceID, ADeviceName);
@@ -3853,7 +4243,7 @@ end;
 procedure TMainForm.ShowDevicesInfo;
 begin
   ExecuteDeferredTransientAction(
-    Tr('Main.UI.LoadingDevices', 'Loading devices...'),
+    Tr('Main.UI.LoadingDevices', '正在加载设备...'),
     procedure
     begin
       ShowDevicesInfoCore;
@@ -3938,7 +4328,7 @@ end;
 procedure TMainForm.OpenRemoteTaskDialogForDevice(const ADeviceID, ADeviceName: string);
 begin
   ExecuteDeferredTransientAction(
-    Tr('Main.UI.LoadingDevices', 'Loading devices...'),
+    Tr('Main.UI.LoadingDevices', '正在加载设备...'),
     procedure
     begin
       OpenRemoteTaskDialogForDeviceCore(ADeviceID, ADeviceName);
@@ -4567,13 +4957,28 @@ end;
 procedure TMainForm.HandleMainTabsChange(Sender: TObject);
 begin
   if Assigned(FMainTabs) then
-    RefreshCurrentMainTabAsync(Tr('Main.UI.Refreshing', 'Refreshing...'));
+  begin
+    if FMainTabs.ActiveTab = FTabMachineList then
+      EnsureMachinePageCreated
+    else if FMainTabs.ActiveTab = FTabLogWindow then
+      EnsureLogPageCreated
+    else if FMainTabs.ActiveTab = FTabFeatureIntro then
+    begin
+      EnsureFeatureIntroPageCreated;
+      Exit;
+    end;
+    RefreshCurrentMainTabAsync(Tr('Main.UI.Refreshing', '正在刷新...'));
+  end;
 end;
 
 procedure TMainForm.HandleSyncTabsChange(Sender: TObject);
 begin
   if Assigned(FSyncTabs) then
-    RefreshCurrentSyncTabAsync(Tr('Main.UI.Refreshing', 'Refreshing...'));
+  begin
+    if FSyncTabs.ActiveTab = FTabRemoteSync then
+      EnsureRemoteSyncPageCreated;
+    RefreshCurrentSyncTabAsync(Tr('Main.UI.Refreshing', '正在刷新...'));
+  end;
 end;
 
 procedure TMainForm.HandleLocalTaskOpenSourceClick(Sender: TObject);
@@ -4701,6 +5106,30 @@ begin
       ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
+end;
+
+procedure TMainForm.HandleRemoteTaskOpenFolderClick(Sender: TObject);
+var
+  Button: TButton;
+begin
+  if not (Sender is TButton) then
+    Exit;
+
+  Button := TButton(Sender);
+  if Trim(Button.TagString) = '' then
+  begin
+    Log(Tr('Main.UI.PathMissing', '路径为空'), 1);
+    Exit;
+  end;
+
+  if not TDirectory.Exists(Button.TagString) and not TFile.Exists(Button.TagString) then
+  begin
+    ShowMessage(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]));
+    Log(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]), 2);
+    Exit;
+  end;
+
+  TPlatformUtils.OpenFile(Button.TagString);
 end;
 
 procedure TMainForm.HandleRemoteTaskToggleClick(Sender: TObject);
@@ -4941,7 +5370,7 @@ class function TMainForm.ShortDisplayDeviceID(const ADeviceID: string): string;
 begin
   Result := Trim(ADeviceID);
   if Result = '' then
-    Exit(Tr('Main.UI.DevicePending', 'Pending'));
+    Exit(Tr('Main.UI.DevicePending', '待处理'));
   if Length(Result) > 15 then
     Result := Copy(Result, 1, 12) + '...';
 end;
@@ -5038,7 +5467,7 @@ begin
   if not Assigned(FTaskManager) then
   begin
     if Assigned(LblStatusInfo) then
-      LblStatusInfo.Text := Tr('Main.UI.StatusPending', 'Total tasks: 0 | Running: 0 | Paused: 0 | Online devices: 0 | Service pending');
+      LblStatusInfo.Text := Tr('Main.UI.StatusPending', '总任务 0 | 运行 0 | 暂停 0 | 在线设备 0 | 服务待初始化');
     RefreshStatusPanel;
     Exit;
   end;
@@ -5047,10 +5476,128 @@ begin
   PausedCount := FTaskManager.GetPausedCount;
 
   if Assigned(LblStatusInfo) then
-    LblStatusInfo.Text := TrFmt('Main.StatusBarFmt', 'Total: %d | Running: %d | Paused: %d | Online: %d | Service: %s',
+    LblStatusInfo.Text := TrFmt('Main.StatusBarFmt', '总任务 %d | 运行 %d | 暂停 %d | 在线设备 %d | 服务 %s',
       [FTaskManager.GetTotalTaskCount, RunningCount, PausedCount, FOnlineDeviceCount, GetServiceStateText]);
   RefreshStatusPanel;
 end;
+
+procedure TMainForm.StartAllTasks;
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+begin
+  if not EnsureTaskManagerReady then
+    Exit;
+
+  Tasks := FTaskManager.GetAllTasks;
+  for Task in Tasks do
+  begin
+    if not Assigned(Task) or not Task.Enabled then
+      Continue;
+    if Task.Status = otsRunning then
+      Continue;
+
+    case Task.TaskType of
+      ottLocal: FTaskManager.StartLocalTask(Task.ID);
+      ottRemote: FTaskManager.StartRemoteTask(Task.ID);
+      ottCloud: FTaskManager.StartCloudTask(Task.ID);
+    end;
+  end;
+
+  RefreshLocalTaskList;
+  if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
+  begin
+    EnsureRemoteSyncPageCreated;
+    RefreshRemoteTaskList;
+  end;
+  UpdateSelfStatus;
+  UpdateStatusBar;
+end;
+
+procedure TMainForm.PauseAllTasks;
+var
+  Tasks: TArray<TOmniTask>;
+  Task: TOmniTask;
+begin
+  if not EnsureTaskManagerReady then
+    Exit;
+
+  Tasks := FTaskManager.GetAllTasks;
+  for Task in Tasks do
+  begin
+    if not Assigned(Task) or (Task.Status <> otsRunning) then
+      Continue;
+
+    case Task.TaskType of
+      ottLocal: FTaskManager.StopLocalTask(Task.ID);
+      ottRemote: FTaskManager.StopRemoteTask(Task.ID);
+      ottCloud: FTaskManager.StopCloudTask(Task.ID);
+    end;
+  end;
+
+  RefreshLocalTaskList;
+  if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
+  begin
+    EnsureRemoteSyncPageCreated;
+    RefreshRemoteTaskList;
+  end;
+  UpdateSelfStatus;
+  UpdateStatusBar;
+end;
+
+{$IFDEF MSWINDOWS}
+procedure TMainForm.EnsureTrayIcon;
+begin
+  if Assigned(FTrayIcon) then
+    Exit;
+
+  FTrayIcon := TTrayIcon.Create(Self);
+  FTrayIcon.OnClick := HandleTrayToggle;
+  FTrayIcon.OnDblClick := HandleTrayShow;
+  FTrayIcon.OnShowClick := HandleTrayShow;
+  FTrayIcon.OnExitClick := HandleTrayExit;
+  FTrayIcon.OnStartAllClick := HandleTrayStartAll;
+  FTrayIcon.OnPauseAllClick := HandleTrayPauseAll;
+  FTrayIcon.OnQueryTooltip := HandleTrayQueryTooltip;
+  FTrayIcon.Show;
+end;
+
+procedure TMainForm.HandleTrayToggle(Sender: TObject);
+begin
+  ToggleMainWindow;
+end;
+
+procedure TMainForm.HandleTrayShow(Sender: TObject);
+begin
+  if not Visible then
+    ToggleMainWindow
+  else
+  begin
+    Show;
+    BringToFront;
+  end;
+end;
+
+procedure TMainForm.HandleTrayExit(Sender: TObject);
+begin
+  Close;
+end;
+
+procedure TMainForm.HandleTrayStartAll(Sender: TObject);
+begin
+  StartAllTasks;
+end;
+
+procedure TMainForm.HandleTrayPauseAll(Sender: TObject);
+begin
+  PauseAllTasks;
+end;
+
+procedure TMainForm.HandleTrayQueryTooltip(Sender: TObject; var ATooltip: string);
+begin
+  ATooltip := Caption + sLineBreak + LblStatusInfo.Text;
+end;
+{$ENDIF}
 
 procedure TMainForm.ToggleMainWindow;
 begin
@@ -5061,6 +5608,7 @@ begin
   end
   else
   begin
+    WindowState := TWindowState.wsNormal;
     Show;
     BringToFront;
   end;

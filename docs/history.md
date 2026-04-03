@@ -1,7 +1,7 @@
 # OmniSync 开发历史
 
 **版本**: v1.1.1-dev
-**更新时间**: 2026-04-02
+**更新时间**: 2026-04-03
 
 ---
 
@@ -38,6 +38,45 @@
 - **测试状态**: 全量 DUnitX 已验证通过 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
 - **功能完成度**: 已完成 Phase 18-63 的阶段归档；2026-04-02 起继续记录主界面与稳定性收口；当前开放事项见 [tasks.md](tasks.md)
 - **Bug 修复**: 近期修复项已统一归档到 [bugfix.md](bugfix.md)
+
+---
+
+## Phase 66: DataDB 持久化收口与遗留 JSON 清理 — 2026-04-02 ✅ 已完成
+- `uSyncDatabase.pas` 为 `sync_tasks` 增加 `auto_resume` 字段与迁移逻辑，实时本机同步任务的恢复意图现在直接持久化到数据库
+- `uSyncDatabase.pas` 新增 `cloud_tasks` 表及 `Upsert/Delete/GetAll` 接口，云同步任务与凭据不再依赖 `data/cloud_tasks.json`
+- `uTaskManager.pas` 已将本机实时任务恢复状态从 `data/local_task_runtime.json` 收口到 `DataDB.sync_tasks.auto_resume`
+- `uTaskManager.pas` 已将 `LoadCloudTasks/SaveCloudTasks` 改为数据库读写，并删除源码中的本地/云任务 JSON 持久化与迁移分支
+- 已删除当前工作区中的遗留 `data/cloud_tasks.json` 与 `data/local_task_runtime.json`
+- 已重新执行 `cmd /c tests\build_tests.bat`，确认当前源码可编译
+
+---
+
+## Phase 67: 主界面懒加载、i18n 收口与远程同步列表对齐 — 2026-04-03 ✅ 已完成
+- `uMainForm.pas` 一级页签新增 `功能介绍`，并以轻量卡片形式直接说明同步列表、机器列表、链式代理、快传、分享屏幕与分类日志的产品定位
+- `uMainForm.pas` 修复机器列表页顶部按钮与日志窗口五个子标签的空白问题：懒创建控件现在创建时即赋默认文案，并继续参与 `ApplyLocalizedText`
+- `uMainForm.pas` 将远程同步任务列表对齐到局域网同步任务的紧凑行样式，补上本地目录、共享标识、设备数、最近同步时间，以及本地目录打开按钮
+- `uMainForm.pas` 将设备服务状态、链式代理摘要、顶部状态栏、本机状态等主界面关键 fallback 统一改为中文，减少 `zh-CN` 下残留英文
+- `uLanguageImporter.pas` 将 `LANG_IMPORT_VERSION` 升级到 `2.4`，配合 `langs/zh-CN.ini` / `langs/en-US.ini` 新增键，强制重导本轮 UI 文案
+- `uMainForm.pas` 继续延后机器列表、日志窗口和功能介绍页的真实挂载，并移除首屏默认占位卡片；同时补回动态状态栏，保证主窗体可编译且首屏更轻
+- 已重新执行 `cmd /c tests\build_tests.bat`，确认当前源码可编译
+
+---
+
+## Phase 68: 三进程正式架构决策 — 2026-04-03 ✅ 已确认
+- 已正式确认从单体程序切换为三进程架构，不再保留过渡期 `localhost HTTP` 兼容方案
+- `OmniSync.exe` 定位为主 UI + 常规交互壳层，继续持有托盘与用户入口，但不再直接持有 `TTaskManager`、`TSyncthingAPI`、`TSyncthingProcess`
+- `OmniSync.Agent.exe` 被确定为“任务与同步真相源”，独占 `TTaskManager`、Syncthing 管理、任务数据库写入、远程同步、云同步与链式代理
+- `OmniSync.ScreenAgent.exe` 被确定为“屏幕共享真相源”，独占屏幕采集、广播/观看、P2P/WebRTC、Relay 与屏幕共享日志
+- 进程通信正式定为“本机命名管道 + JSON 消息”
+- 生命周期正式定为：
+  启动 UI 时优先拉起 `OmniSync.Agent.exe`；
+  `OmniSync.ScreenAgent.exe` 默认按需启动；
+  托盘继续归 `OmniSync.exe`
+- 后续开发顺序已固定为：
+  先建共享 IPC 协议与双后台进程骨架；
+  再迁 `TTaskManager + Syncthing API/Process`；
+  然后迁屏幕共享 runtime；
+  最后把 UI 进程收成纯壳层并重新评估启动内存
 
 ---
 

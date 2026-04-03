@@ -27,6 +27,7 @@ type
     FProgress: Single;
     FCurrentFile: string;
     FEnabled: Boolean;
+    FAutoResume: Boolean;
     FLastSync: TDateTime;
     FRuntimePhase: TOmniTaskRuntimePhase;
     FLocalTaskData: TLocalTaskData;
@@ -42,6 +43,7 @@ type
     property Progress: Single read FProgress write FProgress;
     property CurrentFile: string read FCurrentFile write FCurrentFile;
     property Enabled: Boolean read FEnabled write FEnabled;
+    property AutoResume: Boolean read FAutoResume write FAutoResume;
     property LastSync: TDateTime read FLastSync write FLastSync;
     property RuntimePhase: TOmniTaskRuntimePhase read FRuntimePhase write FRuntimePhase;
     property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
@@ -106,8 +108,6 @@ type
     FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
     FCompleteHelpers: TObjectDictionary<string, TSyncCompleteHelper>;  // 完成回调辅助类
     FLogHelpers: TObjectDictionary<string, TSyncLogHelper>;  // 日志回调辅助类
-    FLocalTaskResumeState: TDictionary<string, Boolean>;
-    FHasLocalTaskResumeState: Boolean;
     FIsDestroying: Boolean;
     FOnTaskAdded: TTaskChangeEvent;
     FOnTaskRemoved: TTaskChangeEvent;
@@ -115,12 +115,13 @@ type
     FOnTaskProgress: TTaskProgressEvent;
     FOnLog: TLogEvent;
     
-    procedure LoadLocalTasks;                // 从 DataDB 加载（若为空则尝试从旧 JSON 迁移）
-    procedure LoadLocalTasksFromJson;        // 仅用于 9.0.2 迁移兼容
-    procedure MigrateLocalTasksFromJsonToDatabase(const LegacyFile: string);
+    procedure LoadLocalTasks;                // 从 DataDB 加载
     procedure SaveLocalTasks;                // 兼容旧调用，现为 no-op（任务持久化由 DataDB 负责）
-    procedure LoadCloudTasks;                // 从 JSON 加载云任务
-    procedure SaveCloudTasks;                // 保存云任务到 JSON
+    procedure LoadCloudTasks;                // 从 DataDB 加载
+    procedure SaveCloudTasks;                // 持久化到 DataDB
+    function BuildCloudTaskPayloadJSON(const ATask: TOmniTask): string;
+    function TryApplyCloudTaskPayloadJSON(ATask: TOmniTask; const APayloadJSON: string): Boolean;
+    function BuildCloudTaskRecord(const ATask: TOmniTask): uSyncDatabase.TCloudTaskRecord;
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
@@ -137,10 +138,6 @@ type
     procedure ReleaseSyncthingWarmupThread;
     function BuildLocalTaskSignature(const Data: TLocalTaskData): string;
     function FindDuplicateLocalTask(const Data: TLocalTaskData; const IgnoreTaskID: string = ''): TOmniTask;
-    function GetLocalTaskResumeStateFilePath: string;
-    procedure LoadLocalTaskResumeState;
-    procedure SaveLocalTaskResumeState;
-    procedure CleanupLocalTaskResumeState;
     procedure SetLocalTaskResumeState(const TaskID: string; AShouldResume: Boolean);
     function ShouldResumeLocalTask(ATask: TOmniTask): Boolean;
   public
@@ -520,8 +517,6 @@ begin
     FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
     FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
     FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
-    FLocalTaskResumeState := TDictionary<string, Boolean>.Create;
-    FHasLocalTaskResumeState := False;
     FIsDestroying := False;
     FSyncthingWarmupThread := nil;
 
@@ -613,8 +608,6 @@ begin
 
     InitStage := 'load-tasks';
     LoadLocalTasks;
-    LoadLocalTaskResumeState;
-    CleanupLocalTaskResumeState;
     LoadCloudTasks;
   except
     on E: Exception do
@@ -745,156 +738,34 @@ begin
   end;
 end;
 
-function TTaskManager.GetLocalTaskResumeStateFilePath: string;
-begin
-  Result := TPath.Combine(FDataPath, 'local_task_runtime.json');
-end;
-
-procedure TTaskManager.LoadLocalTaskResumeState;
-var
-  FilePath: string;
-  JsonText: string;
-  RootObj: TJSONObject;
-  ResumeArr: TJSONArray;
-  I: Integer;
-  TaskID: string;
-begin
-  if not Assigned(FLocalTaskResumeState) then
-    Exit;
-
-  FLocalTaskResumeState.Clear;
-  FHasLocalTaskResumeState := False;
-  FilePath := GetLocalTaskResumeStateFilePath;
-  if not TFile.Exists(FilePath) then
-    Exit;
-
-  try
-    JsonText := TFile.ReadAllText(FilePath, TEncoding.UTF8);
-    RootObj := TJSONObject.ParseJSONValue(JsonText) as TJSONObject;
-    if not Assigned(RootObj) then
-      Exit;
-    try
-      ResumeArr := RootObj.GetValue<TJSONArray>('resumeTasks');
-      if Assigned(ResumeArr) then
-      begin
-        for I := 0 to ResumeArr.Count - 1 do
-        begin
-          TaskID := Trim(ResumeArr.Items[I].Value);
-          if TaskID <> '' then
-            FLocalTaskResumeState.AddOrSetValue(TaskID, True);
-        end;
-      end;
-      FHasLocalTaskResumeState := True;
-    finally
-      RootObj.Free;
-    end;
-  except
-    on E: Exception do
-      DoLog('Failed to load local task runtime state: ' + E.Message, 1);
-  end;
-end;
-
-procedure TTaskManager.SaveLocalTaskResumeState;
-var
-  FilePath: string;
-  RootObj: TJSONObject;
-  ResumeArr: TJSONArray;
-  Pair: TPair<string, Boolean>;
-begin
-  if not Assigned(FLocalTaskResumeState) then
-    Exit;
-
-  FilePath := GetLocalTaskResumeStateFilePath;
-  RootObj := TJSONObject.Create;
-  try
-    ResumeArr := TJSONArray.Create;
-    for Pair in FLocalTaskResumeState do
-      if Pair.Value and (Trim(Pair.Key) <> '') then
-        ResumeArr.Add(Pair.Key);
-    RootObj.AddPair('resumeTasks', ResumeArr);
-    TFile.WriteAllText(FilePath, RootObj.ToJSON, TEncoding.UTF8);
-    FHasLocalTaskResumeState := True;
-  finally
-    RootObj.Free;
-  end;
-end;
-
-procedure TTaskManager.CleanupLocalTaskResumeState;
-var
-  ExistingTaskIDs: TDictionary<string, Boolean>;
-  Task: TOmniTask;
-  Pair: TPair<string, Boolean>;
-  RemoveKeys: TList<string>;
-  Key: string;
-begin
-  if not Assigned(FLocalTaskResumeState) then
-    Exit;
-
-  ExistingTaskIDs := TDictionary<string, Boolean>.Create;
-  RemoveKeys := TList<string>.Create;
-  try
-    for Task in FLocalTasks do
-      ExistingTaskIDs.AddOrSetValue(Task.ID, True);
-
-    for Pair in FLocalTaskResumeState do
-      if not ExistingTaskIDs.ContainsKey(Pair.Key) then
-        RemoveKeys.Add(Pair.Key);
-
-    for Key in RemoveKeys do
-      FLocalTaskResumeState.Remove(Key);
-
-    if RemoveKeys.Count > 0 then
-      SaveLocalTaskResumeState;
-  finally
-    RemoveKeys.Free;
-    ExistingTaskIDs.Free;
-  end;
-end;
-
 procedure TTaskManager.SetLocalTaskResumeState(const TaskID: string; AShouldResume: Boolean);
 var
-  Changed: Boolean;
+  Task: TOmniTask;
+  DbID: Integer;
 begin
-  if not Assigned(FLocalTaskResumeState) or (Trim(TaskID) = '') then
+  if Trim(TaskID) = '' then
     Exit;
 
-  Changed := False;
-  if AShouldResume then
-  begin
-    if (not FLocalTaskResumeState.ContainsKey(TaskID)) or (not FLocalTaskResumeState[TaskID]) then
-    begin
-      FLocalTaskResumeState.AddOrSetValue(TaskID, True);
-      Changed := True;
-    end;
-  end
-  else if FLocalTaskResumeState.ContainsKey(TaskID) then
-  begin
-    FLocalTaskResumeState.Remove(TaskID);
-    Changed := True;
-  end;
+  Task := GetTaskByID(TaskID);
+  if Assigned(Task) then
+    Task.AutoResume := AShouldResume;
 
-  if Changed then
+  if TryStrToInt(TaskID, DbID) then
   begin
     try
-      SaveLocalTaskResumeState;
+      if Assigned(FSyncDatabase) then
+        FSyncDatabase.UpdateSyncTaskAutoResume(DbID, AShouldResume);
     except
       on E: Exception do
-        DoLog('Failed to save local task runtime state: ' + E.Message, 1);
+        DoLog('Failed to persist local task auto-resume state: ' + E.Message, 1);
     end;
   end;
 end;
 
 function TTaskManager.ShouldResumeLocalTask(ATask: TOmniTask): Boolean;
 begin
-  Result := False;
-  if not Assigned(ATask) or not ATask.Enabled then
-    Exit;
-
-  if FHasLocalTaskResumeState then
-    Exit(Assigned(FLocalTaskResumeState) and FLocalTaskResumeState.ContainsKey(ATask.ID));
-
-  // Backward compatibility: if no runtime-state file exists yet, resume enabled realtime tasks.
-  Result := ATask.LocalTaskData.SyncMode = 1;
+  Result := Assigned(ATask) and ATask.Enabled and
+    (ATask.LocalTaskData.SyncMode = 1) and ATask.AutoResume;
 end;
 
 procedure TTaskManager.ReleaseSyncthingWarmupThread;
@@ -1129,8 +1000,6 @@ begin
     FreeAndNil(FRemoteTasks);
     DestroyStage := 'free-cloud-tasks';
     FreeAndNil(FCloudTasks);
-    DestroyStage := 'free-local-task-resume-state';
-    FreeAndNil(FLocalTaskResumeState);
 
     DestroyStage := 'log-end';
     try
@@ -1595,9 +1464,7 @@ var
   DbTasks: TArray<uSyncDatabase.TSyncTask>;
   DbTask: uSyncDatabase.TSyncTask;
   Task: TOmniTask;
-  LegacyFile: string;
 begin
-  // 先尝试从 DataDB 加载
   FLocalTasks.Clear;
   try
     DbTasks := FSyncDatabase.GetAllSyncTasks;
@@ -1610,6 +1477,7 @@ begin
       Task.FSourcePath := DbTask.SourcePath;
       Task.FTargetPath := DbTask.TargetPath;
       Task.FEnabled := DbTask.IsEnabled;
+      Task.FAutoResume := DbTask.AutoResume;
       Task.FStatus := otsIdle;
       
       Task.FLocalTaskData.TaskName := Task.FName;
@@ -1631,238 +1499,255 @@ begin
   end;
 
   if FLocalTasks.Count > 0 then
-  begin
     DoLog(TFmt('TaskManager.Core.LoadingFromDb', [FLocalTasks.Count]), 0);
-    Exit;
-  end;
-
-  // 如果数据库为空，尝试从旧 JSON 迁移（9.0.2）
-  LegacyFile := TPath.Combine(FDataPath, 'local_tasks.json');
-  if TFile.Exists(LegacyFile) then
-  begin
-    LoadLocalTasksFromJson;
-    if FLocalTasks.Count > 0 then
-      MigrateLocalTasksFromJsonToDatabase(LegacyFile);
-  end;
-end;
-
-procedure TTaskManager.LoadLocalTasksFromJson;
-var
-  FilePath, JSONStr: string;
-  JSONArr: TJSONArray;
-  JSONObj: TJSONObject;
-  Task: TOmniTask;
-  I: Integer;
-begin
-  FilePath := TPath.Combine(FDataPath, 'local_tasks.json');
-  if not TFile.Exists(FilePath) then Exit;
-  
-  try
-    JSONStr := TFile.ReadAllText(FilePath, TEncoding.UTF8);
-    JSONArr := TJSONObject.ParseJSONValue(JSONStr) as TJSONArray;
-    if not Assigned(JSONArr) then Exit;
-    
-    try
-      for I := 0 to JSONArr.Count - 1 do
-      begin
-        JSONObj := JSONArr.Items[I] as TJSONObject;
-        Task := TOmniTask.Create;
-        Task.FID := JSONObj.GetValue<string>('id', '');
-        Task.FTaskType := ottLocal;
-        Task.FName := JSONObj.GetValue<string>('name', '');
-        Task.FSourcePath := JSONObj.GetValue<string>('source', '');
-        Task.FTargetPath := JSONObj.GetValue<string>('target', '');
-        Task.FEnabled := JSONObj.GetValue<Boolean>('enabled', True);
-        Task.FStatus := otsIdle;
-        
-        Task.FLocalTaskData.TaskName := Task.FName;
-        Task.FLocalTaskData.SourcePath := Task.FSourcePath;
-        Task.FLocalTaskData.TargetPath := Task.FTargetPath;
-        Task.FLocalTaskData.SyncMode := JSONObj.GetValue<Integer>('syncMode', 0);
-        // 旧 JSON 中未保存 SyncDirection，保留默认值 0（源→目标）
-        Task.FLocalTaskData.FileCategory := JSONObj.GetValue<Integer>('fileCategory', 0);
-        Task.FLocalTaskData.Enabled := Task.FEnabled;
-
-        if Assigned(FindDuplicateLocalTask(Task.LocalTaskData)) then
-          Task.Free
-        else
-          FLocalTasks.Add(Task);
-      end;
-    finally
-      JSONArr.Free;
-    end;
-    
-    DoLog(TFmt('TaskManager.Core.LoadingFromJson', [FLocalTasks.Count]), 0);
-  except
-    on E: Exception do
-      DoLog(TFmt('TaskManager.Core.LoadingOldVersionFailed', [E.Message]), 2);
-  end;
-end;
-
-procedure TTaskManager.MigrateLocalTasksFromJsonToDatabase(const LegacyFile: string);
-var
-  Task: TOmniTask;
-  DbTask: uSyncDatabase.TSyncTask;
-  NewID: Integer;
-begin
-  if not Assigned(FSyncDatabase) then Exit;
-  
-  for Task in FLocalTasks do
-  begin
-    if Task.TaskType <> ottLocal then
-      Continue;
-    FillChar(DbTask, SizeOf(DbTask), 0);
-    DbTask.TaskID := 0;
-    DbTask.Name := Task.Name;
-    DbTask.SourcePath := Task.SourcePath;
-    DbTask.TargetPath := Task.TargetPath;
-    DbTask.SyncMode := uSyncDatabase.TSyncMode(Task.LocalTaskData.SyncMode);
-    DbTask.SyncDirection := uSyncDatabase.sdSourceToTarget; // 旧版未保存方向，统一按源→目标处理
-    DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
-    DbTask.IsEnabled := Task.Enabled;
-    DbTask.FilterRules := '';
-    DbTask.PresetID := 0;
-    DbTask.FileType := uSyncDatabase.TFileCategory(Task.LocalTaskData.FileCategory);
-    DbTask.UseHashComparison := False;
-    DbTask.HashOption := 1;
-    
-    try
-      NewID := FSyncDatabase.CreateSyncTask(DbTask);
-    except
-      on E: Exception do
-      begin
-        DoLog(TFmt('TaskManager.Core.MigrateTaskError', [Task.Name, E.Message]), 2);
-        Continue;
-      end;
-    end;
-    
-    if NewID > 0 then
-      Task.FID := IntToStr(NewID)
-    else
-      DoLog(TFmt('TaskManager.Core.MigrateTaskNoId', [Task.Name]), 2);
-  end;
-
-  // 迁移完成后删除旧 JSON，避免重复迁移
-  try
-    if TFile.Exists(LegacyFile) then
-      TFile.Delete(LegacyFile);
-  except
-    // 删除失败不影响后续运行
-  end;
-  
-  DoLog(T('TaskManager.Core.MigratedLocalTasks'), 0);
 end;
 
 procedure TTaskManager.SaveLocalTasks;
 begin
-  // 9.0.2 起，局域网任务改由 DataDB (TSyncDatabase.sync_tasks) 持久化，
-  // 此方法仅为兼容旧调用，不再写入 local_tasks.json。
+  // 兼容旧调用；局域网任务持久化由 DataDB (TSyncDatabase.sync_tasks) 负责。
+end;
+
+function TTaskManager.BuildCloudTaskPayloadJSON(const ATask: TOmniTask): string;
+var
+  JSONObj: TJSONObject;
+  DirInt: Integer;
+  ConflictInt: Integer;
+begin
+  Result := '';
+  if not Assigned(ATask) then
+    Exit;
+
+  JSONObj := TJSONObject.Create;
+  try
+    JSONObj.AddPair('id', ATask.ID);
+    JSONObj.AddPair('name', ATask.Name);
+    JSONObj.AddPair('localPath', ATask.CloudTaskData.LocalPath);
+    JSONObj.AddPair('remotePath', ATask.CloudTaskData.RemotePath);
+    JSONObj.AddPair('remoteFolderId', ATask.CloudTaskData.RemoteFolderId);
+    JSONObj.AddPair('driveId', ATask.CloudTaskData.RemoteBucketOrDrive);
+    JSONObj.AddPair('remoteBucketOrDrive', ATask.CloudTaskData.RemoteBucketOrDrive);
+    JSONObj.AddPair('enabled', TJSONBool.Create(ATask.Enabled));
+    JSONObj.AddPair('storageType', CloudStorageTypeName(ATask.CloudTaskData.StorageType));
+
+    case ATask.CloudTaskData.Direction of
+      ctdUpload: DirInt := 0;
+      ctdDownload: DirInt := 1;
+    else
+      DirInt := 2;
+    end;
+    JSONObj.AddPair('direction', TJSONNumber.Create(DirInt));
+
+    case ATask.CloudTaskData.ConflictStrategy of
+      ccsLocalPriority: ConflictInt := 0;
+      ccsRemotePriority: ConflictInt := 1;
+      ccsNewerWins: ConflictInt := 2;
+      ccsSkip: ConflictInt := 3;
+      ccsManual: ConflictInt := 4;
+    else
+      ConflictInt := 2;
+    end;
+    JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(ConflictInt));
+
+    JSONObj.AddPair('domainId', ATask.CloudTaskData.DomainId);
+    JSONObj.AddPair('clientId', ATask.CloudTaskData.ClientId);
+    JSONObj.AddPair('accessToken', EncryptCredential(ATask.CloudTaskData.AccessToken));
+    JSONObj.AddPair('refreshToken', EncryptCredential(ATask.CloudTaskData.RefreshToken));
+    JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(ATask.CloudTaskData.TokenExpiresAt));
+
+    JSONObj.AddPair('s3AccessKey', ATask.CloudTaskData.S3AccessKey);
+    JSONObj.AddPair('s3SecretKey', EncryptCredential(ATask.CloudTaskData.S3SecretKey));
+    JSONObj.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
+    JSONObj.AddPair('s3Region', ATask.CloudTaskData.S3Region);
+
+    JSONObj.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
+    JSONObj.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
+
+    JSONObj.AddPair('clientSecret', EncryptCredential(ATask.CloudTaskData.GoogleDriveClientSecret));
+    JSONObj.AddPair('googleDriveClientSecret', EncryptCredential(ATask.CloudTaskData.GoogleDriveClientSecret));
+    JSONObj.AddPair('googleDriveRedirectUri', ATask.CloudTaskData.GoogleDriveRedirectUri);
+
+    JSONObj.AddPair('baiduPanAppKey', ATask.CloudTaskData.BaiduPanAppKey);
+    JSONObj.AddPair('baiduPanSecretKey', EncryptCredential(ATask.CloudTaskData.BaiduPanSecretKey));
+    JSONObj.AddPair('baiduPanRemotePath', ATask.CloudTaskData.BaiduPanRemotePath);
+
+    JSONObj.AddPair('credentialsEncrypted', TJSONBool.Create(True));
+    Result := JSONObj.ToJSON;
+  finally
+    JSONObj.Free;
+  end;
+end;
+
+function TTaskManager.TryApplyCloudTaskPayloadJSON(ATask: TOmniTask;
+  const APayloadJSON: string): Boolean;
+var
+  JSONObj: TJSONObject;
+  TypeStr: string;
+  DirInt: Integer;
+  ConflictInt: Integer;
+  IsEncrypted: Boolean;
+  RemoteRoot: string;
+begin
+  Result := False;
+  if not Assigned(ATask) then
+    Exit;
+  if Trim(APayloadJSON) = '' then
+    Exit;
+
+  JSONObj := TJSONObject.ParseJSONValue(APayloadJSON) as TJSONObject;
+  if not Assigned(JSONObj) then
+    Exit;
+
+  try
+    if ATask.FID = '' then
+      ATask.FID := JSONObj.GetValue<string>('id', '');
+    ATask.FTaskType := ottCloud;
+    ATask.FName := JSONObj.GetValue<string>('name', ATask.FName);
+    ATask.FSourcePath := JSONObj.GetValue<string>('localPath', ATask.FSourcePath);
+    ATask.FEnabled := JSONObj.GetValue<Boolean>('enabled', ATask.FEnabled);
+    ATask.FStatus := otsIdle;
+
+    ATask.FCloudTaskData.TaskName := ATask.FName;
+    ATask.FCloudTaskData.LocalPath := ATask.FSourcePath;
+    ATask.FCloudTaskData.RemotePath := JSONObj.GetValue<string>('remotePath', ATask.FCloudTaskData.RemotePath);
+    ATask.FCloudTaskData.RemoteFolderId := JSONObj.GetValue<string>('remoteFolderId', ATask.FCloudTaskData.RemoteFolderId);
+    RemoteRoot := JSONObj.GetValue<string>('remoteBucketOrDrive',
+      JSONObj.GetValue<string>('driveId', ATask.FCloudTaskData.RemoteBucketOrDrive));
+    ATask.FCloudTaskData.RemoteBucketOrDrive := RemoteRoot;
+    ATask.FCloudTaskData.Enabled := ATask.FEnabled;
+
+    TypeStr := JSONObj.GetValue<string>('storageType', 'AliyunDrive');
+    try
+      ATask.FCloudTaskData.StorageType := ParseCloudStorageType(TypeStr);
+    except
+      ATask.FCloudTaskData.StorageType := cstAliyunDrive;
+    end;
+
+    DirInt := JSONObj.GetValue<Integer>('direction', 1);
+    case DirInt of
+      0: ATask.FCloudTaskData.Direction := ctdUpload;
+      1: ATask.FCloudTaskData.Direction := ctdDownload;
+    else
+      ATask.FCloudTaskData.Direction := ctdTwoWay;
+    end;
+
+    ConflictInt := JSONObj.GetValue<Integer>('conflictStrategy', 2);
+    case ConflictInt of
+      0: ATask.FCloudTaskData.ConflictStrategy := ccsLocalPriority;
+      1: ATask.FCloudTaskData.ConflictStrategy := ccsRemotePriority;
+      2: ATask.FCloudTaskData.ConflictStrategy := ccsNewerWins;
+      3: ATask.FCloudTaskData.ConflictStrategy := ccsSkip;
+      4: ATask.FCloudTaskData.ConflictStrategy := ccsManual;
+    else
+      ATask.FCloudTaskData.ConflictStrategy := ccsNewerWins;
+    end;
+
+    IsEncrypted := JSONObj.GetValue<Boolean>('credentialsEncrypted', False);
+
+    ATask.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
+    ATask.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
+    if IsEncrypted then
+    begin
+      ATask.FCloudTaskData.AccessToken := DecryptCredential(JSONObj.GetValue<string>('accessToken', ''));
+      ATask.FCloudTaskData.RefreshToken := DecryptCredential(JSONObj.GetValue<string>('refreshToken', ''));
+    end
+    else
+    begin
+      ATask.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
+      ATask.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
+    end;
+    ATask.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
+
+    ATask.FCloudTaskData.S3AccessKey := JSONObj.GetValue<string>('s3AccessKey', '');
+    if IsEncrypted then
+      ATask.FCloudTaskData.S3SecretKey := DecryptCredential(JSONObj.GetValue<string>('s3SecretKey', ''))
+    else
+      ATask.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
+    ATask.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
+    ATask.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
+
+    ATask.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
+    ATask.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
+
+    if IsEncrypted then
+      ATask.FCloudTaskData.GoogleDriveClientSecret := DecryptCredential(
+        JSONObj.GetValue<string>('googleDriveClientSecret',
+          JSONObj.GetValue<string>('clientSecret', '')))
+    else
+      ATask.FCloudTaskData.GoogleDriveClientSecret := JSONObj.GetValue<string>(
+        'googleDriveClientSecret', JSONObj.GetValue<string>('clientSecret', ''));
+    ATask.FCloudTaskData.GoogleDriveRedirectUri := JSONObj.GetValue<string>('googleDriveRedirectUri', 'http://localhost');
+
+    ATask.FCloudTaskData.BaiduPanAppKey := JSONObj.GetValue<string>('baiduPanAppKey', '');
+    if IsEncrypted then
+      ATask.FCloudTaskData.BaiduPanSecretKey := DecryptCredential(JSONObj.GetValue<string>('baiduPanSecretKey', ''))
+    else
+      ATask.FCloudTaskData.BaiduPanSecretKey := JSONObj.GetValue<string>('baiduPanSecretKey', '');
+    ATask.FCloudTaskData.BaiduPanRemotePath := JSONObj.GetValue<string>('baiduPanRemotePath', '');
+
+    if RemoteRoot <> '' then
+      ATask.FTargetPath := RemoteRoot + '/' + ATask.FCloudTaskData.RemotePath
+    else
+      ATask.FTargetPath := ATask.FCloudTaskData.RemotePath;
+
+    Result := True;
+  finally
+    JSONObj.Free;
+  end;
+end;
+
+function TTaskManager.BuildCloudTaskRecord(
+  const ATask: TOmniTask): uSyncDatabase.TCloudTaskRecord;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  if not Assigned(ATask) then
+    Exit;
+
+  Result.TaskID := ATask.ID;
+  Result.Name := ATask.Name;
+  if ATask.CloudTaskData.LocalPath <> '' then
+    Result.LocalPath := ATask.CloudTaskData.LocalPath
+  else
+    Result.LocalPath := ATask.SourcePath;
+
+  if ATask.TargetPath <> '' then
+    Result.RemotePath := ATask.TargetPath
+  else if ATask.CloudTaskData.RemoteBucketOrDrive <> '' then
+    Result.RemotePath := ATask.CloudTaskData.RemoteBucketOrDrive + '/' + ATask.CloudTaskData.RemotePath
+  else
+    Result.RemotePath := ATask.CloudTaskData.RemotePath;
+
+  Result.IsEnabled := ATask.Enabled;
+  Result.PayloadJSON := BuildCloudTaskPayloadJSON(ATask);
 end;
 
 procedure TTaskManager.LoadCloudTasks;
 var
-  FilePath, JSONStr: string;
-  JSONArr: TJSONArray;
-  JSONObj: TJSONObject;
+  DbTasks: TArray<uSyncDatabase.TCloudTaskRecord>;
+  DbTask: uSyncDatabase.TCloudTaskRecord;
   Task: TOmniTask;
-  I, DirInt: Integer;
-  TypeStr: string;
 begin
   FCloudTasks.Clear;
-  FilePath := TPath.Combine(FDataPath, 'cloud_tasks.json');
-  if not TFile.Exists(FilePath) then Exit;
 
   try
-    JSONStr := TFile.ReadAllText(FilePath, TEncoding.UTF8);
-    JSONArr := TJSONObject.ParseJSONValue(JSONStr) as TJSONArray;
-    if not Assigned(JSONArr) then Exit;
-
-    try
-      for I := 0 to JSONArr.Count - 1 do
+    DbTasks := FSyncDatabase.GetAllCloudTasks;
+    for DbTask in DbTasks do
+    begin
+      Task := TOmniTask.Create;
+      Task.FID := DbTask.TaskID;
+      Task.FTaskType := ottCloud;
+      Task.FName := DbTask.Name;
+      Task.FSourcePath := DbTask.LocalPath;
+      Task.FTargetPath := DbTask.RemotePath;
+      Task.FEnabled := DbTask.IsEnabled;
+      Task.FStatus := otsIdle;
+      if not TryApplyCloudTaskPayloadJSON(Task, DbTask.PayloadJSON) then
       begin
-        JSONObj := JSONArr.Items[I] as TJSONObject;
-        Task := TOmniTask.Create;
-        Task.FID := JSONObj.GetValue<string>('id', '');
-        Task.FTaskType := ottCloud;
-        Task.FName := JSONObj.GetValue<string>('name', '');
-        Task.FSourcePath := JSONObj.GetValue<string>('localPath', '');
-        Task.FTargetPath := JSONObj.GetValue<string>('remotePath', '');
-        Task.FEnabled := JSONObj.GetValue<Boolean>('enabled', True);
-        Task.FStatus := otsIdle;
-
         Task.FCloudTaskData.TaskName := Task.FName;
         Task.FCloudTaskData.LocalPath := Task.FSourcePath;
-        Task.FCloudTaskData.RemotePath := JSONObj.GetValue<string>('remotePath', '');
-        Task.FCloudTaskData.RemoteFolderId := JSONObj.GetValue<string>('remoteFolderId', '');
-        Task.FCloudTaskData.RemoteBucketOrDrive := JSONObj.GetValue<string>('driveId', '');
+        Task.FCloudTaskData.RemotePath := DbTask.RemotePath;
         Task.FCloudTaskData.Enabled := Task.FEnabled;
-
-        TypeStr := JSONObj.GetValue<string>('storageType', 'aliyundrive');
-        if SameText(TypeStr, 's3') then
-          Task.FCloudTaskData.StorageType := cstS3
-        else if SameText(TypeStr, 'onedrive') then
-          Task.FCloudTaskData.StorageType := cstOneDrive
-        else if SameText(TypeStr, 'googledrive') or SameText(TypeStr, 'gdrive') then
-          Task.FCloudTaskData.StorageType := cstGoogleDrive
-        else if SameText(TypeStr, 'baidupan') or SameText(TypeStr, 'baidu') then
-          Task.FCloudTaskData.StorageType := cstBaiduPan
-        else
-          Task.FCloudTaskData.StorageType := cstAliyunDrive;
-
-        DirInt := JSONObj.GetValue<Integer>('direction', 1);
-        case DirInt of
-          0: Task.FCloudTaskData.Direction := ctdUpload;
-          1: Task.FCloudTaskData.Direction := ctdDownload;
-        else Task.FCloudTaskData.Direction := ctdTwoWay;
-        end;
-
-        // 检查是否为加密格式（向后兼容旧版明文存储）
-        var IsEncrypted := JSONObj.GetValue<Boolean>('credentialsEncrypted', False);
-        
-        // Auth (Aliyun)
-        Task.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
-        Task.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
-        if IsEncrypted then
-        begin
-          Task.FCloudTaskData.AccessToken := DecryptCredential(JSONObj.GetValue<string>('accessToken', ''));
-          Task.FCloudTaskData.RefreshToken := DecryptCredential(JSONObj.GetValue<string>('refreshToken', ''));
-        end
-        else
-        begin
-          Task.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
-          Task.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
-        end;
-        Task.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
-        // Auth (S3)
-        Task.FCloudTaskData.S3AccessKey := JSONObj.GetValue<string>('s3AccessKey', '');
-        if IsEncrypted then
-          Task.FCloudTaskData.S3SecretKey := DecryptCredential(JSONObj.GetValue<string>('s3SecretKey', ''))
-        else
-          Task.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
-        Task.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
-        Task.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
-        // Auth (OneDrive)
-        Task.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
-        Task.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
-        if IsEncrypted then
-          Task.FCloudTaskData.GoogleDriveClientSecret := DecryptCredential(JSONObj.GetValue<string>('clientSecret', ''))
-        else
-          Task.FCloudTaskData.GoogleDriveClientSecret := JSONObj.GetValue<string>('clientSecret', '');
-        Task.FCloudTaskData.GoogleDriveRedirectUri := JSONObj.GetValue<string>('googleDriveRedirectUri', 'http://localhost');
-        // Conflict strategy
-        case JSONObj.GetValue<Integer>('conflictStrategy', 2) of
-          0: Task.FCloudTaskData.ConflictStrategy := ccsLocalPriority;
-          1: Task.FCloudTaskData.ConflictStrategy := ccsRemotePriority;
-          2: Task.FCloudTaskData.ConflictStrategy := ccsNewerWins;
-          3: Task.FCloudTaskData.ConflictStrategy := ccsSkip;
-          4: Task.FCloudTaskData.ConflictStrategy := ccsManual;
-        else Task.FCloudTaskData.ConflictStrategy := ccsNewerWins;
-        end;
-
-        FCloudTasks.Add(Task);
       end;
-    finally
-      JSONArr.Free;
+      FCloudTasks.Add(Task);
     end;
 
     if FCloudTasks.Count > 0 then
@@ -1875,82 +1760,18 @@ end;
 
 procedure TTaskManager.SaveCloudTasks;
 var
-  FilePath: string;
-  JSONArr: TJSONArray;
-  JSONObj: TJSONObject;
   Task: TOmniTask;
-  DirInt: Integer;
+  RecordItem: uSyncDatabase.TCloudTaskRecord;
 begin
-  FilePath := TPath.Combine(FDataPath, 'cloud_tasks.json');
-
-  JSONArr := TJSONArray.Create;
   try
     for Task in FCloudTasks do
     begin
-      JSONObj := TJSONObject.Create;
-      JSONObj.AddPair('id', Task.ID);
-      JSONObj.AddPair('name', Task.Name);
-      JSONObj.AddPair('localPath', Task.CloudTaskData.LocalPath);
-      JSONObj.AddPair('remotePath', Task.CloudTaskData.RemotePath);
-      JSONObj.AddPair('remoteFolderId', Task.CloudTaskData.RemoteFolderId);
-      JSONObj.AddPair('driveId', Task.CloudTaskData.RemoteBucketOrDrive);
-      JSONObj.AddPair('enabled', Task.Enabled);
-
-      case Task.CloudTaskData.StorageType of
-        cstS3: JSONObj.AddPair('storageType', 's3');
-        cstOneDrive: JSONObj.AddPair('storageType', 'onedrive');
-        cstGoogleDrive: JSONObj.AddPair('storageType', 'googledrive');
-        cstBaiduPan: JSONObj.AddPair('storageType', 'baidupan');
-      else
-        JSONObj.AddPair('storageType', 'aliyundrive');
-      end;
-
-      case Task.CloudTaskData.Direction of
-        ctdUpload: DirInt := 0;
-        ctdDownload: DirInt := 1;
-      else DirInt := 2;
-      end;
-      JSONObj.AddPair('direction', TJSONNumber.Create(DirInt));
-
-      // Auth (Aliyun) - 加密敏感凭据
-      JSONObj.AddPair('domainId', Task.CloudTaskData.DomainId);
-      JSONObj.AddPair('clientId', Task.CloudTaskData.ClientId);
-      JSONObj.AddPair('accessToken', EncryptCredential(Task.CloudTaskData.AccessToken));
-      JSONObj.AddPair('refreshToken', EncryptCredential(Task.CloudTaskData.RefreshToken));
-      JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(Task.CloudTaskData.TokenExpiresAt));
-      // Auth (S3) - 加密 SecretKey
-      JSONObj.AddPair('s3AccessKey', Task.CloudTaskData.S3AccessKey);
-      JSONObj.AddPair('s3SecretKey', EncryptCredential(Task.CloudTaskData.S3SecretKey));
-      JSONObj.AddPair('s3Endpoint', Task.CloudTaskData.S3Endpoint);
-      JSONObj.AddPair('s3Region', Task.CloudTaskData.S3Region);
-      // Auth (OneDrive)
-      JSONObj.AddPair('oneDriveClientId', Task.CloudTaskData.OneDriveClientId);
-      JSONObj.AddPair('oneDriveRedirectUri', Task.CloudTaskData.OneDriveRedirectUri);
-      JSONObj.AddPair('clientSecret', EncryptCredential(Task.CloudTaskData.GoogleDriveClientSecret));
-      JSONObj.AddPair('googleDriveRedirectUri', Task.CloudTaskData.GoogleDriveRedirectUri);
-      // 版本标记用于识别加密格式
-      JSONObj.AddPair('credentialsEncrypted', TJSONBool.Create(True));
-      // Conflict strategy
-      case Task.CloudTaskData.ConflictStrategy of
-        ccsLocalPriority: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(0));
-        ccsRemotePriority: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(1));
-        ccsNewerWins: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(2));
-        ccsSkip: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(3));
-        ccsManual: JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(4));
-      else JSONObj.AddPair('conflictStrategy', TJSONNumber.Create(2));  // 默认较新优先
-      end;
-
-      JSONArr.AddElement(JSONObj);
+      RecordItem := BuildCloudTaskRecord(Task);
+      FSyncDatabase.UpsertCloudTask(RecordItem);
     end;
-
-    try
-      TFile.WriteAllText(FilePath, JSONArr.ToJSON, TEncoding.UTF8);
-    except
-      on E: Exception do
-        DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
-    end;
-  finally
-    JSONArr.Free;
+  except
+    on E: Exception do
+      DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
   end;
 end;
 
@@ -1999,6 +1820,7 @@ begin
   DbTask.SyncDirection := uSyncDatabase.TSyncDirection(NormData.SyncDirection);
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
   DbTask.IsEnabled := NormData.Enabled;
+  DbTask.AutoResume := NormData.Enabled and (NormData.SyncMode = 1);
   DbTask.FilterRules := '';
   DbTask.PresetID := 0;
   DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
@@ -2100,6 +1922,7 @@ begin
   DbTask.SyncDirection := uSyncDatabase.TSyncDirection(NormData.SyncDirection);
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
   DbTask.IsEnabled := NormData.Enabled;
+  DbTask.AutoResume := Task.AutoResume;
   DbTask.FilterRules := '';
   DbTask.PresetID := 0;
   DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
@@ -2960,6 +2783,12 @@ begin
     if FCloudTasks[I].ID = TaskID then
     begin
       Task := FCloudTasks[I];
+      try
+        FSyncDatabase.DeleteCloudTask(TaskID);
+      except
+        on E: Exception do
+          DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
+      end;
       DoLog(TFmt('TaskManager.Core.DeletedCloudTask', [Task.Name]), 0);
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
@@ -4399,11 +4228,15 @@ var
   SourceDevices: TObjectList<TSTDevice>;
   SourceDevice: TSTDevice;
   CopyDevice: TSTDevice;
+  LockAcquired: Boolean;
 begin
   Result := TObjectList<TSTDevice>.Create(True);
   try
+    LockAcquired := not Assigned(FSyncthingConnectLock);
     if Assigned(FSyncthingConnectLock) then
-      FSyncthingConnectLock.Enter;
+      LockAcquired := FSyncthingConnectLock.TryEnter;
+    if not LockAcquired then
+      Exit;
     try
       SourceDevices := nil;
       if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
@@ -4425,7 +4258,7 @@ begin
         Result.Add(CopyDevice);
       end;
     finally
-      if Assigned(FSyncthingConnectLock) then
+      if LockAcquired and Assigned(FSyncthingConnectLock) then
         FSyncthingConnectLock.Leave;
     end;
   except
@@ -4439,16 +4272,21 @@ begin
 end;
 
 function TTaskManager.GetSyncthingLocalDeviceID: string;
+var
+  LockAcquired: Boolean;
 begin
   Result := '';
   try
+    LockAcquired := not Assigned(FSyncthingConnectLock);
     if Assigned(FSyncthingConnectLock) then
-      FSyncthingConnectLock.Enter;
+      LockAcquired := FSyncthingConnectLock.TryEnter;
+    if not LockAcquired then
+      Exit('');
     try
       if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
         Result := Trim(FSyncthingAPI.SystemStatus.MyID);
     finally
-      if Assigned(FSyncthingConnectLock) then
+      if LockAcquired and Assigned(FSyncthingConnectLock) then
         FSyncthingConnectLock.Leave;
     end;
   except
@@ -4567,11 +4405,16 @@ begin
 end;
 
 function TTaskManager.GetSyncthingStatusDetail: string;
+var
+  LockAcquired: Boolean;
 begin
   Result := '';
   try
+    LockAcquired := not Assigned(FSyncthingConnectLock);
     if Assigned(FSyncthingConnectLock) then
-      FSyncthingConnectLock.Enter;
+      LockAcquired := FSyncthingConnectLock.TryEnter;
+    if not LockAcquired then
+      Exit('');
     try
       Result := Trim(GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI));
       if Result <> '' then
@@ -4587,7 +4430,7 @@ begin
          (Trim(FSyncthingAPI.LastError) <> '') then
         Exit(Trim(FSyncthingAPI.LastError));
     finally
-      if Assigned(FSyncthingConnectLock) then
+      if LockAcquired and Assigned(FSyncthingConnectLock) then
         FSyncthingConnectLock.Leave;
     end;
   except

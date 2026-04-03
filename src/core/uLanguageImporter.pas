@@ -46,7 +46,7 @@ uses
   uLogger;
 
 const
-  LANG_IMPORT_VERSION = '2.3';  // Incremented to force re-import after 2026-03-26 direct TCP platform fallback text updates
+  LANG_IMPORT_VERSION = '2.4';  // Incremented to force re-import after 2026-04-03 main UI/i18n fixes and feature intro page
   CONFIG_KEY_LANG_VERSION = 'i18n.ImportVersion';
 
 function GetI18nSqlPath: string;
