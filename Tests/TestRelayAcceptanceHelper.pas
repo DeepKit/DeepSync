@@ -11,7 +11,7 @@ implementation
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
-  System.DateUtils, uSyncthingRelayProtocol;
+  System.DateUtils, uSyncthingRelayProtocol, uStoragePaths;
 
 const
   ENV_RELAY_URL = 'OMNISYNC_RELAY_URL';
@@ -212,7 +212,7 @@ function TRelayAcceptanceRunner.ResolveClientCertFiles(out ACertFile,
 var
   CandidateDirs: TStringList;
   CandidateDir: string;
-  HomePath: string;
+  StandardDirs: TArray<string>;
   NormalizedDir: string;
   procedure AddCandidateDir(const ADir: string);
   begin
@@ -245,19 +245,14 @@ begin
     Exit(True);
   end;
 
-  HomePath := TPath.GetHomePath;
   CandidateDirs := TStringList.Create;
   try
     CandidateDirs.CaseSensitive := False;
     CandidateDirs.Sorted := False;
     AddCandidateDir(FConfigPath);
-    AddCandidateDir(TPath.Combine(ExtractFilePath(ParamStr(0)), 'data\syncthing-config'));
-    AddCandidateDir(TPath.Combine(ExtractFilePath(ParamStr(0)), 'syncthing\config'));
-    AddCandidateDir(GetEnvironmentVariable('LOCALAPPDATA') + '\Syncthing');
-    AddCandidateDir(GetEnvironmentVariable('APPDATA') + '\Syncthing');
-    AddCandidateDir(TPath.Combine(HomePath, '.config\syncthing'));
-    AddCandidateDir(TPath.Combine(HomePath, '.local\state\syncthing'));
-    AddCandidateDir(TPath.Combine(HomePath, 'Library\Application Support\Syncthing'));
+    StandardDirs := GetStandardSyncthingConfigDirs;
+    for CandidateDir in StandardDirs do
+      AddCandidateDir(CandidateDir);
 
     for CandidateDir in CandidateDirs do
     begin

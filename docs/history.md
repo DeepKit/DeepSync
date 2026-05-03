@@ -1,7 +1,7 @@
 # OmniSync 开发历史
 
 **版本**: v1.1.1-dev
-**更新时间**: 2026-04-03
+**更新时间**: 2026-04-14
 
 ---
 
@@ -13,7 +13,7 @@
 | [history-phase-7-9.md](history-phase-7-9.md) | Phase 7-9 | 2025-12-03 ~ 2025-12-12 |
 | [history-phase-10-17.md](history-phase-10-17.md) | Phase 10-17 | 2025-12-12 ~ 2025-12-24 |
 | [bugfix.md](bugfix.md) | 代码审查 & Bug 修复 | 2026-02-11 ~ 2026-03-27 |
-| 本文件 (下方) | Phase 18-63 | 2026-02-11 ~ 2026-03-27 |
+| 本文件 (下方) | Phase 18-107 | 2026-02-11 ~ 2026-04-10 |
 
 ---
 
@@ -34,10 +34,92 @@
 ## 统计信息
 
 - **代码统计**: 200+ 个源文件, 65000+ 行代码
-- **测试文件**: 18 个测试单元
+- **测试文件**: 19 个测试单元
 - **测试状态**: 全量 DUnitX 已验证通过 `322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
-- **功能完成度**: 已完成 Phase 18-63 的阶段归档；2026-04-02 起继续记录主界面与稳定性收口；当前开放事项见 [tasks.md](tasks.md)
+- **功能完成度**: 已完成 Phase 18-107 的阶段归档；当前开放事项已进一步收敛到实时同步事件驱动化、外部 Syncthing 双机验收、关闭期/内存回归与新的外测分发，详见 [tasks.md](tasks.md)
 - **Bug 修复**: 近期修复项已统一归档到 [bugfix.md](bugfix.md)
+
+---
+
+## Phase 111: 托盘回收稳定性与实时任务刷新时间可见性修正 — 2026-04-14 ✅ 已完成
+- `src/forms/uMainForm.pas` 已新增统一的 `MinimizeToTray` 路径，并把窗口 `OnResize` 接到最小化托盘逻辑；点击最小化或关闭时都会确保主窗体隐藏到托盘，而不是只在关闭路径里零散处理
+- `src/core/uTrayIcon.pas` 已补 owner-form 句柄重绑定与托盘图标重加逻辑；`Show` 不再假定第一次 `NIM_ADD` 必胜，而是会在图标丢失或句柄变化后重新补加
+- `src/forms/uMainForm.pas` 还把 `local_tasks` 快照更新时间带进了本机同步项；实时任务若长时间没有新同步，列表会同时显示旧的 `最近同步` 与新的 `刷新 hh:nn`，帮助区分“空闲监听”与“界面没更新”
+
+## Phase 110: 实时局域网同步 `LastSync` 状态修正与空闲监听文案校准 — 2026-04-14 ✅ 已完成
+- `src/core/uTaskManager.pas` 已把本地同步完成回调的成功分支统一补上 `LastSync := Now`；这不仅覆盖手动同步，也覆盖实时任务的增量完成，修复“agent 明明还在跑增量同步，但 UI 的最近同步时间一直停在首次后台扫描完成时刻”的错觉
+- `src/forms/uMainForm.pas` 与 `langs/zh-CN.ini` / `langs/en-US.ini` 已把实时任务空闲监听态文案从“正在监听文件变化”调整为更准确的“监听中，等待文件变化 / Watching, waiting for changes”，避免把空闲等待误读成持续忙碌
+- `tests/TestTaskManager.pas` 新增实时任务回归：创建最小源/目标目录、启动 realtime、修改源文件并校验目标内容与 `LastSync` 一起推进，防止后续再把增量完成时间戳漏掉
+
+## Phase 109: UniBase 标准化收口与 TaskManager 测试稳定性修复 — 2026-04-14 ✅ 已完成
+- `src/forms/uMainForm.pas` 与 `OmniSync.ScreenAgent.dpr` 已停止在发布态启动链路中主动执行 `ImportLanguageFiles`；`src/core/uLanguageImporter.pas` 现仅在 `I18n.AllowRuntimeImport=1` 时才允许运行期导入，发布态语言真源正式收口到 `I18nTexts`
+- `src/core/uTaskManager.pas` 已移除 `local_task_runtime.json` 的运行态读写；启动时只做一次性迁移，把旧 JSON 中的恢复意图写回 DB2 `sync_tasks.auto_resume` 后删除旧文件，`RestorePersistedLocalTasks` 现只从数据库恢复
+- `src/core/uStoragePaths.pas`、`src/core/uSyncthingProcess.pas`、`src/core/uSyncthingAPI.pas`、`src/core/uSyncthingRelay.pas`、`src/core/uHealthCheck.pas` 已把 Syncthing 的 `ConfigPath` / 证书查找 / 健康检查统一收口到 UniBase 管理目录与系统标准目录；EXE 邻近目录猜测已从主运行路径移除
+- `src/core/uSyncEngine.pas` 与 `src/core/uDelayedDelete.pas` 已删除 Registry 兼容读取，只保留 `Sync.GlobalExcludeRules` 与 `Recycle.RetentionDays` 的 UniBase 配置来源
+- `src/core/uSyncDatabase.pas` 已把 `sync_tasks` / `cloud_tasks` 主要 CRUD 切到 `UniBase.DB.DoQry`，并补齐 SQLite `last_insert_rowid()` 回读；同时修复 `preset_id` 为空时的参数绑定问题，统一改成 `NULLIF(:preset_id, 0)`，避免 `AddLocalTask` 因 DoQry 绑定失败返回 `nil`
+- `src/core/uSyncDatabase.pas` 还关闭了 OmniSync 当前 SQLite 场景下的 DoQry prepared statement pooling，并在连接建立时清空旧池，修复短生命周期连接重建后复用失效 `TFDQuery` 导致的 `Connection is not defined` 交叉污染
+- `tests/TestTaskManager.pas` 与 `tests/TestTaskManagerSmoke.pas` 已改用 `TGUID.NewGuid` 生成隔离目录；`src/core/uTaskManager.pas` 的 `DeleteRemoteTask` 也已区分“真实 Syncthing folder 删除失败”和“尚未落地到 Syncthing 的占位任务删除”，避免测试与占位任务场景被误拦截
+- 已重新验证：
+  - `cmd /c compile_check.bat`
+  - `cmd /c tests\build_tests.bat`
+  - `bin\Win64\Debug\OmniSyncTests.exe --run:TestTaskManager --consolemode:verbose`
+  结果：主工程可编译，`TestTaskManager = 29/29` 全部通过；完整测试套件仍存在长时间未退出用例，已转入 `tasks.md` 继续跟进
+
+## Phase 108: Agent 回调队列收口、启动等待光标压缩与托盘命令修正 — 2026-04-10 ✅ 已完成
+- `uSyncthingAPI.pas` 已把 `TSyncthingEventListenerThread` 的事件/错误回调切成可配置分发模式；在 agent/headless 场景下会直接在线程内分发，不再强制 `Queue` 回主线程，从而继续收窄 `OmniSync.Agent.exe` 的 `Invalid pointer operation / Access violation` 入口
+- `uMainForm.pas` 已把延迟语言初始化改成轻量文本刷新优先，不再在首屏后立刻同步刷新整套任务/设备运行态；本机最新 startup trace 显示 `Deferred init-language` 已从此前的 10~60 秒级降到约 `1ms`
+- `uTrayIcon.pas` 已修复托盘子类窗口过程误吞普通 `WM_COMMAND` 的问题，只有托盘菜单命令才会被消费；其余命令会交回原 FMX 窗口过程，避免主界面点击后的异常行为
+- `uMainForm.pas` 还为主窗体、主标签、同步标签、滚动/列表容器统一关闭了多余交互手势，日志 memo 只保留滚动所需手势，继续降低“点击界面即异常放大/最大化”的风险
+- `OmniSync.Agent.dpr` 又补了一层进程级兜底：运行时会写入 `data\agent-runtime.log`，并把主线程未处理异常落盘，避免 agent 再次异常退出时“没有任何线索”
+- 本轮已重新编译 `OmniSync.dproj` 与 `OmniSync.Agent.dproj` 的 `Release Win64`；本机 smoke 运行时看到 `OmniSync.exe` 与 `OmniSync.Agent.exe` 工作集约 `75MB/72MB`，且 `%TEMP%\OmniSync_Agent_unhandled.log` 未出现新的未处理异常
+
+## Phase 107: 重复同步抑制、设置页 Syncthing 启动补齐与运行态 smoke 验证 — 2026-04-10 ✅ 已完成
+- `uSettingsForm.pas` 已把“读取机器 ID / 启动 Syncthing”两条后台线程改成安全异步引用，不再直接捕获 `Self` 回写 UI；同时新增设置页 `运行` 按钮，允许用户在手工指定 `Syncthing.Path` 后直接拉起 Syncthing 并回填机器 ID
+- `uSyncEngine.pas` 已为防抖批次增加同路径变更压缩：一次真实文件保存引发的多条 `added/modified/deleted` 现在会先折叠成净变化后再进入 `ExecuteIncremental`，从而减少同一文件在日志中被反复显示为“同步已修改”的概率
+- `uTaskManager.pas` 已在同步完成后清空任务 `CurrentFile`，避免后续运行态刷新继续沿用旧文件名，把日志误导成“还是上一文件在重复同步”
+- 本机 `Release Win64` 已重新编译并 smoke 启动：`OmniSync.exe` / `OmniSync.Agent.exe` / `OmniSync.ScreenAgent.exe` 均可构建；`tests\build_tests.bat` 继续通过；最新启动跟踪显示主窗体在 `FormCreate end` 后已先出现，而 Agent/Syncthing warmup 再在后续异步路径继续推进
+- `uMainForm.pas` 的关闭到托盘逻辑已保留，当前已做“发送关闭消息后主进程仍存活”的本机行为检查；剩余仍待外机人工确认的是窗口视觉隐藏/恢复、托盘菜单退出与双机场景下的重复同步体感
+
+---
+
+## Phase 105: Agent 启动稳定性、首屏响应与 Syncthing 现有实例挂接收口 — 2026-04-09 ✅ 已完成
+- `uAgentHost.pas` 已收口为真正的被动懒附着模式：Agent 启动时不再抢先创建 `TTaskManager`，也不会在 IPC 之前自动 `RestorePersistedLocalTasks`，从而修复 `OmniSync.Agent.exe` 启动即触发本地任务恢复、退出期 `Invalid pointer operation / Access violation` 的路径；`TestAgentIPC_Smoke.exe` 已重新验证 `RESULT: PASS`
+- `uMainForm.pas` 已为本机任务列表补上按 `taskId` 的原位刷新，避免每次状态变化都 `Clear + rebuild`，从而显著降低同步过程中列表闪烁、鼠标光标跟随闪烁的问题
+- `uMainForm.pas` 已恢复实时同步日志中的具体文件名显示，不再把 `SyncEngine.RealtimeFileAdded/Modified/Deleted` 统一洗成 `…`；同时 `功能介绍` 页的卡片最小布局宽度与文本宽度也已放宽，修复说明文字溢出卡片的问题
+- `OmniSync.dpr` 与 `uMainForm.pas` 已收口首屏启动路径：主窗体创建前不再同步导入语言包，`FormCreate` 里的本地化初始化也不再顺手触发任务/设备运行态刷新；主界面现在会先显示占位状态，再异步拉起 Agent 与设备连接，避免“第一次启动卡很久才看到窗口”
+- `uTaskManager.pas`、`uSyncthingAPI.pas`、`uSyncthingProcess.pas` 与 `uSettingsForm.pas` 已补齐现有 Syncthing 实例挂接链路：`Syncthing.Path` 设置现在真正参与运行时，Agent/主程序会从对应 `config.xml` 自动采纳 API key 与 GUI 地址，并改进“手工指定路径但检测不到已运行 syncthing.exe”的判定回退
+- 本轮已重新验证 `tests\build_tests.bat` 通过，`OmniSync.dproj` / `OmniSync.Agent.dproj` 的 `Release Win64` 可编译；`Debug` 主程序也已重新编过，`TestAgentIPC = 11/12` 仅剩既有 `ScreenAgentRespondsToPingInfoAndStop` 退出等待不稳定项，`TestAgentIPC_Smoke.exe` 继续 `PASS`
+
+---
+
+## Phase 106: 实时任务启动补偿扫描串行化与文档归档对齐 — 2026-04-09 ✅ 已完成
+- `uTaskManager.pas` 已为实时任务启动后的“后台补偿扫描”增加串行闸门与短暂延后：watcher 仍然先启动并立即接管实时变化，但多个实时任务不会再同时冲进 `ExecuteThrottled`，从而减少大目录并发扫描导致的峰值内存与磁盘抖动
+- `uSyncEngine.pas` 已为节流背景扫描单独收紧 `file_states` 预载上限；超过阈值时直接跳过状态图预载，优先控制 Agent 工作集，而不是继续为了 DB cache skip 把大量历史状态一次性搬进内存
+- `docs/tasks.md` 已重写为“只保留未完成事项”的当前任务清单；旧的已完成事项已从待办口径移出，统一归档到 `history.md`
+- `docs/bugfix.md` 已补录 2026-04-09 这轮修复，包括：
+  Agent 启动期非法指针/AV、首屏阻塞、外部 Syncthing 挂接失败、本地任务列表闪烁、同步日志省略文件名、功能介绍卡片溢出，以及本轮新增的“补偿扫描并发导致 Agent 峰值内存偏高”修复项
+- 当前剩余重点已进一步收敛到：
+  `ReadDirectoryChangesW + USN Journal` 增量追赶、删除 tombstone 持久化、watcher overflow fallback、外部 Syncthing 双机验收，以及新的 friend-test 分发包生成
+
+---
+
+## Phase 91: Agent 写命令迁移与主界面常规写路径切换 — 2026-04-04 ✅ 已完成
+- `uOmniIPC.pas` 新增第二批 Agent 命令常量：`agent.task.add-local / update-local / add-remote / update-remote / add-cloud / update-cloud / start / stop / delete`、`agent.device.add / remove`、`agent.syncthing.warmup`
+- `uAgentHost.pas` 已正式承接上述任务/设备写命令，并补齐 `TLocalTaskData` / `TRemoteTaskData` / `TCloudTaskData` / `TSTDevice` 的 JSON 解析与返回 DTO
+- `uAgentSupervisor.pas` 已新增对应结构化调用接口，主 UI 不再手写写命令 payload；现在 Agent 对 `local / remote / cloud` 三类任务都具备完整读写 authority
+- `uMainForm.pas` 常规任务流已切到 Agent authority：覆盖本机同步任务创建/编辑/启停/删除、远程同步创建/导入/启停/删除、云任务写命令，以及添加机器/删除机器、启动阶段 Syncthing warmup；设备操作与服务探测在 Agent 不可用时仍可借轻量本地 `TSyncthingAPI` 保底
+- `uMainForm.pas` 还补了 Agent 快照克隆与缓存失效路径，避免 UI 直接借用后台返回对象导致所有权混乱
+- `uMainForm.pas` 中残留本地 `TTaskManager` 已进一步退化为未接线兼容残片：主流程不再依赖它恢复任务或持有 Syncthing API，后续只剩最终删除收尾
+- `uMainForm.pas` 又进一步把屏幕共享、远程代理 runtime、设备快照、本机设备 ID 与后台设备状态探测从 `FTaskManager.SyncthingAPI` 拆出，统一改走独立 `FLocalSyncthingAPI`
+- `uDeviceManagerForm.pas` 已改为内部克隆并自持设备列表，避免调用方释放快照后留下悬空对象
+- 已重新执行：
+  `cmd /c tests\build_tests.bat`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `OmniSyncTests.exe --run:TestUIForms.TTestUIForms.Test_DeviceManagerForm_LoadDevices_RendersListAndSelection`
+- 结果：三端工程与测试工程均可编译；`TestAgentIPC = 3/3` 通过，已覆盖本地任务写命令、云任务写命令与 `agent.syncthing.warmup`
 
 ---
 
@@ -831,3 +913,408 @@
 - 已验证：
   `cmd /c tests\build_tests.bat`
   结果：编译通过
+
+## Phase 88: 三进程底座第一段落地与 Agent IPC smoke — 2026-04-03 ✅ 已完成
+- 正式新增三进程共享底座：
+  `src/core/uOmniIPC.pas` 定义 JSON request/response/event 协议；
+  `src/core/uNamedPipeJsonTransport.pas` 提供 Windows named pipe server/client；
+  `src/agents/uAgentHost.pas` / `src/agents/uScreenAgentHost.pas` 提供 `sys.ping / sys.get-info / sys.stop` 最小宿主命令
+- 新增两个独立后台工程：
+  `OmniSync.Agent.dpr/.dproj` 与 `OmniSync.ScreenAgent.dpr/.dproj`；
+  现在 IDE 可以直接分别编译主 UI、任务代理、屏幕代理三份程序
+- `src/forms/uMainForm.pas` 已接入 `src/core/uAgentSupervisor.pas`：
+  主 UI 启动阶段会先尝试探测命名管道，不通时自动拉起 `OmniSync.Agent.exe`，并记录最小 `get-info` 状态；本轮仍未迁业务，`TTaskManager` 还保留在主进程，当前目标是先把三进程底座跑通
+- 运行态补充修复：
+  `sys.stop` 现在不再只是返回成功，而会真正驱动 `Agent.exe` / `ScreenAgent.exe` 主循环退出；
+  命名管道 server 已从匿名线程改为显式线程类，并补本机宽松安全描述符，解决“管道创建成功但兄弟进程 `CreateFile` 打开被拒绝”的实际连通问题
+- 为避免只停留在“能编译”，本轮新增了本地 smoke：
+  `tests/TestAgentIPC_Smoke.dpr` 会启动 `OmniSync.Agent.exe`，依次验证 `sys.ping`、`sys.get-info`、`sys.stop` 与进程退出
+- 已验证：
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：三份工程与测试工程均可编译，`TestAgentIPC_Smoke.exe` 输出 `PING role=agent reply=pong`、`INFO role=agent ...`、`STOP success=true`、`RESULT: PASS`
+- 本阶段完成的是“三进程正式方案从文档确认推进到代码底座可编译、主 UI 可最小拉起、Agent IPC 可运行”；下一步应直接进入 `TTaskManager + Syncthing API/Process` 的正式迁移
+
+## Phase 89: Agent 接入被动只读 TaskManager 快照接口 — 2026-04-03 ✅ 已完成
+- `src/agents/uAgentHost.pas` 已从“空宿主”推进到“可按请求懒创建真实 `TTaskManager` 的只读宿主”
+- 当前已支持四个只读命令：
+  `agent.task.list-local`
+  `agent.task.list-remote`
+  `agent.device.list`
+  `agent.syncthing.get-status`
+  返回体统一为 JSON，可直接作为主界面下一步切 IPC 读取的基础契约
+- 为避免混合阶段引入双 runtime，本轮刻意没有让 Agent 在启动期自动 `RestorePersistedLocalTasks` 或 `WarmupSyncthing`
+  也就是说，当前 Agent 只提供被动快照，不主动接管旧主进程里的任务恢复与 Syncthing 生命周期
+- `tests/TestAgentIPC_Smoke.dpr` 已扩展校验范围，现已覆盖：
+  `sys.ping`
+  `sys.get-info`
+  `agent.task.list-local`
+  `agent.task.list-remote`
+  `agent.device.list`
+  `agent.syncthing.get-status`
+  `sys.stop`
+- 已验证：
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal'`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：Agent/ScreenAgent/测试工程均可编译；smoke 输出 `LOCAL_TASKS count=3`、`REMOTE_TASKS count=0`、`DEVICES count=0`、`SYNCTHING installed=TRUE connected=FALSE running=TRUE`、`RESULT: PASS`
+- 本阶段完成的是“Agent 已能提供被动只读任务/设备/状态快照”；下一步应开始把主界面的读取链路切到这些 IPC 接口
+
+## Phase 90: 主界面读取链路接入 Agent 快照 DTO — 2026-04-03 ✅ 已完成
+- `src/core/uOmniIPC.pas` 补充 `agent.task.list-cloud`，使 Agent 端任务快照覆盖 `local / remote / cloud`
+- `src/agents/uAgentHost.pas` 已接入云任务列表只读命令，后台进程现在可以统一输出三类任务、设备与 Syncthing 状态
+- `src/core/uAgentSupervisor.pas` 新增结构化快照解析：
+  直接把 Agent JSON 反序列化为 `TOmniTask`、`TSTDevice` 与 `TOmniAgentSyncthingStatus`
+  主 UI 不再需要自己散落地读 JSON 字段
+- `src/forms/uMainForm.pas` 已加入 Agent 侧缓存：
+  `FAgentLocalTasks / FAgentRemoteTasks / FAgentCloudTasks / FAgentDevices / FAgentSyncthingStatus`
+  并把 `RefreshLocalTaskList / RefreshRemoteTaskList / RefreshDeviceCards / UpdateTaskSummary / UpdateRemoteTaskSummary / UpdateSelfStatus / UpdateStatusBar / BuildStatusPanelTasks / HandleBackgroundRefreshTimer`
+  接到“优先本地 runtime，否则回退 Agent 快照”的双路径读模式
+- 这意味着主界面现在已经具备正式的 Agent 读链路，为下一步迁移写命令与移除主进程 `TTaskManager` 直接持有打好了接口层
+- 已验证：
+  `cmd /c compile_check.bat`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：主程序、测试工程、Agent、ScreenAgent 全部可编译；smoke 继续输出 `RESULT: PASS`
+- 本阶段完成的是“Agent 快照从可读 JSON 推进为主界面已可消费的正式读链路”；下一步应直接迁写命令，随后移除主进程内的旧 runtime
+
+## Phase 91: 主窗体残留 TaskManager 死代码删除与 ScreenAgent 最小生命周期接线 — 2026-04-04 ✅ 已完成
+- `src/forms/uMainForm.pas` 已正式删除最后一批未接线的 `TTaskManager` 兼容残片：
+  `FTaskManager`、`FTaskManagerTasksRestored`、`InitializeTaskManager`、`EnsureTaskManagerReady`、旧任务事件处理器，以及本地任务日志去重辅助函数现已全部移除
+- 同轮补掉了一个真实资源问题：`RefreshDeviceCards` 里从 Agent/本地 API 克隆出来的设备列表，之前仍被旧判定条件卡住，导致 `Devices.Free` 不是所有路径都会执行；现在已改为无条件释放
+- `src/core/uAgentSupervisor.pas` 新增 `TryGetScreenAgentInfo`，`src/forms/uMainForm.pas` 的屏幕共享入口则会在打开本地窗体前先按需拉起 `OmniSync.ScreenAgent.exe`
+- `tests/TestAgentIPC.pas` / `tests/TestAgentIPC_Smoke.dpr` 已补 `ScreenAgent` 的 `sys.ping / sys.get-info / sys.stop` 生命周期覆盖，确保第三进程不再只是“工程骨架可编译”
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：主窗体残片删除后仍可编译，`TestAgentIPC` 与 smoke 均继续通过
+- 本阶段完成的是“UI 主窗体里的旧任务 runtime 残片删除 + ScreenAgent 最小生命周期接线”；下一步应开始把屏幕共享真正的广播 runtime 交给 `ScreenAgent`
+
+## Phase 92: ScreenAgent 广播 runtime IPC 收口 — 2026-04-04 ✅ 已完成
+- `src/core/uOmniIPC.pas`、`src/agents/uScreenAgentHost.pas`、`src/core/uAgentSupervisor.pas` 已新增：
+  `screen.broadcast.start`
+  `screen.broadcast.stop`
+  `screen.broadcast.get-status`
+  `screen.broadcast.update-settings`
+- `uScreenAgentHost.pas` 不再只是最小壳层，而是已经可以在后台进程里持有本地 `TSyncthingAPI` 与 broadcaster `TSyncScreenShare`，并维护广播状态、帧率/码率统计与设置更新
+- `uScreenShareForm.pas` 点击“开始分享”时已优先走 `ScreenAgent` IPC，广播端 `TSyncScreenShare` 会尽量交给 `OmniSync.ScreenAgent.exe` 托管；主 UI 当前仍保留本地 viewer 窗体与 broadcaster fallback，方便继续收尾联调
+- 同轮还顺手修了一个退出期顺序风险：`uMainForm.pas` 现在会先释放 `FScreenShareForm` 再释放 `FAgentSupervisor`，避免屏幕共享窗体析构期再回调已释放的 supervisor
+- `tests/TestAgentIPC.pas` 新增 `ScreenAgentSupportsBroadcastStatusAndSettingCommands`，`tests/TestAgentIPC_Smoke.dpr` 也已补 `SCREEN_BROADCAST_STATUS / SCREEN_BROADCAST_UPDATE` 输出，先把新的 screen-broadcast IPC 契约锁住
+- 已验证：
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform --consolemode:quiet`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\tests\TestAgentIPC_Smoke.dpr"`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：三份工程与测试工程继续可编译；`TestAgentIPC = 5/5`、定向 `TestUIForms = 3/3` 通过；smoke 已输出 `SCREEN_BROADCAST_STATUS running=FALSE frameRate=15 source=fullscreen` 与 `SCREEN_BROADCAST_UPDATE running=FALSE frameRate=24 jpegQuality=72 source=monitor sourceValue=1`
+- 本阶段完成的是“ScreenAgent 已开始正式接管广播 runtime，而不再只是占位进程”；下一步重点继续收敛到 viewer/runtime/log 聚合的最后一段迁移，以及真实双机验收
+
+## Phase 93: ScreenAgent 状态轮询与 viewer 日志聚合继续收口 — 2026-04-05 ✅ 已完成
+- `src/forms/uScreenShareForm.pas` 已把上一轮只声明未落地的 `ScreenAgent` 同步尾段补齐：
+  当前会定时轮询 `screen.broadcast.get-status` 与 `screen.events.poll`
+  并把广播端 FPS/码率、捕获源、光标开关与运行日志回填到分享屏幕窗体和浮动工具条
+- 同轮补了一个真实交互护栏：
+  `uScreenShareForm.pas` 新增 `FApplyingScreenAgentState`
+  用于在 UI 回灌状态时静默 `ComboSource`、帧率/画质滑杆与工具栏光标开关，避免“状态同步 -> 再次触发设置变更 -> 重复发 IPC”的回流噪声
+- `src/forms/uScreenViewerForm.pas` 已新增对外日志回调；
+  `src/forms/uScreenShareForm.pas` 创建 viewer 时会把观看端 `TSyncScreenShare` 日志重新回流到 `ScreenShareForm -> MainForm` 聚合链，主界面 `屏幕共享` 分类页现在不再只看得到 broadcaster 一侧日志
+- `Tests/TestUIForms.pas` 已新增 `Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog`
+  锁定“viewer 在 API 未初始化时，状态栏报错与外部日志回调保持一致”这条最小日志聚合约束
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\OmniSync\src\agents;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\OmniSync.Agent.dpr'`
+  `cmd /c 'call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\OmniSync\src\agents;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\OmniSync.ScreenAgent.dpr'`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC,Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection,Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport,Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform,Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog --consolemode:quiet`
+  结果：主程序、Agent、ScreenAgent 与测试工程继续可编译；smoke 继续 `RESULT: PASS`，定向 `TestAgentIPC + TestUIForms = 5/5` 通过
+- 本阶段完成的是“ScreenAgent 广播状态/日志同步与 viewer 日志回流继续收口”；下一步剩余重点更集中到 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 94: `TestUIForms` 本地化断言稳定化 — 2026-04-05 ✅ 已完成
+- `Tests/TestUIForms.pas` 中 3 个 `uMainForm` `ui-mock` 用例原先把按钮标题与任务概览文本写死成英文：
+  `Test_MainForm_LocalTaskListItem_BuildsFiveButtons`
+  `Test_MainForm_LocalTaskListItem_RunningTask_UsesPauseCaption`
+  `Test_MainForm_BuildLocalTaskOverviewText_PrefersActiveRealtimeTask`
+- 由于当前主界面已经以语言包/中文 fallback 为准，这些用例会把正常的本地化输出误判成回归；本轮已把断言改成“从 `langs/en-US.ini` / `langs/zh-CN.ini` 读取已知值并兼容匹配”，避免再依赖测试单元源码里的非 ASCII fallback 文本
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestUIForms = 36/36`、`TestUIForms + TestAgentIPC = 41/41` 全部通过
+- 本阶段完成的是“把遗留英文断言改成语言包兼容约束”；后续若继续扩 `ui-mock` 用例，应默认沿用同一模式，避免再次把本地化差异误记成产品回退
+
+## Phase 95: ScreenAgent lazy status query 与按需启动继续收口 — 2026-04-05 ✅ 已完成
+- `src/core/uAgentSupervisor.pas` 已新增 `TryGetScreenBroadcastStatusIfRunning`，让主 UI 可以只探测“后台实例是否已存在、当前是否在广播”，而不会为了读状态先把 `OmniSync.ScreenAgent.exe` 拉起来
+- `src/forms/uScreenShareForm.pas` 的 `RefreshFromScreenAgentStatus` 已切到这个 lazy 查询；因此打开分享屏幕窗体、刷新捕获源时，只有在 `ScreenAgent` 本来就在跑的情况下才会恢复广播状态
+- `src/forms/uMainForm.pas` 打开分享屏幕窗体时也不再先调用 `EnsureScreenAgentServiceReady`，而只初始化 `uAgentSupervisor`；真正点击“开始分享”时，`screen.broadcast.start` 仍会按原逻辑懒启动后台进程
+- `Tests/TestAgentIPC.pas` 已新增 `ScreenAgentLazyStatusQueryDoesNotAutoStartProcess`，锁定“lazy query 不会偷拉起 ScreenAgent”这条约束
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestAgentIPC = 6/6`、`TestUIForms = 36/36`、`TestUIForms + TestAgentIPC = 42/42` 全部通过
+- 本阶段完成的是“把 ScreenAgent 从‘打开窗体即拉起’收回到更接近真正按需启动”；下一步仍集中在 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 96: ScreenAgent 失联收口与 named-pipe 重连补强 — 2026-04-05 ✅ 已完成
+- `src/core/uAgentSupervisor.pas` 已新增 `TryPollScreenEventsIfRunning`；原有 `TryPollScreenEvents` 仍保留“显式确保 `ScreenAgent` 已运行”的语义，给真正需要拉起后台进程的调用方继续使用
+- `src/forms/uScreenShareForm.pas` 的 `PollScreenAgentEvents` 与 `HandleAgentStatusTimer` 已切到只探测现有 `ScreenAgent` 实例：
+  如果 agent-managed 广播过程中后台进程消失，现在会走 `HandleScreenAgentUnavailable`
+  清空 `FLastScreenAgentEventSequence`
+  退出分享态、关闭状态轮询定时器并写入本地化 `ScreenAgentUnavailable` 日志，而不会为了“继续看状态/事件”又把后台进程偷偷拉起来
+- `langs/en-US.ini` / `langs/zh-CN.ini` 已补 `ScreenAgentUnavailable` 与 `ScreenAgentUnavailableFmt`，把这条失联路径转成正式可见的用户反馈
+- `Tests/TestAgentIPC.pas` 已新增 `ScreenAgentLazyEventPollDoesNotAutoStartProcess`，锁定“lazy event poll 也不会偷拉起 ScreenAgent”这条补充约束
+- 同轮还补掉了一个组合回归里暴露出的底层 IPC 竞态：
+  `src/core/uNamedPipeJsonTransport.pas` 的 client 侧 `Call`
+  现在会在超时窗口内重试 `ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY`
+  避免 server 在两次请求之间销毁旧 pipe 实例、重建新实例的瞬间，把快节奏调用误报成“系统找不到指定的文件”
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestAgentIPC = 7/7`、`TestUIForms + TestAgentIPC = 43/43` 全部通过
+- 本阶段完成的是“把 ScreenAgent 从‘更像按需启动’继续收口到‘失联时也不会被轮询链路误拉起’，并顺手把共享 named-pipe IPC 的短窗口竞态补稳”；下一步仍集中在 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 97: viewer 日志桥关闭期生命周期收口 — 2026-04-05 ✅ 已完成
+- `src/forms/uScreenShareForm.pas` 现在会跟踪自己拉起的 `TScreenViewerForm`：
+  创建 viewer 时会注册 `FreeNotification`
+  viewer 自己关闭时会自动从跟踪表移除
+  分享窗体析构时则会逐个清空这些 viewer 的 `OnExternalLog` 并拆掉 free-notification
+- 这轮修的是一条真实关闭期风险：
+  之前 viewer 由 `Application` 持有、可独立于分享窗体继续存在
+  但它的 `OnExternalLog` 仍直接指向 `TScreenShareForm.HandleScreenShareLog`
+  如果用户先关掉分享窗体、viewer 后续又产生日志，就可能命中已释放对象的方法指针
+- `Tests/TestUIForms.pas` 已新增 `Test_ScreenShareForm_Destroy_DetachesViewerLogBridge`
+  锁定“分享窗体析构时会拆掉 viewer 外部日志桥”这条关闭期约束
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestUIForms = 37/37`、`TestUIForms + TestAgentIPC = 44/44` 全部通过
+- 本阶段完成的是“viewer 仍暂留主 UI 前提下的关闭期生命周期补强”；下一步仍集中在 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 98: viewer `TSyncthingAPI` 所有权继续收口 — 2026-04-05 ✅ 已完成
+- `src/forms/uScreenViewerForm.pas` 的 `SetSyncthingAPI` 已从“直接借用外部实例”改为“克隆配置后本地自持”：
+  当前会通过 `ReplaceSyncthingAPI` 新建 viewer 自己的 `TSyncthingAPI`
+  同步复制 `BaseURL / ApiKey / ConfigPath / MaxRetries / RetryDelayMs`
+  并显式关闭自动事件监听，避免 viewer 继续借用主窗体或分享窗体传入对象的生命周期
+- `src/forms/uScreenViewerForm.pas` 析构时现会释放这份本地 `FSyncthingAPI`；
+  `ConnectToDevice` 也会在 viewer 侧先确保 `FSyncthingAPI.Connected`
+  因而即使外部调用方已经释放或替换自己的 API 实例，viewer 后续连接与关闭流程也不会继续踩到悬空借用
+- `Tests/TestUIForms.pas` 已新增 `Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration`
+  锁定“viewer 会保留原始 API 配置快照，而不会跟随外部实例后续变更漂移”这条所有权约束
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_Destroy_DetachesViewerLogBridge --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestUIForms = 38/38`、定向 viewer/share 回归 `3/3`、`TestUIForms + TestAgentIPC = 45/45` 全部通过
+- 本阶段完成的是“viewer 在仍暂留主 UI 的前提下，继续从外部主窗体/分享窗体生命周期解耦”；下一步仍集中在 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 99: 分享窗体 `TSyncthingAPI` 所有权继续收口 — 2026-04-05 ✅ 已完成
+- `src/forms/uScreenShareForm.pas` 的 `SetSyncthingAPI` 已从“直接借用主窗体传入实例”改为“按配置克隆后窗体自持”：
+  当前会复制 `BaseURL / ApiKey / ConfigPath / MaxRetries / RetryDelayMs`
+  并将自动事件监听保持关闭，避免分享窗体继续依赖主窗体那份本地 `TSyncthingAPI` 的生命周期
+- `src/forms/uScreenShareForm.pas` 同时新增了按需重连护栏：
+  `RefreshConnectedDevices`
+  本地广播 `BtnStartStopClick`
+  与观看端入口 `BtnConnectClick`
+  现在都会先确保这份本地 API 已连接，再继续做设备连接探测、广播或观看建链
+- 为了避免在“本地 broadcaster 仍在运行”时误替换 runtime 正在使用的 API，`uScreenShareForm.pas` 对重复注入做了等价配置判定；
+  若当前分享窗体已持有等价配置，或本地 broadcaster 仍在运行，则不会为了再次打开同一窗体而强行替换底层 API 实例
+- `Tests/TestUIForms.pas` 已新增 `Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration`
+  锁定“分享窗体会保留自己的 API 配置快照，而不会跟随外部实例后续变更漂移”这条所有权约束
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_Destroy_DetachesViewerLogBridge --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestUIForms = 39/39`、定向分享/观看回归 `4/4`、`TestUIForms + TestAgentIPC = 46/46` 全部通过
+- 本阶段完成的是“分享窗体在仍暂留主 UI 的前提下，继续从主窗体本地 API 生命周期解耦”；下一步仍集中在 viewer runtime 真正外移、真实双机验收与关闭期/内存回归
+
+## Phase 100: viewer runtime seam 抽离 — 2026-04-05 ✅ 已完成
+- 新增 `src/core/uScreenViewerRuntime.pas`，把 viewer 侧真正的 transport/runtime 职责先从窗体里拆了出来：
+  当前由这个新单元统一持有 viewer 自己的 `TSyncthingAPI` 克隆、
+  `TSyncScreenShare` runtime、
+  以及 `ConnectToDevice / Disconnect` 与 frame/log/state/stats/cursor 回调接线
+- `src/forms/uScreenViewerForm.pas` 现在已从“同时负责窗体 + runtime”收口为更轻的 UI 壳层：
+  窗体只保留窗口位置、全屏/置顶、状态栏文本与 `TScreenCursorOverlay`
+  viewer runtime 则委托给 `TScreenViewerRuntime`
+  这也让后续如果要把 viewer 真正迁到 `ScreenAgent`，可以先迁 runtime seam，再决定窗体宿主或图像桥方案
+- 这轮还顺手给新 seam 补了专门测试：
+  `Tests/TestScreenViewerRuntime.pas` 已新增 `RuntimeConnectWithoutAPIReportsError` 与 `RuntimeSetSyncthingAPIClonesConfiguration`
+  用来直接锁定 viewer runtime 自己的 API 准备失败与配置克隆行为，而不只依赖 FMX 窗体侧间接覆盖
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestScreenViewerRuntime --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_Destroy_DetachesViewerLogBridge --run:TestUIForms.TTestUIForms.Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration --run:TestUIForms.TTestUIForms.Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestUIForms --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestScreenViewerRuntime,TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：`TestScreenViewerRuntime = 2/2`、viewer 相关定向回归 `5/5`、`TestUIForms = 39/39`、`TestScreenViewerRuntime + TestUIForms + TestAgentIPC = 48/48` 全部通过
+- 本阶段完成的是“先把 viewer runtime 从 FMX 窗体里拆出来”；下一步若继续推进 `ScreenAgent` 接管 viewer，关键设计点已收敛到 `OmniSync.ScreenAgent.exe` 的宿主形态选择，而不再是 `TScreenViewerForm` 内部职责混杂
+
+## Phase 101: ScreenAgent viewer headless IPC 起步 — 2026-04-05 ✅ 已完成
+- `src/agents/uScreenAgentHost.pas` 已为 viewer 补上第一版 headless session/status 托管：
+  当前 `ScreenAgent` 现在也会持有自己的 `TScreenViewerRuntime`
+  并新增 `screen.viewer.get-status / screen.viewer.start / screen.viewer.stop`
+  其中 `screen.viewer.start` 会先做 payload 校验，空 `deviceId` 会稳定返回 `screen viewer deviceId is required`
+  `screen.viewer.get-status` 与 `screen.viewer.stop` 则在 idle 态下也始终可安全调用
+- `src/core/uAgentSupervisor.pas` 已补 viewer 侧结构化入口：
+  新增 `TOmniScreenViewerStatus`
+  以及 `TryStartScreenViewer`、`TryGetScreenViewerStatusIfRunning`、`TryGetScreenViewerStatus`、`TryStopScreenViewer`
+  这样下一步无论 UI 最终切到 FMX viewer host 还是图像桥，都已有统一的 ScreenAgent viewer IPC 抽象可复用
+- `tests/TestAgentIPC.pas` 已新增 `ScreenAgentSupportsViewerStatusAndControlCommands`
+  用来锁定三条最小 viewer IPC 契约：
+  idle 时 `screen.viewer.get-status` 成功、
+  空 `deviceId` 的 `screen.viewer.start` 确定性失败、
+  idle 时 `screen.viewer.stop` 仍成功并保持 idle
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC.TTestAgentIPC.ScreenAgentSupportsViewerStatusAndControlCommands --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestScreenViewerRuntime,TestUIForms,TestAgentIPC --consolemode:quiet`
+  结果：viewer IPC 定向 `1/1`、`TestAgentIPC = 8/8`、`TestScreenViewerRuntime + TestUIForms + TestAgentIPC = 49/49` 全部通过
+- 本阶段完成的是“先把 viewer runtime seam 真正接到 ScreenAgent 的 headless IPC 上”；下一步仍是把主 UI 观看端真正切到这层新契约，并在“FMX viewer 宿主”与“无窗体 runtime + 图像桥”之间做最终路径选择
+
+## Phase 102: viewer lazy-query 与 smoke 对齐 — 2026-04-05 ✅ 已完成
+- `tests/TestAgentIPC.pas` 已新增 `ScreenAgentLazyViewerStatusQueryDoesNotAutoStartProcess`
+  用来锁定 `TOmniAgentSupervisor.TryGetScreenViewerStatusIfRunning`
+  在 `ScreenAgent` 尚未运行时不会为了“只看一眼 viewer 状态”而偷偷拉起后台进程
+- `tests/TestAgentIPC_Smoke.dpr` 也已把 viewer IPC 冒烟输出补齐：
+  当前会额外打印
+  `SCREEN_VIEWER_STATUS`
+  `SCREEN_VIEWER_START_EMPTY`
+  `SCREEN_VIEWER_STOP`
+  这样手工 smoke 也能覆盖 viewer 的 idle 状态、空 `deviceId` 校验和 stop-idle 合同
+- 已验证：
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC.TTestAgentIPC.ScreenAgentLazyViewerStatusQueryDoesNotAutoStartProcess --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestScreenViewerRuntime,TestUIForms,TestAgentIPC --consolemode:quiet`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\tests\TestAgentIPC_Smoke.dpr"`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：viewer lazy-query 定向 `1/1`、`TestAgentIPC = 9/9`、`TestScreenViewerRuntime + TestUIForms + TestAgentIPC = 50/50` 全部通过；smoke 已新增输出 `SCREEN_VIEWER_STATUS running=FALSE connected=FALSE deviceId= port=9528`、`SCREEN_VIEWER_START_EMPTY success=false error=screen viewer deviceId is required` 与 `SCREEN_VIEWER_STOP running=FALSE connected=FALSE deviceId=`
+- 本阶段完成的是“把 viewer headless IPC 的 no-autostart 约束和 smoke 输出一起补齐”；下一步仍是把主 UI 观看端真正切到这层新契约，而不只是让契约单独可测
+
+## Phase 103: viewer frame bridge 与主 UI 接线 — 2026-04-05 ✅ 已完成
+- 已正式确定 viewer 迁移路径采用“headless runtime + 图像桥”，而不是在 `ScreenAgent` 内继续尝试 FMX viewer 宿主：
+  `src/core/uOmniIPC.pas` 新增 `screen.viewer.get-frame`
+  `src/core/uAgentSupervisor.pas` 已补 `TOmniScreenViewerCursorInfo`、`TOmniScreenViewerFrame`、viewer start/target/frame payload helper、`FillScreenViewerFrameFromPayload`
+  并新增 `TryGetScreenViewerFrameIfRunning`
+- `src/agents/uScreenAgentHost.pas` 现已按 `deviceId` 托管多路 headless viewer session：
+  每个 session 都持有自己的 `TScreenViewerRuntime`
+  `screen.viewer.get-frame` 会回传 base64 帧图像、帧序号、光标序号与 cursor overlay 增量
+  同时本轮还顺手补掉了两个真实收口点：
+  一是把 `TScreenViewerSession` 的完整声明移回接口区，修复 `OmniSync.ScreenAgent.dproj` 的编译断点；
+  二是把 `HandleCommand` 的 payload 读取改成安全 `TJSONValue -> TJSONObject` 判定，修复 idle `screen.viewer.get-status / get-frame / stop` 在无 payload 请求下会掉成空响应的问题
+- `src/forms/uScreenViewerForm.pas` 已把 UI 观看端真正接到这层新契约：
+  当前会优先走 supervisor 管理的 viewer status/frame 轮询并渲染 `ImageScreen.Bitmap`
+  光标 overlay 也会消费 `ScreenAgent` 回传的 cursor 增量
+  若 agent-managed viewer 路径不可用，窗体仍保留本地 `TScreenViewerRuntime` fallback，避免把现有 UI 直接锁死
+- `src/forms/uScreenShareForm.pas` 的 viewer connect 路径也已继续收口：
+  只要 `FAgentSupervisor` 存在就允许打开 viewer
+  会把 supervisor 注入 `TScreenViewerForm`
+  若本地 `TSyncthingAPI` 可用则继续作为 fallback 注入
+  并避免同一设备被重复打开多个 viewer 窗口
+- `tests/TestAgentIPC.pas` 已新增
+  `ScreenAgentSupportsViewerFrameQueryWhenIdle`
+  `ScreenAgentLazyViewerFrameQueryDoesNotAutoStartProcess`
+  用来锁定 viewer frame bridge 的 idle 合同与 no-autostart 行为；
+  `tests/TestAgentIPC_Smoke.dpr` 也已新增 `SCREEN_VIEWER_FRAME`
+- 已重新执行：
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestScreenViewerRuntime,TestUIForms,TestAgentIPC --consolemode:quiet`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net -UD:\_Progs\02Business\OmniSync;D:\_Progs\02Business\OmniSync\src\core;D:\_Progs\02Business\OmniSync\src\frames;D:\_Progs\02Business\OmniSync\src\forms;D:\_Progs\02Business\UniBase\Core;D:\_Progs\02Business\UniBase\FMX -ED:\_Progs\02Business\OmniSync\bin\Win64\Debug -N0D:\_Progs\02Business\OmniSync\bin\Win64\Debug\dcu -DDEBUG D:\_Progs\02Business\OmniSync\tests\TestAgentIPC_Smoke.dpr"`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：`TestAgentIPC = 11/11`、`TestScreenViewerRuntime + TestUIForms + TestAgentIPC = 52/52` 全部通过；smoke 已确认输出 `SCREEN_VIEWER_STATUS`、`SCREEN_VIEWER_FRAME`、`SCREEN_VIEWER_START_EMPTY`、`SCREEN_VIEWER_STOP`
+- 本阶段完成的是“把 viewer 从 status-only IPC 推进到真正可供 UI 消费的 frame bridge，并在保留本地 fallback 的同时把主观看链路切到 ScreenAgent”；下一步重点已收敛到真实双机验收、关闭期/内存回归，以及在验收稳定后评估是否继续下收本地 fallback
+
+## Phase 104: named-pipe handler 异常加固与 viewer 错误透传收尾 — 2026-04-05 ✅ 已完成
+- `src/core/uNamedPipeJsonTransport.pas` 已继续补强共享 named-pipe transport：
+  当前会把 per-request handler 抛出的异常转换成正式 JSON error response，而不是让 client 收到空响应或直接打断 server 线程；
+  同时在 server loop 外层也补了兜底，避免单次异常导致整个服务循环意外中断
+- `tests/TestNamedPipeJsonTransport.pas` 已新增独立回归：
+  一条用例锁定基本 round-trip response；
+  另一条用例锁定“handler 抛异常后仍返回 JSON error，且 server 后续请求继续可用”
+  `Tests/OmniSyncTests.dpr` 也已把该单元接入测试工程
+- `src/forms/uScreenViewerForm.pas` 已把 viewer 连接失败路径继续收口：
+  `ConnectToDeviceViaScreenAgent` 现在会保留 `ScreenAgent` 原始失败原因到 `FAgentLastError`
+  `ConnectToDevice` 在没有本地 fallback API 时会直接展示这条原始 agent 错误，而不再统一掩盖成 `APINotInitialized`
+  若当前存在本地 fallback API，则会先记录 `ScreenAgentViewerStartFailedFallbackFmt` 日志，再明确回退到本地 runtime
+- `langs/en-US.ini` / `langs/zh-CN.ini` 已新增 `ScreenAgentViewerStartFailedFallbackFmt`
+  `src/core/uLanguageImporter.pas` 也已将 `LANG_IMPORT_VERSION` 从 `2.4` 升级到 `2.5`，确保本轮 viewer fallback / 错误透传文案被强制重导
+- 已重新执行：
+  `cmd /c tests\build_tests.bat`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.ScreenAgent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestNamedPipeJsonTransport --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestNamedPipeJsonTransport,TestScreenViewerRuntime,TestUIForms,TestAgentIPC --consolemode:quiet`
+  `bin\Win64\Debug\TestAgentIPC_Smoke.exe`
+  结果：`TestNamedPipeJsonTransport = 2/2`、`TestAgentIPC = 12/12`、组合回归 `55/55` 全部通过；smoke 继续输出 `SCREEN_VIEWER_STATUS / SCREEN_VIEWER_FRAME / SCREEN_VIEWER_START_EMPTY`，最终 `RESULT: PASS`
+- 本阶段完成的是“把共享 IPC transport 的异常面补稳，并把 viewer agent-path 失败时的真实错误保留下来”；到这一轮为止，本地代码可完成的重构收尾已基本闭环，剩余重点主要转为真实双机验收、关闭期/内存回归与代理共享外测联调
+
+## Phase 105: agent headless queued-callback 泵修复 — 2026-04-13 ✅ 已完成
+- `OmniSync.Agent.dpr` 已补上 headless 主循环的 `CheckSynchronize(0)`：
+  `Host.Start` 后立即泵一次；
+  主循环每轮在 `Sleep(25)` 前泵一次；
+  退出 `Host.Free` 前再泵一次；
+  这样拆分后的 agent 也能像原 GUI 主进程一样消费 `TThread.Queue` 收尾回调，不再把实时本机同步长期卡在 `preparing`
+- `tests/TestAgentIPC.pas` 已新增：
+  `AgentRealtimeLocalTaskLeavesPreparingState`
+  用来锁定“经 agent 启动的 realtime local task 必须离开 `preparing`，推进到 `watching-and-scanning` 或 `none`”这一合同
+- 已重新执行：
+  `cmd /c "call ""D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"" && msbuild OmniSync.Agent.dproj /t:Build /p:Config=Debug /p:Platform=Win64 /v:minimal"`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe -cm:Verbose --exitbehavior:Continue --run:TestAgentIPC.TTestAgentIPC.AgentSupportsLocalTaskWriteCommands`
+  `bin\Win64\Debug\OmniSyncTests.exe -cm:Verbose --exitbehavior:Continue --run:TestTaskManagerSmoke.TTestTaskManagerSmoke`
+  `bin\Win64\Debug\OmniSyncTests.exe -cm:Verbose --exitbehavior:Continue --run:TestAgentIPC.TTestAgentIPC.AgentRealtimeLocalTaskLeavesPreparingState`
+  结果：`AgentSupportsLocalTaskWriteCommands = 1/1`、`TestTaskManagerSmoke = 5/5`、`AgentRealtimeLocalTaskLeavesPreparingState = 1/1` 全部通过
+- 本阶段完成的是“把拆分后的 agent 恢复到原先 GUI 宿主具备的 queued callback 消费能力，并为 realtime local task 的状态推进补上自动回归”；下一步重点继续收敛到真实双机外测、非法指针余项与重复同步日志收敛
+
+## Phase 106: realtime watcher 忽略树剪枝与异常自愈 — 2026-04-15 ✅ 已完成
+- `src/core/uFileScanner.pas` 已把忽略规则从“仅文件名匹配”升级为“路径段匹配 + 子树剪枝”：
+  现在 `.git/bin/obj/node_modules/__pycache__/Debug/Release` 这类目录名会真正命中任意层级路径段；
+  扫描阶段一旦命中就直接不再递归进入该目录；
+  同时新增 Windows 保留设备路径识别，`nul/con/prn/aux/com1..9/lpt1..9` 会被直接跳过
+- `src/core/uFileSystemWatcher.pas` 已把同一套忽略规则接到 watcher 层：
+  polling snapshot 不再枚举已排除子树；
+  native change 回调也会先过滤已排除路径，减少无意义 debounce 与 UI/日志噪声；
+  另外补上 `OnStateMessageEvent`、`EffectiveMode`、`LastError`、`NativeRestartCount` 等运行态信息，为后续 UI 区分“监听中/监听异常/已回退轮询”打底
+- `src/core/uNativeFileWatcher.pas` 已继续加固原生监听线程：
+  增加 `LastError`；
+  `ReadDirectoryChangesW` / `GetOverlappedResult` / 通知解析失败时都会记住具体错误；
+  通知缓冲区解析加入边界保护，空文件名直接跳过，避免畸形通知导致线程直接崩掉；
+  快速变更统计也修正为基于上一条变更时间，而不是总是把当前变更误判成同一秒内累加
+- `src/core/uSyncEngine.pas` 已把 watcher 状态消息接到任务日志，并把忽略规则真正传入 realtime watcher：
+  realtime 任务启动前先 `ParseIgnoreRules`
+  watcher 使用同一份 `IgnorePatterns`
+  `ShouldIgnore` 改为复用 `TFileScanner.PathMatchesIgnorePatterns`
+  这样首次全量扫描、增量同步、polling fallback 三条路径的过滤语义终于统一
+- `tests/TestSyncIntegration.pas` 已新增：
+  `Test_FileScanner_IgnorePatternPrunesDirectorySubtree`
+  `Test_FileScanner_ReservedDevicePathIgnored`
+  用来锁定这轮目录剪枝和保留设备名过滤行为
+- 已重新执行：
+  `cmd /c compile_check.bat`
+  `cmd /c tests\build_tests.bat`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestTaskManager --consolemode:verbose`
+  `bin\Win64\Debug\OmniSyncTests.exe --run:TestTaskManagerSmoke --consolemode:verbose`
+  结果：主程序与测试工程均重新编译通过；`TestTaskManager = 30/30`、`TestTaskManagerSmoke = 5/5` 全部通过
+- 本阶段完成的是“把实时局域网同步从假排除、假运行、异常后静默失联，推进到真正能剪掉重目录并在 native watcher 异常时自动自愈/回退”；下一步重点转到真实外机复测、UI 上显式展示 watcher 健康状态，以及继续收敛 agent 非法指针余项

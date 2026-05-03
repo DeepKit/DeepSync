@@ -21,6 +21,9 @@ type
     function ShouldIgnore(const FilePath: string): Boolean;
     function EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer): Boolean;
   public
+    class function IsReservedDevicePath(const APath: string): Boolean; static;
+    class function PathMatchesIgnorePatterns(const APath: string;
+      const APatterns: TArray<string>): Boolean; static;
     constructor Create(const ARootPath: string; ABatchSize: Integer = 1000);
     
     procedure EnumerateFiles(Callback: TFileEnumeratorCallback);
@@ -71,19 +74,88 @@ begin
 end;
 
 function TFileScanner.ShouldIgnore(const FilePath: string): Boolean;
+begin
+  Result := PathMatchesIgnorePatterns(FilePath, FIgnorePatterns);
+end;
+
+class function TFileScanner.IsReservedDevicePath(const APath: string): Boolean;
+var
+  NameOnly: string;
+  BaseName: string;
+  NumberValue: Integer;
+begin
+  NameOnly := Trim(ExtractFileName(ExcludeTrailingPathDelimiter(
+    StringReplace(Trim(APath), '/', '\', [rfReplaceAll]))));
+  if NameOnly = '' then
+    Exit(False);
+
+  BaseName := UpperCase(ChangeFileExt(NameOnly, ''));
+  if (BaseName = 'CON') or
+     (BaseName = 'PRN') or
+     (BaseName = 'AUX') or
+     (BaseName = 'NUL') or
+     (BaseName = 'CLOCK$') then
+    Exit(True);
+
+  if (Length(BaseName) = 4) and
+     TryStrToInt(Copy(BaseName, 4, 1), NumberValue) and
+     (NumberValue >= 1) and (NumberValue <= 9) and
+     ((Copy(BaseName, 1, 3) = 'COM') or (Copy(BaseName, 1, 3) = 'LPT')) then
+    Exit(True);
+
+  Result := False;
+end;
+
+class function TFileScanner.PathMatchesIgnorePatterns(const APath: string;
+  const APatterns: TArray<string>): Boolean;
 var
   Pattern: string;
+  NormalizedPattern: string;
+  NormalizedPath: string;
+  LowerBoundedPath: string;
   FileName: string;
+  Segments: TArray<string>;
+  Segment: string;
 begin
-  Result := False;
-  if Length(FIgnorePatterns) = 0 then Exit;
-  
-  FileName := ExtractFileName(FilePath);
-  for Pattern in FIgnorePatterns do
+  if IsReservedDevicePath(APath) then
+    Exit(True);
+
+  if Length(APatterns) = 0 then
+    Exit(False);
+
+  NormalizedPath := StringReplace(Trim(APath), '/', '\', [rfReplaceAll]);
+  FileName := ExtractFileName(NormalizedPath);
+  Segments := NormalizedPath.Split(['\']);
+  LowerBoundedPath := '\' + LowerCase(NormalizedPath) + '\';
+
+  for Pattern in APatterns do
   begin
-    if MatchesMask(FileName, Pattern) then
+    NormalizedPattern := StringReplace(Trim(Pattern), '/', '\', [rfReplaceAll]);
+    NormalizedPattern := ExcludeTrailingPathDelimiter(NormalizedPattern);
+    if NormalizedPattern = '' then
+      Continue;
+
+    if MatchesMask(FileName, NormalizedPattern) or
+       MatchesMask(NormalizedPath, NormalizedPattern) then
       Exit(True);
+
+    if (Pos('*', NormalizedPattern) = 0) and
+       (Pos('?', NormalizedPattern) = 0) then
+    begin
+      if SameText(FileName, NormalizedPattern) then
+        Exit(True);
+
+      for Segment in Segments do
+        if SameText(Segment, NormalizedPattern) then
+          Exit(True);
+
+      if (Pos('\', NormalizedPattern) > 0) and
+         (Pos('\' + LowerCase(NormalizedPattern) + '\', LowerBoundedPath) > 0) then
+        Exit(True);
+    end;
   end;
+
+  Result := False;
 end;
 
 function TFileScanner.EnumerateDirectoryBatch(const DirPath: string; 
@@ -128,7 +200,8 @@ begin
             else
             begin
               // 这是目录，记录下来稍后递归
-              SubDirs.Add(FullPath);
+              if not ShouldIgnore(FullPath) then
+                SubDirs.Add(FullPath);
             end;
           end;
         until FindNext(SearchRec) <> 0;

@@ -6,13 +6,13 @@ unit uSyncDatabase;
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, Data.DB, System.Generics.Collections,
+  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, System.JSON, Data.DB, System.Generics.Collections,
   System.SyncObjs,
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Stan.Async,
   FireDAC.DApt, FireDAC.UI.Intf,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, UniBase.i18n, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  FireDAC.Stan.Param, System.Hash, UniBase.i18n, UniBase.DB.DoQry, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
   uExceptionHandler;
 
 type
@@ -111,6 +111,13 @@ type
     ExistsInTarget: Boolean;
   end;
 
+  // 供扫描阶段做增量跳过判断的轻量缓存结构
+  TFileStateCache = record
+    FileSize: Int64;
+    ModifiedTime: TDateTime;
+    IsSynced: Boolean;
+  end;
+
 type
   TSyncDatabase = class
   private
@@ -127,6 +134,14 @@ type
     procedure LogDebug(const AMessage: string);
     procedure LogError(const AMessage: string);
     procedure LogInfo(const AMessage: string);
+    function IsLockError(const AMessage: string): Boolean;
+    procedure ExecConnectionSQLWithRetry(const ASQL: string);
+    procedure ExecQueryWithRetry(AQuery: TFDQuery; AOpen: Boolean = False);
+    function QuerySchemaVersion: Integer;
+    function GetLastInsertedRowID: Integer;
+    procedure SetSchemaVersion(AVersion: Integer);
+    procedure EnsureSchemaReady;
+    function CreatePresetInternal(const APreset: TSyncPreset): Integer;
     
   public
     constructor Create(const ADatabasePath: string; const APassword: string = '');
@@ -169,7 +184,8 @@ type
     function UpdateFileState(const AFileState: TFileState): Boolean;
     function BatchUpdateFileStates(const AStates: TArray<TFileState>): Boolean;
     function GetFileStates(const ATaskID: Integer): TArray<TFileState>;
-    function GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileState>;
+    function GetFileStateCount(const ATaskID: Integer): Integer;
+    function GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileStateCache>;
     function DeleteFileStates(const ATaskID: Integer): Boolean;
     function GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
     function GetConflictFiles(const ATaskID: Integer): TArray<TFileState>;
@@ -189,6 +205,266 @@ type
   end;
 
 implementation
+
+const
+  OMNISYNC_DB_BUSY_TIMEOUT_MS = 5000;
+  OMNISYNC_DB_LOCK_RETRY_COUNT = 5;
+  OMNISYNC_DB_SCHEMA_VERSION = 1;
+  OMNISYNC_DB_SCHEMA_MUTEX_TIMEOUT_MS = 15000;
+
+function MakeSQLiteQueryContext(AConnection: TFDConnection): TUniQueryContext;
+begin
+  Result := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
+end;
+
+function BuildSyncTaskParamsJSON(const ATask: TSyncTask; AIncludeID: Boolean): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    if AIncludeID then
+      Root.AddPair('id', TJSONNumber.Create(ATask.TaskID));
+    Root.AddPair('name', ATask.Name);
+    Root.AddPair('source_path', ATask.SourcePath);
+    Root.AddPair('target_path', ATask.TargetPath);
+    Root.AddPair('sync_mode', TJSONNumber.Create(Integer(ATask.SyncMode)));
+    Root.AddPair('sync_direction', TJSONNumber.Create(Integer(ATask.SyncDirection)));
+    Root.AddPair('conflict_strategy', TJSONNumber.Create(Integer(ATask.ConflictStrategy)));
+    Root.AddPair('is_enabled', TJSONBool.Create(ATask.IsEnabled));
+    Root.AddPair('auto_resume', TJSONBool.Create(ATask.AutoResume));
+    Root.AddPair('filter_rules', ATask.FilterRules);
+    Root.AddPair('preset_id', TJSONNumber.Create(ATask.PresetID));
+    Root.AddPair('file_type', TJSONNumber.Create(Integer(ATask.FileType)));
+    Root.AddPair('use_hash_comparison', TJSONBool.Create(ATask.UseHashComparison));
+    Root.AddPair('hash_option', TJSONNumber.Create(ATask.HashOption));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildCloudTaskParamsJSON(const ATask: TCloudTaskRecord): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('task_id', ATask.TaskID);
+    Root.AddPair('name', ATask.Name);
+    Root.AddPair('local_path', ATask.LocalPath);
+    Root.AddPair('remote_path', ATask.RemotePath);
+    Root.AddPair('is_enabled', TJSONBool.Create(ATask.IsEnabled));
+    Root.AddPair('payload_json', ATask.PayloadJSON);
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildIntegerParamJSON(const AName: string; AValue: Integer): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair(AName, TJSONNumber.Create(AValue));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildAutoResumeParamsJSON(const ATaskID: Integer; AAutoResume: Boolean): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('id', TJSONNumber.Create(ATaskID));
+    Root.AddPair('auto_resume', TJSONBool.Create(AAutoResume));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildStringParamJSON(const AName, AValue: string): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair(AName, AValue);
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildPresetParamsJSON(const APreset: TSyncPreset; AIncludeID: Boolean): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    if AIncludeID then
+      Root.AddPair('id', TJSONNumber.Create(APreset.ID));
+    Root.AddPair('name', APreset.Name);
+    Root.AddPair('description', APreset.Description);
+    Root.AddPair('filter_rules', APreset.FilterRules);
+    Root.AddPair('conflict_strategy', TJSONNumber.Create(Integer(APreset.ConflictStrategy)));
+    Root.AddPair('is_system', TJSONBool.Create(APreset.IsSystem));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildSyncHistoryParamsJSON(const AHistory: TSyncHistory): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('task_id', TJSONNumber.Create(AHistory.TaskID));
+    Root.AddPair('sync_type', AHistory.SyncType);
+    Root.AddPair('start_time', FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.StartTime));
+    Root.AddPair('end_time', FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.EndTime));
+    Root.AddPair('files_scanned', TJSONNumber.Create(AHistory.FilesScanned));
+    Root.AddPair('files_copied', TJSONNumber.Create(AHistory.FilesCopied));
+    Root.AddPair('files_updated', TJSONNumber.Create(AHistory.FilesUpdated));
+    Root.AddPair('files_deleted', TJSONNumber.Create(AHistory.FilesDeleted));
+    Root.AddPair('files_skipped', TJSONNumber.Create(AHistory.FilesSkipped));
+    Root.AddPair('bytes_transferred', TJSONNumber.Create(AHistory.BytesTransferred));
+    Root.AddPair('error_message', AHistory.ErrorMessage);
+    Root.AddPair('status', AHistory.Status);
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildFileStateParamsJSON(const AFileState: TFileState): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('task_id', TJSONNumber.Create(AFileState.TaskID));
+    Root.AddPair('file_path', AFileState.FilePath);
+    Root.AddPair('file_hash', AFileState.FileHash);
+    Root.AddPair('file_size', TJSONNumber.Create(AFileState.FileSize));
+    Root.AddPair('modified_time', FormatDateTime('yyyy-mm-dd hh:nn:ss', AFileState.ModifiedTime));
+    Root.AddPair('last_sync_time', FormatDateTime('yyyy-mm-dd hh:nn:ss', AFileState.LastSyncTime));
+    Root.AddPair('sync_status', AFileState.SyncStatus);
+    Root.AddPair('exists_in_source', TJSONBool.Create(AFileState.ExistsInSource));
+    Root.AddPair('exists_in_target', TJSONBool.Create(AFileState.ExistsInTarget));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+function BuildTaskIdLimitParamsJSON(const ATaskID, ALimit: Integer): string;
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('task_id', TJSONNumber.Create(ATaskID));
+    Root.AddPair('limit', TJSONNumber.Create(ALimit));
+    Result := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure LoadSyncTaskFromDataSet(ADataSet: TDataSet; out ATask: TSyncTask);
+begin
+  ATask.TaskID := ADataSet.FieldByName('id').AsInteger;
+  ATask.Name := ADataSet.FieldByName('name').AsString;
+  ATask.SourcePath := ADataSet.FieldByName('source_path').AsString;
+  ATask.TargetPath := ADataSet.FieldByName('target_path').AsString;
+  ATask.SyncMode := TSyncMode(ADataSet.FieldByName('sync_mode').AsInteger);
+  ATask.SyncDirection := TSyncDirection(ADataSet.FieldByName('sync_direction').AsInteger);
+  ATask.ConflictStrategy := TConflictStrategy(ADataSet.FieldByName('conflict_strategy').AsInteger);
+  ATask.IsEnabled := ADataSet.FieldByName('is_enabled').AsBoolean;
+  if not ADataSet.FieldByName('auto_resume').IsNull then
+    ATask.AutoResume := ADataSet.FieldByName('auto_resume').AsBoolean
+  else
+    ATask.AutoResume := False;
+  ATask.FilterRules := ADataSet.FieldByName('filter_rules').AsString;
+  if not ADataSet.FieldByName('preset_id').IsNull then
+    ATask.PresetID := ADataSet.FieldByName('preset_id').AsInteger
+  else
+    ATask.PresetID := 0;
+  ATask.FileType := TFileCategory(ADataSet.FieldByName('file_type').AsInteger);
+  if not ADataSet.FieldByName('use_hash_comparison').IsNull then
+    ATask.UseHashComparison := ADataSet.FieldByName('use_hash_comparison').AsBoolean
+  else
+    ATask.UseHashComparison := False;
+  if not ADataSet.FieldByName('hash_option').IsNull then
+    ATask.HashOption := ADataSet.FieldByName('hash_option').AsInteger
+  else
+    ATask.HashOption := 1;
+  ATask.CreatedAt := ADataSet.FieldByName('created_at').AsDateTime;
+  ATask.UpdatedAt := ADataSet.FieldByName('updated_at').AsDateTime;
+end;
+
+procedure LoadCloudTaskFromDataSet(ADataSet: TDataSet; out ATask: TCloudTaskRecord);
+begin
+  ATask.TaskID := ADataSet.FieldByName('task_id').AsString;
+  ATask.Name := ADataSet.FieldByName('name').AsString;
+  ATask.LocalPath := ADataSet.FieldByName('local_path').AsString;
+  ATask.RemotePath := ADataSet.FieldByName('remote_path').AsString;
+  ATask.IsEnabled := ADataSet.FieldByName('is_enabled').AsBoolean;
+  ATask.PayloadJSON := ADataSet.FieldByName('payload_json').AsString;
+  ATask.CreatedAt := ADataSet.FieldByName('created_at').AsDateTime;
+  ATask.UpdatedAt := ADataSet.FieldByName('updated_at').AsDateTime;
+end;
+
+procedure LoadPresetFromDataSet(ADataSet: TDataSet; out APreset: TSyncPreset);
+begin
+  APreset.ID := ADataSet.FieldByName('id').AsInteger;
+  APreset.Name := ADataSet.FieldByName('name').AsString;
+  APreset.Description := ADataSet.FieldByName('description').AsString;
+  APreset.FilterRules := ADataSet.FieldByName('filter_rules').AsString;
+  APreset.ConflictStrategy := TConflictStrategy(ADataSet.FieldByName('conflict_strategy').AsInteger);
+  APreset.IsSystem := ADataSet.FieldByName('is_system').AsBoolean;
+  APreset.CreatedAt := ADataSet.FieldByName('created_at').AsDateTime;
+end;
+
+procedure LoadSyncHistoryFromDataSet(ADataSet: TDataSet; out AHistory: TSyncHistory);
+begin
+  AHistory.ID := ADataSet.FieldByName('id').AsInteger;
+  AHistory.TaskID := ADataSet.FieldByName('task_id').AsInteger;
+  AHistory.SyncType := ADataSet.FieldByName('sync_type').AsString;
+  AHistory.StartTime := ADataSet.FieldByName('start_time').AsDateTime;
+  AHistory.EndTime := ADataSet.FieldByName('end_time').AsDateTime;
+  AHistory.FilesScanned := ADataSet.FieldByName('files_scanned').AsInteger;
+  AHistory.FilesCopied := ADataSet.FieldByName('files_copied').AsInteger;
+  AHistory.FilesUpdated := ADataSet.FieldByName('files_updated').AsInteger;
+  AHistory.FilesDeleted := ADataSet.FieldByName('files_deleted').AsInteger;
+  AHistory.FilesSkipped := ADataSet.FieldByName('files_skipped').AsInteger;
+  AHistory.BytesTransferred := ADataSet.FieldByName('bytes_transferred').AsLargeInt;
+  AHistory.ErrorMessage := ADataSet.FieldByName('error_message').AsString;
+  AHistory.Status := ADataSet.FieldByName('status').AsString;
+end;
+
+procedure LoadFileStateFromDataSet(ADataSet: TDataSet; out AFileState: TFileState);
+begin
+  AFileState.ID := ADataSet.FieldByName('id').AsInteger;
+  AFileState.TaskID := ADataSet.FieldByName('task_id').AsInteger;
+  AFileState.FilePath := ADataSet.FieldByName('file_path').AsString;
+  AFileState.FileHash := ADataSet.FieldByName('file_hash').AsString;
+  AFileState.FileSize := ADataSet.FieldByName('file_size').AsLargeInt;
+  AFileState.ModifiedTime := ADataSet.FieldByName('modified_time').AsDateTime;
+  AFileState.LastSyncTime := ADataSet.FieldByName('last_sync_time').AsDateTime;
+  AFileState.SyncStatus := ADataSet.FieldByName('sync_status').AsString;
+  AFileState.ExistsInSource := ADataSet.FieldByName('exists_in_source').AsBoolean;
+  AFileState.ExistsInTarget := ADataSet.FieldByName('exists_in_target').AsBoolean;
+end;
 
 { TSyncDatabase }
 
@@ -227,53 +503,85 @@ end;
 function TSyncDatabase.Connect: Boolean;
 begin
   Result := False;
+  FDatabaseLock.Enter;
   try
-    if FConnected then
-    begin
+    try
+      if FConnected then
+      begin
+        Result := True;
+        Exit;
+      end;
+      
+      FConnection.DriverName := 'SQLite';
+      FConnection.Params.Values['Database'] := FDatabasePath;
+      
+      if FPassword <> '' then
+        FConnection.Params.Values['Password'] := FPassword;
+      
+      FConnection.LoginPrompt := False;
+      FConnection.Connected := True;
+      
+      // OmniSync creates short-lived SQLite connections in tests and worker flows.
+      // Disable global DoQry prepared pooling to avoid reusing stale pooled queries
+      // after a previous connection object has been destroyed.
+      UniDbSetPreparedStatementPooling(False);
+      UniDbClearPreparedStatements;
+
+      FQuery.Connection := FConnection;
+      
+      InitializeDatabase;
+      EnsureSchemaReady;
+      
+      FConnected := True;
       Result := True;
-      Exit;
+      
+      LogInfo(T('Database.Connected'));
+    except
+      on E: Exception do
+      begin
+        FConnected := False;
+        try
+          if Assigned(FQuery) then
+            FQuery.Close;
+        except
+        end;
+        try
+          if Assigned(FConnection) and FConnection.Connected then
+            FConnection.Connected := False;
+        except
+        end;
+        ExceptionHandler.Handle(E, 'SyncDatabase.Connect');
+        Result := False;
+      end;
     end;
-    
-    FConnection.DriverName := 'SQLite';
-    FConnection.Params.Values['Database'] := FDatabasePath;
-    
-    if FPassword <> '' then
-      FConnection.Params.Values['Password'] := FPassword;
-    
-    FConnection.LoginPrompt := False;
-    FConnection.Connected := True;
-    
-    FQuery.Connection := FConnection;
-    
-    InitializeDatabase;
-    CreateTables;
-    
-    FConnected := True;
-    Result := True;
-    
-    LogInfo(T('Database.Connected'));
-  except
-    on E: Exception do
-    begin
-      ExceptionHandler.Handle(E, 'SyncDatabase.Connect');
-      Result := False;
-    end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 procedure TSyncDatabase.Disconnect;
 begin
-  if FConnected and Assigned(FConnection) then
-  begin
-    try
-      FConnection.Connected := False;
-    except
+  FDatabaseLock.Enter;
+  try
+    if FConnected and Assigned(FConnection) then
+    begin
+      try
+        if Assigned(FQuery) then
+          FQuery.Close;
+      except
+      end;
+      try
+        FConnection.Connected := False;
+      except
+      end;
+      FConnected := False;
+      try
+        LogInfo(T('Database.Disconnected'));
+      except
+      end;
     end;
-    FConnected := False;
-    try
-      LogInfo(T('Database.Disconnected'));
-    except
-    end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
@@ -311,11 +619,13 @@ end;
 procedure TSyncDatabase.InitializeDatabase;
 begin
   // 设置数据库参数
-  FConnection.ExecSQL('PRAGMA foreign_keys = ON');
-  FConnection.ExecSQL('PRAGMA journal_mode = WAL');
-  FConnection.ExecSQL('PRAGMA synchronous = NORMAL');
-  FConnection.ExecSQL('PRAGMA cache_size = 10000');
-  FConnection.ExecSQL('PRAGMA temp_store = memory');
+  ExecConnectionSQLWithRetry(Format('PRAGMA busy_timeout = %d',
+    [OMNISYNC_DB_BUSY_TIMEOUT_MS]));
+  ExecConnectionSQLWithRetry('PRAGMA foreign_keys = ON');
+  ExecConnectionSQLWithRetry('PRAGMA journal_mode = WAL');
+  ExecConnectionSQLWithRetry('PRAGMA synchronous = NORMAL');
+  ExecConnectionSQLWithRetry('PRAGMA cache_size = 10000');
+  ExecConnectionSQLWithRetry('PRAGMA temp_store = memory');
 end;
 
 procedure TSyncDatabase.CreateTables;
@@ -342,13 +652,13 @@ begin
       '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
       '  FOREIGN KEY (preset_id) REFERENCES sync_presets(id)' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: sync_tasks table created successfully');
     
     // 检查并添加 file_type 字段（用于升级旧数据库）
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN file_type INTEGER NOT NULL DEFAULT 0';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       LogDebug('CreateTables: file_type column added to sync_tasks');
     except
       // 字段已存在，忽略错误
@@ -358,7 +668,7 @@ begin
     // 0=源→目标, 1=目标→源, 2=双向
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN sync_direction INTEGER NOT NULL DEFAULT 0';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       LogDebug('CreateTables: sync_direction column added to sync_tasks');
     except
       // 字段已存在，忽略错误
@@ -367,7 +677,7 @@ begin
     // 检查并添加 use_hash_comparison 字段
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN use_hash_comparison BOOLEAN NOT NULL DEFAULT 0';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       LogDebug('CreateTables: use_hash_comparison column added to sync_tasks');
     except
       // 字段已存在，忽略错误
@@ -376,7 +686,7 @@ begin
     // 检查并添加 hash_option 字段（0=全量, 1=抽样, 2=快速）
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN hash_option INTEGER NOT NULL DEFAULT 1';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       LogDebug('CreateTables: hash_option column added to sync_tasks');
     except
       // 字段已存在，忽略错误
@@ -384,7 +694,7 @@ begin
 
     try
       FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN auto_resume BOOLEAN';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       LogDebug('CreateTables: auto_resume column added to sync_tasks');
     except
       // 字段已存在，忽略错误
@@ -394,7 +704,7 @@ begin
         'UPDATE sync_tasks ' +
         'SET auto_resume = CASE WHEN sync_mode = 1 AND is_enabled = 1 THEN 1 ELSE 0 END ' +
         'WHERE auto_resume IS NULL';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
     except
       // 升级旧库失败时保持继续启动
     end;
@@ -411,7 +721,7 @@ begin
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
       '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: cloud_tasks table created successfully');
     
     // 创建预设模板表
@@ -426,7 +736,7 @@ begin
       '  is_system BOOLEAN NOT NULL DEFAULT 0,' +
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: sync_presets table created successfully');
     
     // 创建同步历史表
@@ -449,7 +759,7 @@ begin
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: sync_history table created successfully');
     
     // 创建文件状态表
@@ -470,7 +780,7 @@ begin
       '  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: file_states table created successfully');
     
     // NOTE: DB2 不再创建 app_settings（配置统一使用 UniBase.Config / UniBase.Settings）
@@ -490,58 +800,58 @@ begin
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
       '  FOREIGN KEY (task_id) REFERENCES sync_tasks(id) ON DELETE CASCADE' +
       ')';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: recycle_items table created successfully');
     
     // 创建索引
     LogDebug('CreateTables: Creating indexes...');
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_name ON sync_tasks(name)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_enabled ON sync_tasks(is_enabled)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_tasks_auto_resume ON sync_tasks(auto_resume)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     try
       FQuery.SQL.Text := 'DELETE FROM sync_tasks WHERE id NOT IN (' +
         'SELECT MAX(id) FROM sync_tasks GROUP BY ' +
         'lower(trim(source_path, ''\/'')), lower(trim(target_path, ''\/'')), ' +
         'sync_mode, sync_direction, file_type)';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       FQuery.SQL.Text := 'CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_tasks_unique_local ON sync_tasks(' +
         'lower(trim(source_path, ''\/'')), lower(trim(target_path, ''\/'')), ' +
         'sync_mode, sync_direction, file_type)';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
     except
       // 升级旧库时允许重复清理失败后继续启动，业务层仍会阻止新重复任务写入
     end;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_sync_history_task_id ON sync_history(task_id)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_file_states_task_id ON file_states(task_id)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_file_states_path ON file_states(task_id, file_path)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     // 清理可能的重复记录并添加唯一约束（修复 INSERT OR REPLACE 需要唯一索引）
     try
       FQuery.SQL.Text := 'DELETE FROM file_states WHERE id NOT IN ' +
         '(SELECT MAX(id) FROM file_states GROUP BY task_id, file_path)';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
       FQuery.SQL.Text := 'CREATE UNIQUE INDEX IF NOT EXISTS idx_file_states_unique_path ON file_states(task_id, file_path)';
-      FQuery.ExecSQL;
+      ExecQueryWithRetry(FQuery);
     except
       // 首次创建数据库时无需清理
     end;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_task_id ON recycle_items(task_id)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_recycle_items_purged ON recycle_items(is_purged, scheduled_purge)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_cloud_tasks_enabled ON cloud_tasks(is_enabled)';
-    FQuery.ExecSQL;
+    ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: Indexes created successfully');
     
     // 验证表是否创建成功
     LogDebug('CreateTables: Verifying table creation...');
     FQuery.SQL.Text := 'SELECT name FROM sqlite_master WHERE type="table" AND name="sync_tasks"';
-    FQuery.Open;
+    ExecQueryWithRetry(FQuery, True);
     if FQuery.RecordCount > 0 then
     begin
       LogDebug('CreateTables: sync_tasks table exists');
@@ -561,6 +871,7 @@ begin
     begin
       LogDebug('CreateTables: Exception: ' + E.Message);
       LogError(TFmt('Database.CreateTablesFailedFmt', [E.Message]));
+      raise;
     end;
   end;
 end;
@@ -582,8 +893,9 @@ end;
 
 function TSyncDatabase.CreateSyncTask(const ATask: TSyncTask): Integer;
 var
-  PresetParam: TFDParam;
   ValidationResult: TPathValidationResult;
+  Context: TUniQueryContext;
+  ParamsJSON: string;
 begin
   Result := -1;
   FDatabaseLock.Enter;
@@ -621,47 +933,17 @@ begin
         end;
       end;
       
-      LogDebug('CreateSyncTask: Preparing SQL statement');
-      FQuery.Params.Clear;
-      if ATask.PresetID > 0 then
-        FQuery.SQL.Text :=
-          'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
-          'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, :preset_id, :file_type, :use_hash_comparison, :hash_option)'
-      else
-        FQuery.SQL.Text :=
-          'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-          'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
-          'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-          ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, NULL, :file_type, :use_hash_comparison, :hash_option)';
-      
-      LogDebug('CreateSyncTask: Setting parameters for task: ' + ATask.Name);
-      FQuery.ParamByName('name').AsString := ATask.Name;
-      FQuery.ParamByName('source_path').AsString := ATask.SourcePath;
-      FQuery.ParamByName('target_path').AsString := ATask.TargetPath;
-      FQuery.ParamByName('sync_mode').AsInteger := Integer(ATask.SyncMode);
-      FQuery.ParamByName('sync_direction').AsInteger := Integer(ATask.SyncDirection);
-      FQuery.ParamByName('conflict_strategy').AsInteger := Integer(ATask.ConflictStrategy);
-      FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
-      FQuery.ParamByName('auto_resume').AsBoolean := ATask.AutoResume;
-      FQuery.ParamByName('filter_rules').AsString := ATask.FilterRules;
-      if ATask.PresetID > 0 then
-      begin
-        PresetParam := FQuery.ParamByName('preset_id');
-        PresetParam.ParamType := ptInput;
-        PresetParam.DataType := ftInteger;
-        PresetParam.AsInteger := ATask.PresetID;
-      end;
-      FQuery.ParamByName('file_type').AsInteger := Integer(ATask.FileType);
-      FQuery.ParamByName('use_hash_comparison').AsBoolean := ATask.UseHashComparison;
-      FQuery.ParamByName('hash_option').AsInteger := ATask.HashOption;
-      
-      LogDebug('CreateSyncTask: Executing SQL');
-      FQuery.ExecSQL;
+      Context := MakeSQLiteQueryContext(FConnection);
+      ParamsJSON := BuildSyncTaskParamsJSON(ATask, False);
+      UniDbExec(
+        'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
+        'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
+        ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, NULLIF(:preset_id, 0), :file_type, :use_hash_comparison, :hash_option)',
+        ParamsJSON, Context);
       
       LogDebug('CreateSyncTask: Getting generated ID');
-      Result := FConnection.GetLastAutoGenValue('sync_tasks');
+      Result := GetLastInsertedRowID;
       LogDebug('CreateSyncTask: Generated ID: ' + IntToStr(Result));
     except
       on E: Exception do
@@ -679,6 +961,8 @@ end;
 function TSyncDatabase.UpdateSyncTask(const ATask: TSyncTask): Boolean;
 var
   ValidationResult: TPathValidationResult;
+  Context: TUniQueryContext;
+  ParamsJSON: string;
 begin
   FDatabaseLock.Enter;
   try
@@ -703,43 +987,16 @@ begin
         end;
       end;
       
-      // 重建 SQL，避免在无预设时绑定 NULL 参数
-      FQuery.Params.Clear;
-    if ATask.PresetID > 0 then
-      FQuery.SQL.Text :=
+      Context := MakeSQLiteQueryContext(FConnection);
+      ParamsJSON := BuildSyncTaskParamsJSON(ATask, True);
+      UniDbExec(
         'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
         'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, auto_resume = :auto_resume, ' +
-        'filter_rules = :filter_rules, preset_id = :preset_id, ' +
+        'filter_rules = :filter_rules, preset_id = NULLIF(:preset_id, 0), ' +
         'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
-        'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id'
-    else
-      FQuery.SQL.Text :=
-        'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
-        'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
-        'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, auto_resume = :auto_resume, ' +
-        'filter_rules = :filter_rules, preset_id = NULL, ' +
-        'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
-        'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
-
-    // 绑定公共参数
-    FQuery.ParamByName('id').AsInteger := ATask.TaskID;
-    FQuery.ParamByName('name').AsString := ATask.Name;
-    FQuery.ParamByName('source_path').AsString := ATask.SourcePath;
-    FQuery.ParamByName('target_path').AsString := ATask.TargetPath;
-    FQuery.ParamByName('sync_mode').AsInteger := Integer(ATask.SyncMode);
-    FQuery.ParamByName('sync_direction').AsInteger := Integer(ATask.SyncDirection);
-    FQuery.ParamByName('conflict_strategy').AsInteger := Integer(ATask.ConflictStrategy);
-    FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
-    FQuery.ParamByName('auto_resume').AsBoolean := ATask.AutoResume;
-    FQuery.ParamByName('filter_rules').AsString := ATask.FilterRules;
-    if ATask.PresetID > 0 then
-      FQuery.ParamByName('preset_id').AsInteger := ATask.PresetID;
-    FQuery.ParamByName('file_type').AsInteger := Integer(ATask.FileType);
-    FQuery.ParamByName('use_hash_comparison').AsBoolean := ATask.UseHashComparison;
-    FQuery.ParamByName('hash_option').AsInteger := ATask.HashOption;
-
-      FQuery.ExecSQL;
+        'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id',
+        ParamsJSON, Context);
       Result := True;
     except
       on E: Exception do
@@ -754,6 +1011,8 @@ begin
 end;
 
 function TSyncDatabase.DeleteSyncTask(const ATaskID: Integer): Boolean;
+var
+  Context: TUniQueryContext;
 begin
   Result := False;
   FDatabaseLock.Enter;
@@ -772,12 +1031,9 @@ begin
     end;
     
     LogDebug('DeleteSyncTask: Deleting task ID: ' + IntToStr(ATaskID));
-    
-    FQuery.SQL.Text := 'DELETE FROM sync_tasks WHERE id = :id';
-    FQuery.ParamByName('id').AsInteger := ATaskID;
-    
-    LogDebug('DeleteSyncTask: Executing DELETE SQL');
-    FQuery.ExecSQL;
+    Context := MakeSQLiteQueryContext(FConnection);
+    UniDbExec('DELETE FROM sync_tasks WHERE id = :id',
+      BuildIntegerParamJSON('id', ATaskID), Context);
     
       LogDebug('DeleteSyncTask: Task deleted successfully, ID: ' + IntToStr(ATaskID));
       Result := True;
@@ -795,55 +1051,38 @@ begin
 end;
 
 function TSyncDatabase.GetSyncTask(const ATaskID: Integer): TSyncTask;
+var
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
   Result.TaskID := -1;
   Result.FileType := fcCustom;
   Result.SyncDirection := sdSourceToTarget;
   Result.UseHashComparison := False;
   Result.HashOption := 1;
+  Data := nil;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text := 
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id';
-      
-      FQuery.ParamByName('id').AsInteger := ATaskID;
-      FQuery.Open;
-      
-      if not FQuery.Eof then
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id',
+        BuildIntegerParamJSON('id', ATaskID), Data, Context);
+
+      if Assigned(Data) and not Data.IsEmpty then
       begin
-        Result.TaskID := FQuery.FieldByName('id').AsInteger;
-        Result.Name := FQuery.FieldByName('name').AsString;
-        Result.SourcePath := FQuery.FieldByName('source_path').AsString;
-        Result.TargetPath := FQuery.FieldByName('target_path').AsString;
-        Result.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-        Result.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-        Result.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-        Result.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-        if not FQuery.FieldByName('auto_resume').IsNull then
-          Result.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
-        else
-          Result.AutoResume := False;
-        Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-        Result.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-        Result.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-        if not FQuery.FieldByName('use_hash_comparison').IsNull then
-          Result.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean;
-        if not FQuery.FieldByName('hash_option').IsNull then
-          Result.HashOption := FQuery.FieldByName('hash_option').AsInteger;
-        Result.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-        Result.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
+        Data.First;
+        LoadSyncTaskFromDataSet(Data, Result);
       end;
-      
-      FQuery.Close;
     except
       on E: Exception do
         LogError(TFmt('Database.GetSyncTaskFailedFmt', [E.Message]));
     end;
   finally
     FDatabaseLock.Leave;
+    Data.Free;
   end;
 end;
 
@@ -851,57 +1090,42 @@ function TSyncDatabase.GetAllSyncTasks: TArray<TSyncTask>;
 var
   List: TList<TSyncTask>;
   Task: TSyncTask;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TSyncTask>.Create;
+  Data := nil;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text := 
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name';
-      
-      FQuery.Open;
-      while not FQuery.Eof do
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name',
+        '', Data, Context);
+      if Assigned(Data) then
       begin
-        Task.TaskID := FQuery.FieldByName('id').AsInteger;
-        Task.Name := FQuery.FieldByName('name').AsString;
-        Task.SourcePath := FQuery.FieldByName('source_path').AsString;
-        Task.TargetPath := FQuery.FieldByName('target_path').AsString;
-        Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-        Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-        Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-        if not FQuery.FieldByName('auto_resume').IsNull then
-          Task.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
-        else
-          Task.AutoResume := False;
-        Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-        Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-        Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-        if not FQuery.FieldByName('use_hash_comparison').IsNull then
-          Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
-        else
-          Task.UseHashComparison := False;
-        if not FQuery.FieldByName('hash_option').IsNull then
-          Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
-        else
-          Task.HashOption := 1;
-        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
-        
-        List.Add(Task);
-        FQuery.Next;
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadSyncTaskFromDataSet(Data, Task);
+          List.Add(Task);
+          Data.Next;
+        end;
       end;
-      FQuery.Close;
-      
       Result := List.ToArray;
     except
       on E: Exception do
+      begin
         LogError(TFmt('Database.GetAllSyncTasksFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
   finally
     FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
@@ -910,73 +1134,59 @@ function TSyncDatabase.GetEnabledSyncTasks: TArray<TSyncTask>;
 var
   List: TList<TSyncTask>;
   Task: TSyncTask;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TSyncTask>.Create;
+  Data := nil;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text := 
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name';
-      
-      FQuery.Open;
-      while not FQuery.Eof do
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name',
+        '', Data, Context);
+      if Assigned(Data) then
       begin
-        Task.TaskID := FQuery.FieldByName('id').AsInteger;
-        Task.Name := FQuery.FieldByName('name').AsString;
-        Task.SourcePath := FQuery.FieldByName('source_path').AsString;
-        Task.TargetPath := FQuery.FieldByName('target_path').AsString;
-        Task.SyncMode := TSyncMode(FQuery.FieldByName('sync_mode').AsInteger);
-        Task.SyncDirection := TSyncDirection(FQuery.FieldByName('sync_direction').AsInteger);
-        Task.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-        if not FQuery.FieldByName('auto_resume').IsNull then
-          Task.AutoResume := FQuery.FieldByName('auto_resume').AsBoolean
-        else
-          Task.AutoResume := False;
-        Task.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-        Task.PresetID := FQuery.FieldByName('preset_id').AsInteger;
-        Task.FileType := TFileCategory(FQuery.FieldByName('file_type').AsInteger);
-        if not FQuery.FieldByName('use_hash_comparison').IsNull then
-          Task.UseHashComparison := FQuery.FieldByName('use_hash_comparison').AsBoolean
-        else
-          Task.UseHashComparison := False;
-        if not FQuery.FieldByName('hash_option').IsNull then
-          Task.HashOption := FQuery.FieldByName('hash_option').AsInteger
-        else
-          Task.HashOption := 1;
-        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
-        
-        List.Add(Task);
-        FQuery.Next;
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadSyncTaskFromDataSet(Data, Task);
+          List.Add(Task);
+          Data.Next;
+        end;
       end;
-      FQuery.Close;
-      
       Result := List.ToArray;
     except
       on E: Exception do
+      begin
         LogError(TFmt('Database.GetEnabledSyncTasksFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
   finally
     FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
 function TSyncDatabase.UpdateSyncTaskAutoResume(const ATaskID: Integer;
   AAutoResume: Boolean): Boolean;
+var
+  Context: TUniQueryContext;
 begin
   Result := False;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text :=
-        'UPDATE sync_tasks SET auto_resume = :auto_resume, updated_at = CURRENT_TIMESTAMP WHERE id = :id';
-      FQuery.ParamByName('id').AsInteger := ATaskID;
-      FQuery.ParamByName('auto_resume').AsBoolean := AAutoResume;
-      FQuery.ExecSQL;
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec(
+        'UPDATE sync_tasks SET auto_resume = :auto_resume, updated_at = CURRENT_TIMESTAMP WHERE id = :id',
+        BuildAutoResumeParamsJSON(ATaskID, AAutoResume), Context);
       Result := True;
     except
       on E: Exception do
@@ -991,12 +1201,15 @@ begin
 end;
 
 function TSyncDatabase.UpsertCloudTask(const ATask: TCloudTaskRecord): Boolean;
+var
+  Context: TUniQueryContext;
 begin
   Result := False;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text :=
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec(
         'INSERT INTO cloud_tasks (task_id, name, local_path, remote_path, is_enabled, payload_json, updated_at) ' +
         'VALUES (:task_id, :name, :local_path, :remote_path, :is_enabled, :payload_json, CURRENT_TIMESTAMP) ' +
         'ON CONFLICT(task_id) DO UPDATE SET ' +
@@ -1005,14 +1218,8 @@ begin
         'remote_path = excluded.remote_path, ' +
         'is_enabled = excluded.is_enabled, ' +
         'payload_json = excluded.payload_json, ' +
-        'updated_at = CURRENT_TIMESTAMP';
-      FQuery.ParamByName('task_id').AsString := ATask.TaskID;
-      FQuery.ParamByName('name').AsString := ATask.Name;
-      FQuery.ParamByName('local_path').AsString := ATask.LocalPath;
-      FQuery.ParamByName('remote_path').AsString := ATask.RemotePath;
-      FQuery.ParamByName('is_enabled').AsBoolean := ATask.IsEnabled;
-      FQuery.ParamByName('payload_json').AsString := ATask.PayloadJSON;
-      FQuery.ExecSQL;
+        'updated_at = CURRENT_TIMESTAMP',
+        BuildCloudTaskParamsJSON(ATask), Context);
       Result := True;
     except
       on E: Exception do
@@ -1027,14 +1234,16 @@ begin
 end;
 
 function TSyncDatabase.DeleteCloudTask(const ATaskID: string): Boolean;
+var
+  Context: TUniQueryContext;
 begin
   Result := False;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text := 'DELETE FROM cloud_tasks WHERE task_id = :task_id';
-      FQuery.ParamByName('task_id').AsString := ATaskID;
-      FQuery.ExecSQL;
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec('DELETE FROM cloud_tasks WHERE task_id = :task_id',
+        BuildStringParamJSON('task_id', ATaskID), Context);
       Result := True;
     except
       on E: Exception do
@@ -1052,29 +1261,30 @@ function TSyncDatabase.GetAllCloudTasks: TArray<TCloudTaskRecord>;
 var
   List: TList<TCloudTaskRecord>;
   Task: TCloudTaskRecord;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TCloudTaskRecord>.Create;
+  Data := nil;
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text :=
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
         'SELECT task_id, name, local_path, remote_path, is_enabled, payload_json, created_at, updated_at ' +
-        'FROM cloud_tasks ORDER BY name';
-      FQuery.Open;
-      while not FQuery.Eof do
+        'FROM cloud_tasks ORDER BY name',
+        '', Data, Context);
+      if Assigned(Data) then
       begin
-        Task.TaskID := FQuery.FieldByName('task_id').AsString;
-        Task.Name := FQuery.FieldByName('name').AsString;
-        Task.LocalPath := FQuery.FieldByName('local_path').AsString;
-        Task.RemotePath := FQuery.FieldByName('remote_path').AsString;
-        Task.IsEnabled := FQuery.FieldByName('is_enabled').AsBoolean;
-        Task.PayloadJSON := FQuery.FieldByName('payload_json').AsString;
-        Task.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-        Task.UpdatedAt := FQuery.FieldByName('updated_at').AsDateTime;
-        List.Add(Task);
-        FQuery.Next;
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadCloudTaskFromDataSet(Data, Task);
+          List.Add(Task);
+          Data.Next;
+        end;
       end;
-      FQuery.Close;
       Result := List.ToArray;
     except
       on E: Exception do
@@ -1085,27 +1295,160 @@ begin
     end;
   finally
     FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
-// 预设模板相关方法实现
-function TSyncDatabase.CreatePreset(const APreset: TSyncPreset): Integer;
+function TSyncDatabase.IsLockError(const AMessage: string): Boolean;
+var
+  Normalized: string;
 begin
+  Normalized := LowerCase(Trim(AMessage));
+  Result := (Pos('locked', Normalized) > 0) or
+    (Pos('busy', Normalized) > 0);
+end;
+
+procedure TSyncDatabase.ExecConnectionSQLWithRetry(const ASQL: string);
+var
+  Attempt: Integer;
+begin
+  for Attempt := 1 to OMNISYNC_DB_LOCK_RETRY_COUNT do
+  begin
+    try
+      FConnection.ExecSQL(ASQL);
+      Exit;
+    except
+      on E: Exception do
+      begin
+        if (Attempt >= OMNISYNC_DB_LOCK_RETRY_COUNT) or
+           (not IsLockError(E.Message)) then
+          raise;
+        TThread.Sleep(40 * Attempt);
+      end;
+    end;
+  end;
+end;
+
+procedure TSyncDatabase.ExecQueryWithRetry(AQuery: TFDQuery; AOpen: Boolean = False);
+var
+  Attempt: Integer;
+begin
+  if not Assigned(AQuery) then
+    Exit;
+
+  for Attempt := 1 to OMNISYNC_DB_LOCK_RETRY_COUNT do
+  begin
+    try
+      if AOpen then
+        AQuery.Open
+      else
+        AQuery.ExecSQL;
+      Exit;
+    except
+      on E: Exception do
+      begin
+        if AQuery.Active then
+          AQuery.Close;
+        if (Attempt >= OMNISYNC_DB_LOCK_RETRY_COUNT) or
+           (not IsLockError(E.Message)) then
+          raise;
+        TThread.Sleep(40 * Attempt);
+      end;
+    end;
+  end;
+end;
+
+function TSyncDatabase.QuerySchemaVersion: Integer;
+var
+  Query: TFDQuery;
+begin
+  Result := 0;
+  Query := TFDQuery.Create(nil);
   try
-    FQuery.SQL.Text := 
+    Query.Connection := FConnection;
+    Query.SQL.Text := 'PRAGMA user_version';
+    ExecQueryWithRetry(Query, True);
+    if not Query.Eof and (Query.Fields.Count > 0) then
+      Result := Query.Fields[0].AsInteger;
+  finally
+    Query.Free;
+  end;
+end;
+
+function TSyncDatabase.GetLastInsertedRowID: Integer;
+var
+  Query: TFDQuery;
+begin
+  Result := -1;
+  Query := TFDQuery.Create(nil);
+  try
+    Query.Connection := FConnection;
+    Query.SQL.Text := 'SELECT last_insert_rowid()';
+    ExecQueryWithRetry(Query, True);
+    if not Query.Eof and (Query.Fields.Count > 0) then
+      Result := Query.Fields[0].AsInteger;
+  finally
+    Query.Free;
+  end;
+end;
+
+procedure TSyncDatabase.SetSchemaVersion(AVersion: Integer);
+begin
+  ExecConnectionSQLWithRetry(Format('PRAGMA user_version = %d', [AVersion]));
+end;
+
+procedure TSyncDatabase.EnsureSchemaReady;
+var
+  MutexHandle: THandle;
+  WaitResult: DWORD;
+  MutexName: string;
+  HasMutex: Boolean;
+begin
+  MutexName := 'Local\OmniSync.DbSchema.' +
+    THashMD5.GetHashString(LowerCase(ExpandFileName(FDatabasePath)));
+  MutexHandle := CreateMutex(nil, False, PChar(MutexName));
+  if MutexHandle = 0 then
+    RaiseLastOSError;
+
+  HasMutex := False;
+  try
+    WaitResult := WaitForSingleObject(MutexHandle, OMNISYNC_DB_SCHEMA_MUTEX_TIMEOUT_MS);
+    case WaitResult of
+      WAIT_OBJECT_0, WAIT_ABANDONED:
+        HasMutex := True;
+      WAIT_TIMEOUT:
+        raise Exception.CreateFmt('Timed out waiting for database schema lock: %s',
+          [ExtractFileName(FDatabasePath)]);
+    else
+      RaiseLastOSError;
+    end;
+
+    if QuerySchemaVersion < OMNISYNC_DB_SCHEMA_VERSION then
+    begin
+      CreateTables;
+      SetSchemaVersion(OMNISYNC_DB_SCHEMA_VERSION);
+    end;
+  finally
+    if HasMutex then
+      ReleaseMutex(MutexHandle);
+    CloseHandle(MutexHandle);
+  end;
+end;
+
+// 预设模板相关方法实现
+function TSyncDatabase.CreatePresetInternal(const APreset: TSyncPreset): Integer;
+var
+  Context: TUniQueryContext;
+begin
+  Result := -1;
+  try
+    Context := MakeSQLiteQueryContext(FConnection);
+    Result := UniDbInsertReturningId(
       'INSERT INTO sync_presets (name, description, filter_rules, ' +
       'conflict_strategy, is_system) ' +
-      'VALUES (:name, :description, :filter_rules, :conflict_strategy, :is_system)';
-    
-    FQuery.ParamByName('name').AsString := APreset.Name;
-    FQuery.ParamByName('description').AsString := APreset.Description;
-    FQuery.ParamByName('filter_rules').AsString := APreset.FilterRules;
-    FQuery.ParamByName('conflict_strategy').AsInteger := Integer(APreset.ConflictStrategy);
-    FQuery.ParamByName('is_system').AsBoolean := APreset.IsSystem;
-    
-    FQuery.ExecSQL;
-    Result := FConnection.GetLastAutoGenValue('sync_presets');
+      'VALUES (:name, :description, :filter_rules, :conflict_strategy, :is_system)',
+      BuildPresetParamsJSON(APreset, False), Context);
   except
     on E: Exception do
     begin
@@ -1115,107 +1458,137 @@ begin
   end;
 end;
 
-function TSyncDatabase.UpdatePreset(const APreset: TSyncPreset): Boolean;
+function TSyncDatabase.CreatePreset(const APreset: TSyncPreset): Integer;
 begin
+  Result := -1;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'UPDATE sync_presets SET name = :name, description = :description, ' +
-      'filter_rules = :filter_rules, conflict_strategy = :conflict_strategy ' +
-      'WHERE id = :id';
-    
-    FQuery.ParamByName('id').AsInteger := APreset.ID;
-    FQuery.ParamByName('name').AsString := APreset.Name;
-    FQuery.ParamByName('description').AsString := APreset.Description;
-    FQuery.ParamByName('filter_rules').AsString := APreset.FilterRules;
-    FQuery.ParamByName('conflict_strategy').AsInteger := Integer(APreset.ConflictStrategy);
-    
-    FQuery.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.UpdatePresetFailedFmt', [E.Message]));
-      Result := False;
+    Result := CreatePresetInternal(APreset);
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.UpdatePreset(const APreset: TSyncPreset): Boolean;
+var
+  Context: TUniQueryContext;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec(
+        'UPDATE sync_presets SET name = :name, description = :description, ' +
+        'filter_rules = :filter_rules, conflict_strategy = :conflict_strategy ' +
+        'WHERE id = :id',
+        BuildPresetParamsJSON(APreset, True), Context);
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.UpdatePresetFailedFmt', [E.Message]));
+        Result := False;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 function TSyncDatabase.DeletePreset(const APresetID: Integer): Boolean;
+var
+  Context: TUniQueryContext;
 begin
+  Result := False;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 'DELETE FROM sync_presets WHERE id = :id AND is_system = 0';
-    FQuery.ParamByName('id').AsInteger := APresetID;
-    FQuery.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.DeletePresetFailedFmt', [E.Message]));
-      Result := False;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec('DELETE FROM sync_presets WHERE id = :id AND is_system = 0',
+        BuildIntegerParamJSON('id', APresetID), Context);
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.DeletePresetFailedFmt', [E.Message]));
+        Result := False;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 function TSyncDatabase.GetPreset(const APresetID: Integer): TSyncPreset;
+var
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
   Result.ID := -1;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, description, filter_rules, conflict_strategy, ' +
-      'is_system, created_at FROM sync_presets WHERE id = :id';
-    
-    FQuery.ParamByName('id').AsInteger := APresetID;
-    FQuery.Open;
-    
-    if not FQuery.Eof then
-    begin
-      Result.ID := FQuery.FieldByName('id').AsInteger;
-      Result.Name := FQuery.FieldByName('name').AsString;
-      Result.Description := FQuery.FieldByName('description').AsString;
-      Result.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Result.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Result.IsSystem := FQuery.FieldByName('is_system').AsBoolean;
-      Result.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, name, description, filter_rules, conflict_strategy, ' +
+        'is_system, created_at FROM sync_presets WHERE id = :id',
+        BuildIntegerParamJSON('id', APresetID), Data, Context);
+      if Assigned(Data) and not Data.IsEmpty then
+      begin
+        Data.First;
+        LoadPresetFromDataSet(Data, Result);
+      end;
+    except
+      on E: Exception do
+        LogError(TFmt('Database.GetPresetFailedFmt', [E.Message]));
     end;
-    
-    FQuery.Close;
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.GetPresetFailedFmt', [E.Message]));
-    end;
+  finally
+    FDatabaseLock.Leave;
+    Data.Free;
   end;
 end;
 
 function TSyncDatabase.GetAllPresets: TArray<TSyncPreset>;
 var
   List: TList<TSyncPreset>;
+  Preset: TSyncPreset;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TSyncPreset>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, description, filter_rules, conflict_strategy, ' +
-      'is_system, created_at FROM sync_presets ORDER BY is_system DESC, name';
-    
-    FQuery.Open;
-    while not FQuery.Eof do
-    begin
-      var Preset: TSyncPreset;
-      Preset.ID := FQuery.FieldByName('id').AsInteger;
-      Preset.Name := FQuery.FieldByName('name').AsString;
-      Preset.Description := FQuery.FieldByName('description').AsString;
-      Preset.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Preset.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Preset.IsSystem := FQuery.FieldByName('is_system').AsBoolean;
-      Preset.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-      
-      List.Add(Preset);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, name, description, filter_rules, conflict_strategy, ' +
+        'is_system, created_at FROM sync_presets ORDER BY is_system DESC, name',
+        '', Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadPresetFromDataSet(Data, Preset);
+          List.Add(Preset);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.GetAllPresetsFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
@@ -1223,158 +1596,163 @@ end;
 function TSyncDatabase.GetSystemPresets: TArray<TSyncPreset>;
 var
   List: TList<TSyncPreset>;
+  Preset: TSyncPreset;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TSyncPreset>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, name, description, filter_rules, conflict_strategy, ' +
-      'is_system, created_at FROM sync_presets WHERE is_system = 1 ORDER BY name';
-    
-    FQuery.Open;
-    while not FQuery.Eof do
-    begin
-      var Preset: TSyncPreset;
-      Preset.ID := FQuery.FieldByName('id').AsInteger;
-      Preset.Name := FQuery.FieldByName('name').AsString;
-      Preset.Description := FQuery.FieldByName('description').AsString;
-      Preset.FilterRules := FQuery.FieldByName('filter_rules').AsString;
-      Preset.ConflictStrategy := TConflictStrategy(FQuery.FieldByName('conflict_strategy').AsInteger);
-      Preset.IsSystem := FQuery.FieldByName('is_system').AsBoolean;
-      Preset.CreatedAt := FQuery.FieldByName('created_at').AsDateTime;
-      
-      List.Add(Preset);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, name, description, filter_rules, conflict_strategy, ' +
+        'is_system, created_at FROM sync_presets WHERE is_system = 1 ORDER BY name',
+        '', Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadPresetFromDataSet(Data, Preset);
+          List.Add(Preset);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.GetSystemPresetsFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
 // 同步历史相关方法实现
 function TSyncDatabase.CreateSyncHistory(const AHistory: TSyncHistory): Integer;
+var
+  Context: TUniQueryContext;
 begin
+  Result := -1;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'INSERT INTO sync_history (task_id, sync_type, start_time, end_time, ' +
-      'files_scanned, files_copied, files_updated, files_deleted, ' +
-      'files_skipped, bytes_transferred, error_message, status) ' +
-      'VALUES (:task_id, :sync_type, :start_time, :end_time, ' +
-      ':files_scanned, :files_copied, :files_updated, :files_deleted, ' +
-      ':files_skipped, :bytes_transferred, :error_message, :status)';
-    
-    FQuery.ParamByName('task_id').AsInteger := AHistory.TaskID;
-    FQuery.ParamByName('sync_type').AsString := AHistory.SyncType;
-    FQuery.ParamByName('start_time').AsDateTime := AHistory.StartTime;
-    FQuery.ParamByName('end_time').AsDateTime := AHistory.EndTime;
-    FQuery.ParamByName('files_scanned').AsInteger := AHistory.FilesScanned;
-    FQuery.ParamByName('files_copied').AsInteger := AHistory.FilesCopied;
-    FQuery.ParamByName('files_updated').AsInteger := AHistory.FilesUpdated;
-    FQuery.ParamByName('files_deleted').AsInteger := AHistory.FilesDeleted;
-    FQuery.ParamByName('files_skipped').AsInteger := AHistory.FilesSkipped;
-    FQuery.ParamByName('bytes_transferred').AsLargeInt := AHistory.BytesTransferred;
-    FQuery.ParamByName('error_message').AsString := AHistory.ErrorMessage;
-    FQuery.ParamByName('status').AsString := AHistory.Status;
-    
-    FQuery.ExecSQL;
-    Result := FConnection.GetLastAutoGenValue('sync_history');
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.CreateSyncHistoryFailedFmt', [E.Message]));
-      Result := -1;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      Result := UniDbInsertReturningId(
+        'INSERT INTO sync_history (task_id, sync_type, start_time, end_time, ' +
+        'files_scanned, files_copied, files_updated, files_deleted, ' +
+        'files_skipped, bytes_transferred, error_message, status) ' +
+        'VALUES (:task_id, :sync_type, :start_time, :end_time, ' +
+        ':files_scanned, :files_copied, :files_updated, :files_deleted, ' +
+        ':files_skipped, :bytes_transferred, :error_message, :status)',
+        BuildSyncHistoryParamsJSON(AHistory), Context);
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.CreateSyncHistoryFailedFmt', [E.Message]));
+        Result := -1;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 function TSyncDatabase.GetSyncHistory(const ATaskID: Integer; const ALimit: Integer = 100): TArray<TSyncHistory>;
 var
   List: TList<TSyncHistory>;
+  History: TSyncHistory;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TSyncHistory>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, task_id, sync_type, start_time, end_time, ' +
-      'files_scanned, files_copied, files_updated, files_deleted, ' +
-      'files_skipped, bytes_transferred, error_message, status ' +
-      'FROM sync_history WHERE task_id = :task_id ' +
-      'ORDER BY start_time DESC LIMIT :limit';
-    
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.ParamByName('limit').AsInteger := ALimit;
-    FQuery.Open;
-    
-    while not FQuery.Eof do
-    begin
-      var History: TSyncHistory;
-      History.ID := FQuery.FieldByName('id').AsInteger;
-      History.TaskID := FQuery.FieldByName('task_id').AsInteger;
-      History.SyncType := FQuery.FieldByName('sync_type').AsString;
-      History.StartTime := FQuery.FieldByName('start_time').AsDateTime;
-      History.EndTime := FQuery.FieldByName('end_time').AsDateTime;
-      History.FilesScanned := FQuery.FieldByName('files_scanned').AsInteger;
-      History.FilesCopied := FQuery.FieldByName('files_copied').AsInteger;
-      History.FilesUpdated := FQuery.FieldByName('files_updated').AsInteger;
-      History.FilesDeleted := FQuery.FieldByName('files_deleted').AsInteger;
-      History.FilesSkipped := FQuery.FieldByName('files_skipped').AsInteger;
-      History.BytesTransferred := FQuery.FieldByName('bytes_transferred').AsLargeInt;
-      History.ErrorMessage := FQuery.FieldByName('error_message').AsString;
-      History.Status := FQuery.FieldByName('status').AsString;
-      
-      List.Add(History);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, task_id, sync_type, start_time, end_time, ' +
+        'files_scanned, files_copied, files_updated, files_deleted, ' +
+        'files_skipped, bytes_transferred, error_message, status ' +
+        'FROM sync_history WHERE task_id = :task_id ' +
+        'ORDER BY start_time DESC LIMIT :limit',
+        BuildTaskIdLimitParamsJSON(ATaskID, ALimit), Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadSyncHistoryFromDataSet(Data, History);
+          List.Add(History);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.GetSyncHistoryFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
 function TSyncDatabase.DeleteSyncHistory(const ATaskID: Integer): Boolean;
+var
+  Context: TUniQueryContext;
 begin
+  Result := False;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 'DELETE FROM sync_history WHERE task_id = :task_id';
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.DeleteSyncHistoryFailedFmt', [E.Message]));
-      Result := False;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec('DELETE FROM sync_history WHERE task_id = :task_id',
+        BuildIntegerParamJSON('task_id', ATaskID), Context);
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.DeleteSyncHistoryFailedFmt', [E.Message]));
+        Result := False;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 // 文件状态相关方法实现
 function TSyncDatabase.UpdateFileState(const AFileState: TFileState): Boolean;
+var
+  Context: TUniQueryContext;
 begin
   FDatabaseLock.Enter;
   try
     try
-      FQuery.SQL.Text := 
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec(
         'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
         'file_size, modified_time, last_sync_time, sync_status, ' +
         'exists_in_source, exists_in_target) ' +
         'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
         ':modified_time, :last_sync_time, :sync_status, ' +
-        ':exists_in_source, :exists_in_target)';
-      
-      FQuery.ParamByName('task_id').AsInteger := AFileState.TaskID;
-      FQuery.ParamByName('file_path').AsString := AFileState.FilePath;
-      FQuery.ParamByName('file_hash').AsString := AFileState.FileHash;
-      FQuery.ParamByName('file_size').AsLargeInt := AFileState.FileSize;
-      FQuery.ParamByName('modified_time').AsDateTime := AFileState.ModifiedTime;
-      FQuery.ParamByName('last_sync_time').AsDateTime := AFileState.LastSyncTime;
-      FQuery.ParamByName('sync_status').AsString := AFileState.SyncStatus;
-      FQuery.ParamByName('exists_in_source').AsBoolean := AFileState.ExistsInSource;
-      FQuery.ParamByName('exists_in_target').AsBoolean := AFileState.ExistsInTarget;
-      
-      FQuery.ExecSQL;
+        ':exists_in_source, :exists_in_target)',
+        BuildFileStateParamsJSON(AFileState), Context);
       Result := True;
     except
       on E: Exception do
@@ -1391,96 +1769,114 @@ end;
 function TSyncDatabase.GetFileStates(const ATaskID: Integer): TArray<TFileState>;
 var
   List: TList<TFileState>;
+  FileState: TFileState;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TFileState>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, task_id, file_path, file_hash, file_size, ' +
-      'modified_time, last_sync_time, sync_status, ' +
-      'exists_in_source, exists_in_target ' +
-      'FROM file_states WHERE task_id = :task_id ORDER BY file_path';
-    
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.Open;
-    
-    while not FQuery.Eof do
-    begin
-      var FileState: TFileState;
-      FileState.ID := FQuery.FieldByName('id').AsInteger;
-      FileState.TaskID := FQuery.FieldByName('task_id').AsInteger;
-      FileState.FilePath := FQuery.FieldByName('file_path').AsString;
-      FileState.FileHash := FQuery.FieldByName('file_hash').AsString;
-      FileState.FileSize := FQuery.FieldByName('file_size').AsLargeInt;
-      FileState.ModifiedTime := FQuery.FieldByName('modified_time').AsDateTime;
-      FileState.LastSyncTime := FQuery.FieldByName('last_sync_time').AsDateTime;
-      FileState.SyncStatus := FQuery.FieldByName('sync_status').AsString;
-      FileState.ExistsInSource := FQuery.FieldByName('exists_in_source').AsBoolean;
-      FileState.ExistsInTarget := FQuery.FieldByName('exists_in_target').AsBoolean;
-      
-      List.Add(FileState);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, task_id, file_path, file_hash, file_size, ' +
+        'modified_time, last_sync_time, sync_status, ' +
+        'exists_in_source, exists_in_target ' +
+        'FROM file_states WHERE task_id = :task_id ORDER BY file_path',
+        BuildIntegerParamJSON('task_id', ATaskID), Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadFileStateFromDataSet(Data, FileState);
+          List.Add(FileState);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.GetFileStatesFailedFmt', [E.Message]));
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
 function TSyncDatabase.DeleteFileStates(const ATaskID: Integer): Boolean;
+var
+  Context: TUniQueryContext;
 begin
+  Result := False;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 'DELETE FROM file_states WHERE task_id = :task_id';
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.ExecSQL;
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      LogError(TFmt('Database.DeleteFileStatesFailedFmt', [E.Message]));
-      Result := False;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbExec('DELETE FROM file_states WHERE task_id = :task_id',
+        BuildIntegerParamJSON('task_id', ATaskID), Context);
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.DeleteFileStatesFailedFmt', [E.Message]));
+        Result := False;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
   end;
 end;
 
 function TSyncDatabase.GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
 var
   List: TList<TFileState>;
+  FileState: TFileState;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TFileState>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, task_id, file_path, file_hash, file_size, ' +
-      'modified_time, last_sync_time, sync_status, ' +
-      'exists_in_source, exists_in_target ' +
-      'FROM file_states WHERE task_id = :task_id AND sync_status = ''pending'' ' +
-      'ORDER BY file_path';
-    
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.Open;
-    
-    while not FQuery.Eof do
-    begin
-      var FileState: TFileState;
-      FileState.ID := FQuery.FieldByName('id').AsInteger;
-      FileState.TaskID := FQuery.FieldByName('task_id').AsInteger;
-      FileState.FilePath := FQuery.FieldByName('file_path').AsString;
-      FileState.FileHash := FQuery.FieldByName('file_hash').AsString;
-      FileState.FileSize := FQuery.FieldByName('file_size').AsLargeInt;
-      FileState.ModifiedTime := FQuery.FieldByName('modified_time').AsDateTime;
-      FileState.LastSyncTime := FQuery.FieldByName('last_sync_time').AsDateTime;
-      FileState.SyncStatus := FQuery.FieldByName('sync_status').AsString;
-      FileState.ExistsInSource := FQuery.FieldByName('exists_in_source').AsBoolean;
-      FileState.ExistsInTarget := FQuery.FieldByName('exists_in_target').AsBoolean;
-      
-      List.Add(FileState);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, task_id, file_path, file_hash, file_size, ' +
+        'modified_time, last_sync_time, sync_status, ' +
+        'exists_in_source, exists_in_target ' +
+        'FROM file_states WHERE task_id = :task_id AND sync_status = ''pending'' ' +
+        'ORDER BY file_path',
+        BuildIntegerParamJSON('task_id', ATaskID), Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadFileStateFromDataSet(Data, FileState);
+          List.Add(FileState);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError('GetPendingFiles failed: ' + E.Message);
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
@@ -1488,143 +1884,158 @@ end;
 function TSyncDatabase.GetConflictFiles(const ATaskID: Integer): TArray<TFileState>;
 var
   List: TList<TFileState>;
+  FileState: TFileState;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
 begin
+  SetLength(Result, 0);
   List := TList<TFileState>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, task_id, file_path, file_hash, file_size, ' +
-      'modified_time, last_sync_time, sync_status, ' +
-      'exists_in_source, exists_in_target ' +
-      'FROM file_states WHERE task_id = :task_id AND sync_status = ''conflict'' ' +
-      'ORDER BY file_path';
-    
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.Open;
-    
-    while not FQuery.Eof do
-    begin
-      var FileState: TFileState;
-      FileState.ID := FQuery.FieldByName('id').AsInteger;
-      FileState.TaskID := FQuery.FieldByName('task_id').AsInteger;
-      FileState.FilePath := FQuery.FieldByName('file_path').AsString;
-      FileState.FileHash := FQuery.FieldByName('file_hash').AsString;
-      FileState.FileSize := FQuery.FieldByName('file_size').AsLargeInt;
-      FileState.ModifiedTime := FQuery.FieldByName('modified_time').AsDateTime;
-      FileState.LastSyncTime := FQuery.FieldByName('last_sync_time').AsDateTime;
-      FileState.SyncStatus := FQuery.FieldByName('sync_status').AsString;
-      FileState.ExistsInSource := FQuery.FieldByName('exists_in_source').AsBoolean;
-      FileState.ExistsInTarget := FQuery.FieldByName('exists_in_target').AsBoolean;
-      
-      List.Add(FileState);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT id, task_id, file_path, file_hash, file_size, ' +
+        'modified_time, last_sync_time, sync_status, ' +
+        'exists_in_source, exists_in_target ' +
+        'FROM file_states WHERE task_id = :task_id AND sync_status = ''conflict'' ' +
+        'ORDER BY file_path',
+        BuildIntegerParamJSON('task_id', ATaskID), Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          LoadFileStateFromDataSet(Data, FileState);
+          List.Add(FileState);
+          Data.Next;
+        end;
+      end;
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        LogError('GetConflictFiles failed: ' + E.Message);
+        raise;
+      end;
     end;
-    FQuery.Close;
-    
-    Result := List.ToArray;
   finally
+    FDatabaseLock.Leave;
+    Data.Free;
     List.Free;
   end;
 end;
 
 function TSyncDatabase.BatchUpdateFileStates(const AStates: TArray<TFileState>): Boolean;
 var
-  I: Integer;
-  Q: TFDQuery;
-  ErrorMsg: string;
+  Context: TUniQueryContext;
 begin
   Result := False;
   if Length(AStates) = 0 then Exit(True);
-  
+
   FDatabaseLock.Enter;
   try
-    Q := TFDQuery.Create(nil);
     try
-      Q.Connection := FConnection;
-      FConnection.StartTransaction;
-      try
-        Q.SQL.Text :=
-          'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
-          'file_size, modified_time, last_sync_time, sync_status, ' +
-          'exists_in_source, exists_in_target, updated_at) ' +
-          'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
-          ':modified_time, :last_sync_time, :sync_status, ' +
-          ':exists_in_source, :exists_in_target, CURRENT_TIMESTAMP)';
-        Q.Prepare;
-        
-        for I := 0 to High(AStates) do
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbRunInTx(Context,
+        procedure
+        var
+          I: Integer;
         begin
-          Q.ParamByName('task_id').AsInteger := AStates[I].TaskID;
-          Q.ParamByName('file_path').AsString := AStates[I].FilePath;
-          Q.ParamByName('file_hash').AsString := AStates[I].FileHash;
-          Q.ParamByName('file_size').AsLargeInt := AStates[I].FileSize;
-          Q.ParamByName('modified_time').AsDateTime := AStates[I].ModifiedTime;
-          Q.ParamByName('last_sync_time').AsDateTime := AStates[I].LastSyncTime;
-          Q.ParamByName('sync_status').AsString := AStates[I].SyncStatus;
-          Q.ParamByName('exists_in_source').AsBoolean := AStates[I].ExistsInSource;
-          Q.ParamByName('exists_in_target').AsBoolean := AStates[I].ExistsInTarget;
-          Q.ExecSQL;
-        end;
-        
-        FConnection.Commit;
-        Result := True;
-        LogInfo(Format('BatchUpdateFileStates: Updated %d records', [Length(AStates)]));
-      except
-        on E: Exception do
-        begin
-          ErrorMsg := E.Message;
-          if FConnection.InTransaction then
-            FConnection.Rollback;
-          LogError('BatchUpdateFileStates failed: ' + ErrorMsg);
-          raise EDatabaseException.Create('BatchUpdateFileStates failed: ' + ErrorMsg);
-        end;
+          for I := 0 to High(AStates) do
+            UniDbExec(
+              'INSERT OR REPLACE INTO file_states (task_id, file_path, file_hash, ' +
+              'file_size, modified_time, last_sync_time, sync_status, ' +
+              'exists_in_source, exists_in_target, updated_at) ' +
+              'VALUES (:task_id, :file_path, :file_hash, :file_size, ' +
+              ':modified_time, :last_sync_time, :sync_status, ' +
+              ':exists_in_source, :exists_in_target, CURRENT_TIMESTAMP)',
+              BuildFileStateParamsJSON(AStates[I]), Context);
+        end);
+      Result := True;
+      LogInfo(Format('BatchUpdateFileStates: Updated %d records', [Length(AStates)]));
+    except
+      on E: Exception do
+      begin
+        LogError('BatchUpdateFileStates failed: ' + E.Message);
+        raise EDatabaseException.Create('BatchUpdateFileStates failed: ' + E.Message);
       end;
-    finally
-      Q.Free;
     end;
   finally
     FDatabaseLock.Leave;
   end;
 end;
 
-function TSyncDatabase.GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileState>;
+function TSyncDatabase.GetFileStateCount(const ATaskID: Integer): Integer;
 var
-  FileState: TFileState;
+  Context: TUniQueryContext;
+  V: Variant;
 begin
-  Result := TDictionary<string, TFileState>.Create;
+  Result := 0;
+  FDatabaseLock.Enter;
   try
-    FQuery.SQL.Text := 
-      'SELECT id, task_id, file_path, file_hash, file_size, ' +
-      'modified_time, last_sync_time, sync_status, ' +
-      'exists_in_source, exists_in_target ' +
-      'FROM file_states WHERE task_id = :task_id';
-    
-    FQuery.ParamByName('task_id').AsInteger := ATaskID;
-    FQuery.Open;
-    
-    while not FQuery.Eof do
-    begin
-      FileState.ID := FQuery.FieldByName('id').AsInteger;
-      FileState.TaskID := FQuery.FieldByName('task_id').AsInteger;
-      FileState.FilePath := FQuery.FieldByName('file_path').AsString;
-      FileState.FileHash := FQuery.FieldByName('file_hash').AsString;
-      FileState.FileSize := FQuery.FieldByName('file_size').AsLargeInt;
-      FileState.ModifiedTime := FQuery.FieldByName('modified_time').AsDateTime;
-      FileState.LastSyncTime := FQuery.FieldByName('last_sync_time').AsDateTime;
-      FileState.SyncStatus := FQuery.FieldByName('sync_status').AsString;
-      FileState.ExistsInSource := FQuery.FieldByName('exists_in_source').AsBoolean;
-      FileState.ExistsInTarget := FQuery.FieldByName('exists_in_target').AsBoolean;
-      
-      Result.AddOrSetValue(FileState.FilePath.ToLower, FileState);
-      FQuery.Next;
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      V := UniDbScalar(
+        'SELECT COUNT(*) FROM file_states WHERE task_id = :task_id',
+        BuildIntegerParamJSON('task_id', ATaskID), Context);
+      if not VarIsNull(V) then
+        Result := V;
+    except
+      on E: Exception do
+      begin
+        LogError('GetFileStateCount failed: ' + E.Message);
+        Result := 0;
+      end;
     end;
-    FQuery.Close;
-  except
-    on E: Exception do
-    begin
-      LogError('GetFileStateMap failed: ' + E.Message);
-      FreeAndNil(Result);
-      Result := TDictionary<string, TFileState>.Create;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.GetFileStateMap(
+  const ATaskID: Integer): TDictionary<string, TFileStateCache>;
+var
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
+  FileState: TFileStateCache;
+  FilePath: string;
+begin
+  Result := TDictionary<string, TFileStateCache>.Create;
+  Data := nil;
+  FDatabaseLock.Enter;
+  try
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      UniDbSelect(
+        'SELECT file_path, file_size, modified_time, sync_status ' +
+        'FROM file_states WHERE task_id = :task_id',
+        BuildIntegerParamJSON('task_id', ATaskID), Data, Context);
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          FilePath := Data.FieldByName('file_path').AsString;
+          FileState.FileSize := Data.FieldByName('file_size').AsLargeInt;
+          FileState.ModifiedTime := Data.FieldByName('modified_time').AsDateTime;
+          FileState.IsSynced := SameText(Data.FieldByName('sync_status').AsString, 'synced');
+          Result.AddOrSetValue(FilePath.ToLower, FileState);
+          Data.Next;
+        end;
+      end;
+    except
+      on E: Exception do
+      begin
+        LogError('GetFileStateMap failed: ' + E.Message);
+        FreeAndNil(Result);
+        Result := TDictionary<string, TFileStateCache>.Create;
+      end;
     end;
+  finally
+    FDatabaseLock.Leave;
+    Data.Free;
   end;
 end;
 
@@ -1639,59 +2050,60 @@ end;
 procedure TSyncDatabase.CreateDefaultPresets;
 var
   Preset: TSyncPreset;
+  Context: TUniQueryContext;
+  V: Variant;
+  Count: Integer;
 begin
   try
     LogDebug('CreateDefaultPresets: Creating default presets...');
-    
-    // 检查是否已有预设
-    FQuery.SQL.Text := 'SELECT COUNT(*) FROM sync_presets WHERE is_system = 1';
-    FQuery.Open;
-    if FQuery.Fields[0].AsInteger > 0 then
+
+    Context := MakeSQLiteQueryContext(FConnection);
+    V := UniDbScalar(
+      'SELECT COUNT(*) FROM sync_presets WHERE is_system = 1',
+      '', Context);
+    if not VarIsNull(V) then
+      Count := V
+    else
+      Count := 0;
+
+    if Count > 0 then
     begin
       LogDebug('CreateDefaultPresets: System presets already exist');
-      FQuery.Close;
       Exit;
     end;
-    FQuery.Close;
-    
+
     // 创建基础同步预设
     Preset.Name := T('Presets.BasicSyncName');
     Preset.Description := T('Presets.BasicSyncDesc');
     Preset.FilterRules := '{"include":["*"],"exclude":[]}';
     Preset.ConflictStrategy := csSourcePriority;
     Preset.IsSystem := True;
-    
-    if CreatePreset(Preset) > 0 then
-    begin
+
+    if CreatePresetInternal(Preset) > 0 then
       LogDebug('CreateDefaultPresets: Created basic sync preset');
-    end;
-    
+
     // 创建图片同步预设
     Preset.Name := T('Presets.ImageSyncName');
     Preset.Description := T('Presets.ImageSyncDesc');
     Preset.FilterRules := '{"include":["*.jpg","*.jpeg","*.png","*.gif","*.bmp","*.tiff"],"exclude":[]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
-    
-    if CreatePreset(Preset) > 0 then
-    begin
+
+    if CreatePresetInternal(Preset) > 0 then
       LogDebug('CreateDefaultPresets: Created image sync preset');
-    end;
-    
+
     // 创建文档同步预设
     Preset.Name := T('Presets.DocumentSyncName');
     Preset.Description := T('Presets.DocumentSyncDesc');
     Preset.FilterRules := '{"include":["*.doc","*.docx","*.pdf","*.txt","*.rtf"],"exclude":["*.tmp","*.temp","~$*"]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
-    
-    if CreatePreset(Preset) > 0 then
-    begin
+
+    if CreatePresetInternal(Preset) > 0 then
       LogDebug('CreateDefaultPresets: Created document sync preset');
-    end;
-    
+
     LogDebug('CreateDefaultPresets: Default presets creation completed');
-    
+
   except
     on E: Exception do
     begin

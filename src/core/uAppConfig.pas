@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, System.IOUtils, System.JSON,
+  System.SysUtils, System.Classes,
   System.Generics.Collections, System.SyncObjs, Winapi.Windows;
 
 type
@@ -94,7 +94,6 @@ type
     class var FInstance: TAppConfig;
     class var FLock: TCriticalSection;
   private
-    FConfigPath: string;
     FFileCopy: TFileCopyConfig;
     FNetworkRecovery: TNetworkRecoveryConfig;
     FSyncTaskDefaults: TSyncTaskDefaults;
@@ -105,7 +104,6 @@ type
     FDirty: Boolean;
     
     constructor Create;
-    function GetDefaultConfigPath: string;
     procedure LoadDefaults;
     procedure LoadFromUniBase;
     function SaveToUniBase: Boolean;
@@ -116,19 +114,14 @@ type
     class procedure ReleaseInstance;
     
     /// <summary>
-    /// 从 JSON 文件加载配置
-    /// </summary>
-    function LoadFromFile(const APath: string = ''): Boolean;
-    
-    /// <summary>
-    /// 保存配置到 JSON 文件
-    /// </summary>
-    function SaveToFile(const APath: string = ''): Boolean;
-    
-    /// <summary>
     /// 重置为默认值
     /// </summary>
     procedure ResetToDefaults;
+
+    /// <summary>
+    /// 保存到 UniBase.Config / Security
+    /// </summary>
+    function Save: Boolean;
     
     /// <summary>
     /// 获取配置值（通用方法）
@@ -148,7 +141,6 @@ type
     property RecycleBin: TRecycleBinConfig read FRecycleBin write FRecycleBin;
     property FileScan: TFileScanConfig read FFileScan write FFileScan;
     property QuickShare: TQuickShareConfig read FQuickShare write FQuickShare;
-    property ConfigPath: string read FConfigPath;
     property IsDirty: Boolean read FDirty;
   end;
 
@@ -244,7 +236,6 @@ end;
 constructor TAppConfig.Create;
 begin
   inherited Create;
-  FConfigPath := GetDefaultConfigPath;
   // 先加载内置默认值
   LoadDefaults;
   // 再从 UniBase.Config 覆盖（如有配置）
@@ -297,14 +288,6 @@ begin
   end;
 end;
 
-function TAppConfig.GetDefaultConfigPath: string;
-var
-  AppDir: string;
-begin
-  AppDir := TPath.GetDirectoryName(ParamStr(0));
-  Result := TPath.Combine(AppDir, 'config.json');
-end;
-
 procedure TAppConfig.LoadDefaults;
 begin
   FFileCopy := TFileCopyConfig.Default;
@@ -320,6 +303,11 @@ procedure TAppConfig.ResetToDefaults;
 begin
   LoadDefaults;
   FDirty := True;
+end;
+
+function TAppConfig.Save: Boolean;
+begin
+  Result := SaveToUniBase;
 end;
 
 procedure TAppConfig.LoadFromUniBase;
@@ -384,127 +372,6 @@ begin
   except
     FQuickShare.E2ESharedKey := '';
   end;
-end;
-
-function TAppConfig.LoadFromFile(const APath: string): Boolean;
-var
-  FilePath: string;
-  JsonStr: string;
-  JsonObj, Section: TJSONObject;
-  JsonArr: TJSONArray;
-  I: Integer;
-begin
-  Result := False;
-  
-  if APath <> '' then
-    FilePath := APath
-  else
-    FilePath := FConfigPath;
-  
-  if not TFile.Exists(FilePath) then
-  begin
-    // 配置文件不存在，使用默认值并创建配置文件
-    LoadDefaults;
-    SaveToFile(FilePath);
-    Exit(True);
-  end;
-  
-  try
-    JsonStr := TFile.ReadAllText(FilePath, TEncoding.UTF8);
-    JsonObj := TJSONObject.ParseJSONValue(JsonStr) as TJSONObject;
-    if not Assigned(JsonObj) then Exit;
-    
-    try
-      // FileCopy
-      Section := JsonObj.GetValue('FileCopy') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FFileCopy.BufferSize := Section.GetValue<Integer>('BufferSize', FFileCopy.BufferSize);
-        FFileCopy.MaxParallel := Section.GetValue<Integer>('MaxParallel', FFileCopy.MaxParallel);
-        FFileCopy.RetryCount := Section.GetValue<Integer>('RetryCount', FFileCopy.RetryCount);
-        FFileCopy.RetryDelayMs := Section.GetValue<Integer>('RetryDelayMs', FFileCopy.RetryDelayMs);
-        FFileCopy.LargeFileThreshold := Section.GetValue<Int64>('LargeFileThreshold', FFileCopy.LargeFileThreshold);
-      end;
-      
-      // NetworkRecovery
-      Section := JsonObj.GetValue('NetworkRecovery') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FNetworkRecovery.CheckIntervalSec := Section.GetValue<Integer>('CheckIntervalSec', FNetworkRecovery.CheckIntervalSec);
-        FNetworkRecovery.MaxRetries := Section.GetValue<Integer>('MaxRetries', FNetworkRecovery.MaxRetries);
-        JsonArr := Section.GetValue('RetryDelays') as TJSONArray;
-        if Assigned(JsonArr) and (JsonArr.Count > 0) then
-        begin
-          SetLength(FNetworkRecovery.RetryDelays, JsonArr.Count);
-          for I := 0 to JsonArr.Count - 1 do
-            FNetworkRecovery.RetryDelays[I] := JsonArr.Items[I].GetValue<Integer>;
-        end;
-      end;
-      
-      // SyncTaskDefaults
-      Section := JsonObj.GetValue('SyncTaskDefaults') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FSyncTaskDefaults.UseParallelCopy := Section.GetValue<Boolean>('UseParallelCopy', FSyncTaskDefaults.UseParallelCopy);
-        FSyncTaskDefaults.ParallelCopyThreads := Section.GetValue<Integer>('ParallelCopyThreads', FSyncTaskDefaults.ParallelCopyThreads);
-        FSyncTaskDefaults.RealtimeIntervalMs := Section.GetValue<Integer>('RealtimeIntervalMs', FSyncTaskDefaults.RealtimeIntervalMs);
-        FSyncTaskDefaults.DebounceIntervalMs := Section.GetValue<Integer>('DebounceIntervalMs', FSyncTaskDefaults.DebounceIntervalMs);
-        FSyncTaskDefaults.UseHashComparison := Section.GetValue<Boolean>('UseHashComparison', FSyncTaskDefaults.UseHashComparison);
-        FSyncTaskDefaults.UseAsyncCopy := Section.GetValue<Boolean>('UseAsyncCopy', FSyncTaskDefaults.UseAsyncCopy);
-        FSyncTaskDefaults.CallbackOnMainThread := Section.GetValue<Boolean>('CallbackOnMainThread', FSyncTaskDefaults.CallbackOnMainThread);
-        FSyncTaskDefaults.LogIntervalFiles := Section.GetValue<Integer>('LogIntervalFiles', FSyncTaskDefaults.LogIntervalFiles);
-      end;
-      
-      // Log
-      Section := JsonObj.GetValue('Log') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FLog.MaxFileSizeMB := Section.GetValue<Integer>('MaxFileSizeMB', FLog.MaxFileSizeMB);
-        FLog.MaxFileCount := Section.GetValue<Integer>('MaxFileCount', FLog.MaxFileCount);
-        FLog.EnableDebugOutput := Section.GetValue<Boolean>('EnableDebugOutput', FLog.EnableDebugOutput);
-        FLog.EnableFileLogging := Section.GetValue<Boolean>('EnableFileLogging', FLog.EnableFileLogging);
-      end;
-      
-      // RecycleBin
-      Section := JsonObj.GetValue('RecycleBin') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FRecycleBin.DefaultRetentionDays := Section.GetValue<Integer>('DefaultRetentionDays', FRecycleBin.DefaultRetentionDays);
-        FRecycleBin.CleanupIntervalHours := Section.GetValue<Integer>('CleanupIntervalHours', FRecycleBin.CleanupIntervalHours);
-      end;
-      
-      // FileScan
-      Section := JsonObj.GetValue('FileScan') as TJSONObject;
-      if Assigned(Section) then
-      begin
-        FFileScan.BatchSize := Section.GetValue<Integer>('BatchSize', FFileScan.BatchSize);
-        FFileScan.ProgressIntervalMs := Section.GetValue<Integer>('ProgressIntervalMs', FFileScan.ProgressIntervalMs);
-      end;
-      
-      FConfigPath := FilePath;
-      FDirty := False;
-      Result := True;
-    finally
-      JsonObj.Free;
-    end;
-  except
-    on E: Exception do
-    begin
-      try
-        UBLogger.Error('TAppConfig.LoadFromFile failed: ' + E.Message, 'OmniSync.AppConfig');
-      except
-        // Never raise from logging
-      end;
-      // 加载失败，使用默认值
-      LoadDefaults;
-    end;
-  end;
-end;
-
-function TAppConfig.SaveToFile(const APath: string): Boolean;
-begin
-  // 9.0.2 之后配置改由 UniBase.Config 持久化，不再写入 config.json
-  Result := SaveToUniBase;
 end;
 
 function TAppConfig.SaveToUniBase: Boolean;

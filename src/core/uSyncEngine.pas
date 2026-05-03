@@ -11,11 +11,15 @@ uses
   System.Threading,
   Winapi.Windows, UniBase.Config, UniBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
-  uFileHasher, uFileCopyUtils;
+  uFileHasher, uFileCopyUtils, uStoragePaths;
 
 const
   // Sync constants
   SYNC_SCAN_BATCH_SIZE = 500;           // Scanner batch size for enumeration
+  SYNC_STATE_FLUSH_BATCH_SIZE = 500;    // Flush file-state updates incrementally
+  SYNC_COPY_FLUSH_BATCH_SIZE = 500;     // Flush pending copy list incrementally
+  SYNC_PRELOAD_FILE_STATE_LIMIT = 60000; // Avoid loading very large DB state maps into memory
+  SYNC_PRELOAD_FILE_STATE_LIMIT_THROTTLED = 15000; // Lower preload cap for low-memory background scans
   SYNC_PROGRESS_ESTIMATE_FILES = 50;    // Estimated files for progress calculation
   SYNC_PROGRESS_SCAN_MAX = 99.0;        // Max progress during scan phase
   SYNC_PROGRESS_COMPLETE = 100.0;       // Complete progress value
@@ -51,7 +55,7 @@ type
     IsFromSource: Boolean;
     FilesToCopy: TList<TPair<string, string>>;
     CreatedDirs: TDictionary<string, Boolean>;
-    FileStateMap: TDictionary<string, TFileState>;
+    FileStateMap: TDictionary<string, TFileStateCache>;
     PendingStateUpdates: TList<TFileState>;
     LocalFilesProcessed: Integer;
     LocalInfo: TSyncProgress;
@@ -117,15 +121,18 @@ type
     FCancelEvent: TEvent;
     // Throttle for background compensating scan
     FThrottleMs: Cardinal;
+    FFileStatePreloadLimitOverride: Integer;
     // Debounce thread safe stop
     FDebounceStopping: Boolean;
     FDebounceFinished: TEvent;
     FDebounceStopEvent: TEvent;
     procedure HandleFsChangesInternal(const Changes: TArray<TFileChange>);
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
+    procedure HandleWatcherStateMessage(Sender: TObject; const AMessage: string);
     procedure StartRealtime;
     procedure StopRealtime;
     procedure ExecuteIncremental(const Changes: TArray<TFileChange>);
+    function BuildAutomaticIgnorePatterns: TArray<string>;
     function ShouldIgnore(const APath: string): Boolean;
     procedure ParseIgnoreRules;
     procedure SaveToDatabase;
@@ -135,14 +142,15 @@ type
     procedure CleanupRecycleBins;
     function WaitUntilStable(const APath: string; QuietMs, TimeoutMs: Cardinal): Boolean;
     function CanOpenReadShared(const APath: string): Boolean;
-    function SafeCopyWithRetry(const Src, Dst: string): Boolean;
+    function SafeCopyWithRetry(const Src, Dst: string; out AErrorMessage: string): Boolean;
     procedure RetryFailedFiles;
     function IsCancelled: Boolean;
     // 辅助方法：拆分 SyncOneDirection 逻辑
-    function LoadFileStateMap: TDictionary<string, TFileState>;
+    function LoadFileStateMap: TDictionary<string, TFileStateCache>;
     function DetermineNeedCopy(const Src, Dst: string; SrcSize: Int64; SrcTime: TDateTime; IsFromSource: Boolean; out DstTime: TDateTime): Boolean;
     procedure ExecuteParallelCopy(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string);
-    procedure ExecuteSequentialCopy(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string);
+    procedure ExecuteSequentialCopy(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string; AReportProgress: Boolean = True);
+    procedure FlushPendingCopyBatch(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string; AReportProgress: Boolean);
     procedure BatchSaveFileStates(PendingStateUpdates: TList<TFileState>);
   public
     constructor Create; virtual;
@@ -214,6 +222,18 @@ procedure FileSystemChangeHandler(const Changes: TArray<TFileChange>; Task: TSyn
 
 implementation
 
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if (Result = '') or SameText(Result, AKey) then
+    Result := ADefault;
+end;
+
+function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
+begin
+  Result := Format(Tr(AKey, ADefault), Args);
+end;
+
 { TSyncTask }
 
 constructor TSyncTask.Create;
@@ -262,6 +282,7 @@ begin
   FLogIntervalFiles := 20;  // 默认每20个文件记录一次
   // Throttle (0 = no throttle, used by ExecuteThrottled)
   FThrottleMs := 0;
+  FFileStatePreloadLimitOverride := 0;
 end;
 
 constructor TSyncTask.CreateWithDatabase(ADatabase: TSyncDatabase);
@@ -297,6 +318,7 @@ procedure TSyncTask.SyncOneDirection(const FromPath, ToPath: string; var Success
 var
   Scanner: TFileScanner;
   Src, Dst, Rel, Dir: string;
+  RelKey: string;
   SrcTime, DstTime: TDateTime;
   NeedCopy: Boolean;
   LocalSuccess: Boolean;
@@ -305,13 +327,14 @@ var
   LocalInfo: TSyncProgress;
   FilesToCopy: TList<TPair<string, string>>;
   CreatedDirs: TDictionary<string, Boolean>;
-  FileStateMap: TDictionary<string, TFileState>;
+  FileStateMap: TDictionary<string, TFileStateCache>;
   PendingStateUpdates: TList<TFileState>;
-  StoredState: TFileState;
+  StoredState: TFileStateCache;
   SrcSize: Int64;
   SkippedByDB: Integer;
   IsFromSource: Boolean;
   Cancelled: Boolean;
+  HasStoredState: Boolean;
 begin
   if not TDirectory.Exists(FromPath) then Exit;
   if IsCancelled then Exit;
@@ -324,6 +347,7 @@ begin
   FilesToCopy := TList<TPair<string, string>>.Create;
   CreatedDirs := TDictionary<string, Boolean>.Create;
   PendingStateUpdates := TList<TFileState>.Create;
+  FileStateMap := nil;
   SkippedByDB := 0;
   try
     FileStateMap := LoadFileStateMap;
@@ -350,6 +374,7 @@ begin
           Rel := Src.Substring(Length(FromPath));
           if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
             Rel := Rel.Substring(1);
+          RelKey := Rel.ToLower;
           Dst := TPath.Combine(ToPath, Rel);
           
           // 创建目标目录
@@ -386,13 +411,14 @@ begin
           end;
 
           // DB增量跳过
-          if Assigned(FileStateMap) and (FileStateMap.Count > 0) and
-             FileStateMap.TryGetValue(Rel.ToLower, StoredState) and
-             (StoredState.SyncStatus = 'synced') and
+          HasStoredState := Assigned(FileStateMap) and (FileStateMap.Count > 0) and
+            FileStateMap.TryGetValue(RelKey, StoredState);
+          if HasStoredState and StoredState.IsSynced and
              (SrcSize = StoredState.FileSize) and
              (Abs(SrcTime - StoredState.ModifiedTime) < SYNC_TIMESTAMP_TOLERANCE_DAYS) and
              TFile.Exists(Dst) then
           begin
+            FileStateMap.Remove(RelKey);
             Inc(SkippedByDB);
             Inc(LocalFilesProcessed);
             LocalInfo.CurrentFile := Src;
@@ -402,6 +428,8 @@ begin
             if Assigned(FOnProgress) then FOnProgress(LocalInfo);
             Exit;
           end;
+          if HasStoredState then
+            FileStateMap.Remove(RelKey);
 
           // 确定是否需要复制
           NeedCopy := False;
@@ -409,7 +437,11 @@ begin
             NeedCopy := DetermineNeedCopy(Src, Dst, SrcSize, SrcTime, IsFromSource, DstTime);
             
             if NeedCopy then
-              FilesToCopy.Add(TPair<string, string>.Create(Src, Dst))
+            begin
+              FilesToCopy.Add(TPair<string, string>.Create(Src, Dst));
+              if FilesToCopy.Count >= SYNC_COPY_FLUSH_BATCH_SIZE then
+                FlushPendingCopyBatch(FilesToCopy, LocalSuccess, LocalErrMsg, False);
+            end
             else if Assigned(FDatabase) and (FTaskID > 0) then
             begin
               var NewState: TFileState;
@@ -423,6 +455,11 @@ begin
               NewState.ExistsInSource := True;
               NewState.ExistsInTarget := True;
               PendingStateUpdates.Add(NewState);
+              if PendingStateUpdates.Count >= SYNC_STATE_FLUSH_BATCH_SIZE then
+              begin
+                BatchSaveFileStates(PendingStateUpdates);
+                PendingStateUpdates.Clear;
+              end;
             end;
           except
             on E: Exception do
@@ -456,22 +493,7 @@ begin
     // 执行文件复制
     if not (Cancelled or IsCancelled) and (FilesToCopy.Count > 0) then
     begin
-      var StartCopyMsg := TFmt('SyncEngine.StartCopyFilesFmt', [Integer(FilesToCopy.Count)]);
-      Logger.LogInfo('SyncTask', StartCopyMsg);
-      if Assigned(FOnLog) then FOnLog(StartCopyMsg, 0);
-      
-      if FLogIntervalFiles > 0 then
-      begin
-        var FirstFileMsg := Format('First file to copy: %s', [ExtractFileName(FilesToCopy[0].Key)]);
-        Logger.LogInfo('SyncTask', FirstFileMsg);
-        if Assigned(FOnLog) then FOnLog(FirstFileMsg, 0);
-      end;
-      
-      if FUseParallelCopy and (FilesToCopy.Count > 1) then
-        ExecuteParallelCopy(FilesToCopy, LocalSuccess, LocalErrMsg)
-      else
-        ExecuteSequentialCopy(FilesToCopy, LocalSuccess, LocalErrMsg);
-        
+      FlushPendingCopyBatch(FilesToCopy, LocalSuccess, LocalErrMsg, True);
       LocalInfo.Percent := SYNC_PROGRESS_COMPLETE;
       if Assigned(FOnProgress) then FOnProgress(LocalInfo);
     end;
@@ -688,16 +710,21 @@ begin
 end;
 
 procedure TSyncTask.ExecuteThrottled(ThrottleMs: Cardinal = 5);
+var
+  PrevLimitOverride: Integer;
 begin
   Logger.LogInfo('SyncTask', TFmt('SyncEngine.BackgroundScanStarted', [FName]));
   if Assigned(FOnLog) then
     FOnLog(TFmt('SyncEngine.BackgroundScanStarted', [FName]), 0);
 
   FThrottleMs := ThrottleMs;
+  PrevLimitOverride := FFileStatePreloadLimitOverride;
+  FFileStatePreloadLimitOverride := SYNC_PRELOAD_FILE_STATE_LIMIT_THROTTLED;
   try
     Execute;
   finally
     FThrottleMs := 0;
+    FFileStatePreloadLimitOverride := PrevLimitOverride;
   end;
 
   Logger.LogInfo('SyncTask', TFmt('SyncEngine.BackgroundScanCompleted', [FName]));
@@ -705,14 +732,31 @@ begin
     FOnLog(TFmt('SyncEngine.BackgroundScanCompleted', [FName]), 0);
 end;
 
-function TSyncTask.LoadFileStateMap: TDictionary<string, TFileState>;
+function TSyncTask.LoadFileStateMap: TDictionary<string, TFileStateCache>;
+var
+  FileStateCount: Integer;
+  EffectiveLimit: Integer;
 begin
   Result := nil;
   if not Assigned(FDatabase) or (FTaskID <= 0) then Exit;
   
   try
+    if FFileStatePreloadLimitOverride > 0 then
+      EffectiveLimit := FFileStatePreloadLimitOverride
+    else
+      EffectiveLimit := SYNC_PRELOAD_FILE_STATE_LIMIT;
+
+    FileStateCount := FDatabase.GetFileStateCount(FTaskID);
+    if FileStateCount > EffectiveLimit then
+    begin
+      Logger.LogInfo('SyncTask', Format(
+        'Skipped preloading %d file states for task %d (limit=%d) to reduce memory usage',
+        [FileStateCount, FTaskID, EffectiveLimit]));
+      Exit;
+    end;
+
     Result := FDatabase.GetFileStateMap(FTaskID);
-    if Result.Count > 0 then
+    if Assigned(Result) and (Result.Count > 0) then
       Logger.LogInfo('SyncTask', Format('Loaded %d file states for incremental skip', [Result.Count]));
   except
     on E: Exception do
@@ -834,7 +878,7 @@ begin
   end;
 end;
 
-procedure TSyncTask.ExecuteSequentialCopy(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string);
+procedure TSyncTask.ExecuteSequentialCopy(FilesToCopy: TList<TPair<string, string>>; var Success: Boolean; var ErrMsg: string; AReportProgress: Boolean = True);
 var
   Opts: TFileCopyOptions;
   Copier: TFileCopier;
@@ -895,18 +939,47 @@ begin
           Sleep(FThrottleMs);
       end;
       
-      // 更新进度
-      LocalInfo.CurrentFile := FilesToCopy[I].Key;
-      if FilesToCopy.Count > 0 then
-        LocalInfo.Percent := SYNC_PROGRESS_SCAN_MAX + ((I + 1) / FilesToCopy.Count) * (SYNC_PROGRESS_COMPLETE - SYNC_PROGRESS_SCAN_MAX)
-      else
-        LocalInfo.Percent := SYNC_PROGRESS_COMPLETE;
-      if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+      if AReportProgress then
+      begin
+        LocalInfo.CurrentFile := FilesToCopy[I].Key;
+        if FilesToCopy.Count > 0 then
+          LocalInfo.Percent := SYNC_PROGRESS_SCAN_MAX + ((I + 1) / FilesToCopy.Count) * (SYNC_PROGRESS_COMPLETE - SYNC_PROGRESS_SCAN_MAX)
+        else
+          LocalInfo.Percent := SYNC_PROGRESS_COMPLETE;
+        if Assigned(FOnProgress) then FOnProgress(LocalInfo);
+      end;
     end;
   finally
     RetryMgr.Free;
     Copier.Free;
   end;
+end;
+
+procedure TSyncTask.FlushPendingCopyBatch(FilesToCopy: TList<TPair<string, string>>;
+  var Success: Boolean; var ErrMsg: string; AReportProgress: Boolean);
+begin
+  if (FilesToCopy.Count = 0) or IsCancelled then
+    Exit;
+
+  var StartCopyMsg := TFmt('SyncEngine.StartCopyFilesFmt', [Integer(FilesToCopy.Count)]);
+  Logger.LogInfo('SyncTask', StartCopyMsg);
+  if Assigned(FOnLog) then
+    FOnLog(StartCopyMsg, 0);
+
+  if FLogIntervalFiles > 0 then
+  begin
+    var FirstFileMsg := Format('First file to copy: %s', [ExtractFileName(FilesToCopy[0].Key)]);
+    Logger.LogInfo('SyncTask', FirstFileMsg);
+    if Assigned(FOnLog) then
+      FOnLog(FirstFileMsg, 0);
+  end;
+
+  if FUseParallelCopy and (FilesToCopy.Count > 1) then
+    ExecuteParallelCopy(FilesToCopy, Success, ErrMsg)
+  else
+    ExecuteSequentialCopy(FilesToCopy, Success, ErrMsg, AReportProgress);
+
+  FilesToCopy.Clear;
 end;
 
 procedure TSyncTask.BatchSaveFileStates(PendingStateUpdates: TList<TFileState>);
@@ -1002,6 +1075,12 @@ var
   FailedFiles: TArray<TFailedFileRecord>;
   FailedFile: TFailedFileRecord;
   Success: Boolean;
+  DroppedIgnoredCount: Integer;
+  MissingSourceResolvedCount: Integer;
+  DetailedRetryWarningCount: Integer;
+  SuppressedRetryWarningCount: Integer;
+const
+  MAX_DETAILED_RETRY_WARNINGS = 5;
 begin
   if not Assigned(FDatabase) then Exit;
   
@@ -1016,10 +1095,24 @@ begin
     end;
     
     Logger.LogInfo('SyncTask', Format('Retrying %d failed files for task #%d', [Length(FailedFiles), FTaskID]));
+    DroppedIgnoredCount := 0;
+    MissingSourceResolvedCount := 0;
+    DetailedRetryWarningCount := 0;
+    SuppressedRetryWarningCount := 0;
     
     for FailedFile in FailedFiles do
     begin
       Success := False;
+
+      if ShouldIgnore(FailedFile.SourcePath) or
+         ShouldIgnore(FailedFile.TargetPath) or
+         TFileScanner.IsReservedDevicePath(FailedFile.SourcePath) or
+         TFileScanner.IsReservedDevicePath(FailedFile.TargetPath) then
+      begin
+        RetryMgr.MarkAsResolved(FailedFile.ID);
+        Inc(DroppedIgnoredCount);
+        Continue;
+      end;
       
       try
         case FailedFile.Operation of
@@ -1038,9 +1131,9 @@ begin
             end
             else
             begin
-              Logger.LogWarning('SyncTask', Format('Source file no longer exists: %s', [FailedFile.SourcePath]));
               // 源文件不存在，标记为已解决
               Success := True;
+              Inc(MissingSourceResolvedCount);
             end;
           end;
         end;
@@ -1053,11 +1146,31 @@ begin
       except
         on E: Exception do
         begin
-          Logger.LogWarning('SyncTask', Format('Retry failed for [%s]: %s', [FailedFile.SourcePath, E.Message]));
+          if DetailedRetryWarningCount < MAX_DETAILED_RETRY_WARNINGS then
+          begin
+            Logger.LogWarning('SyncTask', Format('Retry failed for [%s]: %s',
+              [FailedFile.SourcePath, E.Message]));
+            Inc(DetailedRetryWarningCount);
+          end
+          else
+            Inc(SuppressedRetryWarningCount);
           RetryMgr.IncrementRetryCount(FailedFile.ID);
         end;
       end;
     end;
+
+    if DroppedIgnoredCount > 0 then
+      Logger.LogInfo('SyncTask', Format(
+        'Resolved %d stale failed-file retries that now match ignore rules',
+        [DroppedIgnoredCount]));
+    if MissingSourceResolvedCount > 0 then
+      Logger.LogInfo('SyncTask', Format(
+        'Resolved %d failed-file retries because the source file no longer exists',
+        [MissingSourceResolvedCount]));
+    if SuppressedRetryWarningCount > 0 then
+      Logger.LogWarning('SyncTask', Format(
+        'Suppressed %d repetitive failed-file retry warnings for task #%d',
+        [SuppressedRetryWarningCount, FTaskID]));
     
     // 清理已解决的记录
     RetryMgr.CleanupResolved(7);
@@ -1218,6 +1331,90 @@ begin
   HandleFsChangesInternal(Changes);
 end;
 
+procedure TSyncTask.HandleWatcherStateMessage(Sender: TObject; const AMessage: string);
+begin
+  if Trim(AMessage) = '' then
+    Exit;
+
+  Logger.LogWarning('SyncTask', Format('[%s] %s', [FName, AMessage]));
+  if Assigned(FOnLog) then
+    FOnLog(AMessage, 1);
+end;
+
+function CompactFileChanges(const Changes: TArray<TFileChange>): TArray<TFileChange>;
+var
+  Order: TList<string>;
+  Latest: TDictionary<string, TFileChange>;
+  Change: TFileChange;
+  Existing: TFileChange;
+  Key: string;
+  ResultList: TList<TFileChange>;
+begin
+  Order := TList<string>.Create;
+  Latest := TDictionary<string, TFileChange>.Create;
+  ResultList := TList<TFileChange>.Create;
+  try
+    for Change in Changes do
+    begin
+      Key := Trim(Change.Path).ToLower;
+      if Key = '' then
+        Continue;
+
+      if not Latest.TryGetValue(Key, Existing) then
+      begin
+        Latest.Add(Key, Change);
+        Order.Add(Key);
+        Continue;
+      end;
+
+      case Change.Action of
+        faAdded:
+          begin
+            if Existing.Action = faDeleted then
+              Existing.Action := faModified
+            else if Existing.Action <> faAdded then
+              Existing.Action := faAdded;
+          end;
+        faModified:
+          begin
+            if Existing.Action = faAdded then
+            begin
+              // Keep "added" to describe a newly created file more accurately.
+            end
+            else
+              Existing.Action := faModified;
+          end;
+        faDeleted:
+          begin
+            if Existing.Action = faAdded then
+            begin
+              Existing.Path := '';
+              Existing.Action := faModified;
+            end
+            else
+              Existing.Action := faDeleted;
+          end;
+        faRenamed:
+          Existing.Action := faModified;
+      end;
+
+      if Existing.Path <> '' then
+        Existing.Path := Change.Path;
+      Latest.AddOrSetValue(Key, Existing);
+    end;
+
+    for Key in Order do
+      if Latest.TryGetValue(Key, Change) and (Trim(Change.Path) <> '') then
+        ResultList.Add(Change);
+
+    Result := ResultList.ToArray;
+  finally
+    ResultList.Free;
+    Latest.Free;
+    Order.Free;
+  end;
+end;
+
 procedure TSyncTask.HandleFsChangesInternal(const Changes: TArray<TFileChange>);
 begin
   // 标记有新变更，交给防抖线程合并处理
@@ -1287,7 +1484,7 @@ begin
                 // 没有新增事件，应用累积的所有变更并退出线程
                 if AccumulatedChanges.Count > 0 then
                 begin
-                  FinalChanges := AccumulatedChanges.ToArray;
+                  FinalChanges := CompactFileChanges(AccumulatedChanges.ToArray);
                   ExecuteIncremental(FinalChanges);
                 end
                 else
@@ -1315,6 +1512,7 @@ var
   WatchPath1, WatchPath2: string;
 begin
   if Assigned(FWatcher) and FWatcher.Active then Exit;
+  ParseIgnoreRules;
   
   // 根据同步方向确定要监控的目录
   case FSyncDirection of
@@ -1347,7 +1545,9 @@ begin
     FWatcher.Recursive := FRealtimeRecursive;
     FWatcher.IntervalMs := FRealtimeIntervalMs;
     FWatcher.Mode := FWatchMode;
+    FWatcher.IgnorePatterns := System.Copy(FIgnoreMasks, 0, Length(FIgnoreMasks));
     FWatcher.OnChangeEvent := HandleFsChangesEvent;
+    FWatcher.OnStateMessageEvent := HandleWatcherStateMessage;
     FWatcher.Start;
   end;
   
@@ -1360,7 +1560,9 @@ begin
     FWatcher2.Recursive := FRealtimeRecursive;
     FWatcher2.IntervalMs := FRealtimeIntervalMs;
     FWatcher2.Mode := FWatchMode;
+    FWatcher2.IgnorePatterns := System.Copy(FIgnoreMasks, 0, Length(FIgnoreMasks));
     FWatcher2.OnChangeEvent := HandleFsChangesEvent;
+    FWatcher2.OnStateMessageEvent := HandleWatcherStateMessage;
     FWatcher2.Start;
   end;
   
@@ -1423,143 +1625,231 @@ begin
 end;
 
 procedure TSyncTask.ExecuteIncremental(const Changes: TArray<TFileChange>);
+const
+  MAX_INCREMENTAL_LOG_SAMPLES = 3;
 var
   PathLower, WatchRootLower, Rel, SrcPath, DstPath, Dir: string;
   C: TFileChange;
   WatchPath, SyncToPath: string;
   SourcePathLower, TargetPathLower: string;
+  SrcSize: Int64;
+  SrcTime, DstTime: TDateTime;
+  NeedCopy: Boolean;
+  IsFromSource: Boolean;
+  AddedCount: Integer;
+  ModifiedCount: Integer;
+  DeletedCount: Integer;
+  FailedCount: Integer;
+  CopyError: string;
+  FailureMessage: string;
+  SampleItems: TStringList;
+  SummaryMessage: string;
+
+  procedure AddSample(const AItem: string);
+  begin
+    if (AItem <> '') and (SampleItems.Count < MAX_INCREMENTAL_LOG_SAMPLES) then
+      SampleItems.Add(AItem);
+  end;
+
+  function JoinSamples: string;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 0 to SampleItems.Count - 1 do
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + SampleItems[I];
+    end;
+  end;
 begin
   if (FSourcePath = '') or (FTargetPath = '') then Exit;
   ParseIgnoreRules;
+  AddedCount := 0;
+  ModifiedCount := 0;
+  DeletedCount := 0;
+  FailedCount := 0;
+  FailureMessage := '';
+  SampleItems := TStringList.Create;
+  try
   
-  // 缓存 ToLower 结果，避免循环内重复计算
-  SourcePathLower := FSourcePath.ToLower;
-  TargetPathLower := FTargetPath.ToLower;
+    // 缓存 ToLower 结果，避免循环内重复计算
+    SourcePathLower := FSourcePath.ToLower;
+    TargetPathLower := FTargetPath.ToLower;
   
-  // 根据同步方向确定监控路径和同步目标路径
-  case FSyncDirection of
-    uSyncDatabase.sdSourceToTarget:
-      begin
-        WatchPath := FSourcePath;
-        SyncToPath := FTargetPath;
-        WatchRootLower := SourcePathLower;
-      end;
-    uSyncDatabase.sdTargetToSource:
-      begin
-        WatchPath := FTargetPath;
-        SyncToPath := FSourcePath;
-        WatchRootLower := TargetPathLower;
-      end;
-    uSyncDatabase.sdBidirectional:
-      begin
-        WatchPath := '';
-        SyncToPath := '';
-        WatchRootLower := '';
-      end;
-  else
-    WatchPath := FSourcePath;
-    SyncToPath := FTargetPath;
-    WatchRootLower := SourcePathLower;
-  end;
-  
-  for C in Changes do
-  begin
-    // 跳过回收站中的文件
-    if TDelayedDeleteManager.IsInRecycleBin(C.Path) then
-      Continue;
-      
-    PathLower := C.Path.ToLower;
-    
-    // 双向同步：动态判断变化来自哪个目录（使用缓存的 ToLower 值）
-    if FSyncDirection = uSyncDatabase.sdBidirectional then
-    begin
-      if PathLower.StartsWith(SourcePathLower) then
-      begin
-        WatchPath := FSourcePath;
-        SyncToPath := FTargetPath;
-        WatchRootLower := SourcePathLower;
-      end
-      else if PathLower.StartsWith(TargetPathLower) then
-      begin
-        WatchPath := FTargetPath;
-        SyncToPath := FSourcePath;
-        WatchRootLower := TargetPathLower;
-      end
-      else
-        Continue;
-    end;
-    
-    // 计算相对路径（保留原始大小写）
-    if PathLower.StartsWith(WatchRootLower) then
-    begin
-      // 使用原始路径计算相对路径，保留文件名大小写
-      Rel := Copy(C.Path, Length(WatchPath) + 1, MaxInt);
-      while (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) do
-        Rel := Copy(Rel, 2, MaxInt);
-      
-      SrcPath := C.Path;
-      DstPath := TPath.Combine(SyncToPath, Rel);
-      
-      if (C.Action <> faDeleted) and ShouldIgnore(SrcPath) then
-        Continue;
-        
-      case C.Action of
-        faAdded, faModified:
+    // 根据同步方向确定监控路径和同步目标路径
+    case FSyncDirection of
+      uSyncDatabase.sdSourceToTarget:
         begin
-          Dir := TPath.GetDirectoryName(DstPath);
-          if (Dir <> '') and (not TDirectory.Exists(Dir)) then
-            TDirectory.CreateDirectory(Dir);
-          if TFile.Exists(SrcPath) then
+          WatchPath := FSourcePath;
+          SyncToPath := FTargetPath;
+          WatchRootLower := SourcePathLower;
+        end;
+      uSyncDatabase.sdTargetToSource:
+        begin
+          WatchPath := FTargetPath;
+          SyncToPath := FSourcePath;
+          WatchRootLower := TargetPathLower;
+        end;
+      uSyncDatabase.sdBidirectional:
+        begin
+          WatchPath := '';
+          SyncToPath := '';
+          WatchRootLower := '';
+        end;
+    else
+      WatchPath := FSourcePath;
+      SyncToPath := FTargetPath;
+      WatchRootLower := SourcePathLower;
+    end;
+  
+    for C in Changes do
+    begin
+      // 跳过回收站中的文件
+      if TDelayedDeleteManager.IsInRecycleBin(C.Path) then
+        Continue;
+      
+      PathLower := C.Path.ToLower;
+    
+      // 双向同步：动态判断变化来自哪个目录（使用缓存的 ToLower 值）
+      if FSyncDirection = uSyncDatabase.sdBidirectional then
+      begin
+        if PathLower.StartsWith(SourcePathLower) then
+        begin
+          WatchPath := FSourcePath;
+          SyncToPath := FTargetPath;
+          WatchRootLower := SourcePathLower;
+        end
+        else if PathLower.StartsWith(TargetPathLower) then
+        begin
+          WatchPath := FTargetPath;
+          SyncToPath := FSourcePath;
+          WatchRootLower := TargetPathLower;
+        end
+        else
+          Continue;
+      end;
+    
+      // 计算相对路径（保留原始大小写）
+      if PathLower.StartsWith(WatchRootLower) then
+      begin
+        // 使用原始路径计算相对路径，保留文件名大小写
+        Rel := Copy(C.Path, Length(WatchPath) + 1, MaxInt);
+        while (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) do
+          Rel := Copy(Rel, 2, MaxInt);
+      
+        SrcPath := C.Path;
+        DstPath := TPath.Combine(SyncToPath, Rel);
+      
+        if (C.Action <> faDeleted) and ShouldIgnore(SrcPath) then
+          Continue;
+         
+        case C.Action of
+          faAdded, faModified:
           begin
-            // 双向同步时防止循环：如果目标文件存在且大小和时间戳完全相同则跳过
-            if (FSyncDirection = uSyncDatabase.sdBidirectional) and TFile.Exists(DstPath) then
+            Dir := TPath.GetDirectoryName(DstPath);
+            if (Dir <> '') and (not TDirectory.Exists(Dir)) then
+              TDirectory.CreateDirectory(Dir);
+            if TFile.Exists(SrcPath) then
             begin
               try
-                if (TFile.GetSize(SrcPath) = TFile.GetSize(DstPath)) and
-                   (Abs(TFile.GetLastWriteTime(SrcPath) - TFile.GetLastWriteTime(DstPath)) < (1 / 86400)) then
-                  Continue;  // 文件相同，跳过以防止循环同步
+                SrcSize := TFile.GetSize(SrcPath);
+                SrcTime := TFile.GetLastWriteTime(SrcPath);
+                IsFromSource := SameText(WatchPath, FSourcePath);
+                NeedCopy := DetermineNeedCopy(SrcPath, DstPath, SrcSize, SrcTime,
+                  IsFromSource, DstTime);
               except
+                NeedCopy := True;
               end;
-            end;
-            if SafeCopyWithRetry(SrcPath, DstPath) then
-            begin
-              if Assigned(FOnLog) then
+
+              if not NeedCopy then
+                Continue;
+
+              // 双向同步时防止循环：如果目标文件存在且大小和时间戳完全相同则跳过
+              if (FSyncDirection = uSyncDatabase.sdBidirectional) and TFile.Exists(DstPath) then
+              begin
+                try
+                  if (TFile.GetSize(SrcPath) = TFile.GetSize(DstPath)) and
+                     (Abs(TFile.GetLastWriteTime(SrcPath) - TFile.GetLastWriteTime(DstPath)) < (1 / 86400)) then
+                    Continue;  // 文件相同，跳过以防止循环同步
+                except
+                end;
+              end;
+              if SafeCopyWithRetry(SrcPath, DstPath, CopyError) then
               begin
                 if C.Action = faAdded then
-                  FOnLog(TFmt('SyncEngine.RealtimeFileAdded', [Rel]), 0)
+                begin
+                  Inc(AddedCount);
+                  AddSample(TrFmt('SyncEngine.IncrementalSampleAddedFmt',
+                    '新增 %s', [Rel]));
+                end
                 else
-                  FOnLog(TFmt('SyncEngine.RealtimeFileModified', [Rel]), 0);
+                begin
+                  Inc(ModifiedCount);
+                  AddSample(TrFmt('SyncEngine.IncrementalSampleModifiedFmt',
+                    '修改 %s', [Rel]));
+                end;
+              end
+              else
+              begin
+                Inc(FailedCount);
+                if FailureMessage = '' then
+                  FailureMessage := CopyError;
               end;
             end;
           end;
-        end;
-        faDeleted:
-        begin
-          try
-            // 删除时移动到回收站而不是直接删除
-            if TFile.Exists(DstPath) then
-            begin
-              TDelayedDeleteManager.MoveToRecycle(DstPath, SyncToPath, FTaskID, FDatabase.Connection);
-              if Assigned(FOnLog) then
-                FOnLog(TFmt('SyncEngine.RealtimeFileDeleted', [Rel]), 0);
+          faDeleted:
+          begin
+            try
+              // 删除时移动到回收站而不是直接删除
+              if TFile.Exists(DstPath) then
+              begin
+                TDelayedDeleteManager.MoveToRecycle(DstPath, SyncToPath, FTaskID, FDatabase.Connection);
+                Inc(DeletedCount);
+                AddSample(TFmt('SyncEngine.IncrementalSampleDeletedFmt', [Rel]));
+              end;
+            except
+              on E: Exception do
+              begin
+                Inc(FailedCount);
+                if FailureMessage = '' then
+                  FailureMessage := TrFmt('SyncEngine.RealtimeFileDeleteFailedFmt',
+                    '删除失败 [%s]: %s', [Rel, E.Message]);
+              end;
             end;
-          except
           end;
+        else
+          // faRenamed 已由新增/删除体现
         end;
-      else
-        // faRenamed 已由新增/删除体现
       end;
     end;
+
+    if Assigned(FOnComplete) and
+       ((FailedCount > 0) or (AddedCount > 0) or (ModifiedCount > 0) or (DeletedCount > 0)) then
+    begin
+      if FailedCount > 0 then
+        SummaryMessage := TrFmt('SyncEngine.IncrementalSummaryFailedFmt',
+          '增量同步失败: 新增 %d, 修改 %d, 删除 %d, 失败 %d; %s',
+          [AddedCount, ModifiedCount, DeletedCount, FailedCount, FailureMessage])
+      else if SampleItems.Count > 0 then
+        SummaryMessage := TrFmt('SyncEngine.IncrementalSummaryWithSamplesFmt',
+          '增量同步: 新增 %d, 修改 %d, 删除 %d; 示例: %s',
+          [AddedCount, ModifiedCount, DeletedCount, JoinSamples])
+      else
+        SummaryMessage := TrFmt('SyncEngine.IncrementalSummaryFmt',
+          '增量同步: 新增 %d, 修改 %d, 删除 %d',
+          [AddedCount, ModifiedCount, DeletedCount]);
+
+      FOnComplete(FailedCount = 0, SummaryMessage);
+    end;
+  finally
+    SampleItems.Free;
   end;
-  // 简化回调：增量完成后给一次完成事件
-  if Assigned(FOnComplete) then
-    FOnComplete(True, TFmt('SyncEngine.TaskIncrementalCompleteFmt', [FName]));
 end;
 
 function TSyncTask.ShouldIgnore(const APath: string): Boolean;
 var
-  M: string;
-  FileNameOnly: string;
   R: TRegEx;
   Sz: Int64;
   MT: TDateTime;
@@ -1570,22 +1860,15 @@ begin
   if TDelayedDeleteManager.IsInRecycleBin(APath) then
     Exit(True);
     
-  FileNameOnly := ExtractFileName(APath);
   // Check wildcard masks
-  if Length(FIgnoreMasks) > 0 then
-  begin
-    for M in FIgnoreMasks do
-    begin
-      if (M <> '') and (MatchesMask(FileNameOnly, M) or MatchesMask(APath, M)) then
-        Exit(True);
-    end;
-  end;
+  if TFileScanner.PathMatchesIgnorePatterns(APath, FIgnoreMasks) then
+    Exit(True);
   // Check regex rules (prefix re: parsed as TRegEx)
   if Assigned(FIgnoreRegexList) and (FIgnoreRegexList.Count > 0) then
   begin
     for R in FIgnoreRegexList do
     begin
-      if R.IsMatch(APath) or R.IsMatch(FileNameOnly) then
+      if R.IsMatch(APath) or R.IsMatch(ExtractFileName(APath)) then
         Exit(True);
     end;
   end;
@@ -1613,73 +1896,46 @@ begin
   end;
 end;
 
-function TryReadLegacyRegistryString(const SubKey, ValueName: string; out Value: string): Boolean;
+function TSyncTask.BuildAutomaticIgnorePatterns: TArray<string>;
 var
-  Key: HKEY;
-  DataType: DWORD;
-  DataSize: DWORD;
-begin
-  Result := False;
-  Value := '';
-
-  if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(SubKey), 0, KEY_READ, Key) <> ERROR_SUCCESS then
-    Exit;
-  try
-    DataType := 0;
-    DataSize := 0;
-
-    if RegQueryValueEx(Key, PChar(ValueName), nil, @DataType, nil, @DataSize) <> ERROR_SUCCESS then
+  Paths: TList<string>;
+  DataPath: string;
+  procedure AddPath(const APath: string);
+  var
+    NormalizedPath: string;
+  begin
+    NormalizedPath := Trim(APath);
+    if NormalizedPath = '' then
       Exit;
-
-    if (DataType <> REG_SZ) and (DataType <> REG_EXPAND_SZ) then
-      Exit;
-
-    // DataSize includes null terminator (bytes)
-    if DataSize <= SizeOf(Char) then
-    begin
-      Value := '';
-      Result := True;
+    try
+      NormalizedPath := ExcludeTrailingPathDelimiter(TPath.GetFullPath(NormalizedPath));
+    except
       Exit;
     end;
-
-    SetLength(Value, (DataSize div SizeOf(Char)) - 1);
-    Result := RegQueryValueEx(Key, PChar(ValueName), nil, @DataType, PByte(PChar(Value)), @DataSize) = ERROR_SUCCESS;
-    if not Result then
-      Value := '';
+    if Paths.IndexOf(NormalizedPath) < 0 then
+      Paths.Add(NormalizedPath);
+  end;
+begin
+  Paths := TList<string>.Create;
+  try
+    if TryGetUniBaseDataPath(DataPath, False) then
+    begin
+      AddPath(DataPath);
+      AddPath(TPath.Combine(DataPath, 'syncthing-config'));
+      AddPath(TPath.Combine(DataPath, 'logs'));
+    end;
+    Result := Paths.ToArray;
   finally
-    RegCloseKey(Key);
+    Paths.Free;
   end;
 end;
 
 function GetGlobalExcludeRules: string;
-const
-  LegacyRegPath = 'Software\MoveC\syncLocal';
-  LegacyRegValue = 'GlobalExcludeRules';
-  MissingMarker = '__MISSING__';
-var
-  Legacy: string;
 begin
-  // Prefer UniBase.Config
   try
-    Result := GetConfig('Sync.GlobalExcludeRules', MissingMarker);
+    Result := GetConfig('Sync.GlobalExcludeRules', '');
   except
-    Result := MissingMarker;
-  end;
-
-  // One-time migration from legacy registry (only if config not set)
-  if Result = MissingMarker then
-  begin
-    Legacy := '';
-    if TryReadLegacyRegistryString(LegacyRegPath, LegacyRegValue, Legacy) then
-      Result := Legacy
-    else
-      Result := '';
-
-    try
-      SetConfig('Sync.GlobalExcludeRules', Result);
-    except
-      // Ignore config write errors
-    end;
+    Result := '';
   end;
 end;
 
@@ -1690,6 +1946,16 @@ var
   L: TList<string>;
   Pattern: string;
   GlobalRules: string;
+  AutomaticPatterns: TArray<string>;
+  function ContainsPattern(const APattern: string): Boolean;
+  var
+    PatternIndex: Integer;
+  begin
+    for PatternIndex := 0 to L.Count - 1 do
+      if SameText(L[PatternIndex], APattern) then
+        Exit(True);
+    Result := False;
+  end;
   function ParseSizeToBytes(const Txt: string; out Value: Int64): Boolean;
   var
     N: Double;
@@ -1823,6 +2089,10 @@ begin
         L.Add(Trimmed);
       end;
     end;
+    AutomaticPatterns := BuildAutomaticIgnorePatterns;
+    for Pattern in AutomaticPatterns do
+      if (Trim(Pattern) <> '') and (not ContainsPattern(Pattern)) then
+        L.Add(Pattern);
     FIgnoreMasks := L.ToArray;
   finally
     L.Free;
@@ -2102,12 +2372,13 @@ begin
   end;
 end;
 
-function TSyncTask.SafeCopyWithRetry(const Src, Dst: string): Boolean;
+function TSyncTask.SafeCopyWithRetry(const Src, Dst: string; out AErrorMessage: string): Boolean;
 var
   Copier: TFileCopier;
   Opts: TFileCopyOptions;
   CopyResult: TFileCopyResult;
 begin
+  AErrorMessage := '';
   // 等待文件稳定（降低等待时间以提升增量同步响应速度，防抖已在调用方处理）
   WaitUntilStable(Src, 2000, 30000);
   
@@ -2123,10 +2394,8 @@ begin
     Result := CopyResult.Success;
     
     if not Result then
-    begin
-      if Assigned(FOnComplete) then
-        FOnComplete(False, TFmt('SyncEngine.CopyFileFailedFmt', [ExtractFileName(Src), CopyResult.ErrorMessage]));
-    end;
+      AErrorMessage := TrFmt('SyncEngine.CopyFileFailedFmt',
+        '文件拷贝失败 [%s]: %s', [ExtractFileName(Src), CopyResult.ErrorMessage]);
   finally
     Copier.Free;
   end;

@@ -83,64 +83,18 @@ begin
 end;
 
 class function TDelayedDeleteManager.GetRetentionDays: Integer;
-const
-  LegacyRegPath = 'Software\MoveC\syncLocal';
-  LegacyRegValue = 'RecycleRetentionDays';
 var
   LDays: Integer;
-  Key: HKEY;
-  DataType: DWORD;
-  DataSize: DWORD;
-  Dw: DWORD;
 begin
-  // 1) Prefer UniBase.Config
-  LDays := -1;
+  LDays := DEFAULT_RETENTION_DAYS;
   try
-    LDays := GetConfigInt('Recycle.RetentionDays', -1);
+    LDays := GetConfigInt('Recycle.RetentionDays', DEFAULT_RETENTION_DAYS);
   except
-    LDays := -1;
+    LDays := DEFAULT_RETENTION_DAYS;
   end;
 
-  var NeedsPersist := (LDays <= 0);
-
-  // 2) One-time migration from legacy registry (if config missing/invalid)
-  if NeedsPersist then
-  begin
-    LDays := 0;
-    if RegOpenKeyEx(HKEY_CURRENT_USER, PChar(LegacyRegPath), 0, KEY_READ, Key) = ERROR_SUCCESS then
-    try
-      DataType := 0;
-      DataSize := SizeOf(Dw);
-      Dw := 0;
-      if RegQueryValueEx(Key, PChar(LegacyRegValue), nil, @DataType, PByte(@Dw), @DataSize) = ERROR_SUCCESS then
-      begin
-        if DataType = REG_DWORD then
-          LDays := Integer(Dw);
-      end;
-    finally
-      RegCloseKey(Key);
-    end;
-
-    if LDays <= 0 then
-      LDays := DEFAULT_RETENTION_DAYS;
-
-    // Ensure at least 1 day
-    if LDays < 1 then
-      LDays := 1;
-
-    // Persist to UniBase.Config so future reads don't hit registry/default
-    try
-      SetConfigInt('Recycle.RetentionDays', LDays);
-    except
-      // Ignore config write errors
-    end;
-  end
-  else
-  begin
-    // Ensure at least 1 day
-    if LDays < 1 then
-      LDays := 1;
-  end;
+  if LDays < 1 then
+    LDays := 1;
 
   Result := LDays;
 end;

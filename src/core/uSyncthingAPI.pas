@@ -33,6 +33,7 @@ type
     FRetryDelayMs: Integer;
     FLastError: string;
     FConnectionAttempts: Integer;
+    FDispatchCallbacksOnMainThread: Boolean;
     
     // 事件
     FOnEvent: TOnSyncthingEvent;
@@ -52,6 +53,9 @@ type
     procedure StopEventListener;
     function GetConfigDirectories: TArray<string>;
     function TryLoadApiKeyFromConfigDir(const AConfigDir: string; out AApiKey: string): Boolean;
+    function TryLoadRuntimeConfigFromConfigDir(const AConfigDir: string;
+      out AApiKey, ABaseURL: string): Boolean;
+    function NormalizeGuiAddress(const ARawAddress: string; AUseTls: Boolean): string;
     function TryAdoptRunningConfiguration: Boolean;
     function GetConfigFilePath: string;
     function LoadConfigXml(out ADoc: IXMLDocument): Boolean;
@@ -119,6 +123,7 @@ type
     property RetryDelayMs: Integer read FRetryDelayMs write FRetryDelayMs;
     property LastError: string read FLastError;
     property ConnectionAttempts: Integer read FConnectionAttempts;
+    property DispatchCallbacksOnMainThread: Boolean read FDispatchCallbacksOnMainThread write FDispatchCallbacksOnMainThread;
     property AutoStartEventListener: Boolean read FAutoStartEventListener write SetAutoStartEventListener;
     
     // 事件
@@ -131,7 +136,7 @@ implementation
 
 uses
   System.IOUtils, System.NetEncoding, System.Variants, Xml.XMLDoc,
-  UniBase.i18n, uNetworkResilience, uStoragePaths;
+  UniBase.Config, UniBase.i18n, uNetworkResilience, uStoragePaths;
 
 const
   EVENT_POLL_INTERVAL_MS = 250;
@@ -149,6 +154,7 @@ type
     FOnError: TOnSyncthingError;
     FSender: TObject;
     FLastEventID: Int64;
+    FDispatchOnMainThread: Boolean;
     function DoEventGet(const APath: string): string;
     procedure ProcessEvents(const AEventsJson: string);
     procedure QueueError(const AError: string);
@@ -156,11 +162,13 @@ type
     procedure Execute; override;
   public
     constructor Create(const ABaseURL, AApiKey: string; AStartEventID: Int64;
-      ASender: TObject; const AOnEvent: TOnSyncthingEvent; const AOnError: TOnSyncthingError);
+      ASender: TObject; const AOnEvent: TOnSyncthingEvent; const AOnError: TOnSyncthingError;
+      ADispatchOnMainThread: Boolean);
     destructor Destroy; override;
     procedure RequestStop;
     procedure DetachCallbacks;
-    procedure UpdateCallbacks(ASender: TObject; const AOnEvent: TOnSyncthingEvent; const AOnError: TOnSyncthingError);
+    procedure UpdateCallbacks(ASender: TObject; const AOnEvent: TOnSyncthingEvent;
+      const AOnError: TOnSyncthingError; ADispatchOnMainThread: Boolean);
     property LastEventID: Int64 read FLastEventID;
   end;
 
@@ -195,7 +203,7 @@ end;
 
 constructor TSyncthingEventListenerThread.Create(const ABaseURL, AApiKey: string;
   AStartEventID: Int64; ASender: TObject; const AOnEvent: TOnSyncthingEvent;
-  const AOnError: TOnSyncthingError);
+  const AOnError: TOnSyncthingError; ADispatchOnMainThread: Boolean);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
@@ -205,6 +213,7 @@ begin
   FSender := ASender;
   FOnEvent := AOnEvent;
   FOnError := AOnError;
+  FDispatchOnMainThread := ADispatchOnMainThread;
   FLock := TCriticalSection.Create;
 end;
 
@@ -215,13 +224,15 @@ begin
 end;
 
 procedure TSyncthingEventListenerThread.UpdateCallbacks(ASender: TObject;
-  const AOnEvent: TOnSyncthingEvent; const AOnError: TOnSyncthingError);
+  const AOnEvent: TOnSyncthingEvent; const AOnError: TOnSyncthingError;
+  ADispatchOnMainThread: Boolean);
 begin
   FLock.Enter;
   try
     FSender := ASender;
     FOnEvent := AOnEvent;
     FOnError := AOnError;
+    FDispatchOnMainThread := ADispatchOnMainThread;
   finally
     FLock.Leave;
   end;
@@ -229,7 +240,7 @@ end;
 
 procedure TSyncthingEventListenerThread.DetachCallbacks;
 begin
-  UpdateCallbacks(nil, nil, nil);
+  UpdateCallbacks(nil, nil, nil, FDispatchOnMainThread);
 end;
 
 procedure TSyncthingEventListenerThread.RequestStop;
@@ -300,6 +311,7 @@ var
   ErrorCallback: TOnSyncthingError;
   ErrorSender: TObject;
   ErrorMessage: string;
+  DispatchOnMainThread: Boolean;
 begin
   if Terminated then
     Exit;
@@ -309,6 +321,7 @@ begin
     ErrorCallback := FOnError;
     ErrorSender := FSender;
     ErrorMessage := AError;
+    DispatchOnMainThread := FDispatchOnMainThread;
   finally
     FLock.Leave;
   end;
@@ -316,12 +329,15 @@ begin
   if not Assigned(ErrorCallback) then
     Exit;
 
-  TThread.Queue(Self,
-    procedure
-    begin
-      if Assigned(ErrorCallback) then
-        ErrorCallback(ErrorSender, ErrorMessage);
-    end);
+  if DispatchOnMainThread then
+    TThread.Queue(Self,
+      procedure
+      begin
+        if Assigned(ErrorCallback) then
+          ErrorCallback(ErrorSender, ErrorMessage);
+      end)
+  else
+    ErrorCallback(ErrorSender, ErrorMessage);
 end;
 
 procedure TSyncthingEventListenerThread.ProcessEvents(const AEventsJson: string);
@@ -332,6 +348,7 @@ var
   EventCopy: TSTEvent;
   EventCallback: TOnSyncthingEvent;
   EventSender: TObject;
+  DispatchOnMainThread: Boolean;
 begin
   JsonArray := TJSONObject.ParseJSONValue(AEventsJson) as TJSONArray;
   if not Assigned(JsonArray) then
@@ -352,29 +369,35 @@ begin
         try
           EventCallback := FOnEvent;
           EventSender := FSender;
+          DispatchOnMainThread := FDispatchOnMainThread;
         finally
           FLock.Leave;
         end;
 
         if not Terminated and Assigned(EventCallback) then
         begin
-          EventCopy := TSTEvent.Create;
-          EventCopy.CopyFrom(Event);
-          var QueuedEvent := EventCopy;
+          if DispatchOnMainThread then
+          begin
+            EventCopy := TSTEvent.Create;
+            EventCopy.CopyFrom(Event);
+            var QueuedEvent := EventCopy;
 
-          TThread.Queue(Self,
-            procedure
-            var
-              LocalEvent: TSTEvent;
-            begin
-              LocalEvent := QueuedEvent;
-              try
-                if Assigned(EventCallback) then
-                  EventCallback(EventSender, LocalEvent);
-              finally
-                LocalEvent.Free;
-              end;
-            end);
+            TThread.Queue(Self,
+              procedure
+              var
+                LocalEvent: TSTEvent;
+              begin
+                LocalEvent := QueuedEvent;
+                try
+                  if Assigned(EventCallback) then
+                    EventCallback(EventSender, LocalEvent);
+                finally
+                  LocalEvent.Free;
+                end;
+              end);
+          end
+          else
+            EventCallback(EventSender, Event);
         end;
       finally
         Event.Free;
@@ -413,13 +436,21 @@ end;
 { TSyncthingAPI }
 
 constructor TSyncthingAPI.Create(const ABaseURL: string; const AApiKey: string);
+var
+  DefaultDirs: TArray<string>;
 begin
   inherited Create;
   FBaseURL := ABaseURL;
   FApiKey := AApiKey;
-  FConfigPath := TPath.Combine(
-    EnsureDataDirectory(ReadOrCreateRootPath(TPath.GetDirectoryName(ParamStr(0)))),
-    'syncthing-config');
+  try
+    FConfigPath := GetManagedSyncthingConfigPath;
+  except
+    DefaultDirs := GetStandardSyncthingConfigDirs;
+    if Length(DefaultDirs) > 0 then
+      FConfigPath := DefaultDirs[0]
+    else
+      FConfigPath := '';
+  end;
   FConnected := False;
   FLastEventID := 0;
   FAutoStartEventListener := True;
@@ -427,6 +458,7 @@ begin
   FRetryDelayMs := 1000;
   FLastError := '';
   FConnectionAttempts := 0;
+  FDispatchCallbacksOnMainThread := True;
   
   FHttpClient := THTTPClient.Create;
   FHttpClient.ConnectionTimeout := 5000;
@@ -441,6 +473,9 @@ end;
 destructor TSyncthingAPI.Destroy;
 begin
   StopEventListener;
+  FOnConnected := nil;
+  FOnError := nil;
+  FOnEvent := nil;
   FreeAndNil(FLock);
   FreeAndNil(FFolders);
   FreeAndNil(FDevices);
@@ -481,7 +516,8 @@ begin
   if not FConnected then
   begin
     if Assigned(FEventThread) and (FEventThread is TSyncthingEventListenerThread) then
-      TSyncthingEventListenerThread(FEventThread).UpdateCallbacks(Self, FOnEvent, FOnError);
+      TSyncthingEventListenerThread(FEventThread).UpdateCallbacks(Self, FOnEvent,
+        FOnError, FDispatchCallbacksOnMainThread);
     Exit;
   end;
 
@@ -493,20 +529,52 @@ end;
 
 function TSyncthingAPI.GetConfigDirectories: TArray<string>;
 var
-  ExeDir: string;
-  AppDataRoot: string;
+  ConfiguredPath: string;
+  ConfiguredConfigPath: string;
+  CandidateDir: string;
+  Directories: TList<string>;
+  StandardDirs: TArray<string>;
+  procedure AddCandidate(const AValue: string);
+  var
+    Normalized: string;
+  begin
+    Normalized := Trim(AValue);
+    if Normalized = '' then
+      Exit;
+    if LooksLikeConfigXmlPath(Normalized) then
+      Normalized := ExtractFileDir(Normalized);
+    if Directories.IndexOf(Normalized) < 0 then
+      Directories.Add(Normalized);
+  end;
 begin
-  ExeDir := TPath.GetDirectoryName(ParamStr(0));
-  AppDataRoot := EnsureDataDirectory(ReadOrCreateRootPath(ExeDir));
+  ConfiguredPath := '';
+  ConfiguredConfigPath := '';
+  try
+    ConfiguredPath := ResolveOptionalPathFromRoot(
+      UniBase.Config.GetConfig('Syncthing.Path', ''));
+    ConfiguredConfigPath := ResolveOptionalPathFromRoot(
+      UniBase.Config.GetConfig('Syncthing.ConfigPath', ''));
+  except
+  end;
 
-  Result := [
-    FConfigPath,
-    TPath.Combine(AppDataRoot, 'syncthing-config'),
-    TPath.Combine(TPath.Combine(TPath.GetHomePath, 'AppData\Roaming'), 'AppData\Local\Syncthing'),
-    TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing'),
-    TPath.Combine(ExeDir, 'syncthing\config'),
-    TPath.Combine(ExeDir, 'config')
-  ];
+  Directories := TList<string>.Create;
+  try
+    AddCandidate(FConfigPath);
+    AddCandidate(ConfiguredConfigPath);
+    if ConfiguredPath <> '' then
+    begin
+      CandidateDir := ConfiguredPath;
+      if TFile.Exists(CandidateDir) then
+        CandidateDir := TPath.GetDirectoryName(CandidateDir);
+      AddCandidate(CandidateDir);
+    end;
+    StandardDirs := GetStandardSyncthingConfigDirs;
+    for CandidateDir in StandardDirs do
+      AddCandidate(CandidateDir);
+    Result := Directories.ToArray;
+  finally
+    Directories.Free;
+  end;
 end;
 
 function TSyncthingAPI.TryLoadApiKeyFromConfigDir(const AConfigDir: string; out AApiKey: string): Boolean;
@@ -539,24 +607,121 @@ begin
   Result := AApiKey <> '';
 end;
 
+function TSyncthingAPI.NormalizeGuiAddress(const ARawAddress: string;
+  AUseTls: Boolean): string;
+var
+  RawAddress: string;
+  Uri: TURI;
+  Scheme: string;
+  Host: string;
+begin
+  Result := '';
+  RawAddress := Trim(ARawAddress);
+  if RawAddress = '' then
+    Exit;
+
+  if Pos('://', RawAddress) <= 0 then
+  begin
+    if RawAddress.StartsWith(':') then
+      RawAddress := '127.0.0.1' + RawAddress;
+    if AUseTls then
+      RawAddress := 'https://' + RawAddress
+    else
+      RawAddress := 'http://' + RawAddress;
+  end;
+
+  try
+    Uri := TURI.Create(RawAddress);
+    Scheme := Trim(Uri.Scheme);
+    if Scheme = '' then
+    begin
+      if AUseTls then
+        Scheme := 'https'
+      else
+        Scheme := 'http';
+    end;
+
+    Host := Trim(Uri.Host);
+    if (Host = '') or SameText(Host, '0.0.0.0') or SameText(Host, '::') or
+       SameText(Host, '[::]') then
+      Host := '127.0.0.1';
+
+    Result := Scheme + '://' + Host;
+    if Uri.Port > 0 then
+      Result := Result + ':' + IntToStr(Uri.Port);
+  except
+    Result := '';
+  end;
+end;
+
+function TSyncthingAPI.TryLoadRuntimeConfigFromConfigDir(const AConfigDir: string;
+  out AApiKey, ABaseURL: string): Boolean;
+var
+  ConfigFile: string;
+  Doc: IXMLDocument;
+  Root: IXMLNode;
+  GuiNode: IXMLNode;
+  AddressNode: IXMLNode;
+  UseTls: Boolean;
+begin
+  AApiKey := '';
+  ABaseURL := '';
+  Result := False;
+
+  if not TryLoadApiKeyFromConfigDir(AConfigDir, AApiKey) then
+    Exit(False);
+
+  if LooksLikeConfigXmlPath(AConfigDir) then
+    ConfigFile := AConfigDir
+  else
+    ConfigFile := TPath.Combine(AConfigDir, 'config.xml');
+
+  try
+    Doc := TXMLDocument.Create(nil);
+    Doc.Active := True;
+    Doc.LoadFromFile(ConfigFile);
+    Root := Doc.DocumentElement;
+    if Assigned(Root) then
+    begin
+      GuiNode := Root.ChildNodes.FindNode('gui');
+      if Assigned(GuiNode) then
+      begin
+        UseTls := SameText(VarToStrDef(GuiNode.Attributes['tls'], 'false'), 'true');
+        AddressNode := GuiNode.ChildNodes.FindNode('address');
+        if Assigned(AddressNode) then
+          ABaseURL := NormalizeGuiAddress(AddressNode.Text, UseTls);
+      end;
+    end;
+  except
+    ABaseURL := '';
+  end;
+
+  Result := AApiKey <> '';
+end;
+
 function TSyncthingAPI.TryAdoptRunningConfiguration: Boolean;
 var
   CandidateDir: string;
   CandidateKey: string;
+  CandidateBaseURL: string;
   OldConfigPath: string;
   OldApiKey: string;
+  OldBaseURL: string;
 begin
   Result := False;
   OldConfigPath := FConfigPath;
   OldApiKey := FApiKey;
+  OldBaseURL := FBaseURL;
 
   for CandidateDir in GetConfigDirectories do
   begin
-    if not TryLoadApiKeyFromConfigDir(CandidateDir, CandidateKey) then
+    if not TryLoadRuntimeConfigFromConfigDir(CandidateDir, CandidateKey, CandidateBaseURL) then
       Continue;
 
     FConfigPath := CandidateDir;
     FApiKey := CandidateKey;
+    if CandidateBaseURL <> '' then
+      FBaseURL := CandidateBaseURL;
     try
       DoRequest('GET', '/rest/system/ping');
       Exit(True);
@@ -567,6 +732,7 @@ begin
 
   FConfigPath := OldConfigPath;
   FApiKey := OldApiKey;
+  FBaseURL := OldBaseURL;
 end;
 
 function TSyncthingAPI.GetConfigFilePath: string;
@@ -1003,12 +1169,15 @@ var
 
         ConnectedCallback := FOnConnected;
         if Assigned(ConnectedCallback) then
-          TThread.Queue(nil,
-            procedure
-            begin
-              if Assigned(ConnectedCallback) then
-                ConnectedCallback(Self);
-            end);
+          if FDispatchCallbacksOnMainThread then
+            TThread.Queue(nil,
+              procedure
+              begin
+                if Assigned(ConnectedCallback) then
+                  ConnectedCallback(Self);
+              end)
+          else
+            ConnectedCallback(Self);
       end;
     finally
       Json.Free;
@@ -1037,12 +1206,15 @@ begin
             ErrorCallback := FOnError;
             ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, ERetry.Message]);
             if Assigned(ErrorCallback) then
-              TThread.Queue(nil,
-                procedure
-                begin
-                  if Assigned(ErrorCallback) then
-                    ErrorCallback(Self, ErrorMessage);
-                end);
+              if FDispatchCallbacksOnMainThread then
+                TThread.Queue(nil,
+                  procedure
+                  begin
+                    if Assigned(ErrorCallback) then
+                      ErrorCallback(Self, ErrorMessage);
+                  end)
+              else
+                ErrorCallback(Self, ErrorMessage);
             Exit(False);
           end;
         end;
@@ -1053,12 +1225,15 @@ begin
       ErrorCallback := FOnError;
       ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]);
       if Assigned(ErrorCallback) then
-        TThread.Queue(nil,
-          procedure
-          begin
-            if Assigned(ErrorCallback) then
-              ErrorCallback(Self, ErrorMessage);
-          end);
+        if FDispatchCallbacksOnMainThread then
+          TThread.Queue(nil,
+            procedure
+            begin
+              if Assigned(ErrorCallback) then
+                ErrorCallback(Self, ErrorMessage);
+            end)
+        else
+          ErrorCallback(Self, ErrorMessage);
     end;
   end;
 end;
@@ -1529,7 +1704,8 @@ begin
   if Assigned(FEventThread) then
   begin
     if FEventThread is TSyncthingEventListenerThread then
-      TSyncthingEventListenerThread(FEventThread).UpdateCallbacks(Self, FOnEvent, FOnError);
+      TSyncthingEventListenerThread(FEventThread).UpdateCallbacks(Self, FOnEvent,
+        FOnError, FDispatchCallbacksOnMainThread);
     Exit;
   end;
 
@@ -1539,7 +1715,8 @@ begin
     FLastEventID,
     Self,
     FOnEvent,
-    FOnError);
+    FOnError,
+    FDispatchCallbacksOnMainThread);
   FEventThread := ListenerThread;
   ListenerThread.Start;
 end;

@@ -74,6 +74,7 @@ type
 implementation
 
 uses
+  uStoragePaths,
   System.Zip
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI
@@ -99,6 +100,12 @@ end;
 
 function GetDefaultSyncthingConfigPath: string;
 begin
+  try
+    Result := GetManagedSyncthingConfigPath;
+    Exit;
+  except
+  end;
+
   {$IFDEF MSWINDOWS}
   Result := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing');
   {$ENDIF}
@@ -175,6 +182,7 @@ end;
 
 destructor TSyncthingProcess.Destroy;
 begin
+  FOnStateChange := nil;
   Stop;
   StopMonitorThread;
   DetachProcessHandle;
@@ -204,34 +212,24 @@ begin
 end;
 
 procedure TSyncthingProcess.SetState(AState: TSyncthingProcessState);
+var
+  Callback: TOnProcessStateChange;
 begin
   if FState <> AState then
   begin
     FState := AState;
-    if Assigned(FOnStateChange) then
-      TThread.Queue(nil, procedure begin FOnStateChange(Self, AState); end);
+    Callback := FOnStateChange;
+    if Assigned(Callback) then
+      Callback(Self, AState);
   end;
 end;
 
 procedure TSyncthingProcess.ResolveConfigPath;
-var
-  ExeDir: string;
-  AdjacentConfig: string;
 begin
-  if FSyncthingPath = '' then
-    Exit;
-
-  ExeDir := TPath.GetDirectoryName(FSyncthingPath);
-  AdjacentConfig := TPath.Combine(ExeDir, 'config');
-
-  if TFile.Exists(TPath.Combine(AdjacentConfig, 'config.xml')) then
-  begin
-    FConfigPath := AdjacentConfig;
-    Exit;
-  end;
-
   if FConfigPath = '' then
     FConfigPath := GetDefaultSyncthingConfigPath;
+  if SameText(ExtractFileName(Trim(FConfigPath)), 'config.xml') then
+    FConfigPath := ExtractFileDir(FConfigPath);
 end;
 
 procedure TSyncthingProcess.DetachProcessHandle;
@@ -272,6 +270,36 @@ var
   ExeDir: string;
   Path: string;
   ZipPath: string;
+  function TryAcceptPath(const ACandidate: string): Boolean;
+  begin
+    Result := (ACandidate <> '') and TFile.Exists(ACandidate);
+    if Result then
+    begin
+      FSyncthingPath := ACandidate;
+      ResolveConfigPath;
+    end;
+  end;
+  function TryAcceptConfiguredPath(const ACandidate: string): Boolean;
+  var
+    NormalizedCandidate: string;
+  begin
+    Result := False;
+    NormalizedCandidate := Trim(ACandidate);
+    if NormalizedCandidate = '' then
+      Exit(False);
+
+    if TryAcceptPath(NormalizedCandidate) then
+      Exit(True);
+
+    if TDirectory.Exists(NormalizedCandidate) then
+    begin
+      if TryAcceptPath(TPath.Combine(NormalizedCandidate, GetSyncthingExecutableName)) then
+        Exit(True);
+      if TryAcceptPath(TPath.Combine(TPath.Combine(NormalizedCandidate, 'syncthing'),
+        GetSyncthingExecutableName)) then
+        Exit(True);
+    end;
+  end;
   function TryFindInParentDirs(const AStartDir: string; out AFoundPath: string): Boolean;
   var
     CurrentDir: string;
@@ -300,24 +328,12 @@ var
         Break;
     end;
   end;
-  function TryAcceptPath(const ACandidate: string): Boolean;
-  begin
-    Result := (ACandidate <> '') and TFile.Exists(ACandidate);
-    if Result then
-    begin
-      FSyncthingPath := ACandidate;
-      ResolveConfigPath;
-    end;
-  end;
 begin
   Result := False;
   FLastError := '';
 
-  if TFile.Exists(FSyncthingPath) then
-  begin
-    ResolveConfigPath;
+  if TryAcceptConfiguredPath(FSyncthingPath) then
     Exit(True);
-  end;
 
   ExeDir := TPath.GetDirectoryName(ParamStr(0));
 
@@ -453,7 +469,7 @@ begin
     CloseHandle(Snapshot);
   end;
 
-  if (ExpectedPath = '') and (Result = 0) and (FallbackPID <> 0) then
+  if (Result = 0) and (FallbackPID <> 0) then
     Result := FallbackPID;
 end;
 {$ELSE}

@@ -2,12 +2,12 @@
   uLanguageImporter - Language Pack Importer
   
   Version: 1.0
-  Description: Imports language .ini files into UniBase I18nTexts table.
-               Provides automatic migration from file-based i18n to database-based.
+  Description: Imports language assets into UniBase I18nTexts.
+               Intended for development and maintenance tooling.
   
   Usage:
-    Call ImportLanguageFiles() once during application startup after UniBase init.
-    The importer checks a version flag to avoid re-importing on every start.
+    Prefer ForceImportLanguageFiles() from maintenance tooling.
+    Release/runtime should read I18nTexts directly and avoid startup imports.
   ============================================================================ }
 
 unit uLanguageImporter;
@@ -18,8 +18,8 @@ uses
   System.SysUtils, System.Classes, System.Types, System.IOUtils;
 
 /// <summary>
-/// Import all language .ini files from the langs/ directory into UniBase I18nTexts table.
-/// Only imports if not already imported (checks version flag in Settings).
+/// Import language assets into UniBase I18nTexts.
+/// Runtime calls are ignored unless `I18n.AllowRuntimeImport=1`.
 /// </summary>
 procedure ImportLanguageFiles;
 
@@ -46,8 +46,18 @@ uses
   uLogger;
 
 const
-  LANG_IMPORT_VERSION = '2.4';  // Incremented to force re-import after 2026-04-03 main UI/i18n fixes and feature intro page
+  LANG_IMPORT_VERSION = '2.9';  // Incremented to force re-import after 2026-04-18 incremental sync log summary updates
   CONFIG_KEY_LANG_VERSION = 'i18n.ImportVersion';
+  CONFIG_KEY_ALLOW_RUNTIME_IMPORT = 'I18n.AllowRuntimeImport';
+
+function AllowRuntimeImport: Boolean;
+begin
+  try
+    Result := SameText(Trim(GetConfig(CONFIG_KEY_ALLOW_RUNTIME_IMPORT, '0')), '1');
+  except
+    Result := False;
+  end;
+end;
 
 function GetI18nSqlPath: string;
 var
@@ -145,7 +155,7 @@ var
 begin
   if ASqlPath = '' then
     Exit;
-  DataDir := EnsureDataDirectory(ReadOrCreateRootPath);
+  DataDir := GetUniBaseDataPath;
   TargetPath := TPath.Combine(DataDir, TPath.GetFileName(ASqlPath));
   try
     MoveFileToDataDirectory(ASqlPath, TargetPath);
@@ -384,6 +394,8 @@ end;
 
 procedure ImportLanguageFiles;
 begin
+  if not AllowRuntimeImport then
+    Exit;
   DoImportLanguageFiles(False);
 end;
 

@@ -28,6 +28,7 @@ type
   
   TTrayIcon = class
   private
+    FOwnerForm: TCommonCustomForm;
     FHandle: HWND;
     FNotifyData: TNotifyIconData;
     FIcon: HICON;
@@ -42,9 +43,11 @@ type
     FOnStartAllClick: TNotifyEvent;
     FOnPauseAllClick: TNotifyEvent;
     FOnQueryTooltip: TQueryTooltipEvent;
+    function ResolveCallbackHandle: HWND;
     procedure CreateTrayMenu;
     procedure DestroyTrayMenu;
     procedure ShowTrayMenu;
+    procedure EnsureBoundHandle;
     procedure RefreshTooltip;
   public
     constructor Create(AOwnerForm: TCommonCustomForm);
@@ -76,23 +79,26 @@ implementation
 {$IFDEF MSWINDOWS}
 
 function TrayWndProc(Wnd: HWND; Msg: UINT; wParam: WPARAM; lParam: LPARAM): LRESULT; stdcall;
+var
+  NotifyCode: UINT;
 begin
   Result := 0;
   
   if Msg = WM_TRAYICON then
   begin
-    case lParam of
+    NotifyCode := LOWORD(lParam);
+    case NotifyCode of
       WM_MOUSEMOVE:
         // 鼠标悬停时刷新 tooltip
         if Assigned(TrayIconInstance) then
           TrayIconInstance.RefreshTooltip;
-      WM_LBUTTONUP:
+      NIN_SELECT, NIN_KEYSELECT, WM_LBUTTONUP:
         if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnClick) then
           TrayIconInstance.FOnClick(TrayIconInstance);
       WM_LBUTTONDBLCLK:
         if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnDblClick) then
           TrayIconInstance.FOnDblClick(TrayIconInstance);
-      WM_RBUTTONUP:
+      WM_RBUTTONUP, WM_CONTEXTMENU:
         if Assigned(TrayIconInstance) then
           TrayIconInstance.ShowTrayMenu;
     end;
@@ -121,6 +127,11 @@ begin
       IDM_EXIT:
         if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnExitClick) then
           TrayIconInstance.FOnExitClick(TrayIconInstance);
+    else
+      // Only tray-menu commands should be consumed here. Let the original
+      // FMX window proc handle all other WM_COMMAND messages.
+      if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOldWndProc) then
+        Exit(CallWindowProc(TrayIconInstance.FOldWndProc, Wnd, Msg, wParam, lParam));
     end;
     Exit;
   end;
@@ -132,27 +143,15 @@ begin
 end;
 
 constructor TTrayIcon.Create(AOwnerForm: TCommonCustomForm);
-var
-  FormHandle: HWND;
 begin
   inherited Create;
+  FOwnerForm := AOwnerForm;
+  FHandle := 0;
   FVisible := False;
   FTooltip := T('App.Name');
   TrayIconInstance := Self;
-  
-  // Get FMX form's Windows handle
-  FormHandle := FormToHWND(AOwnerForm);
-  FHandle := FormHandle;
-  
-  // Subclass window to handle tray messages
-  FOldWndProc := Pointer(GetWindowLongPtr(FHandle, GWLP_WNDPROC));
-  SetLastError(0);
-  if (SetWindowLongPtr(FHandle, GWLP_WNDPROC, NativeInt(@TrayWndProc)) = 0) and 
-     (GetLastError <> 0) then
-  begin
-    FOldWndProc := nil;  // 子类化失败，不恢复
-  end;
-  
+  FOldWndProc := nil;
+
   // Load icon from exe
   FIcon := LoadIcon(HInstance, 'MAINICON');
   if FIcon = 0 then
@@ -166,8 +165,10 @@ begin
   FNotifyData.uFlags := NIF_ICON or NIF_MESSAGE or NIF_TIP;
   FNotifyData.uCallbackMessage := WM_TRAYICON;
   FNotifyData.hIcon := FIcon;
+  FNotifyData.uVersion := NOTIFYICON_VERSION_4;
   StrPLCopy(FNotifyData.szTip, FTooltip, Length(FNotifyData.szTip) - 1);
-  
+
+  EnsureBoundHandle;
   CreateTrayMenu;
 end;
 
@@ -198,6 +199,40 @@ begin
   end;
 end;
 
+function TTrayIcon.ResolveCallbackHandle: HWND;
+begin
+  Result := ApplicationHWND;
+  if (Result = 0) and Assigned(FOwnerForm) then
+    Result := FormToHWND(FOwnerForm);
+end;
+
+procedure TTrayIcon.EnsureBoundHandle;
+var
+  HostHandle: HWND;
+begin
+  HostHandle := ResolveCallbackHandle;
+  if HostHandle = 0 then
+    Exit;
+
+  if (FHandle = HostHandle) and Assigned(FOldWndProc) then
+  begin
+    FNotifyData.Wnd := FHandle;
+    Exit;
+  end;
+
+  if (FHandle <> 0) and Assigned(FOldWndProc) and (FHandle <> HostHandle) then
+    SetWindowLongPtr(FHandle, GWLP_WNDPROC, NativeInt(FOldWndProc));
+
+  FHandle := HostHandle;
+  FNotifyData.Wnd := FHandle;
+
+  FOldWndProc := Pointer(GetWindowLongPtr(FHandle, GWLP_WNDPROC));
+  SetLastError(0);
+  if (SetWindowLongPtr(FHandle, GWLP_WNDPROC, NativeInt(@TrayWndProc)) = 0) and
+     (GetLastError <> 0) then
+    FOldWndProc := nil;
+end;
+
 procedure TTrayIcon.DestroyTrayMenu;
 begin
   if FPopupMenu <> 0 then
@@ -221,11 +256,27 @@ begin
 end;
 
 procedure TTrayIcon.Show;
+var
+  NotifyResult: BOOL;
 begin
-  if not FVisible then
+  EnsureBoundHandle;
+  if FHandle = 0 then
+    Exit;
+
+  if FVisible then
   begin
-    Shell_NotifyIcon(NIM_ADD, @FNotifyData);
-    FVisible := True;
+    NotifyResult := Shell_NotifyIcon(NIM_MODIFY, @FNotifyData);
+    if NotifyResult then
+      Exit;
+    FVisible := False;
+  end;
+
+  NotifyResult := Shell_NotifyIcon(NIM_ADD, @FNotifyData);
+  FVisible := NotifyResult;
+  if FVisible then
+  begin
+    Shell_NotifyIcon(NIM_SETVERSION, @FNotifyData);
+    RefreshTooltip;
   end;
 end;
 
@@ -244,7 +295,11 @@ begin
   FTooltip := AText;
   StrPLCopy(FNotifyData.szTip, FTooltip, Length(FNotifyData.szTip) - 1);
   if FVisible then
-    Shell_NotifyIcon(NIM_MODIFY, @FNotifyData);
+    if not Shell_NotifyIcon(NIM_MODIFY, @FNotifyData) then
+    begin
+      FVisible := False;
+      Show;
+    end;
 end;
 
 procedure TTrayIcon.RefreshTooltip;
@@ -262,6 +317,7 @@ procedure TTrayIcon.ShowBalloon(const ATitle, AText: string; AInfoFlags: DWORD);
 var
   NotifyData: TNotifyIconData;
 begin
+  Show;
   if not FVisible then Exit;
   
   FillChar(NotifyData, SizeOf(NotifyData), 0);

@@ -5,6 +5,8 @@ program MockBehaviorRunner;
 uses
   System.SysUtils,
   FireDAC.ConsoleUI.Wait,
+  TestAgentIPC in 'TestAgentIPC.pas',
+  TestSyncthingManagement in 'TestSyncthingManagement.pas',
   TestUIForms in 'TestUIForms.pas',
   TestUserBehavior in 'TestUserBehavior.pas',
   TestTaskManager in 'TestTaskManager.pas';
@@ -31,6 +33,8 @@ var
   UIFormsFixture: TTestUIForms;
   UserBehaviorFixture: TTestUserBehavior;
   TaskManagerFixture: TTestTaskManager;
+  SyncthingFixture: TTestSyncthingManagement;
+  AgentIPCFixture: TTestAgentIPC;
 begin
   ReportMemoryLeaksOnShutdown := False;
   Failures := 0;
@@ -85,6 +89,30 @@ begin
 
   TaskManagerFixture := TTestTaskManager.Create;
   try
+    RunTest('TTestTaskManager.Test_DeleteLocalTask',
+      procedure
+      begin
+        TaskManagerFixture.Setup;
+        try
+          TaskManagerFixture.Test_DeleteLocalTask;
+        finally
+          TaskManagerFixture.TearDown;
+        end;
+      end,
+      Failures);
+
+    RunTest('TTestTaskManager.Test_DeleteRemoteTask',
+      procedure
+      begin
+        TaskManagerFixture.Setup;
+        try
+          TaskManagerFixture.Test_DeleteRemoteTask;
+        finally
+          TaskManagerFixture.TearDown;
+        end;
+      end,
+      Failures);
+
     RunTest('TTestTaskManager.Test_LocalTaskResumeState_PersistsAcrossRestart',
       procedure
       begin
@@ -100,6 +128,37 @@ begin
     TaskManagerFixture.Free;
   end;
 
+  SyncthingFixture := TTestSyncthingManagement.Create;
+  try
+    RunTest('TTestSyncthingManagement.Test_SyncthingProcess_FindSyncthing_AcceptsDirectoryPath',
+      procedure
+      begin
+        SyncthingFixture.Test_SyncthingProcess_FindSyncthing_AcceptsDirectoryPath;
+      end,
+      Failures);
+  finally
+    SyncthingFixture.Free;
+  end;
+
+  AgentIPCFixture := TTestAgentIPC.Create;
+  try
+    RunTest('TTestAgentIPC.AgentSupportsLocalTaskWriteCommands',
+      procedure
+      begin
+        AgentIPCFixture.AgentSupportsLocalTaskWriteCommands;
+      end,
+      Failures);
+
+    RunTest('TTestAgentIPC.AgentRealtimeLocalTaskLeavesPreparingState',
+      procedure
+      begin
+        AgentIPCFixture.AgentRealtimeLocalTaskLeavesPreparingState;
+      end,
+      Failures);
+  finally
+    AgentIPCFixture.Free;
+  end;
+
   if Failures > 0 then
   begin
     Writeln(Format('Mock behavior regression failed: %d test(s)', [Failures]));
@@ -107,5 +166,5 @@ begin
     Exit;
   end;
 
-  Writeln('Mock behavior regression passed: 5 test(s).');
+  Writeln('Mock behavior regression passed: 10 test(s).');
 end.

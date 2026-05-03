@@ -225,7 +225,7 @@ object MainForm: TMainForm
           XRadius = 8.000000000000000000
           YRadius = 8.000000000000000000
           object MemoLog: TMemo
-            Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+            Touch.InteractiveGestures = [Pan, LongTap]
             DataDetectorTypes = []
             ReadOnly = True
             StyledSettings = []

@@ -6,7 +6,8 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils, UniBase.i18n, uStoragePaths;
+  System.SysUtils, System.IOUtils, UniBase.i18n, UniBase.Manager, UniBase.Config,
+  uStoragePaths;
 
 type
   TDatabaseConfig = class
@@ -56,14 +57,25 @@ end;
 
 class function TDatabaseConfig.GetDatabasePath: string;
 var
-  ExeDir, ExeName, DbName, RootDir, DataDir: string;
+  UB: TUniBaseManager;
+  ExeName: string;
+  ConfiguredPath: string;
 begin
-  ExeDir := GetProgramDir;
   ExeName := TPath.GetFileNameWithoutExtension(GetProgramPath);
-  DbName := ExeName + '.db';
-  RootDir := ReadOrCreateRootPath(ExeDir);
-  DataDir := EnsureDataDirectory(RootDir);
-  Result := TPath.Combine(DataDir, DbName);
+  UB := UniBase.Manager.UniBase;
+  if not Assigned(UB) then
+    raise Exception.Create('UniBase manager is unavailable');
+  if not UB.Initialize then
+    raise Exception.Create('UniBase init failed: ' + UB.LastError);
+
+  ConfiguredPath := Trim(GetConfig('DB2.Path', ''));
+  if ConfiguredPath = '' then
+    ConfiguredPath := TPath.Combine('data', ExeName + '.db');
+
+  if TPath.IsPathRooted(ConfiguredPath) then
+    Result := ConfiguredPath
+  else
+    Result := TPath.Combine(GetUniBaseRootPath(False), ConfiguredPath);
 end;
 
 end.

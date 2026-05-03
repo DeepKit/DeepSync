@@ -9,10 +9,20 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants, System.Math,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
-  FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox,
+  FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl,
   uAppTheme;
 
 type
+  TSettingsForm = class;
+  TSettingsFormSafeProc = reference to procedure(ASettingsForm: TSettingsForm);
+
+  ISettingsFormAsyncRef = interface
+    ['{3D1EA4BE-7A6B-4D6C-B07A-717530F8C23A}']
+    procedure Detach;
+    function TryGetOwner(out AOwner: TSettingsForm): Boolean;
+    procedure Queue(const AProc: TSettingsFormSafeProc);
+  end;
+
   TSettingsForm = class(TForm)
     RectBackground: TRectangle;
     LayoutContent: TLayout;
@@ -60,7 +70,21 @@ type
     procedure BtnResetClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
   private
+    FAsyncRef: ISettingsFormAsyncRef;
+    FIsDestroying: Boolean;
+    FSettingsTabs: TTabControl;
+    FTabGeneral: TTabItem;
+    FTabRemote: TTabItem;
+    FTabAppearance: TTabItem;
+    FGeneralSurface: TRectangle;
+    FRemoteSurface: TRectangle;
+    FAppearanceSurface: TRectangle;
+    FRemoteScroll: TVertScrollBox;
+    FAppearanceScroll: TVertScrollBox;
     {$IFDEF MSWINDOWS}
+    FTabStartup: TTabItem;
+    FStartupSurface: TRectangle;
+    FStartupScroll: TVertScrollBox;
     FLblStartupTitle: TLabel;
     FLblAutoStart: TLabel;
     FSwitchAutoStart: TSwitch;
@@ -79,6 +103,8 @@ type
     FEditSyncthingPath: TEdit;
     FBtnBrowseSyncthing: TRectangle;
     FLblBtnBrowseSyncthing: TLabel;
+    FBtnRunSyncthing: TRectangle;
+    FLblBtnRunSyncthing: TLabel;
     FLblWebRTCSignalingURL: TLabel;
     FEditWebRTCSignalingURL: TEdit;
     FLblRemoteHint: TLabel;
@@ -138,11 +164,17 @@ type
     procedure BtnCopyIDClick(Sender: TObject);
     procedure BtnShowQRClick(Sender: TObject);
     procedure BtnBrowseSyncthingClick(Sender: TObject);
+    procedure BtnRunSyncthingClick(Sender: TObject);
     procedure BtnGenerateKeyClick(Sender: TObject);
     procedure SwitchFollowSystemSwitch(Sender: TObject);
     procedure LoadMyDeviceID;
+    procedure LoadMyDeviceIDAsync(const APreferredSyncthingPath: string = '');
     procedure ApplyTheme;
     procedure InitializeUI;
+    procedure ConfigureWindowLayout;
+    procedure CreateCategoryTabs;
+    function CreateTabSurface(ATab: TTabItem): TRectangle;
+    function CreateTabScrollBox(ATab: TTabItem; out ASurface: TRectangle): TVertScrollBox;
     procedure LoadSettings;
     procedure SaveSettings;
     procedure LoadLanguageSettings;
@@ -151,7 +183,10 @@ type
     procedure SaveThemeSettings;
     procedure LoadDisplaySettings;
     procedure SaveDisplaySettings;
+    procedure DetachAsyncRef;
+    function GetAsyncRef: ISettingsFormAsyncRef;
   public
+    destructor Destroy; override;
   end;
 
 var
@@ -162,13 +197,73 @@ implementation
 {$R *.fmx}
 
 uses
-  uAppConfig, uSyncthingAPI, uSyncthingModels, uQRCode, uQuickShareCrypto,
+  uAppConfig, uSyncthingAPI, uSyncthingModels, uSyncthingProcess, uQRCode, uQuickShareCrypto,
   uRemoteProxyTunnel
   {$IFDEF MSWINDOWS}
   , uAutoStart
   {$ENDIF}
   , FMX.Platform, System.Rtti, UniBase.i18n, UniBase.Config, UniBase.Manager,
   FMX.DialogService;
+
+type
+  TSettingsFormAsyncRef = class(TInterfacedObject, ISettingsFormAsyncRef)
+  private
+    FOwner: TSettingsForm;
+  public
+    constructor Create(AOwner: TSettingsForm);
+    procedure Detach;
+    function TryGetOwner(out AOwner: TSettingsForm): Boolean;
+    procedure Queue(const AProc: TSettingsFormSafeProc);
+  end;
+
+constructor TSettingsFormAsyncRef.Create(AOwner: TSettingsForm);
+begin
+  inherited Create;
+  FOwner := AOwner;
+end;
+
+procedure TSettingsFormAsyncRef.Detach;
+begin
+  TMonitor.Enter(Self);
+  try
+    FOwner := nil;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TSettingsFormAsyncRef.TryGetOwner(out AOwner: TSettingsForm): Boolean;
+begin
+  TMonitor.Enter(Self);
+  try
+    AOwner := FOwner;
+    Result := Assigned(AOwner) and
+      not (csDestroying in AOwner.ComponentState) and
+      not AOwner.FIsDestroying;
+    if not Result then
+      AOwner := nil;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+procedure TSettingsFormAsyncRef.Queue(const AProc: TSettingsFormSafeProc);
+var
+  AsyncRef: ISettingsFormAsyncRef;
+begin
+  if not Assigned(AProc) then
+    Exit;
+
+  AsyncRef := Self;
+  TThread.ForceQueue(nil,
+    procedure
+    var
+      SettingsFormRef: TSettingsForm;
+    begin
+      if AsyncRef.TryGetOwner(SettingsFormRef) then
+        AProc(SettingsFormRef);
+    end);
+end;
 
 function Tr(const Key, Fallback: string): string;
 begin
@@ -179,6 +274,9 @@ end;
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
 begin
+  FIsDestroying := False;
+  ConfigureWindowLayout;
+  CreateCategoryTabs;
   {$IFDEF MSWINDOWS}
   CreateStartupControls;
   {$ENDIF}
@@ -190,17 +288,127 @@ begin
   ApplyTheme;
   InitializeUI;
   LoadSettings;
-  LoadMyDeviceID;
+end;
+
+destructor TSettingsForm.Destroy;
+begin
+  FIsDestroying := True;
+  DetachAsyncRef;
+  inherited;
+end;
+
+procedure TSettingsForm.DetachAsyncRef;
+var
+  AsyncRef: ISettingsFormAsyncRef;
+begin
+  AsyncRef := FAsyncRef;
+  FAsyncRef := nil;
+  if Assigned(AsyncRef) then
+    AsyncRef.Detach;
+end;
+
+function TSettingsForm.GetAsyncRef: ISettingsFormAsyncRef;
+begin
+  Result := FAsyncRef;
+  if not Assigned(Result) then
+  begin
+    Result := TSettingsFormAsyncRef.Create(Self);
+    FAsyncRef := Result;
+  end;
+end;
+
+procedure TSettingsForm.ConfigureWindowLayout;
+begin
+  ClientWidth := 620;
+  ClientHeight := 500;
+  LayoutContent.Width := 580;
+  LayoutContent.Height := 460;
+end;
+
+function TSettingsForm.CreateTabSurface(ATab: TTabItem): TRectangle;
+begin
+  Result := TRectangle.Create(Self);
+  Result.Parent := ATab;
+  Result.Align := TAlignLayout.Client;
+  Result.Stored := False;
+  Result.Stroke.Kind := TBrushKind.None;
+  Result.Fill.Color := TAppTheme.BgCard;
+end;
+
+function TSettingsForm.CreateTabScrollBox(ATab: TTabItem;
+  out ASurface: TRectangle): TVertScrollBox;
+begin
+  ASurface := CreateTabSurface(ATab);
+  Result := TVertScrollBox.Create(Self);
+  Result.Parent := ASurface;
+  Result.Align := TAlignLayout.Client;
+  Result.Stored := False;
+end;
+
+procedure TSettingsForm.CreateCategoryTabs;
+begin
+  FSettingsTabs := TTabControl.Create(Self);
+  FSettingsTabs.Parent := RectPanel;
+  FSettingsTabs.Align := TAlignLayout.Client;
+  FSettingsTabs.Margins.Left := 20;
+  FSettingsTabs.Margins.Top := 10;
+  FSettingsTabs.Margins.Right := 20;
+  FSettingsTabs.Margins.Bottom := 70;
+  FSettingsTabs.Stored := False;
+
+  FTabGeneral := TTabItem.Create(Self);
+  FTabGeneral.Parent := FSettingsTabs;
+  FTabGeneral.Stored := False;
+  FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+
+  FTabRemote := TTabItem.Create(Self);
+  FTabRemote.Parent := FSettingsTabs;
+  FTabRemote.Stored := False;
+  FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+
+  FTabAppearance := TTabItem.Create(Self);
+  FTabAppearance.Parent := FSettingsTabs;
+  FTabAppearance.Stored := False;
+  FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+
+  {$IFDEF MSWINDOWS}
+  FTabStartup := TTabItem.Create(Self);
+  FTabStartup.Parent := FSettingsTabs;
+  FTabStartup.Stored := False;
+  FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+  {$ENDIF}
+
+  FGeneralSurface := CreateTabSurface(FTabGeneral);
+  ScrollContent.Parent := FGeneralSurface;
+  ScrollContent.Align := TAlignLayout.Client;
+  ScrollContent.Stored := False;
+  ScrollContent.Margins.Left := 0;
+  ScrollContent.Margins.Top := 0;
+  ScrollContent.Margins.Right := 0;
+  ScrollContent.Margins.Bottom := 0;
+
+  FRemoteScroll := CreateTabScrollBox(FTabRemote, FRemoteSurface);
+  FAppearanceScroll := CreateTabScrollBox(FTabAppearance, FAppearanceSurface);
+  {$IFDEF MSWINDOWS}
+  FStartupScroll := CreateTabScrollBox(FTabStartup, FStartupSurface);
+  {$ENDIF}
+
+  FSettingsTabs.ActiveTab := FTabGeneral;
+  LblTitle.BringToFront;
+  LayoutButtons.BringToFront;
 end;
 
 procedure TSettingsForm.CreateRemoteControls;
 begin
   // 创建远程同步设置布局
   FLayoutRemote := TLayout.Create(Self);
-  FLayoutRemote.Parent := ScrollContent;
+  if Assigned(FRemoteScroll) then
+    FLayoutRemote.Parent := FRemoteScroll
+  else
+    FLayoutRemote.Parent := ScrollContent;
   FLayoutRemote.Align := TAlignLayout.Top;
   FLayoutRemote.Height := 550;
-  FLayoutRemote.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
+  FLayoutRemote.Margins.Bottom := 12;
   
   // 分组标题
   FLblRemoteTitle := TLabel.Create(Self);
@@ -230,7 +438,7 @@ begin
   FEditMyDeviceID.Width := 350;
   FEditMyDeviceID.Height := 28;
   FEditMyDeviceID.ReadOnly := True;
-  FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDLoading');
+  FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
   
   // 复制按钮
   FBtnCopyID := TRectangle.Create(Self);
@@ -299,7 +507,7 @@ begin
   FBtnBrowseSyncthing.Parent := FLayoutRemote;
   FBtnBrowseSyncthing.Position.X := 370;
   FBtnBrowseSyncthing.Position.Y := 110;
-  FBtnBrowseSyncthing.Width := 125;
+  FBtnBrowseSyncthing.Width := 60;
   FBtnBrowseSyncthing.Height := 28;
   FBtnBrowseSyncthing.Fill.Color := TAppTheme.BgInput;
   FBtnBrowseSyncthing.Stroke.Color := TAppTheme.Border;
@@ -316,6 +524,27 @@ begin
   FLblBtnBrowseSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnBrowseSyncthing.HitTest := False;
   FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+
+  FBtnRunSyncthing := TRectangle.Create(Self);
+  FBtnRunSyncthing.Parent := FLayoutRemote;
+  FBtnRunSyncthing.Position.X := 435;
+  FBtnRunSyncthing.Position.Y := 110;
+  FBtnRunSyncthing.Width := 60;
+  FBtnRunSyncthing.Height := 28;
+  FBtnRunSyncthing.Fill.Color := TAppTheme.Primary;
+  FBtnRunSyncthing.XRadius := 6;
+  FBtnRunSyncthing.YRadius := 6;
+  FBtnRunSyncthing.OnClick := BtnRunSyncthingClick;
+  FBtnRunSyncthing.Cursor := crHandPoint;
+
+  FLblBtnRunSyncthing := TLabel.Create(Self);
+  FLblBtnRunSyncthing.Parent := FBtnRunSyncthing;
+  FLblBtnRunSyncthing.Align := TAlignLayout.Client;
+  FLblBtnRunSyncthing.StyledSettings := [];
+  FLblBtnRunSyncthing.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  FLblBtnRunSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnRunSyncthing.HitTest := False;
+  FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
 
   FLblWebRTCSignalingURL := TLabel.Create(Self);
   FLblWebRTCSignalingURL.Parent := FLayoutRemote;
@@ -489,10 +718,13 @@ procedure TSettingsForm.CreateQuickShareControls;
 begin
   // 创建快传设置布局
   FLayoutQuickShare := TLayout.Create(Self);
-  FLayoutQuickShare.Parent := ScrollContent;
+  if Assigned(FRemoteScroll) then
+    FLayoutQuickShare.Parent := FRemoteScroll
+  else
+    FLayoutQuickShare.Parent := ScrollContent;
   FLayoutQuickShare.Align := TAlignLayout.Top;
   FLayoutQuickShare.Height := 180;  // 增加高度以容纳 E2E 设置
-  FLayoutQuickShare.Position.Y := FLayoutRemote.Position.Y + FLayoutRemote.Height + 10;
+  FLayoutQuickShare.Margins.Bottom := 12;
   
   // 分组标题
   FLblQuickShareTitle := TLabel.Create(Self);
@@ -595,10 +827,13 @@ procedure TSettingsForm.CreateLanguageControls;
 begin
   // 创建语言设置布局
   FLayoutLanguage := TLayout.Create(Self);
-  FLayoutLanguage.Parent := ScrollContent;
+  if Assigned(FAppearanceScroll) then
+    FLayoutLanguage.Parent := FAppearanceScroll
+  else
+    FLayoutLanguage.Parent := ScrollContent;
   FLayoutLanguage.Align := TAlignLayout.Top;
   FLayoutLanguage.Height := 110;
-  FLayoutLanguage.Position.Y := FLayoutQuickShare.Position.Y + FLayoutQuickShare.Height + 10;
+  FLayoutLanguage.Margins.Bottom := 12;
   
   // 分组标题
   FLblLanguageTitle := TLabel.Create(Self);
@@ -646,18 +881,21 @@ begin
   FCboLanguage.Height := 28;
   
   // 添加内置语言选项 (zh-CN 和 en-US)
-  FCboLanguage.Items.AddObject(T('Settings.LanguageNameZhCN'), TObject(PChar('zh-CN')));
-  FCboLanguage.Items.AddObject(T('Settings.LanguageNameEnUS'), TObject(PChar('en-US')));
+  FCboLanguage.Items.Add(T('Settings.LanguageNameZhCN'));
+  FCboLanguage.Items.Add(T('Settings.LanguageNameEnUS'));
 end;
 
 procedure TSettingsForm.CreateThemeControls;
 begin
   // 创建主题设置布局
   FLayoutTheme := TLayout.Create(Self);
-  FLayoutTheme.Parent := ScrollContent;
+  if Assigned(FAppearanceScroll) then
+    FLayoutTheme.Parent := FAppearanceScroll
+  else
+    FLayoutTheme.Parent := ScrollContent;
   FLayoutTheme.Align := TAlignLayout.Top;
   FLayoutTheme.Height := 80;
-  FLayoutTheme.Position.Y := FLayoutLanguage.Position.Y + FLayoutLanguage.Height + 10;
+  FLayoutTheme.Margins.Bottom := 12;
   
   // 分组标题
   FLblThemeTitle := TLabel.Create(Self);
@@ -696,7 +934,10 @@ end;
 procedure TSettingsForm.CreateDisplayControls;
 begin
   FLayoutDisplay := TLayout.Create(Self);
-  FLayoutDisplay.Parent := ScrollContent;
+  if Assigned(FAppearanceScroll) then
+    FLayoutDisplay.Parent := FAppearanceScroll
+  else
+    FLayoutDisplay.Parent := ScrollContent;
   FLayoutDisplay.Align := TAlignLayout.Top;
   FLayoutDisplay.Height := 112;
 
@@ -868,21 +1109,57 @@ begin
 end;
 
 procedure TSettingsForm.LoadMyDeviceID;
-var
-  Form: TSettingsForm;
-  Proc: TThreadProcedure;
 begin
-  Form := Self;
+  LoadMyDeviceIDAsync;
+end;
+
+procedure TSettingsForm.LoadMyDeviceIDAsync(const APreferredSyncthingPath: string);
+var
+  AsyncRef: ISettingsFormAsyncRef;
+  PreferredPath: string;
+begin
+  PreferredPath := Trim(APreferredSyncthingPath);
+  if PreferredPath = '' then
+    PreferredPath := Trim(GetConfig('Syncthing.Path', ''));
+  AsyncRef := GetAsyncRef;
+
+  if Assigned(FEditMyDeviceID) then
+  begin
+    FEditMyDeviceID.Text := '';
+    FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDLoading');
+  end;
+
   TThread.CreateAnonymousThread(procedure
   var
     API: TSyncthingAPI;
+    ProcessHelper: TSyncthingProcess;
     Status: TSTSystemStatus;
     MyID: string;
+    ConfigPath: string;
+    BaseURL: string;
   begin
     MyID := '';
+    ConfigPath := '';
+    BaseURL := '';
     try
-      API := TSyncthingAPI.Create('http://*********:8384', '');
+      ProcessHelper := TSyncthingProcess.Create;
       try
+        if PreferredPath <> '' then
+          ProcessHelper.SyncthingPath := PreferredPath;
+        ProcessHelper.FindSyncthing;
+        ConfigPath := ProcessHelper.ConfigPath;
+        BaseURL := ProcessHelper.GUIAddress;
+      finally
+        ProcessHelper.Free;
+      end;
+
+      API := TSyncthingAPI.Create;
+      try
+        if ConfigPath <> '' then
+          API.ConfigPath := ConfigPath;
+        if BaseURL <> '' then
+          API.BaseURL := BaseURL;
+        API.LoadApiKey;
         if API.Connect then
         begin
           Status := API.GetSystemStatus;
@@ -893,18 +1170,78 @@ begin
       end;
     except
     end;
-    
-    Proc := procedure
-    begin
-      if Assigned(Form) and Assigned(Form.FEditMyDeviceID) then
+
+    AsyncRef.Queue(
+      procedure(ASettingsForm: TSettingsForm)
       begin
+        if not Assigned(ASettingsForm.FEditMyDeviceID) then
+          Exit;
+
         if MyID <> '' then
-          Form.FEditMyDeviceID.Text := MyID
+          ASettingsForm.FEditMyDeviceID.Text := MyID
         else
-          Form.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+          ASettingsForm.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+      end);
+  end).Start;
+end;
+
+procedure TSettingsForm.BtnRunSyncthingClick(Sender: TObject);
+var
+  AsyncRef: ISettingsFormAsyncRef;
+  SyncthingPath: string;
+begin
+  SyncthingPath := '';
+  if Assigned(FEditSyncthingPath) then
+    SyncthingPath := Trim(FEditSyncthingPath.Text);
+  AsyncRef := GetAsyncRef;
+
+  if SyncthingPath <> '' then
+    SetConfig('Syncthing.Path', SyncthingPath);
+
+  if Assigned(FLblBtnRunSyncthing) then
+    FLblBtnRunSyncthing.Text := Tr('Settings.StartingSyncthing', '启动中');
+
+  TThread.CreateAnonymousThread(procedure
+  var
+    ProcessHelper: TSyncthingProcess;
+    Started: Boolean;
+    ErrorText: string;
+  begin
+    Started := False;
+    ErrorText := '';
+    try
+      ProcessHelper := TSyncthingProcess.Create;
+      try
+        if SyncthingPath <> '' then
+          ProcessHelper.SyncthingPath := SyncthingPath;
+        ProcessHelper.FindSyncthing;
+        Started := ProcessHelper.Start;
+        if not Started then
+          ErrorText := ProcessHelper.LastError;
+      finally
+        ProcessHelper.Free;
       end;
+    except
+      on E: Exception do
+        ErrorText := E.Message;
     end;
-    TThread.Queue(nil, Proc);
+
+    AsyncRef.Queue(
+      procedure(ASettingsForm: TSettingsForm)
+      begin
+        if Assigned(ASettingsForm.FLblBtnRunSyncthing) then
+          ASettingsForm.FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
+
+        if Started then
+        begin
+          ASettingsForm.LoadMyDeviceIDAsync(SyncthingPath);
+          ShowMessage(Tr('Settings.SyncthingStarted', 'Syncthing 已启动，正在读取机器 ID。'));
+        end
+        else
+          ShowMessage(Format(
+            Tr('Settings.SyncthingStartFailedFmt', 'Syncthing 启动失败: %s'),
+            [ErrorText]));
+      end);
   end).Start;
 end;
 
@@ -913,10 +1250,12 @@ procedure TSettingsForm.CreateStartupControls;
 begin
   // 创建启动设置布局
   FLayoutStartup := TLayout.Create(Self);
-  FLayoutStartup.Parent := ScrollContent;
+  if Assigned(FStartupScroll) then
+    FLayoutStartup.Parent := FStartupScroll
+  else
+    FLayoutStartup.Parent := ScrollContent;
   FLayoutStartup.Align := TAlignLayout.Top;
   FLayoutStartup.Height := 80;
-  FLayoutStartup.Position.Y := LayoutLog.Position.Y + LayoutLog.Height + 10;
   
   // 分组标题
   FLblStartupTitle := TLabel.Create(Self);
@@ -953,6 +1292,17 @@ begin
   RectPanel.Fill.Color := TAppTheme.BgCard;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
+
+  if Assigned(FGeneralSurface) then
+    FGeneralSurface.Fill.Color := TAppTheme.BgCard;
+  if Assigned(FRemoteSurface) then
+    FRemoteSurface.Fill.Color := TAppTheme.BgCard;
+  if Assigned(FAppearanceSurface) then
+    FAppearanceSurface.Fill.Color := TAppTheme.BgCard;
+  {$IFDEF MSWINDOWS}
+  if Assigned(FStartupSurface) then
+    FStartupSurface.Fill.Color := TAppTheme.BgCard;
+  {$ENDIF}
   
   ShadowEffect.Distance := 4;
   ShadowEffect.Softness := 0.4;
@@ -1026,6 +1376,17 @@ procedure TSettingsForm.InitializeUI;
 begin
   // 标题
   LblTitle.Text := '⚙️ ' + T('Settings.Title');
+
+  if Assigned(FTabGeneral) then
+    FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+  if Assigned(FTabRemote) then
+    FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+  if Assigned(FTabAppearance) then
+    FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+  {$IFDEF MSWINDOWS}
+  if Assigned(FTabStartup) then
+    FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+  {$ENDIF}
   
   // 同步设置
   LblSyncTitle.Text := '🔄 ' + T('Settings.SyncSection');
@@ -1248,8 +1609,8 @@ begin
   end;
   Config.QuickShare := QuickShareConfig;
   
-  // 保存到文件
-  Config.SaveToFile;
+  // 保存到 UniBase 配置库
+  Config.Save;
 
   if Assigned(FEditSyncthingPath) then
     SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));

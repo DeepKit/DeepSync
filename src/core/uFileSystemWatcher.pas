@@ -16,6 +16,7 @@ type
   end;
 
   TFileChangeEvent = procedure(Sender: TObject; const Changes: TArray<TFileChange>) of object;
+  TWatcherStateMessageEvent = procedure(Sender: TObject; const AMessage: string) of object;
 
   // 快照项：包含哈希值和原始路径
   TSnapshotItem = record
@@ -37,11 +38,21 @@ type
     FIntervalMs: Cardinal;
     FMode: TWatchMode;
     FNativeWatcher: TNativeFileWatcher;
+    FIgnorePatterns: TArray<string>;
+    FEffectiveMode: TWatchMode;
+    FLastEventAt: TDateTime;
+    FLastError: string;
+    FNativeRestartCount: Integer;
+    FOnStateMessageEvent: TWatcherStateMessageEvent;
     function TakeSnapshot: TDictionary<string, TSnapshotItem>;
     procedure DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, TSnapshotItem>);
     procedure RunPolling;
     procedure RunNative;
     procedure OnNativeChange(const AChanges: TArray<TNativeFileChange>);
+    procedure EmitStateMessage(const AMessage: string);
+    procedure SetLastError(const AMessage: string);
+    function SnapshotShouldIgnore(const APath: string): Boolean;
+    procedure PreparePollingSnapshot;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -52,11 +63,20 @@ type
     property Active: Boolean read FActive;
     property OnChange: TProc<TArray<TFileChange>> read FOnChange write FOnChange;
     property OnChangeEvent: TFileChangeEvent read FOnChangeEvent write FOnChangeEvent;
+    property OnStateMessageEvent: TWatcherStateMessageEvent read FOnStateMessageEvent write FOnStateMessageEvent;
     property IntervalMs: Cardinal read FIntervalMs write FIntervalMs;
+    property IgnorePatterns: TArray<string> read FIgnorePatterns write FIgnorePatterns;
     property Mode: TWatchMode read FMode write FMode;
+    property EffectiveMode: TWatchMode read FEffectiveMode;
+    property LastEventAt: TDateTime read FLastEventAt;
+    property LastError: string read FLastError;
+    property NativeRestartCount: Integer read FNativeRestartCount;
   end;
 
 implementation
+
+uses
+  uFileScanner;
 
 constructor TFileSystemWatcher.Create(AOwner: TComponent);
 begin
@@ -65,6 +85,11 @@ begin
   FActive := False;
   FIntervalMs := 500;
   FMode := wmPolling;
+  FEffectiveMode := wmPolling;
+  FLastEventAt := 0;
+  FLastError := '';
+  FNativeRestartCount := 0;
+  SetLength(FIgnorePatterns, 0);
   FStopEvent := TEvent.Create(nil, True, False, '');
   FSnapshot := TDictionary<string, TSnapshotItem>.Create;
   FLock := TCriticalSection.Create;
@@ -86,6 +111,34 @@ const
   UnixStartDate: TDateTime = 25569.0; // 1970-01-01
 begin
   Result := Trunc((DT - UnixStartDate) * 24 * 60 * 60 * 1000); // ms
+end;
+
+procedure TFileSystemWatcher.EmitStateMessage(const AMessage: string);
+begin
+  if Assigned(FOnStateMessageEvent) and (Trim(AMessage) <> '') then
+    FOnStateMessageEvent(Self, AMessage);
+end;
+
+procedure TFileSystemWatcher.SetLastError(const AMessage: string);
+begin
+  FLastError := Trim(AMessage);
+end;
+
+function TFileSystemWatcher.SnapshotShouldIgnore(const APath: string): Boolean;
+begin
+  Result := TFileScanner.PathMatchesIgnorePatterns(APath, FIgnorePatterns);
+end;
+
+procedure TFileSystemWatcher.PreparePollingSnapshot;
+begin
+  FEffectiveMode := wmPolling;
+  FLock.Enter;
+  try
+    FreeAndNil(FSnapshot);
+    FSnapshot := TakeSnapshot;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 function TFileSystemWatcher.TakeSnapshot: TDictionary<string, TSnapshotItem>;
@@ -145,6 +198,8 @@ begin
             if (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
             begin
               FullPath := CombinePath(CurrentDir, SearchRec.Name);
+              if SnapshotShouldIgnore(FullPath) then
+                Continue;
 
               if (SearchRec.Attr and faDirectory) <> 0 then
               begin
@@ -228,15 +283,23 @@ procedure TFileSystemWatcher.Start;
 begin
   if FActive then Exit;
   FActive := True;
+  FLastError := '';
+  FLastEventAt := 0;
+  FNativeRestartCount := 0;
+  FEffectiveMode := FMode;
   FStopEvent.ResetEvent;
-  // take initial snapshot
+
   FLock.Enter;
   try
     FreeAndNil(FSnapshot);
-    FSnapshot := TakeSnapshot;
+    if FMode = wmPolling then
+      FSnapshot := TakeSnapshot
+    else
+      FSnapshot := TDictionary<string, TSnapshotItem>.Create;
   finally
     FLock.Leave;
   end;
+
   // start thread
   FThread := TThread.CreateAnonymousThread(
     procedure
@@ -251,11 +314,8 @@ begin
 end;
 
 procedure TFileSystemWatcher.Stop;
-const
-  MAX_WAIT_MS = 5000;
 var
   ThreadRef: TThread;
-  WaitResult: DWORD;
 begin
   if not FActive then Exit;
   FActive := False;
@@ -267,16 +327,7 @@ begin
   FThread := nil;
   if Assigned(ThreadRef) then
   begin
-    // 正常情况下应能很快退出；若异常卡住，兜底强制终止，避免退出时主线程卡死
-    WaitResult := WaitForSingleObject(ThreadRef.Handle, MAX_WAIT_MS);
-    if WaitResult = WAIT_TIMEOUT then
-    begin
-      try
-        TerminateThread(ThreadRef.Handle, 0);
-      except
-      end;
-      WaitForSingleObject(ThreadRef.Handle, 1000);
-    end;
+    ThreadRef.WaitFor;
     ThreadRef.Free;
   end;
 end;
@@ -286,6 +337,7 @@ var
   OldSnap, NewSnap: TDictionary<string, TSnapshotItem>;
   StopNow: Boolean;
 begin
+  FEffectiveMode := wmPolling;
   while FActive do
   begin
     if Assigned(FStopEvent) and (FStopEvent.WaitFor(FIntervalMs) = wrSignaled) then
@@ -335,68 +387,146 @@ begin
 end;
 
 procedure TFileSystemWatcher.RunNative;
+const
+  MAX_NATIVE_RESTARTS = 3;
+var
+  UnexpectedStop: Boolean;
+  ReasonText: string;
 begin
-  // 使用原生文件监控
-  if Assigned(FNativeWatcher) then
+  if not Assigned(FNativeWatcher) then
+  begin
+    SetLastError('native watcher unavailable');
+    EmitStateMessage('原生监听不可用，已回退轮询');
+    PreparePollingSnapshot;
+    RunPolling;
+    Exit;
+  end;
+
+  FNativeWatcher.OnChange := OnNativeChange;
+  while FActive do
   begin
     try
-      FNativeWatcher.OnChange := OnNativeChange;
+      FEffectiveMode := wmNative;
+      UnexpectedStop := False;
       if FNativeWatcher.StartWatch(FPath) then
       begin
-        // 等待停止信号
+        if FNativeRestartCount = 0 then
+          EmitStateMessage('已启用原生文件监听');
+
         while FActive do
         begin
           if FStopEvent.WaitFor(1000) = wrSignaled then
             Break;
+
+          if not FNativeWatcher.IsWatching then
+          begin
+            UnexpectedStop := True;
+            ReasonText := Trim(FNativeWatcher.LastError);
+            if ReasonText = '' then
+              ReasonText := 'native watcher stopped unexpectedly';
+            SetLastError(ReasonText);
+            Break;
+          end;
         end;
+
         FNativeWatcher.StopWatch;
+
+        if not FActive then
+          Exit;
+
+        if not UnexpectedStop then
+          Break;
+
+        Inc(FNativeRestartCount);
+        if FNativeRestartCount <= MAX_NATIVE_RESTARTS then
+        begin
+          EmitStateMessage(Format('原生监听异常，正在自动重启(%d/%d)',
+            [FNativeRestartCount, MAX_NATIVE_RESTARTS]));
+          Continue;
+        end;
       end
       else
       begin
-        // 原生监控失败，回退到轮询模式
-        RunPolling;
+        Inc(FNativeRestartCount);
+        ReasonText := Trim(FNativeWatcher.LastError);
+        if ReasonText = '' then
+          ReasonText := 'failed to start native watcher';
+        SetLastError(ReasonText);
+        if FNativeRestartCount <= MAX_NATIVE_RESTARTS then
+        begin
+          EmitStateMessage(Format('原生监听启动失败，正在重试(%d/%d)',
+            [FNativeRestartCount, MAX_NATIVE_RESTARTS]));
+          Sleep(200);
+          Continue;
+        end;
       end;
     except
-      // 出错时回退到轮询模式
+      on E: Exception do
+      begin
+        Inc(FNativeRestartCount);
+        SetLastError(E.Message);
+        if FNativeRestartCount <= MAX_NATIVE_RESTARTS then
+        begin
+          EmitStateMessage(Format('原生监听异常，正在重启(%d/%d)',
+            [FNativeRestartCount, MAX_NATIVE_RESTARTS]));
+          Sleep(200);
+          Continue;
+        end;
+      end;
+    end;
+
+    if FActive then
+    begin
+      EmitStateMessage('原生监听连续失败，已自动回退为轮询');
+      PreparePollingSnapshot;
       RunPolling;
     end;
-  end
-  else
-  begin
-    // 原生监控器不可用，使用轮询模式
-    RunPolling;
+    Break;
   end;
 end;
 
 procedure TFileSystemWatcher.OnNativeChange(const AChanges: TArray<TNativeFileChange>);
 var
-  Converted: TArray<TFileChange>;
+  Converted: TList<TFileChange>;
+  ChangeItem: TFileChange;
   I: Integer;
 begin
   // 转发原生监控的变更事件
   if (Assigned(FOnChange) or Assigned(FOnChangeEvent)) and FActive then
   begin
+    Converted := TList<TFileChange>.Create;
     try
-      SetLength(Converted, Length(AChanges));
-      for I := 0 to High(AChanges) do
-      begin
-        Converted[I].Path := AChanges[I].Path;
-        case AChanges[I].Action of
-          nfaAdded:      Converted[I].Action := faAdded;
-          nfaDeleted:    Converted[I].Action := faDeleted;
-          nfaModified:   Converted[I].Action := faModified;
-          nfaRenamedOld: Converted[I].Action := faDeleted;  // 旧路径视为删除
-          nfaRenamedNew: Converted[I].Action := faAdded;    // 新路径视为新增
-        else
-          Converted[I].Action := faModified;
+      try
+        for I := 0 to High(AChanges) do
+        begin
+          if SnapshotShouldIgnore(AChanges[I].Path) then
+            Continue;
+
+          ChangeItem.Path := AChanges[I].Path;
+          case AChanges[I].Action of
+            nfaAdded:      ChangeItem.Action := faAdded;
+            nfaDeleted:    ChangeItem.Action := faDeleted;
+            nfaModified:   ChangeItem.Action := faModified;
+            nfaRenamedOld: ChangeItem.Action := faDeleted;  // 旧路径视为删除
+            nfaRenamedNew: ChangeItem.Action := faAdded;    // 新路径视为新增
+          else
+            ChangeItem.Action := faModified;
+          end;
+          Converted.Add(ChangeItem);
         end;
+        if Converted.Count > 0 then
+        begin
+          FLastEventAt := Now;
+          if Assigned(FOnChange) then
+            FOnChange(Converted.ToArray);
+          if Assigned(FOnChangeEvent) then
+            FOnChangeEvent(Self, Converted.ToArray);
+        end;
+      except
+        // 忽略回调错误
       end;
-      if Assigned(FOnChange) then
-        FOnChange(Converted);
-      if Assigned(FOnChangeEvent) then
-        FOnChangeEvent(Self, Converted);
-    except
-      // 忽略回调错误
+    finally
+      Converted.Free;
     end;
   end;
 end;

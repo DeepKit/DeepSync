@@ -72,6 +72,12 @@ type
     [Test]
     procedure Test_IncrementalSkip_DBCache;
 
+    [Test]
+    procedure Test_FileScanner_IgnorePatternPrunesDirectorySubtree;
+
+    [Test]
+    procedure Test_FileScanner_ReservedDevicePathIgnored;
+
     // Diagnostic tests to isolate the sync failure
     [Test]
     procedure Test_Diag_ScannerFindsFiles;
@@ -619,6 +625,54 @@ begin
   finally
     DB.Free;
   end;
+end;
+
+procedure TTestSyncE2E.Test_FileScanner_IgnorePatternPrunesDirectorySubtree;
+var
+  Scanner: TFileScanner;
+  FoundFiles: TList<string>;
+begin
+  CreateTestFile(FSourceDir, 'keep\main.pas', 'unit Main;');
+  CreateTestFile(FSourceDir, '.git\objects\aa\blob.bin', 'ignored');
+
+  FoundFiles := TList<string>.Create;
+  try
+    Scanner := TFileScanner.Create(FSourceDir, 500);
+    try
+      Scanner.IgnorePatterns := ['.git'];
+      Scanner.EnumerateFiles(
+        procedure(const FilePath: string; var Continue: Boolean)
+        begin
+          FoundFiles.Add(FilePath);
+          Continue := True;
+        end);
+    finally
+      Scanner.Free;
+    end;
+
+    Assert.AreEqual<Integer>(1, FoundFiles.Count,
+      'Ignored directory subtree should be pruned during scan');
+    Assert.IsTrue(FoundFiles[0].EndsWith('keep\main.pas'),
+      'Only non-ignored file should remain');
+  finally
+    FoundFiles.Free;
+  end;
+end;
+
+procedure TTestSyncE2E.Test_FileScanner_ReservedDevicePathIgnored;
+var
+  ReservedPath: string;
+  NormalPath: string;
+begin
+  ReservedPath := TPath.Combine(FSourceDir, 'nul');
+  NormalPath := TPath.Combine(FSourceDir, 'normal.txt');
+
+  Assert.IsTrue(TFileScanner.IsReservedDevicePath(ReservedPath),
+    'Windows reserved device path should be recognized');
+  Assert.IsTrue(TFileScanner.PathMatchesIgnorePatterns(ReservedPath, []),
+    'Reserved device path should always be ignored');
+  Assert.IsFalse(TFileScanner.PathMatchesIgnorePatterns(NormalPath, []),
+    'Normal path must not be ignored when no rules are provided');
 end;
 
 procedure TTestSyncE2E.Test_Diag_ScannerFindsFiles;

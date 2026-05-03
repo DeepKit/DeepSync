@@ -1,0 +1,100 @@
+program OmniSync_ScreenAgent;
+
+{$APPTYPE CONSOLE}
+
+uses
+  System.SysUtils,
+  System.Classes,
+  System.IOUtils,
+  Winapi.Windows,
+  UniBase.Manager,
+  UniBase.Config,
+  uScreenAgentHost in 'src\agents\uScreenAgentHost.pas',
+  uOmniIPC in 'src\core\uOmniIPC.pas',
+  uNamedPipeJsonTransport in 'src\core\uNamedPipeJsonTransport.pas',
+  uStoragePaths in 'src\core\uStoragePaths.pas';
+
+var
+  Host: TScreenAgentHost;
+  StopRequested: Boolean = False;
+  UB: TUniBaseManager;
+  InstanceMutex: THandle = 0;
+
+function TryAcquireSingleInstance: Boolean;
+begin
+  InstanceMutex := CreateMutex(nil, True, 'OmniSync_ScreenAgent_SingleInstance_Mutex');
+  Result := (InstanceMutex <> 0) and (GetLastError <> ERROR_ALREADY_EXISTS);
+  if not Result and (InstanceMutex <> 0) then
+  begin
+    CloseHandle(InstanceMutex);
+    InstanceMutex := 0;
+  end;
+end;
+
+procedure ReleaseSingleInstance;
+begin
+  if InstanceMutex <> 0 then
+  begin
+    ReleaseMutex(InstanceMutex);
+    CloseHandle(InstanceMutex);
+    InstanceMutex := 0;
+  end;
+end;
+
+function ConsoleHandler(CtrlType: DWORD): BOOL; stdcall;
+begin
+  StopRequested := True;
+  Result := True;
+end;
+
+function ResolveInitialLanguage: string;
+var
+  LangMode: string;
+  Lang: string;
+begin
+  LangMode := Trim(GetConfig('UI.LanguageMode', 'auto'));
+  Lang := '';
+  if Assigned(UB) then
+    Lang := Trim(UB.I18n.CurrentLanguage);
+  if Lang = '' then
+    Lang := Trim(GetConfig('App.Language', ''));
+  if Lang = '' then
+    Lang := Trim(GetConfig('UI.Language', ''));
+  if (Lang = '') and SameText(LangMode, 'auto') then
+    Lang := 'zh-CN';
+  if Lang = '' then
+    Lang := 'zh-CN';
+
+  SetConfig('UI.Language', Lang);
+  SetConfig('App.Language', Lang);
+  Result := Lang;
+end;
+
+begin
+  if not TryAcquireSingleInstance then
+    Exit;
+
+  SetConsoleCtrlHandler(@ConsoleHandler, True);
+  try
+    UB := UniBase.Manager.UniBase;
+    if not Assigned(UB) then
+      raise Exception.Create('UniBase manager is unavailable');
+    if not UB.Initialize then
+      raise Exception.Create('UniBase init failed: ' + UB.LastError);
+    EnsureDataDirectory(UB.RootPath);
+    UB.I18n.CurrentLanguage := ResolveInitialLanguage;
+    Host := TScreenAgentHost.Create;
+    try
+      Host.Start;
+      while not StopRequested and not Host.StopRequested do
+      begin
+        CheckSynchronize(25);
+        Sleep(25);
+      end;
+    finally
+      Host.Free;
+    end;
+  finally
+    ReleaseSingleInstance;
+  end;
+end.

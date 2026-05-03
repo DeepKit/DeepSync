@@ -226,6 +226,8 @@ type
     FClient: TRemoteProxyClientService;
     FAppliedSignature: string;
     FOnLog: TOnConnectionLog;
+    FAPIWasReady: Boolean;
+    FLastApiNotReadyLogTick: UInt64;
     procedure DoLog(const AMsg: string);
     procedure HandleServiceLog(Sender: TObject; const Msg: string);
     procedure StopServices;
@@ -265,6 +267,7 @@ const
   REMOTE_PROXY_MAX_FRAME_SIZE = 64 * 1024;
   REMOTE_PROXY_HEADER_SIZE = 12;
   REMOTE_PROXY_STREAM_CHUNK = 16 * 1024;
+  REMOTE_PROXY_API_NOT_READY_LOG_COOLDOWN_MS = 60000;
 
 function GetRemoteProxyTickCount: UInt64;
 begin
@@ -653,6 +656,7 @@ begin
   begin
     ReadThread.Terminate;
     ReadThread.WaitFor;
+    TThread.RemoveQueuedEvents(ReadThread);
     FreeAndNil(ReadThread);
   end;
   if Assigned(Upstream) then
@@ -862,7 +866,9 @@ begin
       IdBytes: TIdBytes;
       DataBytes: TBytes;
       IO: TIdIOHandler;
+      QueueThread: TThread;
     begin
+      QueueThread := TThread.CurrentThread;
       while not TThread.CurrentThread.CheckTerminated do
       begin
         Service.FLock.Enter;
@@ -897,7 +903,7 @@ begin
         end;
       end;
 
-      TThread.Queue(nil,
+      TThread.Queue(QueueThread,
         procedure
         begin
           if Service.FRunning then
@@ -1502,11 +1508,16 @@ procedure TRemoteProxyRuntimeManager.RefreshFromConfig;
 var
   Settings: TRemoteProxySettings;
   Signature: string;
+  CurrentTick: UInt64;
 begin
   Settings := TRemoteProxySettings.LoadFromConfig;
   Signature := Settings.Signature;
   if Assigned(FAPI) then
+  begin
+    FAPIWasReady := True;
+    FLastApiNotReadyLogTick := 0;
     Signature := Signature + '|' + Trim(FAPI.SystemStatus.MyID);
+  end;
 
   if Signature = FAppliedSignature then
     Exit;
@@ -1515,8 +1526,16 @@ begin
 
   if not Assigned(FAPI) then
   begin
-    DoLog(Tr('RemoteProxy.RuntimeSkippedApiNotReady',
-      '[RemoteProxy] skipped refresh because Syncthing API is not ready'));
+    CurrentTick := GetRemoteProxyTickCount;
+    if FAPIWasReady or (FLastApiNotReadyLogTick = 0) or
+      ((CurrentTick - FLastApiNotReadyLogTick) >=
+      REMOTE_PROXY_API_NOT_READY_LOG_COOLDOWN_MS) then
+    begin
+      DoLog(Tr('RemoteProxy.RuntimeSkippedApiNotReady',
+        '[RemoteProxy] skipped refresh because Syncthing API is not ready'));
+      FLastApiNotReadyLogTick := CurrentTick;
+    end;
+    FAPIWasReady := False;
     Exit;
   end;
 

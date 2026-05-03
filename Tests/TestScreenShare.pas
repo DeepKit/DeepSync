@@ -19,106 +19,106 @@ type
   [TestFixture]
   TTestScreenShareProtocol = class
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketBuilder_BuildKeyFrame;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketBuilder_BuildAudioPacket;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketBuilder_BuildCursorPacket;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketBuilder_BuildControlPacket;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketBuilder_BuildHeartbeat;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_ParseKeyFrame;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_ParseMultiplePackets;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_HandleIncompleteData;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_ParseGarbage;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_ParseInvalidVersion;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PacketParser_ParsePacketTooLarge;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_Packet_SerializeDeserialize;
   end;
 
   [TestFixture]
   TTestScreenCapture = class
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_CaptureFullScreen;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_GetMonitors;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_GetWindows;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_CaptureToJPEG;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_JPEGQuality;
   end;
 
   [TestFixture]
   TTestPlatformCaptureSupport = class
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ScreenCapture_IsSupported_OnCurrentPlatform;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_AudioCapture_IsSupported_OnCurrentPlatform;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_DirectConnection_IsSupported_OnCurrentPlatform;
   end;
 
   [TestFixture]
   TTestSyncthingRelay = class
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ExtractIPPort_TCP;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ExtractIPPort_IPv6;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ExtractIPPort_Relay;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_DirectConnection_Create;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ScreenShareBridge_Defaults;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ScreenShareBridge_HasWebRTCSignaling_WhenConfigured;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_GetScreenShareDeviceDisplayText_RelayStates;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_GetScreenShareRelayConnectError_BySignalingState;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_DeviceLocator_GetConnectedDevices_IncludesRelayDevice_FromConfigFallback;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_DeviceLocator_GetConnectedDevices_FillsMissingAddress_FromConfigFallback;
   end;
 
@@ -135,25 +135,25 @@ type
     procedure HandleDataB(Sender: TObject; Data: TBytes);
     procedure HandleInvitation(Sender: TObject; const Invitation: TRelaySessionInvitation);
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_TryParseRelayURL_DefaultPortAndParams;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_TryParseRelayURL_ExplicitTLSAndInsecureFlags;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_NormalizeRelayID_StripsDisplayCheckDigits;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_IsRelayCertificateSHA256Match_UsesNormalizedRelayID;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_SessionInvitation_SerializeDeserialize;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_RelaySessionConnection_CanExchangeData_ThroughMockRelay;
 
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_RelayControlConnection_CanNegotiateSession_ThroughMockRelay;
   end;
 
@@ -169,91 +169,91 @@ type
     procedure HandleViewerData(Sender: TObject; Data: TBytes);
     procedure HandleBridgeLog(Sender: TObject; const Msg: string);
   public
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_CanExchangeData_ThroughMockRelayAndConnectionsAPI;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_CanDiscoverRelayListener_FromDeviceAddressesConfigFallback;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_ViewerCanDiscoverRelay_FromDeviceAddressesConfigFallback;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_CanFallbackInvitationEndpoint_FromControlConnection;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_CanResolveRelayCerts_WhenConfigPathPointsToConfigXml;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_RejectsTLSRelayWithoutRelayID;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_ViewerPrefersRelayID_FromConfigFallback_WhenConnectionAddressIncomplete;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_ListenerPrefersRelayID_FromConfigFallback_WhenConnectionAddressIncomplete;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_ReportsConcreteRelayTLSError;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails;
 
-    [Test]
+    [Test, Category('RelayIntegration')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenDirectTCPConnectFails;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenDirectTCPConnectFails_CrossProcess;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithLoopbackCandidatesStripped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDelayedSignaling;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDelayedAnswerSignaling;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstAnswerDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstOfferDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwoOffersDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwoAnswersDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithOutOfOrderDelayedFirstAnswer;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithOutOfOrderDelayedFirstOffer;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDroppedFirstOffer_AndOutOfOrderDelayedFirstAnswer;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDroppedFirstOffer_AndOutOfOrderDelayedRetriedOffer;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithDroppedFirstOffer_AndDelayedRetriedOffer_AndDelayedFirstAnswer;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstFourOffersAndFirstFourAnswersDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstEightOffersAndFirstEightAnswersDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstTwelveOffersAndFirstTwelveAnswersDropped;
 
-    [Test]
+    [Test, Category('CrossProcess')]
     procedure Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped;
   end;
 
@@ -272,16 +272,16 @@ type
     [TearDown]
     procedure TearDown;
     
-    [Test]
+    [Test, Category('FMX')]
     procedure Test_CreateBroadcaster;
-    
-    [Test]
+
+    [Test, Category('FMX')]
     procedure Test_CreateViewer;
-    
-    [Test]
+
+    [Test, Category('FMX')]
     procedure Test_BroadcasterProperties;
-    
-    [Test]
+
+    [Test, Category('FMX')]
     procedure Test_ViewerProperties;
   end;
 
@@ -292,22 +292,22 @@ type
   [TestFixture]
   TTestViewerPermissions = class
   public
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_DefaultPermissions;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ClientCreate_HasDefaultPermissions;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ClientHasPermission;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ClientGrantPermission;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_ClientRevokePermission;
     
-    [Test]
+    [Test, Category('SlowIntegration')]
     procedure Test_PermissionConstants;
   end;
 

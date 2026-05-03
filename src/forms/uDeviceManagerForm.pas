@@ -71,6 +71,7 @@ type
     function ValidateDeviceID(const AID: string): Boolean;
     function CheckDeviceExists(const AID: string): TSTDevice;
   public
+    destructor Destroy; override;
     procedure LoadDevices(ADevices: TObjectList<TSTDevice>);
     function GetNewDevice: TSTDevice;
     function GetSelectedDeviceID: string;
@@ -101,13 +102,42 @@ begin
   Result := Format(Tr(AKey, ADefault), Args);
 end;
 
+function CloneDevices(ADevices: TObjectList<TSTDevice>): TObjectList<TSTDevice>;
+var
+  SourceDevice: TSTDevice;
+  TargetDevice: TSTDevice;
+begin
+  Result := TObjectList<TSTDevice>.Create(True);
+  if not Assigned(ADevices) then
+    Exit;
+
+  for SourceDevice in ADevices do
+  begin
+    TargetDevice := TSTDevice.Create;
+    TargetDevice.DeviceID := SourceDevice.DeviceID;
+    TargetDevice.Name := SourceDevice.Name;
+    TargetDevice.Addresses := Copy(SourceDevice.Addresses);
+    TargetDevice.Connected := SourceDevice.Connected;
+    TargetDevice.Paused := SourceDevice.Paused;
+    TargetDevice.LastSeen := SourceDevice.LastSeen;
+    TargetDevice.ConnectionState := SourceDevice.ConnectionState;
+    Result.Add(TargetDevice);
+  end;
+end;
+
 procedure TDeviceManagerForm.FormCreate(Sender: TObject);
 begin
-  FDevices := nil;
+  FDevices := TObjectList<TSTDevice>.Create(True);
   CreateHelpSection;
   CreatePreviewSection;
   ApplyTheme;
   InitializeUI;
+end;
+
+destructor TDeviceManagerForm.Destroy;
+begin
+  FreeAndNil(FDevices);
+  inherited;
 end;
 
 procedure TDeviceManagerForm.CreateHelpSection;
@@ -425,8 +455,12 @@ begin
 end;
 
 procedure TDeviceManagerForm.LoadDevices(ADevices: TObjectList<TSTDevice>);
+var
+  ClonedDevices: TObjectList<TSTDevice>;
 begin
-  FDevices := ADevices;
+  ClonedDevices := CloneDevices(ADevices);
+  FreeAndNil(FDevices);
+  FDevices := ClonedDevices;
   RefreshDeviceList;
 end;
 

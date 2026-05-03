@@ -19,10 +19,21 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo Running Tests...
+echo Running Core Test Suite...
 echo ========================================
+echo Core fixtures: all except Subprocess/SlowIntegration
+echo.
 cd /d "D:\_Progs\02Business\OmniSync\bin\Win64\Debug"
-OmniSyncTests.exe --exit:Continue
+OmniSyncTests.exe -r:TestStoragePaths,TestNamedPipeJsonTransport,TestRemoteProxyTunnel,TestTaskManager,TestTaskManagerSmoke,TestSyncthingManagement,TestAtomicWrite,TestAsyncLogger,TestQuickShareManager,TestScreenViewerRuntime,TestUIForms,TestTCPTransfer,TestThumbnailGenerator,TestScreenCapture,TestParallelTransfer,TestStress,TestCompatibility,TestCloudStorage,TestSyncIntegration,TestUserBehavior -b -cm:quiet -exit:Continue
+
+echo.
+echo ========================================
+echo.
+echo To run slow integration tests separately:
+echo   OmniSyncTests.exe -i:Subprocess -b -cm:quiet -exit:Continue
+echo   OmniSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
+echo   OmniSyncTests.exe -i:SlowIntegration -b -cm:quiet -exit:Continue
+echo ========================================
 
 :end
 endlocal

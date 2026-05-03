@@ -7,11 +7,10 @@ interface
 
 {$IFDEF MSWINDOWS}
 uses
-  Winapi.Windows, Winapi.Messages, System.SysUtils;
+  Winapi.Windows, Winapi.Messages, TlHelp32, System.SysUtils;
 
 const
   MUTEX_NAME = 'OmniSync_SingleInstance_Mutex';
-  OMNISYNC_WINDOW_CLASS = 'TMainForm';  // FMX 主窗口类名
   WM_SHOW_MAINFORM = WM_USER + 200;  // 与 uTrayIcon 中定义一致
 
 type
@@ -19,6 +18,7 @@ type
   private
     class var FMutexHandle: THandle;
     class function FindMainWindow: HWND;
+    class function FindExistingProcessId: DWORD; static;
   public
     class function TryLock: Boolean;
     class procedure Unlock;
@@ -35,18 +35,41 @@ var
 
 function EnumFindMainWindowProc(Wnd: HWND; lParam: LPARAM): BOOL; stdcall;
 var
-  ClassName: array[0..255] of Char;
+  ProcessID: DWORD;
 begin
   Result := True;
 
-  if GetClassName(Wnd, ClassName, Length(ClassName)) > 0 then
+  GetWindowThreadProcessId(Wnd, ProcessID);
+  if (ProcessID <> 0) and (ProcessID = DWORD(lParam)) then
   begin
-    // FMX window ClassName typically includes the form class name, so match by it
-    if Pos(OMNISYNC_WINDOW_CLASS, string(ClassName)) > 0 then
-    begin
-      GFoundMainWindow := Wnd;
-      Result := False; // stop enumeration
-    end;
+    GFoundMainWindow := Wnd;
+    Result := False; // stop enumeration
+  end;
+end;
+
+class function TSingleInstance.FindExistingProcessId: DWORD;
+var
+  Snapshot: THandle;
+  Entry: TProcessEntry32;
+  CurrentExeName: string;
+begin
+  Result := 0;
+  Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if Snapshot = INVALID_HANDLE_VALUE then
+    Exit;
+  try
+    CurrentExeName := ExtractFileName(ParamStr(0));
+    Entry.dwSize := SizeOf(Entry);
+    if not Process32First(Snapshot, Entry) then
+      Exit;
+
+    repeat
+      if (Entry.th32ProcessID <> GetCurrentProcessId) and
+         SameText(Entry.szExeFile, CurrentExeName) then
+        Exit(Entry.th32ProcessID);
+    until not Process32Next(Snapshot, Entry);
+  finally
+    CloseHandle(Snapshot);
   end;
 end;
 
@@ -73,10 +96,15 @@ begin
 end;
 
 class function TSingleInstance.FindMainWindow: HWND;
+var
+  ExistingProcessId: DWORD;
 begin
-  // Do not rely on window caption (it can be localized). Enumerate windows by class name.
+  ExistingProcessId := FindExistingProcessId;
+  if ExistingProcessId = 0 then
+    Exit(0);
+
   GFoundMainWindow := 0;
-  EnumWindows(@EnumFindMainWindowProc, 0);
+  EnumWindows(@EnumFindMainWindowProc, LPARAM(ExistingProcessId));
   Result := GFoundMainWindow;
 end;
 
@@ -84,10 +112,15 @@ class procedure TSingleInstance.BroadcastShowMessage;
 var
   TargetWnd: HWND;
 begin
-  // 使用 FindWindow 查找特定窗口，避免广播消息的安全风险
+  // 直接恢复既有实例的顶层窗口，避免依赖托盘子类化消息链是否正常。
   TargetWnd := FindMainWindow;
   if TargetWnd <> 0 then
+  begin
+    ShowWindow(TargetWnd, SW_RESTORE);
+    ShowWindow(TargetWnd, SW_SHOW);
+    SetForegroundWindow(TargetWnd);
     PostMessage(TargetWnd, WM_SHOW_MAINFORM, 0, 0);
+  end;
 end;
 
 {$ENDIF}

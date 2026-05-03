@@ -111,7 +111,7 @@ type
 implementation
 
 uses
-  System.IOUtils, System.Diagnostics
+  System.IOUtils, System.Diagnostics, UniBase.Config, uStoragePaths
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.WinInet
   {$ENDIF};
@@ -288,13 +288,13 @@ end;
 function THealthChecker.CheckSyncthing: THealthCheckResult;
 var
   Stopwatch: TStopwatch;
-  SyncthingPath: string;
   ConfigPath: string;
 begin
   Stopwatch := TStopwatch.StartNew;
   
-  // 检查 Syncthing 配置目录是否存在
-  ConfigPath := TPath.Combine(TPath.GetHomePath, 'AppData\Local\Syncthing');
+  ConfigPath := ResolveOptionalPathFromRoot(GetConfig('Syncthing.ConfigPath', ''));
+  if ConfigPath = '' then
+    ConfigPath := GetManagedSyncthingConfigPath;
   
   if TDirectory.Exists(ConfigPath) then
   begin

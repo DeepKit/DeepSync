@@ -1,5 +1,672 @@
 # OmniSync Bug 修复记录
 
+## v1.1.1-dev 托盘最小化恢复与实时任务状态刷新可见性修正 (2026-04-14)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 172 | `src/core/uTrayIcon.pas`, `src/forms/uMainForm.pas` | 点击最小化/关闭后主窗体没有稳定回到托盘；实时局域网任务长期停在旧的“最近同步”时间时，列表又缺少当前快照刷新时间，用户无法判断是空闲监听还是界面卡住 | ✅ 已修复 |
+
+### 修复详情
+
+#### #172 托盘回收不稳定，实时任务又只显示旧同步时间，导致“像没在工作” (2026-04-14)
+- **问题**:
+  - 主窗体之前只在关闭路径里尝试 `Hide + ShowBalloon`，最小化按钮并没有统一走托盘回收
+  - `TTrayIcon.Show` 也过于乐观，只做一次 `NIM_ADD` 后就把自己标成可见；若窗口句柄尚未就绪或托盘图标丢失，后续不会主动补加
+  - 另一方面，实时任务列表只显示 `LastSync`，即使 agent 快照还在持续更新，用户也只会看到一个很久以前的时间
+- **修复**:
+  - `uMainForm.pas` 新增统一的 `MinimizeToTray`，最小化和关闭现在都走同一条托盘回收路径
+  - `uTrayIcon.pas` 已补窗口句柄重绑定与托盘图标重加逻辑：`Show` 现在会先尝试 `NIM_MODIFY`，失败再回退 `NIM_ADD`
+  - 本机同步列表现在额外携带 `local_tasks` 快照刷新时间；当实时任务处于监听空闲且 `LastSync` 已较久时，会补显示一个当前的“刷新 hh:nn”
+- **结果**: 最小化/关闭会更稳定地回托盘；实时任务就算暂时没有新文件变化，列表也能同时看到“上次成功同步时间”和“当前状态刷新时间”，不再只剩一个旧时间点
+
+## v1.1.1-dev 实时局域网同步 `LastSync` 停滞与监听态文案修正 (2026-04-14)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 171 | `src/core/uTaskManager.pas`, `src/forms/uMainForm.pas`, `langs/zh-CN.ini`, `langs/en-US.ini`, `tests/TestTaskManager.pas` | 实时局域网同步的增量完成只更新进度和日志，不刷新 `LastSync`；UI 因此会长期显示旧的“最近同步”时间，并把空闲监听态误读成“卡在同步中” | ✅ 已修复 |
+
+### 修复详情
+
+#### #171 实时增量同步成功后没有推进 `LastSync`，导致 UI 一直像是停在老时间点 (2026-04-14)
+- **问题**:
+  - `TSyncCompleteHelper.HandleComplete` 之前在成功分支只会清空 `CurrentFile` 并把进度拉到 `100`
+  - 对实时任务来说，首次后台扫描结束时 `uTaskManager.pas` 会更新一次 `LastSync`
+  - 但之后每次 watcher 触发的增量同步完成都不会再推进 `LastSync`
+  - 结果就是 agent 心跳和任务快照都还在更新，UI 却一直显示旧的“最近同步 yyyy-mm-dd hh:nn”，很像任务已经卡住
+- **修复**:
+  - `uTaskManager.pas` 现已在本地同步成功完成时统一补上 `LastSync := Now`
+  - `uMainForm.pas` 与语言包同时把实时任务空闲态文案改成“监听中，等待文件变化 / Watching, waiting for changes”
+  - `tests/TestTaskManager.pas` 新增回归：实时任务启动后修改源文件，校验目标文件内容和 `LastSync` 一起前进
+- **结果**: 现在可以明确区分“任务正空闲监听”与“最近一次成功同步发生在何时”；增量同步再发生时，UI 的最近同步时间会实时向前推进
+
+## v1.1.1-dev UniBase DoQry 收口与 TaskManager 稳定性修复 (2026-04-14)
+
+### 严重 (P0) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 167 | `src/core/uSyncDatabase.pas`, `src/core/uTaskManager.pas`, `tests/TestTaskManager.pas` | `sync_tasks` 切到 `UniBase.DB.DoQry` 后，`preset_id` 在“无预设”场景会触发参数缺失 / 类型未知，导致 `CreateSyncTask` 失败，`AddLocalTask` 返回 `nil`，连带打崩 `TestTaskManager` 多个本地任务用例 | ✅ 已修复 |
+| 168 | `src/core/uSyncDatabase.pas`, `D:\_Progs\02Business\UniBase\Core\UniBase.DB.DoQry.pas`, `tests/TestTaskManager.pas`, `tests/TestTaskManagerSmoke.pas` | DoQry 的全局 prepared statement 池会在短生命周期 SQLite 连接销毁后复用失效 `TFDQuery`，后续同进程新连接执行时抛出 `Connection is not defined for []`，表现为“单测单跑通过，连跑失败” | ✅ 已修复 |
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 169 | `src/core/uTaskManager.pas`, `tests/TestTaskManager.pas` | `DeleteRemoteTask` 把“外部 Syncthing 删除失败”与“尚未真正落地到 Syncthing 的占位远程任务”混为一谈，导致刚创建的远程任务在未下发前也无法删除 | ✅ 已修复 |
+| 170 | `tests/TestTaskManager.pas`, `tests/TestTaskManagerSmoke.pas` | TaskManager 相关测试临时目录只靠时间戳命名，隔离性不足，容易放大同进程重复建连与缓存复用问题，降低回归稳定性 | ✅ 已修复 |
+
+### 修复详情
+
+#### #167 DoQry 的 `preset_id` 绑定在“无预设”场景下失败，导致本地任务创建直接返回 `nil` (2026-04-14)
+- **问题**:
+  - `BuildSyncTaskParamsJSON` 总会生成 `preset_id`
+  - 但 `CreateSyncTask` / `UpdateSyncTask` 在 `PresetID=0` 时一度改成了 `preset_id = NULL` 的 SQL 常量分支
+  - 这会让 DoQry 在绑定参数时出现 `Parameter 'preset_id' not found`，或在传 `null` 时继续触发 `Parameter [PRESET_ID] data type is unknown`
+- **修复**:
+  - `uSyncDatabase.pas` 已把 `preset_id` 统一保留为数值参数
+  - SQL 侧改为 `NULLIF(:preset_id, 0)`，由 SQLite 负责把 `0` 转成真正的 `NULL`
+  - 同时 `CreateSyncTask` 的自增主键回读也改成 SQLite `last_insert_rowid()`
+- **结果**: `AddLocalTask` 恢复稳定返回有效任务对象，`TestTaskManager` 的本地任务新增/更新/恢复链路重新打通
+
+#### #168 DoQry prepared pool 复用了失效查询对象，导致第二轮 SQLite 连接执行时报“Connection is not defined” (2026-04-14)
+- **问题**:
+  - `UniBase.DB.DoQry` 的 prepared statement pooling 是进程级全局缓存
+  - `TSyncDatabase` / `TTaskManager` 在测试与运行时会频繁创建和销毁短生命周期 SQLite 连接
+  - 旧连接释放后，池里残留的 `TFDQuery` 仍可能被下一轮执行拿到，进而抛出 `Connection is not defined for []`
+- **修复**:
+  - `uSyncDatabase.pas` 在连接建立时显式关闭当前 OmniSync SQLite 场景的 prepared pooling
+  - 并在建连前清空旧 prepared statements，避免把前一条已释放连接留下的查询对象继续复用
+- **结果**: `TestTaskManager` / `TestTaskManagerSmoke` 从“单独运行通过、组合运行失败”恢复到整组稳定通过，也顺带降低了短时连接复用带来的内存噪声
+
+#### #169 未真正落地到 Syncthing 的远程占位任务也被禁止删除 (2026-04-14)
+- **问题**:
+  - `DeleteRemoteTask` 之前只要 `FSyncthingAPI.RemoveFolder` 返回 `False` 就直接失败
+  - 但测试场景和部分 UI 场景里，远程任务可能只是先被加入内存，还没有真正写进 Syncthing `config.xml`
+- **修复**:
+  - `uTaskManager.pas` 现在会补做两层判定：
+    - 若 Syncthing 已无对应 folder，则视为“已删除”
+    - 若连 `config.xml` 都不存在，则视为“仅本地占位任务”，允许删除本地任务对象
+- **结果**: `Test_DeleteRemoteTask` 恢复通过，未落地的远程占位任务不会再被误拦截
+
+#### #170 TaskManager 测试目录改为 GUID，避免弱隔离放大连接缓存问题 (2026-04-14)
+- **问题**:
+  - `TestTaskManager` / `TestTaskManagerSmoke` 原来使用时间戳拼接临时目录
+  - 在高频连续执行下，目录名的唯一性和排障可读性都不够稳
+- **修复**:
+  - 两组测试都已改成 `TGUID.NewGuid.ToString` 生成隔离目录
+- **结果**: 回归环境更稳定，也更便于定位真正的连接/状态污染问题
+
+## v1.1.1-dev Agent 事件线程回调收口、启动等待光标收敛与托盘命令修正 (2026-04-10)
+
+### 严重 (P0) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 164 | `src/core/uSyncthingAPI.pas`, `src/agents/uAgentHost.pas` | `TSyncthingEventListenerThread` 在 agent/headless 场景下仍强制把 Syncthing 事件和错误回调 `Queue` 回主线程；对象释放、线程停止与延迟回调交叉时，仍可能继续踩出 `Invalid pointer operation / Access violation` | ✅ 已修复 |
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 165 | `src/forms/uMainForm.pas`, `OmniSync.dpr` | 首屏已经秒显，但延迟语言初始化仍会在 UI 线程里做整套运行态刷新，导致窗口出现后还长期显示等待/SQL 光标，直到任务列表返回才恢复 | ✅ 已修复 |
+| 166 | `src/core/uTrayIcon.pas`, `src/forms/uMainForm.pas`, `src/forms/uMainForm.fmx` | 托盘子类窗口过程把所有 `WM_COMMAND` 都误当成托盘命令吞掉，叠加主界面若干容器仍保留交互手势，导致点击主界面时出现异常窗体行为（卡顿、误触发放大/最大化感） | ✅ 已修复 |
+
+### 修复详情
+
+#### #164 Agent 事件线程在 headless 模式下仍延迟排队，关闭期继续留下非法指针入口 (2026-04-10)
+- **问题**:
+  - `TSyncthingEventListenerThread` 之前即使运行在 agent 中，也会把事件与错误回调统一 `TThread.Queue(Self, ...)`
+  - agent 并没有 UI 主循环语义，回调排队只会延长对象寿命交叉窗口
+  - 一旦 `TSyncthingAPI / TTaskManager / listener thread` 的销毁时序碰到排队回调，就容易继续打出 `Invalid pointer operation / Access violation`
+- **修复**:
+  - `uSyncthingAPI.pas` 现已把事件线程回调切成“可配置是否回主线程”
+  - 在 `DispatchCallbacksOnMainThread = False` 时，事件和错误会直接在监听线程内分发，不再额外排队
+  - 事件线程 `UpdateCallbacks` / `StartEventListener` / `UpdateEventListenerState` 也同步带上该分发模式
+- **结果**: agent/headless 路径不再保留一串延迟回调等主线程来清算，非法指针的高风险入口继续收窄
+
+#### #165 延迟语言初始化仍会顺手刷新整套运行态，导致首屏后继续长时间显示等待光标 (2026-04-10)
+- **问题**:
+  - 主窗体已经做到先显示，再后台初始化
+  - 但 `InitializeLanguage` 之前仍会调用完整 `ApplyLocalizedText`，顺手刷新任务列表、设备状态和摘要
+  - 这会让窗口虽然已经秒显，随后仍因主线程忙碌而长期显示等待/SQL 光标
+- **修复**:
+  - `uMainForm.pas` 现在把 `InitializeLanguage` 改成轻量文本刷新优先，只先执行 `ApplyLocalizedText(False)`
+  - 只有语言真的发生切换时，才在稍后异步补一次当前页运行态刷新
+  - 本机最新启动 trace 中，`Deferred init-language` 已从过去的 10~60 秒降到约 `1ms`
+- **结果**: 首屏后不再因为延迟语言初始化而长时间占着等待光标；任务列表和设备状态继续按异步节奏刷新
+
+#### #166 托盘窗口过程误吞普通命令，主界面交互手势又过于激进，点击窗口时容易出现异常行为 (2026-04-10)
+- **问题**:
+  - 托盘子类窗口过程之前拦截 `WM_COMMAND` 后无论是否属于托盘菜单都会直接 `Exit`
+  - 这会干扰 FMX 自身的窗口命令流，表现为点击界面后行为异常或卡顿
+  - 同时主窗体、Tab、ListBox、滚动容器仍保留默认交互手势，进一步放大误触概率
+- **修复**:
+  - `uTrayIcon.pas` 已改成只消费真正属于托盘菜单的命令，其余 `WM_COMMAND` 一律回交原窗口过程
+  - `uMainForm.pas` 已为主窗体、主标签、同步标签、功能介绍滚动区、本地/远程任务列表、设备列表等容器显式关闭交互手势
+  - 日志 memo 只保留滚动所需的 `Pan/LongTap`
+- **结果**: 主窗口命令流不再被托盘逻辑误吞；主界面点击/滚动的行为也更可控，降低“点一下就异常放大/最大化”的概率
+
+## v1.1.1-dev 重复同步抑制、设置页 Syncthing 启动补齐与关闭行为收口 (2026-04-10)
+
+### 严重 (P0) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 161 | `src/forms/uSettingsForm.pas` | 设置页异步读取设备 ID / 异步启动 Syncthing 仍直接捕获 `Self` 和窗体字段，关闭设置窗体后后台回调可能继续访问已销毁对象，留下 `Invalid pointer operation / Access violation` 风险 | ✅ 已修复 |
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 162 | `src/core/uSyncEngine.pas`, `src/core/uTaskManager.pas` | watcher 一次真实修改可能被上报成多条 `faModified`，防抖批次又不压缩重复路径，导致同一文件被重复进入增量同步；任务 `CurrentFile` 还会残留到下一个事件周期，把日志继续伪装成“同一文件反复同步” | ✅ 已修复 |
+| 163 | `src/forms/uMainForm.pas`, `src/forms/uSettingsForm.pas`, `langs/en-US.ini`, `langs/zh-CN.ini`, `src/core/uLanguageImporter.pas` | 设置页缺少显式“运行 Syncthing”入口，用户即便已手工指定目录，也无法直接在界面里拉起 Syncthing 获取机器 ID；主窗口关闭行为也未收口到托盘期望 | ✅ 已修复 |
+
+### 修复详情
+
+#### #161 设置页后台线程在窗体关闭后仍可能回写 UI，留下非法指针入口 (2026-04-10)
+- **问题**:
+  - `LoadMyDeviceIDAsync` 与 `BtnRunSyncthingClick` 的后台线程直接捕获了 `Self`
+  - 回到主线程后还会继续读 `FEditMyDeviceID / FLblBtnRunSyncthing`
+  - 只要设置页已经被关闭或释放，这条回调就可能踩到悬空窗体
+- **修复**:
+  - `uSettingsForm.pas` 已补上和主窗体同类的 `ISettingsFormAsyncRef`
+  - 后台线程不再直接回写 `Self`，统一经由安全异步引用回到仍然存活的窗体
+  - 窗体销毁时会显式 `DetachAsyncRef`
+- **结果**: 设置页读取机器 ID / 启动 Syncthing 的异步路径不再把关闭期 UI 当成有效对象使用
+
+#### #162 同一路径的修改事件在一个防抖批次内不去重，日志和复制会显得反复执行 (2026-04-10)
+- **问题**:
+  - 原生 watcher 和轮询 watcher 都可能为一次真实保存抛出多条 `modified`
+  - 防抖线程之前只是简单累积 `FChangeBuffer`
+  - 即使目标端已经在第一条事件后同步完成，后续同路径事件仍会继续进入增量处理
+  - 同时 `CurrentFile` 没有在同步完成后清空，会把下一轮摘要继续显示成上一个文件名
+- **修复**:
+  - `uSyncEngine.pas` 新增防抖批次级别的 `CompactFileChanges`
+  - 同一路径的 `added/modified/deleted` 现在会先折叠成一个净变化后再交给 `ExecuteIncremental`
+  - `uTaskManager.pas` 已在同步完成后主动清空任务 `CurrentFile`
+- **结果**: 同一文件的一次保存不再更容易演变成多次“同步已修改”日志；日志文件名也不会继续残留上一次的值
+
+#### #163 设置页缺少一键启动 Syncthing，关闭行为也没有回到托盘期望 (2026-04-10)
+- **问题**:
+  - 仅允许填写 `Syncthing.Path` 但没有“运行”入口，外测时很难验证路径是否可用
+  - 用户需要先把 Syncthing 拉起、再读取机器 ID，之前必须脱离 OmniSync 手工完成
+  - 主窗口关闭行为也需要继续朝“点 X 回托盘、托盘菜单显式退出”收口
+- **修复**:
+  - `uSettingsForm.pas` 已补 `运行` 按钮，并在启动成功后立即刷新机器 ID
+  - 设备 ID 读取会优先走用户配置的 `Syncthing.Path`
+  - `uMainForm.pas` 已将窗口关闭路径改成优先隐藏并保留后台进程，托盘菜单单独承担真正退出
+- **结果**: 设置页现在具备“指定目录 -> 运行 Syncthing -> 获取机器 ID”的完整闭环；关闭逻辑也已按托盘行为收口，等待继续外机视觉验收
+
+## v1.1.1-dev 启动收口、Syncthing 挂接修复与实时扫描峰值内存收敛 (2026-04-09)
+
+### 严重 (P0) — 3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 155 | `src/agents/uAgentHost.pas`, `src/forms/uMainForm.pas`, `tests/TestAgentIPC.pas`, `tests/TestAgentIPC_Smoke.dpr` | `OmniSync.Agent.exe` 启动时仍会过早触发本地任务恢复与运行态读取，导致首次启动阶段更重，且关闭/重建路径下仍可能踩到 `Invalid pointer operation / Access violation` | ✅ 已修复 |
+| 156 | `OmniSync.dpr`, `src/forms/uMainForm.pas` | 首次启动仍在主窗体出现前同步导语言包、刷新运行态和探测后台服务，外部机器上会表现成“程序启动后很久才看到主界面” | ✅ 已修复 |
+| 157 | `src/core/uTaskManager.pas`, `src/core/uSyncthingAPI.pas`, `src/core/uSyncthingProcess.pas`, `src/forms/uSettingsForm.pas`, `tests/TestAgentIPC_Smoke.dpr` | 用户已经手工安装并运行 Syncthing，且设置了 `Syncthing.Path`/目录后，程序仍可能忽略该配置，继续按托管路径探测，并误报“没有运行 syncthing” | ✅ 已修复 |
+
+### 高 (P1) — 3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 158 | `src/forms/uMainForm.pas` | 同步过程中每次任务状态刷新都整块重建本地任务列表，导致 UI 闪烁、鼠标光标跟着反复闪烁 | ✅ 已修复 |
+| 159 | `src/forms/uMainForm.pas`, `langs/en-US.ini`, `langs/zh-CN.ini` | 实时同步日志把具体文件名洗成 `...`，同时 `功能介绍` 页卡片过窄导致说明文字溢出，用户既看不清同步对象，也看不清功能介绍 | ✅ 已修复 |
+| 160 | `src/core/uTaskManager.pas`, `src/core/uSyncEngine.pas` | 虽然实时任务已经先启 watcher，但每个任务仍会立刻并发跑一轮后台补偿全量扫描，并预载大量 `file_states`，拆成 Agent 后峰值内存依然偏高 | ✅ 已修复 |
+
+### 修复详情
+
+#### #155 Agent 启动阶段仍会抢先恢复任务，导致启动期/关闭期继续踩运行态生命周期边界 (2026-04-09)
+- **问题**:
+  - Agent 进程刚启动时，部分路径仍会提前创建 `TTaskManager`
+  - 这会顺手带出本地任务恢复与运行态读取
+  - 当 UI/Agent 关闭顺序、IPC 探测或重建时序叠在一起时，就容易把旧运行态拖进新生命周期，留下 `Invalid pointer operation / Access violation`
+- **修复**:
+  - `uAgentHost.pas` 收口为真正的“被动懒附着”模式
+  - 在收到真正的 Agent 命令前，不再自动恢复本地实时任务，也不再抢先 warmup Syncthing
+  - `uMainForm.pas` 也同步移除了会在首屏初始化里顺手刷新运行态的路径
+- **结果**: Agent 现在更接近纯后台 authority，而不是“启动就先把旧运行态全拖起来”；`TestAgentIPC_Smoke.dpr` 已继续通过
+
+#### #156 首屏出现前仍串了语言导入与运行态刷新，导致“第一次启动卡很久才见到窗口” (2026-04-09)
+- **问题**:
+  - 启动主窗体前还在同步导入语言包
+  - `FormCreate` 里又会顺手触发运行态刷新、任务页刷新与 Agent/Syncthing 探测
+  - 对外部分发机器尤其明显，看起来就像程序没起来
+- **修复**:
+  - `OmniSync.dpr` 不再在 `CreateForm` 之前执行同步 `ImportLanguageFiles`
+  - `uMainForm.pas` 里的首屏本地化初始化改成“先上界面，再异步刷新后台状态”
+  - 首屏阶段只保留轻量占位状态，Agent 连接与任务页刷新放到后续异步路径
+- **结果**: 主界面会更早出现，后台连接与状态刷新改到首屏之后继续跑
+
+#### #157 用户显式配置了外部 Syncthing，但运行时仍可能忽略该实例并误报未运行 (2026-04-09)
+- **问题**:
+  - `Syncthing.Path` / `Syncthing.ConfigPath` / `Syncthing.BaseURL` 之前没有在所有运行态入口里真正一致生效
+  - 一旦机器上已有独立 Syncthing，程序仍可能继续按托管配置探测
+  - 就算用户手工指定了目录，也可能因为进程路径比对过严、API key/BaseURL 未采纳而挂接失败
+- **修复**:
+  - `uTaskManager.pas` 在创建时就正式读取并应用三项 Syncthing 配置
+  - `uSyncthingAPI.pas` 已从候选 `config.xml` 自动采纳 API key 与 GUI/BaseURL
+  - `uSyncthingProcess.pas` 放宽了“已有运行实例”的回退判定
+  - `uSettingsForm.pas` 读取本机设备 ID 时不再构造假的遮罩地址
+- **结果**: 外部已运行的 Syncthing 现在可以按用户配置真正挂接，而不是继续被托管路径覆盖
+
+#### #158 本地任务列表按整页重建，实时同步期间 UI 闪烁明显 (2026-04-09)
+- **问题**:
+  - 同步状态或进度一变，主界面就会 `Clear + rebuild` 整块本地任务列表
+  - FMX 在这种高频重建下会触发布局重排与鼠标光标闪烁
+- **修复**:
+  - `uMainForm.pas` 改成按 `taskId` 原位更新现有任务控件
+  - 只有真正新增/删除任务时才调整列表结构
+- **结果**: 同步过程中列表稳定很多，鼠标闪烁问题显著下降
+
+#### #159 日志不显示具体文件名，功能介绍卡片文字溢出 (2026-04-09)
+- **问题**:
+  - 实时同步日志为了统一摘要，误把具体文件名替成了 `...`
+  - 功能介绍页卡片宽度偏保守，长文本会直接顶出卡片边界
+- **修复**:
+  - `uMainForm.pas` 恢复 `SyncEngine.RealtimeFileAdded/Modified/Deleted` 的具体文件名显示
+  - 同时放宽 `功能介绍` 页卡片与文本布局宽度
+- **结果**: 日志重新具备可读性，介绍卡片也不再出现明显溢出
+
+#### #160 实时任务补偿扫描并发启动，Agent 峰值内存仍被大目录全量扫描拉高 (2026-04-09)
+- **问题**:
+  - 当前实时任务流程是“先启动 watcher，再跑后台补偿扫描”
+  - 这条思路本身没错，但多个实时任务会同时进入 `ExecuteThrottled`
+  - 每个扫描又可能预载一大批 `file_states` 到内存，导致 Agent 峰值工作集仍然偏高
+- **修复**:
+  - `uTaskManager.pas` 现在会把实时任务的启动补偿扫描串行化，并增加短暂延后，优先让 watcher 先接管实时变更
+  - `uSyncEngine.pas` 为节流背景扫描引入更低的 `file_states` 预载上限，超过阈值时直接跳过预载，优先保内存
+- **结果**: 背景补偿扫描仍然保留，但不再多任务同时把目录快照和 DB 状态图一起堆上来；这为下一步接入 `USN Journal / tombstone / overflow fallback` 继续降扫描打下了第一层基础
+
+
+## v1.1.1-dev named-pipe handler 异常兜底与 viewer 错误透传收尾 (2026-04-05)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 153 | `src/core/uNamedPipeJsonTransport.pas`, `Tests/TestNamedPipeJsonTransport.pas`, `Tests/OmniSyncTests.dpr` | 共享 named-pipe server 当前虽然已补过重连窗口重试，但 request handler 一旦抛异常，server 仍可能直接断在处理线程里，client 侧看到的是空响应或后续请求失联；底层 transport 还缺正式“异常 -> JSON error response”合同 | ✅ 已修复 |
+| 154 | `src/forms/uScreenViewerForm.pas`, `langs/en-US.ini`, `langs/zh-CN.ini`, `src/core/uLanguageImporter.pas`, `Tests/TestAgentIPC.pas` | viewer 已优先切到 `ScreenAgent` 托管链路，但当 agent 侧启动失败且本地没有 fallback API 时，窗体最终仍统一报成 `APINotInitialized`，把真正的 `ScreenAgent` 启动错误掩盖掉；即使存在 fallback，也缺少明确“agent 失败后已回退本地 runtime”的用户可见日志 | ✅ 已修复 |
+
+### 修复详情
+
+#### #153 named-pipe handler 抛异常时会留下空响应，并可能打断后续 server 循环 (2026-04-05)
+- **问题**:
+  - `uNamedPipeJsonTransport.pas` 之前虽然已经补了 client 侧重连窗口重试
+  - 但 server 侧仍默认假设 request handler 成功返回
+  - 只要 handler 内部抛异常，这条请求就会直接断在 server 线程里
+  - client 侧收到的要么是空响应，要么是后续请求无法继续处理的假象
+- **修复**:
+  - `uNamedPipeJsonTransport.pas` 现已引入基于 `uOmniIPC` 的统一错误响应构造
+  - 每条请求的 handler 调用都被包进异常保护，若抛异常则稳定返回 JSON error response
+  - server loop 外层也补了额外兜底，避免单条请求异常直接把整个服务循环打穿
+  - `Tests/TestNamedPipeJsonTransport.pas` 新增 round-trip 与 handler-exception 两条回归，并接入 `Tests/OmniSyncTests.dpr`
+- **结果**: 共享 named-pipe transport 现在已具备正式的“异常可见化”合同；本轮重新验证 `TestNamedPipeJsonTransport = 2/2`，且组合回归 `55/55` 继续通过
+
+#### #154 viewer 在无本地 fallback 时会把 `ScreenAgent` 原始启动错误掩盖成 `APINotInitialized` (2026-04-05)
+- **问题**:
+  - `uScreenViewerForm.pas` 已优先使用 `ScreenAgent` 托管的 viewer start/status/frame IPC
+  - 但当 `ConnectToDeviceViaScreenAgent` 失败后，后续路径仍会落回通用“本地 API 未就绪”分支
+  - 如果当前根本没有可用的本地 fallback API，用户最终看到的会是 `APINotInitialized`
+  - 这样真正有价值的 `ScreenAgent` 失败原因就被掩盖了；而在存在 fallback 的情况下，用户也看不到“agent 已失败、当前已转回本地 runtime”的明确信号
+- **修复**:
+  - `uScreenViewerForm.pas` 新增 `PresentViewerConnectError`
+  - `ConnectToDeviceViaScreenAgent` 现在会保留 `ScreenAgent` 原始失败信息到 `FAgentLastError`
+  - `ConnectToDevice` 在没有本地 fallback API 时会优先展示这条 agent 错误，而不再统一改写成 `APINotInitialized`
+  - 若本地 fallback API 可用，则会写入 `ScreenAgentViewerStartFailedFallbackFmt` 日志后继续回退到本地 runtime
+  - `langs/en-US.ini` / `langs/zh-CN.ini` 已补对应文案，`uLanguageImporter.pas` 也把 `LANG_IMPORT_VERSION` 升到 `2.5`
+- **结果**: viewer 现在能更准确地向用户暴露“到底是 `ScreenAgent` 启动失败，还是仅仅回退到了本地 runtime”；本轮重新验证 `TestAgentIPC = 12/12`、组合回归 `55/55` 与 `TestAgentIPC_Smoke.dpr = PASS`
+
+## v1.1.1-dev 分享窗体 `TSyncthingAPI` 所有权继续收口 (2026-04-05)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 152 | `src/forms/uScreenShareForm.pas`, `Tests/TestUIForms.pas` | 分享窗体当前仍运行在主 UI 进程里，但 `SetSyncthingAPI` 直接借用主窗体传入的 `TSyncthingAPI`；如果主窗体本地 API 先重连、替换或进入关闭流程，分享窗体后续刷新设备、开始本地广播或打开 viewer 时仍可能踩到外部实例寿命边界 | ✅ 已修复 |
+
+### 修复详情
+
+#### #152 分享窗体直接借用主窗体 `TSyncthingAPI`，关闭顺序与重连路径下会留下悬空借用风险 (2026-04-05)
+- **问题**:
+  - `uScreenShareForm.pas` 的 `SetSyncthingAPI` 之前只是把外部 `TSyncthingAPI` 指针直接存进 `FSyncthingAPI`
+  - 该窗体随后又会用它做 `RefreshConnectedDevices`、本地 broadcaster 创建与 viewer 打开前的 relay/address 判定
+  - 只要主窗体那份本地 API 先重连、替换，或进入关闭流程，分享窗体后续路径就仍可能踩到外部实例寿命边界
+- **修复**:
+  - `uScreenShareForm.pas` 新增 `ReplaceSyncthingAPI` 与等价配置判定
+  - `SetSyncthingAPI` 现会克隆 `BaseURL / ApiKey / ConfigPath / MaxRetries / RetryDelayMs` 到分享窗体自持的本地 `TSyncthingAPI`
+  - `RefreshConnectedDevices`、`BtnStartStopClick` 与 `BtnConnectClick` 现在都会先确保这份本地 API 已连接，再继续设备探测、广播或观看建链
+  - 为避免在本地 broadcaster 仍在运行时误替换 runtime 正在使用的 API，当前若已持有等价配置，或本地 broadcaster 仍活着，则不会强行替换
+  - `Tests/TestUIForms.pas` 新增 `Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration`，锁定“分享窗体持有自己的配置快照，而不会跟随外部实例后续变更漂移”
+- **结果**: 分享窗体现在已不再依赖主窗体传入 API 的寿命；在 broadcaster/viewer 运行时仍暂留主 UI 的过渡阶段，关闭顺序与重连路径下的悬空借用风险已继续下降。本轮重新验证 `TestUIForms = 39/39`、`TestUIForms + TestAgentIPC = 46/46`
+
+## v1.1.1-dev viewer `TSyncthingAPI` 所有权继续收口 (2026-04-05)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 151 | `src/forms/uScreenViewerForm.pas`, `Tests/TestUIForms.pas` | viewer 当前仍运行在主 UI 进程里，但 `SetSyncthingAPI` 直接借用外部传入的 `TSyncthingAPI`；一旦主窗体/分享窗体先释放或替换该实例，viewer 后续连接或析构就会落到悬空引用或双重释放风险 | ✅ 已修复 |
+
+### 修复详情
+
+#### #151 viewer 直接借用外部 `TSyncthingAPI`，关闭顺序下会留下悬空引用/双重释放风险 (2026-04-05)
+- **问题**:
+  - `uScreenViewerForm.pas` 的 `SetSyncthingAPI` 之前只是把外部 `TSyncthingAPI` 指针直接存进 `FSyncthingAPI`
+  - 当前 viewer 仍暂留在主 UI，常见调用方又正是 `uMainForm.pas` / `uScreenShareForm.pas` 这类会独立析构或切换自己 API 实例的对象
+  - 这样一来，只要外部先释放或替换传入 API，viewer 后续 `ConnectToDevice`、`FormDestroy` 或新建 `TSyncScreenShare` 时，就可能命中悬空借用，甚至形成双重释放
+- **修复**:
+  - `uScreenViewerForm.pas` 新增 `ReplaceSyncthingAPI`
+  - `SetSyncthingAPI` 现会克隆 `BaseURL / ApiKey / ConfigPath / MaxRetries / RetryDelayMs` 到 viewer 自持的本地 `TSyncthingAPI`
+  - `FormDestroy` 现会释放这份本地 `FSyncthingAPI`；`ConnectToDevice` 也会先确保本地 API 已连接，再继续 viewer 建链
+  - `Tests/TestUIForms.pas` 新增 `Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration`，锁定“viewer 持有自己的配置快照，而不会跟随外部实例后续变更漂移”
+- **结果**: viewer 现在已不再依赖主窗体/分享窗体传入 API 的寿命；在 viewer 运行时仍暂留主 UI 的过渡阶段，关闭顺序下的悬空引用与双重释放风险已继续下降。本轮重新验证 `TestUIForms = 38/38`、`TestUIForms + TestAgentIPC = 45/45`
+
+## v1.1.1-dev viewer 日志桥关闭期生命周期收口 (2026-04-05)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 150 | `src/forms/uScreenShareForm.pas`, `Tests/TestUIForms.pas` | viewer 窗体由 `Application` 持有、可独立于分享窗体继续存在，但 `OnExternalLog` 仍直接指向 `TScreenShareForm.HandleScreenShareLog`；如果分享窗体先析构，viewer 后续日志就可能打到已释放对象，形成关闭期悬空方法指针风险 | ✅ 已修复 |
+
+### 修复详情
+
+#### #150 分享窗体先关闭时，viewer 仍可能把日志回调到已释放对象 (2026-04-05)
+- **问题**:
+  - `uScreenShareForm.pas` 通过 `TScreenViewerForm.Create(Application)` 拉起 viewer
+  - 这意味着 viewer 可以在分享窗体关闭后继续存活
+  - 但创建时又会把 `ViewerForm.OnExternalLog` 直接指向 `TScreenShareForm.HandleScreenShareLog`
+  - 一旦分享窗体先析构、viewer 后续再产生日志，就会留下关闭期悬空方法指针风险
+- **修复**:
+  - `uScreenShareForm.pas` 现已新增 viewer 跟踪表
+  - 创建 viewer 时会注册 `FreeNotification`，viewer 自己关闭时自动从跟踪表移除
+  - 分享窗体析构时会逐个清空这些 viewer 的 `OnExternalLog`，并拆掉对应 `FreeNotification`
+  - `Tests/TestUIForms.pas` 新增 `Test_ScreenShareForm_Destroy_DetachesViewerLogBridge`，锁定这条关闭期约束
+- **结果**: viewer 仍可维持当前“独立于分享窗体存在”的交互，但日志桥已经不会在分享窗体析构后继续指向失效对象；本轮重新验证 `TestUIForms = 37/37`、`TestUIForms + TestAgentIPC = 44/44`
+
+## v1.1.1-dev ScreenAgent 失联收口与 IPC 重连补强 (2026-04-05)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 148 | `src/core/uAgentSupervisor.pas`, `src/forms/uScreenShareForm.pas`, `langs/en-US.ini`, `langs/zh-CN.ini`, `Tests/TestAgentIPC.pas` | 当 `ScreenAgent` 代理托管广播过程中异常退出时，分享屏幕窗体仍会沿旧轮询路径继续查状态/事件；结果是 UI 可能为了“继续拿状态”又把后台进程悄悄重新拉起，用户看到的是一段已经换过 runtime 的假连续广播状态 | ✅ 已修复 |
+| 149 | `src/core/uNamedPipeJsonTransport.pas`, `Tests/TestAgentIPC.pas` | 命名管道 client 只 `WaitNamedPipe` 一次；server 每处理完一条请求都会销毁旧实例再建新实例，两次请求间的极短窗口会直接抛 `System Error. Code: 2`，导致组合回归与快节奏 IPC 偶发误报“系统找不到指定的文件” | ✅ 已修复 |
+
+### 修复详情
+
+#### #148 `ScreenAgent` 中途失联时，分享屏幕窗体可能被轮询路径悄悄重新拉起后台进程 (2026-04-05)
+- **问题**:
+  - `uScreenShareForm.pas` 在 agent-managed 广播中会持续轮询 `screen.events.poll` 与 `screen.broadcast.get-status`
+  - 之前事件轮询走的是 `TryPollScreenEvents`
+  - 而它内部会 `EnsureScreenAgentRunning`
+  - 结果是一旦 `ScreenAgent` 在广播过程中异常退出，UI 后续一次“只是继续看事件/状态”的轮询就可能把后台进程重新拉起，掩盖真正的失联事实
+- **修复**:
+  - `uAgentSupervisor.pas` 新增 `TryPollScreenEventsIfRunning`
+  - `uScreenShareForm.pas` 的事件轮询与状态定时器改为只探测仍然存活的后台实例；若广播过程中的 `ScreenAgent` 已不可用，则走 `HandleScreenAgentUnavailable`
+  - `uScreenShareForm.pas` 现会清空 `FLastScreenAgentEventSequence`、退出分享态、关闭状态轮询定时器，并写入 `ScreenAgentUnavailable` / `ScreenAgentUnavailableFmt`
+  - `langs/en-US.ini` / `langs/zh-CN.ini` 已补对应本地化文案
+  - `Tests/TestAgentIPC.pas` 新增 `ScreenAgentLazyEventPollDoesNotAutoStartProcess`，锁定 lazy event poll 不会偷拉起后台进程
+- **结果**: agent-managed 广播现在会把“后台进程真的消失了”明确暴露成一条正式状态，而不是被轮询路径悄悄掩盖；定向回归已更新为 `TestAgentIPC = 7/7`、`TestUIForms + TestAgentIPC = 43/43`
+
+#### #149 named-pipe server 在两次请求间重建实例时，client 会误报“找不到指定的文件” (2026-04-05)
+- **问题**:
+  - `uNamedPipeJsonTransport.pas` 的 client 侧 `Call` 之前只执行一次 `WaitNamedPipe`
+  - 但当前 server 实现是“处理一条请求 -> 关闭当前实例 -> 再创建下一实例”
+  - 在这段极短的实例重建窗口里，Windows 会直接返回 `ERROR_FILE_NOT_FOUND (2)`，而不是帮忙等待到下一实例出现
+  - 因而 `TestUIForms + TestAgentIPC` 这种组合回归里，会偶发把正常 IPC 链路误报成“系统找不到指定的文件”
+- **修复**:
+  - `uNamedPipeJsonTransport.pas` 的 client 侧 `Call` 现已改为在总超时窗口内循环重试
+  - 对 `ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY / ERROR_SEM_TIMEOUT` 采用短间隔等待，而不是第一次失败就立刻向上抛异常
+  - 这样即使 server 正处于“上一实例刚关、下一实例尚未创建”的瞬间，快节奏调用也能自然跨过去
+- **结果**: 共享 named-pipe IPC 现在对 server 实例短窗口切换更稳，组合回归已恢复稳定通过；本轮重新验证 `TestAgentIPC = 7/7`、`TestUIForms + TestAgentIPC = 43/43`
+
+## v1.1.1-dev ScreenAgent 按需启动继续收口 (2026-04-05)
+
+### 中 (P2) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 147 | `src/core/uAgentSupervisor.pas`, `src/forms/uScreenShareForm.pas`, `src/forms/uMainForm.pas`, `Tests/TestAgentIPC.pas` | 虽然 `ScreenAgent` 已能接管 broadcaster，但主界面一打开分享屏幕窗体就会先查广播状态并顺手拉起 `OmniSync.ScreenAgent.exe`；这让“按需启动”实际上退化成“只要打开窗体就常驻” | ✅ 已修复 |
+
+### 修复详情
+
+#### #147 打开分享屏幕窗体会提前拉起 `ScreenAgent`，偏离按需启动目标 (2026-04-05)
+- **问题**:
+  - `uScreenShareForm.pas` 打开后会执行 `RefreshFromScreenAgentStatus`
+  - 该路径原先直接调用 `TryGetScreenBroadcastStatus`
+  - 而 `TryGetScreenBroadcastStatus` 内部会 `EnsureScreenAgentRunning`
+  - 结果是用户只是打开分享屏幕窗体看设备列表，`OmniSync.ScreenAgent.exe` 也会被提前拉起
+- **修复**:
+  - `uAgentSupervisor.pas` 新增 `TryGetScreenBroadcastStatusIfRunning`
+  - `uScreenShareForm.pas` 改为在初始化/刷新时只探测“已运行实例”的广播状态，不再为了读状态自动启动后台进程
+  - `uMainForm.pas` 打开分享屏幕窗体时也不再先调用 `EnsureScreenAgentServiceReady`，而只初始化 supervisor；真正开始广播时仍沿用现有 `screen.broadcast.start` 懒启动路径
+  - `Tests/TestAgentIPC.pas` 新增 `ScreenAgentLazyStatusQueryDoesNotAutoStartProcess`，锁定这个 lazy 行为
+- **结果**: `ScreenAgent` 更接近真正的“开始分享时才启动”；如果后台实例已经存在，分享屏幕窗体仍会恢复它的广播状态。定向回归已更新为 `TestAgentIPC = 6/6`、`TestUIForms + TestAgentIPC = 42/42`
+
+## v1.1.1-dev `TestUIForms` 本地化断言稳定化 (2026-04-05)
+
+### 中 (P2) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 146 | `Tests/TestUIForms.pas` | `uMainForm` 新增的 `ui-mock` 回归把按钮标题与任务概览片段写死成英文；当前主界面实际已走语言包/中文 fallback，导致测试把正常的本地化输出误判成功能回退 | ✅ 已修复 |
+
+### 修复详情
+
+#### #146 `TestUIForms` 把本地化输出误判成主界面回归 (2026-04-05)
+- **问题**:
+  - `Test_MainForm_LocalTaskListItem_BuildsFiveButtons`
+  - `Test_MainForm_LocalTaskListItem_RunningTask_UsesPauseCaption`
+  - `Test_MainForm_BuildLocalTaskOverviewText_PrefersActiveRealtimeTask`
+  - 以上 3 个 `uMainForm` `ui-mock` 用例直接断言 `Source / Target / Start / Pause / Total 2 / Running 1`
+  - 但产品代码已经统一走语言包或中文 fallback，因此在当前测试环境下会得到本地化字符串，测试随即误报失败
+- **修复**:
+  - `Tests/TestUIForms.pas` 新增语言包读取 helper，直接从 `langs/en-US.ini` / `langs/zh-CN.ini` 加载已知键值
+  - 相关断言改为“匹配任一已知本地化结果”，并对格式化摘要文本使用语言包模板而不是测试源码中的硬编码文案
+  - 同时避免在测试单元里继续嵌入非 ASCII fallback 文本，绕开单元文件编码差异导致的额外误判
+- **结果**: `TestUIForms` 对 `uMainForm` 这组 `ui-mock` 断言已恢复为语言无关约束；`TestUIForms = 36/36`、`TestUIForms + TestAgentIPC = 41/41` 通过，后续同类 UI 回归可继续沿用这一模式
+
+## v1.1.1-dev ScreenAgent 状态同步与 viewer 日志聚合继续收口 (2026-04-05)
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 145 | `src/forms/uScreenShareForm.pas`, `src/forms/uScreenViewerForm.pas`, `Tests/TestUIForms.pas` | 前一轮虽然已把 broadcaster 交给 `ScreenAgent` 托管，但分享屏幕窗体仍没有真正消费 `screen.events.poll` / 最新广播状态；同时 viewer 侧日志仍停在本地空处理，主界面 `屏幕共享` 分类页只能看到 broadcaster 一侧链路，导致“日志聚合已接通”仍差最后一截 | ✅ 已修复 |
+
+### 修复详情
+
+#### #145 ScreenAgent 状态没有真正回灌到 UI，viewer 日志也没有回流到主界面 (2026-04-05)
+- **问题**:
+  - `uScreenShareForm.pas` 里上一轮已经声明了 `PollScreenAgentEvents / ApplyScreenAgentStatusToControls / RefreshFromScreenAgentStatus`
+  - 但这些方法还没有正式落地，导致 `ScreenAgent` 虽然能维护广播状态和事件，分享屏幕窗体却不会真正消费它们
+  - 同时 `uScreenViewerForm.pas` 的 `HandleLog` 仍是空实现；用户从分享窗体打开 viewer 后，观看端 `TSyncScreenShare` 的日志不会再回到 `ScreenShareForm -> MainForm` 聚合链
+- **修复**:
+  - `uScreenShareForm.pas` 已补齐 `screen.broadcast.get-status` 与 `screen.events.poll` 的轮询消费，并把广播端 FPS/码率、捕获源、音频/光标开关重新回填到本地窗体和浮动工具条
+  - 新增 `FApplyingScreenAgentState` 作为静默回填护栏，避免在 UI 应用远端状态时又触发 `ComboSource`、帧率/画质滑杆、工具栏光标开关反向重复发 IPC
+  - `uScreenViewerForm.pas` 已新增对外日志回调；`uScreenShareForm.pas` 创建 viewer 时会把这条日志回调重新接回 `HandleScreenShareLog`
+  - `Tests/TestUIForms.pas` 新增 `Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog`，锁定 viewer 最小日志回流约束
+- **结果**: `ScreenAgent` 的广播状态与事件现在不再只是“后台进程内部维护”；分享屏幕窗体已经会正式消费它们，viewer 侧日志也开始重新进入主界面 `屏幕共享` 聚合链。剩余重点已更集中到 viewer runtime 真正外移与真实双机验收，而不是“日志还回不来”
+
+## v1.1.1-dev Agent / ScreenAgent authority 继续收口 (2026-04-04)
+
+### 高 (P1) — 7 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 138 | `src/forms/uMainForm.pas`, `src/core/uOmniIPC.pas`, `src/core/uAgentSupervisor.pas`, `src/agents/uAgentHost.pas` | 主界面虽已有 Agent 读链路，但本机/远程任务 CRUD、启停、导入、设备增删与 Syncthing warmup 仍大面积直接写本地 `TTaskManager`，三进程迁移继续卡在“只能读不能写” | ✅ 已修复 |
+| 139 | `src/agents/uAgentHost.pas` | 第二批 Agent 写命令初版漏引 `TLocalTaskData` / `TRemoteTaskData` 所在单元，且 JSON 解析函数没有把 `Result` 置回 `True`；测试工程又不会编到 Agent Host，导致问题被隐藏 | ✅ 已修复 |
+| 140 | `src/forms/uDeviceManagerForm.pas`, `Tests/TestUIForms.pas` | 设备管理窗体直接借用外部 `TObjectList<TSTDevice>`；调用方释放快照后，窗体继续读取会留下悬空设备对象风险 | ✅ 已修复 |
+| 141 | `src/forms/uMainForm.pas`, `src/core/uOmniIPC.pas`, `src/core/uAgentSupervisor.pas`, `src/agents/uAgentHost.pas`, `tests/TestAgentIPC.pas` | 三进程迁移后 Agent 虽已覆盖本机/远程任务写命令，但云任务仍只有只读快照，没有正式 `add/update` 写路径，导致 “Agent 独占全部任务 authority” 仍差一段 | ✅ 已修复 |
+| 142 | `src/forms/uMainForm.pas` | 主界面剩余设备/屏幕共享/代理路径仍借 `FTaskManager.SyncthingAPI`，UI 进程职责没有真正继续收窄 | ✅ 已修复 |
+| 143 | `src/forms/uMainForm.pas` | Agent authority 已切稳后，主窗体里仍残留一批未接线的 `TTaskManager` 字段/初始化/事件处理器与本地日志兼容代码；这些死代码会持续制造“UI 里还有第二份 runtime”的错觉，也让资源释放路径更难收口 | ✅ 已修复 |
+| 144 | `src/forms/uScreenShareForm.pas`, `src/core/uOmniIPC.pas`, `src/core/uAgentSupervisor.pas`, `src/agents/uScreenAgentHost.pas`, `tests/TestAgentIPC.pas`, `tests/TestAgentIPC_Smoke.dpr` | `ScreenAgent` 虽然已经能被拉起并响应 `sys.ping / sys.get-info / sys.stop`，但真正的“分享屏幕”广播 runtime 仍完整跑在 UI 进程里；结果是第三进程还只是占位骨架，屏幕采集/编码/桥接重负载并未真正迁走 | ✅ 已修复 |
+
+### 修复详情
+
+#### #138 主界面常规任务/设备流仍直接写本地 `TTaskManager`，Agent 只能读不能写 (2026-04-04)
+- **问题**:
+  - `uMainForm.pas` 前一轮虽然能通过 Agent 读快照
+  - 但本机同步任务创建/编辑/启停/删除、远程同步创建/导入/启停/删除、设备增删与启动期 warmup 仍主要直接写本地 runtime
+  - 这让“三进程里 Agent 独占任务/设备写入”无法真正成立
+- **修复**:
+  - `uOmniIPC.pas` 新增 `agent.task.add-local / update-local / add-remote / update-remote / start / stop / delete`、`agent.device.add / remove`、`agent.syncthing.warmup`
+  - `uAgentHost.pas` / `uAgentSupervisor.pas` 接上对应命令与结构化调用
+  - `uMainForm.pas` 把常规任务/设备写路径统一改为“优先 Agent，失败时才回退本地 runtime”，并在写成功后失效 Agent 快照缓存
+- **结果**: 主界面常规同步/设备交互现已具备正式 Agent 写路径；后续收尾已从“补写命令”转向“删主窗体残片 + 收最后一段 ScreenAgent runtime”
+
+#### #138 补充：屏幕共享/代理拉起本地 runtime 时，会顺手恢复持久化本机任务 (2026-04-04)
+- **问题**:
+  - 在 `uMainForm.pas` 里，只要为了屏幕共享或代理调用 `InitializeTaskManager`
+  - 就会无条件执行 `RestorePersistedLocalTasks`
+  - 这意味着主 UI 明明只是想拿一个本地 `TSyncthingAPI`，却会顺手重新变回“本机任务执行者”
+- **修复**:
+  - `EnsureTaskManagerReady` 改为区分“轻量 runtime”与“任务 fallback runtime”
+  - 主进程为了屏幕共享/代理创建本地 `TTaskManager` 时，不再自动恢复本机任务
+  - 只有 Agent 真不可用且 UI 明确需要回退到本地任务流时，才会显式恢复持久化任务
+- **结果**: 主进程残留的本地 runtime 现在更接近“兼容层”而不是第二个任务真相源；常规 UI 状态与任务流也不会因为打开屏幕共享又退回旧架构
+
+#### #139 Agent Host 第二批写命令未真正编译过，且 payload 解析永远失败 (2026-04-04)
+- **问题**:
+  - `uAgentHost.pas` 新增 `ParseLocalTaskData / ParseRemoteTaskData` 时漏引 `uNewLocalTaskForm` / `uNewRemoteTaskForm`
+  - 三个解析函数也没有在成功路径返回 `True`
+  - 由于 `tests\build_tests.bat` 不会编到 `OmniSync.Agent.dpr`，该问题最初没有暴露
+- **修复**:
+  - 补齐 DTO 所在单元引用
+  - 解析函数改为 `Default(...)` 初始化并在成功路径显式 `Result := True`
+  - 用 `dcc64 OmniSync.Agent.dpr` 与 `TestAgentIPC` 补回真实编译/运行验证
+- **结果**: Agent 第二批写命令现已真正可编译、可执行，不再停留在“测试工程没编到所以看不见错误”的状态
+
+#### #140 设备管理窗体借用外部快照列表，存在悬空设备对象风险 (2026-04-04)
+- **问题**:
+  - `TDeviceManagerForm.LoadDevices` 直接把外部 `TObjectList<TSTDevice>` 赋给 `FDevices`
+  - 新的 Agent 读链路下，调用方常常会在传入后立即释放快照
+  - 窗体继续访问列表时会落到已释放对象
+- **修复**:
+  - `uDeviceManagerForm.pas` 新增内部克隆函数与析构释放逻辑
+  - `LoadDevices` 现在会克隆传入设备并自持 `FDevices`
+  - `Tests/TestUIForms.pas` 的设备列表渲染测试改为在 `LoadDevices` 后立即释放来源列表，锁定这个所有权约束
+- **结果**: 设备管理窗体不再依赖外部快照寿命；Agent 快照读取与 UI 弹窗之间的对象边界更稳定
+
+#### #141 云任务仍缺正式 Agent 写路径，任务 authority 没有完全收口到 Agent (2026-04-04)
+- **问题**:
+  - Agent 前一轮已经能提供 `agent.task.list-cloud`
+  - 但还没有 `agent.task.add-cloud / update-cloud`
+  - 这意味着三类任务里只有 `local / remote` 真正完成了写命令迁移，`cloud` 仍存在 authority 缺口
+- **修复**:
+  - `uOmniIPC.pas` 新增 `agent.task.add-cloud / update-cloud`
+  - `uAgentHost.pas` / `uAgentSupervisor.pas` 补齐 `TCloudTaskData` 的 payload build/parse、回包 DTO 与结构化调用
+  - `Tests/TestAgentIPC.pas` 新增 `AgentSupportsCloudTaskWriteCommands`，覆盖 `add-cloud -> update-cloud -> delete cloud task`
+- **结果**: Agent 现在已经对 `local / remote / cloud` 三类任务都具备完整读写 authority；后续即使主界面重新露出云任务入口，也不会再被迫回退到本地 `TTaskManager`
+
+#### #142 主界面剩余设备/屏幕共享/代理路径仍借 `FTaskManager.SyncthingAPI`，UI 进程职责没有真正继续收窄 (2026-04-04)
+- **问题**:
+  - 即使常规任务与设备写路径已经迁到 Agent
+  - `uMainForm.pas` 里屏幕共享入口、远程代理 runtime、设备快照、本机设备 ID、后台设备状态刷新等路径
+  - 仍在直接借 `FTaskManager.SyncthingAPI` / `GetSyncthingDeviceSnapshot`
+  - 这会让 UI 进程为了非任务场景继续握住一份“半个本地任务 runtime”
+- **修复**:
+  - `uMainForm.pas` 新增独立 `FLocalSyncthingAPI: TSyncthingAPI`
+  - 将本地设备列表、设备增删 fallback、本机设备 ID、屏幕共享 `SetSyncthingAPI`、远程代理 runtime 与后台状态探测
+    统一改到 `EnsureLocalSyncthingAPIReady / GetLocalSyncthingDeviceSnapshot / TryAddLocalSyncthingDevice / TryRemoveLocalSyncthingDevice`
+  - `UpdateSelfStatus / UpdateStatusBar / CheckSyncthingStatus` 也改为在没有 `FTaskManager` 时仍可用本地轻量 API 更新服务与设备状态
+- **结果**: 主 UI 现在已不再为了屏幕共享、代理和设备状态去依赖 `FTaskManager.SyncthingAPI`；这也把主窗体里最后一批 `TTaskManager` 残片彻底推向了可删除状态
+
+#### #143 主窗体残留 `TTaskManager` 死代码未删，继续拖慢三进程收口与释放路径 (2026-04-04)
+- **问题**:
+  - 在 Agent authority 已经接住常规任务/设备写入后，`uMainForm.pas` 里仍残留 `FTaskManager`、任务恢复标志、初始化/事件处理器，以及本地任务日志去重辅助函数等未接线代码
+  - 它们虽然已不再驱动主流程，但会继续制造“UI 里还有第二份任务真相源”的理解噪声
+  - `RefreshDeviceCards` 里一处 `Devices.Free` 还被旧条件卡住，混合路径下存在列表泄漏风险
+- **修复**:
+  - `uMainForm.pas` 已正式删除 `FTaskManager`、`FTaskManagerTasksRestored`、`InitializeTaskManager`、`EnsureTaskManagerReady`、`HandleTaskAdded / Removed / Updated / Log`
+  - 同时移除本地任务日志 dedupe 残片：`FLocalTaskLogState`、`ShouldRefreshForTaskLog`、`BuildLocalTaskLogSignature`、`MaybeLogLocalTaskSummary`
+  - `RefreshDeviceCards` 的设备快照释放改为无条件 `Devices.Free`
+- **结果**: 主窗体中最后一批 `TTaskManager` 兼容残片现已删除；UI 进程职责继续收窄，资源释放路径也不再被旧条件分支拖住
+
+#### #144 `ScreenAgent` 仍只是最小壳层，屏幕共享广播重负载没有真正迁走 (2026-04-04)
+- **问题**:
+  - 前一轮 `OmniSync.ScreenAgent.exe` 已能被拉起并响应 `sys.ping / sys.get-info / sys.stop`
+  - 但 `uScreenShareForm.pas` 点击“开始分享”时，真正的 broadcaster `TSyncScreenShare` 仍完整在主 UI 进程里创建、采集、编码和建链
+  - 这让第三进程虽然存在，却还没有开始承接屏幕共享真正的 runtime 负载
+- **修复**:
+  - `uOmniIPC.pas` / `uAgentSupervisor.pas` / `uScreenAgentHost.pas` 新增
+    `screen.broadcast.start / stop / get-status / update-settings`
+  - `uScreenAgentHost.pas` 现在已经能在后台进程中持有本地 `TSyncthingAPI` 与 broadcaster `TSyncScreenShare`，并维护广播状态、设置更新与 FPS/码率摘要
+  - `uScreenShareForm.pas` 开始分享时会优先把 broadcaster 交给 `ScreenAgent` 托管，同时保留本地 fallback 与 viewer 窗体，方便继续联调收尾
+  - `uMainForm.pas` 释放顺序也已调整为先 free `FScreenShareForm` 再 free `FAgentSupervisor`，避免屏幕共享窗体析构期回调悬空 supervisor
+  - `Tests/TestAgentIPC.pas` 与 `Tests/TestAgentIPC_Smoke.dpr` 已补 `screen.broadcast.get-status / update-settings` 契约覆盖
+- **结果**: `ScreenAgent` 已开始正式接管“分享屏幕”的广播 runtime，而不再只是第三个占位进程；后续剩余重点已收敛到 viewer/runtime/log 聚合的最后一段迁移与真实双机验收
+
+## v1.1.1-dev Agent 快照 DTO 与主界面读链路收口 (2026-04-03)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 136 | `src/core/uAgentSupervisor.pas` | Agent 监督器初版虽然能拿到 JSON 响应，但直接把 `payload` 借用为 response 内部对象；response 释放后，主界面继续解析时存在悬空 JSON 指针风险 | ✅ 已修复 |
+| 137 | `src/forms/uMainForm.pas`, `src/core/uOmniIPC.pas`, `src/agents/uAgentHost.pas`, `src/core/uAgentSupervisor.pas` | 主界面仍只会从本地 `TTaskManager` 读取任务/设备/状态，三进程拆分后没有正式的 Agent 读路径，导致下一步无法安全去掉主进程 runtime | ✅ 已修复 |
+
+### 修复详情
+
+#### #136 Agent 监督器返回借用 payload，存在悬空 JSON 指针风险 (2026-04-03)
+- **问题**:
+  - `uAgentSupervisor.pas` 初版 `TryCallWithPayload` 直接返回 response 内部的 `payload`
+  - 调用栈退出后 response 被释放，后续快照解析等价于在读悬空对象
+- **修复**:
+  - `TryCallWithPayload` 改为对 `payload` 做显式 `Clone`
+  - 调用方统一持有独立 `TJSONObject` 生命周期
+- **结果**: Agent 快照解析路径不再依赖 response 内部对象寿命，为主界面长期缓存任务/设备/服务快照提供了安全前提
+
+#### #137 主界面没有正式 Agent 读路径，三进程拆分无法继续推进 (2026-04-03)
+- **问题**:
+  - 虽然 Agent 已能返回任务/设备/Syncthing 状态 JSON
+  - 但 `uMainForm.pas` 仍只会直接读本地 `TTaskManager`
+  - 这让三进程迁移停在“后台能回 JSON，但 UI 不会正式消费”
+- **修复**:
+  - `uOmniIPC.pas` / `uAgentHost.pas` 补 `agent.task.list-cloud`
+  - `uAgentSupervisor.pas` 增加 `LocalTasks / RemoteTasks / CloudTasks / Devices / SyncthingStatus` 结构化快照接口
+  - `uMainForm.pas` 增加 Agent 缓存，并把任务列表、机器列表、状态栏、状态面板、后台刷新等主读取点接到“优先本地 runtime，否则回退 Agent 快照”的双路径
+- **结果**: 主界面现在已经具备正式的 Agent 读链路，下一步可以直接迁写命令并清理主进程内的旧 runtime
+
+## v1.1.1-dev 三进程 Agent 底座与被动只读快照收口 (2026-04-03)
+
+### 高 (P1) — 2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 134 | `src/core/uNamedPipeJsonTransport.pas`, `src/agents/uAgentHost.pas`, `src/agents/uScreenAgentHost.pas`, `OmniSync.Agent.dpr`, `OmniSync.ScreenAgent.dpr` | 三进程底座初版里，命名管道可见但兄弟进程接入被拒绝；同时 `sys.stop` 只回成功，后台进程不真正退出 | ✅ 已修复 |
+| 135 | `src/agents/uAgentHost.pas` | 在主 UI 仍保留旧 `TTaskManager` 的阶段，如果 Agent 启动就自动恢复任务/预热 Syncthing，会形成双 runtime，带来双拉起与状态竞争风险 | ✅ 已修复 |
+
+### 修复详情
+
+#### #134 Agent IPC 管道可见但兄弟进程拒绝接入，且 `sys.stop` 不真正退出 (2026-04-03)
+- **问题**:
+  - `OmniSync.Agent.exe` 初版能创建命名管道，但同机兄弟进程 `CreateFile` 接入时报 `Access denied`
+  - 同时 `sys.stop` 只返回成功，主循环并不会真正退出
+- **修复**:
+  - `uNamedPipeJsonTransport.pas` 改为显式线程类承载 server loop
+  - 为 named pipe 显式设置本机宽松安全描述符，允许兄弟进程接入
+  - `uAgentHost.pas` / `uScreenAgentHost.pas` 增加 `StopRequested`
+  - `OmniSync.Agent.dpr` / `OmniSync.ScreenAgent.dpr` 主循环改为真正响应 `sys.stop`
+- **结果**: `tests/TestAgentIPC_Smoke.dpr` 已能稳定完成 `sys.ping -> sys.get-info -> sys.stop -> 进程退出` 全链路验证，三进程底座不再停留在“仅可编译”
+
+#### #135 混合阶段 Agent 与主 UI 同时持有任务 runtime，存在双拉起 Syncthing 风险 (2026-04-03)
+- **问题**:
+  - 在主 UI 仍直接持有 `TTaskManager` 的阶段，如果 Agent 一启动就自动 `RestorePersistedLocalTasks + WarmupSyncthing`
+  - 会形成双 runtime，后续很容易演化成“双进程同时恢复任务 / 同时持有 Syncthing 生命周期”
+- **修复**:
+  - `uAgentHost.pas` 中 Agent 的 `TTaskManager` 改为“按请求懒创建、被动只读”
+  - 当前只为 `agent.task.list-local`、`agent.task.list-remote`、`agent.device.list`、`agent.syncthing.get-status` 提供快照读取
+  - 不再在启动期自动恢复任务或主动 warmup Syncthing
+- **结果**: 三进程迁移可以先安全切主界面读取链路，再迁写命令与 runtime 所有权，不会在过渡阶段先引入更隐蔽的双持有问题
+
 ## v1.1.1-dev 主界面页签懒加载、i18n 与远程同步列表对齐收口 (2026-04-03)
 
 ### 高 (P1) — 4 个
@@ -1671,6 +2338,12 @@
 
 ## v1.1.0-rc.2 代码审查 (2026-02-11)
 
+#### #53 Agent IPC 管道可见但兄弟进程拒绝接入，且 `sys.stop` 不真正退出 (2026-04-03)
+- **问题**: 三进程底座初版里，`OmniSync.Agent.exe` 能创建命名管道，但同机兄弟进程通过 `CreateFile` 连接时被 `Access denied` 拒绝；同时 `sys.stop` 只返回成功，实际上不会驱动后台进程退出
+- **修复**: `uNamedPipeJsonTransport.pas` 改为显式线程类承载 server loop，并为 named pipe 显式设置本机宽松安全描述符；`uAgentHost.pas` / `uScreenAgentHost.pas` 增加 `StopRequested`，`OmniSync.Agent.dpr` / `OmniSync.ScreenAgent.dpr` 主循环改为真正响应 `sys.stop`
+- **文件**: `src/core/uNamedPipeJsonTransport.pas`, `src/agents/uAgentHost.pas`, `src/agents/uScreenAgentHost.pas`, `OmniSync.Agent.dpr`, `OmniSync.ScreenAgent.dpr`
+- **结果**: `tests/TestAgentIPC_Smoke.dpr` 已能稳定完成 `sys.ping -> sys.get-info -> sys.stop -> 进程退出` 全链路验证，三进程底座不再停留在“仅可编译”
+
 全量代码审查，覆盖 `src/core/`、`src/forms/`、`src/frames/` 共 55 个 .pas 文件，发现并修复 12 个 bug。
 
 ### 严重 (P0) — 4 个
@@ -1761,3 +2434,21 @@
 | # | 文件 | Bug | 修复 |
 |---|------|-----|------|
 | 21 | uSyncDatabase.pas:387-435 | `file_states` 表缺少 `(task_id, file_path)` 的 UNIQUE 约束，导致 `UpdateFileState` 中的 `INSERT OR REPLACE` 每次都插入新行而非更新已有记录，随运行时间增长表无限膨胀 | 添加 `CREATE UNIQUE INDEX idx_file_states_unique_path ON file_states(task_id, file_path)`；升级时先执行重复数据清理 `DELETE FROM file_states WHERE id NOT IN (SELECT MAX(id) ... GROUP BY task_id, file_path)` |
+
+---
+
+## v1.1.0-rc.2 Agent headless 实时任务状态推进修复 (2026-04-13)
+
+拆分出 `OmniSync.Agent.exe` 后，agent 主循环不再像 GUI 主程序那样天然消费 `TThread.Queue` 回调，导致实时本机同步任务经常长期停在 `preparing`，UI 看起来像“同步一直没有完成”。
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 修复 |
+|---|------|-----|------|
+| 22 | OmniSync.Agent.dpr / tests\\TestAgentIPC.pas | headless agent 主循环只 `Sleep(25)`，没有 `CheckSynchronize`；本机实时任务启动后的注册/完成收尾依赖 `TThread.Queue`，导致任务状态可能长期卡在 `preparing`，而同步引擎实际上已经开始工作 | 在 `OmniSync.Agent.dpr` 主循环、启动后和退出前补充 `CheckSynchronize(0)` 泵，恢复 headless 进程对 queued callback 的消费；同时新增 `AgentRealtimeLocalTaskLeavesPreparingState` 回归，锁定“实时任务必须离开 preparing”这一行为 |
+
+### 高 (P1) — 1 个
+
+| # | 文件 | Bug | 修复 |
+|---|------|-----|------|
+| 23 | uFileScanner.pas / uFileSystemWatcher.pas / uNativeFileWatcher.pas / uSyncEngine.pas | 实时局域网同步虽然配置了 `.git/bin/obj/node_modules` 等排除项，但旧逻辑只按“文件名精确匹配”生效，实际上仍会递归扫描整个目录树，导致 `.git\\objects` 被大量扫入，出现 30 多万文件扫描、拒绝访问、`nul` 保留设备路径异常，以及原生 watcher 异常退出后任务仍显示为运行 | 将忽略规则升级为“路径段匹配 + 子树剪枝”，扫描阶段直接跳过被排除目录；新增 Windows 保留设备路径过滤；原生 watcher 补上通知解析保护、连续失败自动重启、失败阈值后自动回退轮询，并把状态变更回传到同步日志 |

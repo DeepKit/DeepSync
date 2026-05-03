@@ -12,7 +12,8 @@ uses
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
   uScreenShareForm, uScreenViewerForm, uFlashWaitForm, uSyncthingModels,
-  uScreenCapture, uAudioCapture, uTaskManager, uMainForm,
+  uSettingsForm,
+  uScreenCapture, uAudioCapture, uTaskManager, uMainForm, uSyncthingAPI,
   uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
   FMX.Memo, FMX.ScrollBox, FMX.ListBox;
 
@@ -24,12 +25,14 @@ type
     FTaskRowActions: TStringList;
     FStatusPanelDropInvoked: Boolean;
     FStatusPanelDropFileCount: Integer;
+    FLastScreenViewerLog: string;
     function FindButtonByName(AParent: TFmxObject; const AName: string): TButton;
     procedure HandleDeviceCardQuickShareClick(Sender: TObject);
     procedure HandleDeviceCardSyncClick(Sender: TObject);
     procedure HandleDeviceCardScreenShareClick(Sender: TObject);
     procedure HandleTaskRowButtonClick(Sender: TObject);
     procedure HandleStatusPanelDrop(Sender: TObject; const Data: TDragObject);
+    procedure HandleScreenViewerLog(Sender: TObject; const Msg: string);
   public
     [Test]
     procedure Test_ConflictInfo_Record;
@@ -89,6 +92,18 @@ type
     procedure Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform;
 
     [Test]
+    procedure Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog;
+
+    [Test]
+    procedure Test_ScreenShareForm_Destroy_DetachesViewerLogBridge;
+
+    [Test]
+    procedure Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration;
+
+    [Test]
+    procedure Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration;
+
+    [Test]
     procedure Test_FlashWaitForm_UpdateMessage_RendersLabelText;
 
     [Test]
@@ -138,13 +153,111 @@ type
 
     [Test]
     procedure Test_RemoteSyncModeDialog_BuildForm_RadioButtonsPresent;
+
+    [Test]
+    procedure Test_SettingsForm_CreateAndDestroy_WithPendingAsyncLoad;
   end;
 
 implementation
 
+type
+  TScreenShareFormAccess = class(TScreenShareForm)
+  public
+    procedure RegisterViewerFormBridge(AViewerForm: TScreenViewerForm);
+    function ShareHasSyncthingAPIConfigured: Boolean;
+    function ShareConfiguredSyncthingBaseURL: string;
+  end;
+
+  TScreenViewerFormAccess = class(TScreenViewerForm)
+  public
+    function ViewerHasSyncthingAPIConfigured: Boolean;
+    function ViewerConfiguredSyncthingBaseURL: string;
+  end;
+
+procedure TScreenShareFormAccess.RegisterViewerFormBridge(
+  AViewerForm: TScreenViewerForm);
+begin
+  RegisterViewerForm(AViewerForm);
+end;
+
+function TScreenShareFormAccess.ShareHasSyncthingAPIConfigured: Boolean;
+begin
+  Result := HasSyncthingAPIConfigured;
+end;
+
+function TScreenShareFormAccess.ShareConfiguredSyncthingBaseURL: string;
+begin
+  Result := GetConfiguredSyncthingBaseURL;
+end;
+
+function TScreenViewerFormAccess.ViewerHasSyncthingAPIConfigured: Boolean;
+begin
+  Result := HasSyncthingAPIConfigured;
+end;
+
+function TScreenViewerFormAccess.ViewerConfiguredSyncthingBaseURL: string;
+begin
+  Result := GetConfiguredSyncthingBaseURL;
+end;
+
 function BuildTestDeviceID(const ASeed: Char): string;
 begin
   Result := StringOfChar(ASeed, 56);
+end;
+
+function GetTestRepoRoot: string;
+begin
+  Result := System.IOUtils.TPath.GetFullPath(
+    System.IOUtils.TPath.Combine(ExtractFilePath(ParamStr(0)), '..\..\..'));
+end;
+
+function LoadLanguageValue(const ALang, AKey, ADefault: string): string;
+var
+  Values: TStringList;
+  FileName: string;
+begin
+  Result := ADefault;
+  FileName := System.IOUtils.TPath.Combine(GetTestRepoRoot,
+    System.IOUtils.TPath.Combine('langs', ALang + '.ini'));
+  if not System.IOUtils.TFile.Exists(FileName) then
+    Exit;
+
+  Values := TStringList.Create;
+  try
+    Values.LoadFromFile(FileName, TEncoding.UTF8);
+    if Values.Values[AKey] <> '' then
+      Result := Values.Values[AKey];
+  finally
+    Values.Free;
+  end;
+end;
+
+function MatchesKnownLocalizedText(const AActual, AKey, ADefaultEn: string): Boolean;
+var
+  EnValue: string;
+  ZhValue: string;
+begin
+  EnValue := LoadLanguageValue('en-US', AKey, ADefaultEn);
+  ZhValue := LoadLanguageValue('zh-CN', AKey, '');
+  Result := (AActual = EnValue) or ((ZhValue <> '') and (AActual = ZhValue));
+end;
+
+function ContainsKnownLocalizedFmt(const AActual, AKey, ADefaultEn: string;
+  const Args: array of const): Boolean;
+var
+  EnValue: string;
+  ZhValue: string;
+begin
+  EnValue := Format(LoadLanguageValue('en-US', AKey, ADefaultEn), Args);
+  ZhValue := LoadLanguageValue('zh-CN', AKey, '');
+  if ZhValue <> '' then
+    ZhValue := Format(ZhValue, Args);
+  Result := AActual.Contains(EnValue) or ((ZhValue <> '') and AActual.Contains(ZhValue));
+end;
+
+function ContainsKnownLocalizedText(const AActual, AKey, ADefaultEn: string): Boolean;
+begin
+  Result := ContainsKnownLocalizedFmt(AActual, AKey, ADefaultEn, []);
 end;
 
 procedure CollectLabelTexts(AParent: TFmxObject; ATexts: TStrings);
@@ -544,6 +657,11 @@ begin
   FStatusPanelDropFileCount := Length(Data.Files);
 end;
 
+procedure TTestUIForms.HandleScreenViewerLog(Sender: TObject; const Msg: string);
+begin
+  FLastScreenViewerLog := Msg;
+end;
+
 procedure TTestUIForms.Test_DeviceCard_SetDeviceInfo_And_ActionCallbacks;
 var
   Card: TFrameDeviceCard;
@@ -616,6 +734,8 @@ var
   Devices: TObjectList<TSTDevice>;
   DeviceA: TSTDevice;
   DeviceB: TSTDevice;
+  DeviceAID: string;
+  DeviceBID: string;
 begin
   Form := TDeviceManagerForm.Create(nil);
   Devices := TObjectList<TSTDevice>.Create(True);
@@ -632,11 +752,15 @@ begin
     DeviceB.Connected := False;
     Devices.Add(DeviceB);
 
+    DeviceAID := DeviceA.DeviceID;
+    DeviceBID := DeviceB.DeviceID;
     Form.LoadDevices(Devices);
+    Devices.Free;
+    Devices := nil;
 
     Assert.AreEqual(2, Form.ListDevices.Count, 'Device list should render all devices');
-    Assert.AreEqual(DeviceA.DeviceID, Form.ListDevices.ListItems[0].TagString);
-    Assert.AreEqual(DeviceB.DeviceID, Form.ListDevices.ListItems[1].TagString);
+    Assert.AreEqual(DeviceAID, Form.ListDevices.ListItems[0].TagString);
+    Assert.AreEqual(DeviceBID, Form.ListDevices.ListItems[1].TagString);
     Assert.IsFalse(Form.BtnRemove.Enabled, 'Remove button should stay disabled before selection');
 
     Form.ListDevices.ItemIndex := 1;
@@ -644,7 +768,7 @@ begin
       Form.ListDevices.OnChange(Form.ListDevices);
 
     Assert.IsTrue(Form.BtnRemove.Enabled, 'Remove button should be enabled after a device is selected');
-    Assert.AreEqual(DeviceB.DeviceID, Form.GetSelectedDeviceID, 'Selected device ID should track the list selection');
+    Assert.AreEqual(DeviceBID, Form.GetSelectedDeviceID, 'Selected device ID should track the list selection');
     Assert.IsTrue(Form.ListDevices.ListItems[1].ItemData.Detail.Contains('BBBBBBB'),
       'Device detail should include the truncated device ID');
   finally
@@ -785,6 +909,109 @@ begin
   end;
 end;
 
+procedure TTestUIForms.Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog;
+var
+  Form: TScreenViewerForm;
+begin
+  Form := TScreenViewerForm.Create(nil);
+  try
+    FLastScreenViewerLog := '';
+    Form.OnExternalLog := HandleScreenViewerLog;
+
+    Form.ConnectToDevice('device-viewer-test', 9528);
+
+    Assert.AreEqual(T('ScreenShare.APINotInitialized'), Form.LblConnectionStatus.Text,
+      'Viewer should surface the API-not-ready error in the status bar');
+    Assert.AreEqual(T('ScreenShare.APINotInitialized'), FLastScreenViewerLog,
+      'Viewer should forward the same failure to the external log callback');
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_ScreenShareForm_Destroy_DetachesViewerLogBridge;
+var
+  ShareForm: TScreenShareFormAccess;
+  ViewerForm: TScreenViewerForm;
+  ViewerLogMethod: TMethod;
+begin
+  ShareForm := TScreenShareFormAccess.Create(nil);
+  ViewerForm := TScreenViewerForm.Create(nil);
+  try
+    ShareForm.RegisterViewerFormBridge(ViewerForm);
+    ViewerLogMethod := TMethod(ViewerForm.OnExternalLog);
+    Assert.IsTrue(Assigned(ViewerLogMethod.Code),
+      'Viewer log callback should be attached while share form is alive');
+
+    FreeAndNil(ShareForm);
+
+    ViewerLogMethod := TMethod(ViewerForm.OnExternalLog);
+    Assert.IsFalse(Assigned(ViewerLogMethod.Code),
+      'Viewer log callback should be detached when share form is destroyed');
+  finally
+    ViewerForm.Free;
+    ShareForm.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration;
+var
+  Form: TScreenViewerFormAccess;
+  SourceAPI: TSyncthingAPI;
+  InitialBaseURL: string;
+begin
+  InitialBaseURL := 'http://viewer-clone-initial:8384';
+  Form := TScreenViewerFormAccess.Create(nil);
+  SourceAPI := TSyncthingAPI.Create;
+  try
+    SourceAPI.BaseURL := InitialBaseURL;
+    SourceAPI.ApiKey := 'viewer-clone-key';
+
+    Form.SetSyncthingAPI(SourceAPI);
+
+    Assert.IsTrue(Form.ViewerHasSyncthingAPIConfigured,
+      'Viewer should retain a configured Syncthing API after SetSyncthingAPI');
+    Assert.AreEqual(InitialBaseURL, Form.ViewerConfiguredSyncthingBaseURL,
+      'Viewer should capture the original Syncthing API base URL');
+
+    SourceAPI.BaseURL := 'http://viewer-clone-mutated:8384';
+    Assert.AreEqual(InitialBaseURL, Form.ViewerConfiguredSyncthingBaseURL,
+      'Viewer should keep its own API clone instead of borrowing the external instance');
+  finally
+    SourceAPI.Free;
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration;
+var
+  Form: TScreenShareFormAccess;
+  SourceAPI: TSyncthingAPI;
+  InitialBaseURL: string;
+begin
+  InitialBaseURL := 'http://share-clone-initial:8384';
+  Form := TScreenShareFormAccess.Create(nil);
+  SourceAPI := TSyncthingAPI.Create;
+  try
+    SourceAPI.BaseURL := InitialBaseURL;
+    SourceAPI.ApiKey := 'share-clone-key';
+
+    Form.SetSyncthingAPI(SourceAPI);
+
+    Assert.IsTrue(Form.ShareHasSyncthingAPIConfigured,
+      'Share form should retain a configured Syncthing API after SetSyncthingAPI');
+    Assert.AreEqual(InitialBaseURL, Form.ShareConfiguredSyncthingBaseURL,
+      'Share form should capture the original Syncthing API base URL');
+
+    SourceAPI.BaseURL := 'http://share-clone-mutated:8384';
+    Assert.AreEqual(InitialBaseURL, Form.ShareConfiguredSyncthingBaseURL,
+      'Share form should keep its own API clone instead of borrowing the external instance');
+  finally
+    SourceAPI.Free;
+    Form.Free;
+  end;
+end;
+
 procedure TTestUIForms.Test_FlashWaitForm_UpdateMessage_RendersLabelText;
 var
   Form: TFlashWaitForm;
@@ -889,9 +1116,12 @@ begin
     Assert.AreEqual(Integer(22), Integer(Round(BtnOpenSource.Height)), 'Task row buttons should stay compact');
     Assert.AreEqual(Integer(50), Integer(Round(BtnDelete.Width)), 'Task row buttons should keep the reduced width');
 
-    Assert.AreEqual('Source', BtnOpenSource.Text, 'Source button should use readable caption');
-    Assert.AreEqual('Target', BtnOpenTarget.Text, 'Target button should use readable caption');
-    Assert.AreEqual('Start', BtnToggle.Text, 'Idle task should render start caption');
+    Assert.IsTrue(MatchesKnownLocalizedText(BtnOpenSource.Text, 'OpenSource', 'Source'),
+      'Source button should use a known localized source caption');
+    Assert.IsTrue(MatchesKnownLocalizedText(BtnOpenTarget.Text, 'OpenTarget', 'Target'),
+      'Target button should use a known localized target caption');
+    Assert.IsTrue(MatchesKnownLocalizedText(BtnToggle.Text, 'TaskStartAction', 'Start'),
+      'Idle task should render a known localized start caption');
 
     BtnOpenSource.OnClick(BtnOpenSource);
     BtnOpenTarget.OnClick(BtnOpenTarget);
@@ -938,7 +1168,8 @@ begin
     BtnToggle := FindButtonByName(Item, 'BtnToggle');
 
     Assert.IsNotNull(BtnToggle, 'Toggle button should exist for running task');
-    Assert.AreEqual('Pause', BtnToggle.Text, 'Running task should render pause caption');
+    Assert.IsTrue(MatchesKnownLocalizedText(BtnToggle.Text, 'TaskPauseAction', 'Pause'),
+      'Running task should render a known localized pause caption');
   finally
     Task.Free;
     ListBox.Free;
@@ -980,12 +1211,15 @@ begin
 
     Summary := TMainForm.BuildLocalTaskOverviewText(Tasks);
 
-    Assert.IsTrue(Summary.Contains('Total 2'), 'Summary should include total task count');
-    Assert.IsTrue(Summary.Contains('Running 1'), 'Summary should include running task count');
-    Assert.IsTrue(Summary.Contains('Paused 1'), 'Summary should include paused task count');
+    Assert.IsTrue(ContainsKnownLocalizedFmt(Summary, 'TaskSummaryCountsFmt',
+      'Total %d | Running %d | Paused %d | Error %d', [2, 1, 1, 0]),
+      'Summary should include the localized task counts');
     Assert.IsTrue(Summary.Contains('Code Sync'), 'Summary should focus the active realtime task');
-    Assert.IsTrue(Summary.Contains('initial scan 42%'),
+    Assert.IsTrue(ContainsKnownLocalizedFmt(Summary, 'TaskWatchingAndScanFmt',
+      'Watching changes, initial scan %.0f%%', [RunningTask.Progress]),
       'Summary should describe the realtime task as actively watching and scanning');
+    Assert.IsTrue(ContainsKnownLocalizedText(Summary, 'TaskNeverSynced', 'No completed sync yet'),
+      'Summary should include the localized never-synced fallback text');
   finally
     RunningTask.Free;
     PausedTask.Free;
@@ -1267,6 +1501,25 @@ begin
   finally
     Form.Free;
   end;
+end;
+
+procedure TTestUIForms.Test_SettingsForm_CreateAndDestroy_WithPendingAsyncLoad;
+var
+  Form: TSettingsForm;
+begin
+  Form := TSettingsForm.Create(nil);
+  try
+    Sleep(150);
+    CheckSynchronize(50);
+    Assert.IsNotNull(Form, 'Settings form should be created successfully');
+    Assert.IsFalse(csDestroying in Form.ComponentState,
+      'Settings form should stay alive during the deferred device-id load');
+  finally
+    Form.Free;
+  end;
+
+  Sleep(50);
+  CheckSynchronize(50);
 end;
 
 initialization

@@ -65,6 +65,7 @@ type
     FErrorCount: Int64;
     FLastChangeTime: TDateTime;
     FRapidChangeCount: Integer;
+    FLastError: string;
     
     // 内部方法
     function OpenDirectory(const APath: string): THandle;
@@ -78,6 +79,7 @@ type
     function ShouldIgnoreChange(const AChange: TNativeFileChange): Boolean;
     procedure UpdateStatistics;
     function DetectRapidChanges: Boolean;
+    procedure SetLastError(const AMessage: string);
     
   public
     constructor Create;
@@ -100,6 +102,7 @@ type
     property FilteredChanges: Int64 read FFilteredChanges;
     property ErrorCount: Int64 read FErrorCount;
     property LastChangeTime: TDateTime read FLastChangeTime;
+    property LastError: string read FLastError;
     
     // 静态方法
     class function IsNativeWatchAvailable: Boolean;
@@ -129,6 +132,7 @@ begin
   FErrorCount := 0;
   FLastChangeTime := 0;
   FRapidChangeCount := 0;
+  FLastError := '';
   
   // 设置默认配置
   FWatchConfig := GetDefaultWatchConfig;
@@ -189,6 +193,7 @@ end;
 function TNativeFileWatcher.StartWatch(const APath: string): Boolean;
 begin
   Result := False;
+  FLastError := '';
   
   if FActive then
   begin
@@ -196,9 +201,7 @@ begin
   end;
   
   if not TDirectory.Exists(APath) then
-  begin
     Exit;
-  end;
   
   FRootPath := TPath.GetFullPath(APath);
   if (FRootPath <> '') and CharInSet(FRootPath[Length(FRootPath)], ['\','/']) then
@@ -209,6 +212,7 @@ begin
   if FDirectoryHandle = INVALID_HANDLE_VALUE then
   begin
     Inc(FErrorCount);
+    SetLastError(SysErrorMessage(GetLastError));
     Exit;
   end;
   
@@ -228,7 +232,7 @@ begin
         on E: Exception do
         begin
           Inc(FErrorCount);
-          // 可以记录错误日志
+          SetLastError(E.ClassName + ': ' + E.Message);
         end;
       end;
     end);
@@ -239,10 +243,6 @@ begin
 end;
 
 procedure TNativeFileWatcher.StopWatch;
-const
-  MAX_WAIT_MS = 5000;
-var
-  WaitResult: DWORD;
 begin
   if not FActive then
     Exit;
@@ -263,15 +263,7 @@ begin
   // 等待线程结束；若异常卡住，兜底强制终止，避免退出时卡死
   if Assigned(FWatchThread) then
   begin
-    WaitResult := WaitForSingleObject(FWatchThread.Handle, MAX_WAIT_MS);
-    if WaitResult = WAIT_TIMEOUT then
-    begin
-      try
-        TerminateThread(FWatchThread.Handle, 0);
-      except
-      end;
-      WaitForSingleObject(FWatchThread.Handle, 1000);
-    end;
+    FWatchThread.WaitFor;
     FreeAndNil(FWatchThread);
   end;
   
@@ -284,6 +276,11 @@ begin
     FreeMem(FBuffer);
     FBuffer := nil;
   end;
+end;
+
+procedure TNativeFileWatcher.SetLastError(const AMessage: string);
+begin
+  FLastError := Trim(AMessage);
 end;
 
 function TNativeFileWatcher.IsWatching: Boolean;
@@ -322,6 +319,7 @@ begin
         ) then
         begin
           Inc(FErrorCount);
+          SetLastError(SysErrorMessage(GetLastError));
           Sleep(FWatchConfig.ReadInterval);
           Continue;
         end;
@@ -338,10 +336,21 @@ begin
             if GetOverlappedResult(FDirectoryHandle, Overlapped, BytesReturned, False) then
             begin
               if BytesReturned > 0 then
-                ProcessNotification(FBuffer, BytesReturned);
+                try
+                  ProcessNotification(FBuffer, BytesReturned);
+                except
+                  on E: Exception do
+                  begin
+                    Inc(FErrorCount);
+                    SetLastError('notification parse failed: ' + E.Message);
+                  end;
+                end;
             end
             else
+            begin
               Inc(FErrorCount);
+              SetLastError(SysErrorMessage(GetLastError));
+            end;
             
             // 检查是否需要暂停（快速变更检测）
             if FWatchConfig.EnableRapidChangeDetection and DetectRapidChanges then
@@ -358,6 +367,7 @@ begin
           begin
             PendingIO := False;
             Inc(FErrorCount);
+            SetLastError(SysErrorMessage(GetLastError));
             Break;
           end;
       end;
@@ -381,9 +391,15 @@ begin
   while Offset < ABytesReturned do
   begin
     Info := PFileNotifyInformation(ABuffer + Offset);
+    if not Assigned(Info) then
+      Break;
+
     ProcessFileNotification(Info);
     
     if Info.NextEntryOffset = 0 then
+      Break;
+
+    if Info.NextEntryOffset > (ABytesReturned - Offset) then
       Break;
     
     Inc(Offset, Info.NextEntryOffset);
@@ -399,7 +415,11 @@ var
 begin
   // 转换文件名
   SetLength(FileName, AInfo.FileNameLength div SizeOf(WideChar));
-  Move(AInfo.FileName[0], FileName[1], AInfo.FileNameLength);
+  if (FileName <> '') and (AInfo.FileNameLength > 0) then
+    Move(AInfo.FileName[0], FileName[1], AInfo.FileNameLength);
+
+  if FileName = '' then
+    Exit;
   
   FullPath := GetFullPath(FileName);
   
@@ -525,7 +545,7 @@ end;
 procedure TNativeFileWatcher.UpdateStatistics;
 begin
   // 更新快速变更计数
-  if (Now - FLastChangeTime) < (1.0 / 24.0 / 3600.0) then // 1秒内
+  if (FLastChangeTime > 0) and ((Now - FLastChangeTime) < (1.0 / 24.0 / 3600.0)) then // 1秒内
     Inc(FRapidChangeCount)
   else
     FRapidChangeCount := 1;

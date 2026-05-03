@@ -37,6 +37,9 @@ type
     procedure Test_SyncthingProcess_IsSupported_MatchesPlatform;
 
     [Test]
+    procedure Test_SyncthingProcess_FindSyncthing_AcceptsDirectoryPath;
+
+    [Test]
     procedure Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig;
   end;
 
@@ -343,6 +346,45 @@ begin
   Assert.IsFalse(TSyncthingProcess.IsSupported,
     'Non-Windows build should expose explicit degraded Syncthing process management');
   {$ENDIF}
+end;
+
+procedure TTestSyncthingManagement.Test_SyncthingProcess_FindSyncthing_AcceptsDirectoryPath;
+var
+  TempDir: string;
+  SyncthingExe: string;
+  IsolatedSyncthingExe: string;
+  Proc: TSyncthingProcess;
+begin
+  {$IFNDEF MSWINDOWS}
+  Assert.IsFalse(TSyncthingProcess.IsSupported,
+    'Non-Windows build keeps Syncthing path resolution compile-safe via explicit degraded behavior');
+  Exit;
+  {$ENDIF}
+
+  SyncthingExe := FindBundledSyncthingExe;
+  Assert.IsTrue(TFile.Exists(SyncthingExe),
+    'bundled syncthing.exe should be discoverable for directory-path resolution test');
+
+  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingDirPath_' +
+    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TDirectory.CreateDirectory(TempDir);
+  try
+    IsolatedSyncthingExe := CreateIsolatedSyncthingExe(SyncthingExe, TempDir);
+
+    Proc := TSyncthingProcess.Create;
+    try
+      Proc.SyncthingPath := TPath.GetDirectoryName(IsolatedSyncthingExe);
+      Assert.IsTrue(Proc.FindSyncthing,
+        'FindSyncthing should accept a directory path and resolve syncthing.exe inside it');
+      Assert.AreEqual(IsolatedSyncthingExe, Proc.SyncthingPath,
+        'Resolved SyncthingPath should point at syncthing.exe inside the configured directory');
+    finally
+      Proc.Free;
+    end;
+  finally
+    if TDirectory.Exists(TempDir) then
+      TDirectory.Delete(TempDir, True);
+  end;
 end;
 
 procedure TTestSyncthingManagement.Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig;

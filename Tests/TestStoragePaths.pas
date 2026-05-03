@@ -13,10 +13,10 @@ type
   TTestStoragePaths = class
   public
     [Test]
-    procedure Test_ReadOrCreateRootPath_CreatesCanonicalRootTxt;
+    procedure Test_NormalizeDirectoryPath_AppendsDelimiter;
 
     [Test]
-    procedure Test_ReadOrCreateRootPath_NormalizesExistingValue;
+    procedure Test_MoveFileToDataDirectory_MovesWhenTargetMissing;
 
     [Test]
     procedure Test_EnsureDataDirectory_AlwaysUsesDataSubdir;
@@ -24,45 +24,41 @@ type
 
 implementation
 
-procedure TTestStoragePaths.Test_ReadOrCreateRootPath_CreatesCanonicalRootTxt;
+procedure TTestStoragePaths.Test_NormalizeDirectoryPath_AppendsDelimiter;
 var
   TempDir: string;
-  RootTxtPath: string;
-  RootPath: string;
 begin
   TempDir := TPath.Combine(TPath.GetTempPath, 'StoragePaths_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
-    RootTxtPath := GetRootTxtPath(TempDir);
-    RootPath := ReadOrCreateRootPath(TempDir);
-
-    Assert.IsTrue(TFile.Exists(RootTxtPath), 'root.txt should be created');
-    Assert.AreEqual(NormalizeDirectoryPath(TempDir), RootPath, 'missing root.txt should default to the EXE directory');
-    Assert.AreEqual(RootPath, TFile.ReadAllText(RootTxtPath, TEncoding.UTF8), 'root.txt should store canonical absolute path');
+    Assert.AreEqual(
+      IncludeTrailingPathDelimiter(TPath.GetFullPath(TempDir)),
+      NormalizeDirectoryPath(TempDir),
+      'NormalizeDirectoryPath should return a canonical path with trailing delimiter');
   finally
     if TDirectory.Exists(TempDir) then
       TDirectory.Delete(TempDir, True);
   end;
 end;
 
-procedure TTestStoragePaths.Test_ReadOrCreateRootPath_NormalizesExistingValue;
+procedure TTestStoragePaths.Test_MoveFileToDataDirectory_MovesWhenTargetMissing;
 var
   TempDir: string;
-  ChildDir: string;
-  RootTxtPath: string;
-  RootPath: string;
+  SourcePath: string;
+  TargetPath: string;
 begin
   TempDir := TPath.Combine(TPath.GetTempPath, 'StoragePaths_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
-  ChildDir := TPath.Combine(TempDir, 'nested');
-  TDirectory.CreateDirectory(ChildDir);
+  TDirectory.CreateDirectory(TempDir);
   try
-    RootTxtPath := GetRootTxtPath(TempDir);
-    TFile.WriteAllText(RootTxtPath, '.\nested', TEncoding.UTF8);
+    SourcePath := TPath.Combine(TempDir, 'legacy.db');
+    TargetPath := TPath.Combine(TempDir, 'data\legacy.db');
+    TFile.WriteAllText(SourcePath, 'hello', TEncoding.UTF8);
 
-    RootPath := ReadOrCreateRootPath(TempDir);
+    MoveFileToDataDirectory(SourcePath, TargetPath);
 
-    Assert.AreEqual(NormalizeDirectoryPath(ChildDir), RootPath, 'relative root.txt should be normalized against base directory');
-    Assert.AreEqual(RootPath, TFile.ReadAllText(RootTxtPath, TEncoding.UTF8), 'root.txt should be rewritten to canonical absolute path');
+    Assert.IsFalse(TFile.Exists(SourcePath), 'source file should be removed after move');
+    Assert.IsTrue(TFile.Exists(TargetPath), 'target file should exist after move');
+    Assert.AreEqual('hello', TFile.ReadAllText(TargetPath, TEncoding.UTF8), 'file content should be preserved');
   finally
     if TDirectory.Exists(TempDir) then
       TDirectory.Delete(TempDir, True);

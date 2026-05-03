@@ -100,6 +100,9 @@ type
 
     [Test]
     procedure Test_LocalTaskResumeState_PersistsAcrossRestart;
+
+    [Test]
+    procedure Test_RealtimeTask_IncrementalChange_UpdatesLastSync;
   end;
 
 implementation
@@ -118,7 +121,8 @@ end;
 procedure TTestTaskManager.Setup;
 begin
   ConfigureQuietLogger;
-  FTestDataPath := TPath.Combine(TPath.GetTempPath, 'OmniSyncTest_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
+  FTestDataPath := TPath.Combine(TPath.GetTempPath,
+    'OmniSyncTest_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDataPath);
   FTaskManager := TTaskManager.Create(FTestDataPath);
   FTaskAddedCalled := False;
@@ -877,8 +881,6 @@ var
   Data: TLocalTaskData;
   Task: TOmniTask;
   TaskID: string;
-  RuntimeStateFile: string;
-  RuntimeStateJson: string;
   NewTaskManager: TTaskManager;
   SourceDir: string;
   TargetDir: string;
@@ -900,11 +902,6 @@ begin
   Task := FTaskManager.AddLocalTask(Data);
   Assert.IsNotNull(Task, 'Realtime task should be created');
   TaskID := Task.ID;
-  RuntimeStateFile := TPath.Combine(TPath.Combine(FTestDataPath, 'data'), 'local_task_runtime.json');
-  FTaskManager.StopLocalTask(TaskID);
-  Sleep(120);
-  TFile.WriteAllText(RuntimeStateFile,
-    Format('{"resumeTasks":["%s"]}', [TaskID]), TEncoding.UTF8);
 
   FreeAndNil(FTaskManager);
 
@@ -919,14 +916,109 @@ begin
 
     NewTaskManager.StopLocalTask(TaskID);
     Sleep(120);
-    RuntimeStateJson := TFile.ReadAllText(RuntimeStateFile, TEncoding.UTF8);
-    Assert.IsFalse(RuntimeStateJson.Contains(TaskID),
-      'Paused task should be removed from persisted runtime state');
+
+    Task := NewTaskManager.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'Task should still exist after stop');
+    Assert.AreEqual(Ord(otsPaused), Ord(Task.Status),
+      'Stopped realtime task should become paused');
+    Assert.IsFalse(Task.AutoResume,
+      'Stopped realtime task should clear persisted auto-resume state');
   finally
     NewTaskManager.Free;
   end;
 
   FTaskManager := TTaskManager.Create(FTestDataPath);
+end;
+
+procedure TTestTaskManager.Test_RealtimeTask_IncrementalChange_UpdatesLastSync;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir: string;
+  TargetDir: string;
+  SourceFile: string;
+  TargetFile: string;
+  InitialSyncTime: TDateTime;
+  UpdatedContent: string;
+  Deadline: Cardinal;
+  Synced: Boolean;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'realtime-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'realtime-dst');
+  SourceFile := TPath.Combine(SourceDir, 'watched.txt');
+  TargetFile := TPath.Combine(TargetDir, 'watched.txt');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  TFile.WriteAllText(SourceFile, 'seed-1');
+
+  FTaskManager.DispatchLogOnMainThread := False;
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'RealtimeLastSync';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  Synced := False;
+  Deadline := TThread.GetTickCount + 10000;
+  repeat
+    CheckSynchronize(25);
+    Task := FTaskManager.GetTaskByID(TaskID);
+    if Assigned(Task) and TFile.Exists(TargetFile) and
+       (Task.LastSync > 0) and (Task.Progress >= 100) and
+       (Task.RuntimePhase = otrpNone) then
+    begin
+      Synced := True;
+      Break;
+    end;
+    Sleep(25);
+  until TThread.GetTickCount >= Deadline;
+
+  Assert.IsTrue(Synced, 'Initial realtime sync should complete for the seed file');
+
+  Task := FTaskManager.GetTaskByID(TaskID);
+  Assert.IsNotNull(Task, 'Task should still exist after initial sync');
+  InitialSyncTime := Task.LastSync;
+  Assert.IsTrue(InitialSyncTime > 0, 'Initial realtime sync should stamp LastSync');
+
+  Sleep(1200);
+  UpdatedContent := 'seed-2-' + IntToStr(Integer(TThread.GetTickCount));
+  TFile.WriteAllText(SourceFile, UpdatedContent);
+
+  Synced := False;
+  Deadline := TThread.GetTickCount + 10000;
+  repeat
+    CheckSynchronize(25);
+    Task := FTaskManager.GetTaskByID(TaskID);
+    if Assigned(Task) and TFile.Exists(TargetFile) then
+    begin
+      try
+        if (Task.LastSync > InitialSyncTime) and
+           (TFile.ReadAllText(TargetFile) = UpdatedContent) then
+        begin
+          Synced := True;
+          Break;
+        end;
+      except
+      end;
+    end;
+    Sleep(25);
+  until TThread.GetTickCount >= Deadline;
+
+  Assert.IsTrue(Synced,
+    'Realtime incremental sync should refresh LastSync after a file change');
+
+  FTaskManager.StopLocalTask(TaskID);
 end;
 
 initialization

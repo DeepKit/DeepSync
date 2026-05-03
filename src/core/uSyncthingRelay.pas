@@ -193,7 +193,7 @@ const
 implementation
 
 uses
-  UniBase.i18n, System.NetEncoding, System.StrUtils;
+  UniBase.i18n, System.NetEncoding, System.StrUtils, uStoragePaths;
 
 const
   SCREEN_SHARE_WEBRTC_TIMEOUT_MS = 20000;
@@ -1483,7 +1483,7 @@ var
   CandidateDirs: TList<string>;
   CandidateDir: string;
   ConfigPath: string;
-  HomePath: string;
+  StandardDirs: TArray<string>;
   procedure AddCandidateDir(const ADir: string);
   var
     ExistingDir: string;
@@ -1510,17 +1510,12 @@ begin
   else
     ConfigPath := '';
 
-  HomePath := TPath.GetHomePath;
   CandidateDirs := TList<string>.Create;
   try
     AddCandidateDir(ConfigPath);
-    AddCandidateDir(TPath.Combine(ExtractFilePath(ParamStr(0)), 'data\syncthing-config'));
-    AddCandidateDir(TPath.Combine(ExtractFilePath(ParamStr(0)), 'syncthing\config'));
-    AddCandidateDir(GetEnvironmentVariable('LOCALAPPDATA') + '\Syncthing');
-    AddCandidateDir(GetEnvironmentVariable('APPDATA') + '\Syncthing');
-    AddCandidateDir(TPath.Combine(HomePath, '.config\syncthing'));
-    AddCandidateDir(TPath.Combine(HomePath, '.local\state\syncthing'));
-    AddCandidateDir(TPath.Combine(HomePath, 'Library\Application Support\Syncthing'));
+    StandardDirs := GetStandardSyncthingConfigDirs;
+    for CandidateDir in StandardDirs do
+      AddCandidateDir(CandidateDir);
 
     for CandidateDir in CandidateDirs do
     begin

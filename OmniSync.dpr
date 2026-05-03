@@ -10,6 +10,7 @@ uses
   FireDAC.Stan.Intf,
   FireDAC.UI.Intf,
   FireDAC.Comp.UI,
+  FireDAC.Comp.Client,
   FireDAC.FMXUI.Wait,
   UniBase.Manager,
   UniBase.Config,
@@ -66,7 +67,6 @@ uses
 {$R *.res}
 
 var
-  RootPathDir: string;
   UB: TUniBaseManager;
   GSentryExceptionBridge: TObject;
 
@@ -175,21 +175,17 @@ begin
   try
   {$ENDIF}
     Application.Initialize;
+    FDManager.SilentMode := True;
+    FDManager.WaitCursor := gcrNone;
 
-    // root.txt 缺失时默认写入 EXE 目录；统一规范为绝对路径，并预创建 data 目录
-    RootPathDir := ReadOrCreateRootPath;
-    EnsureDataDirectory(RootPathDir);
-
-    // 初始�?UniBase（必须在 CreateForm 之前�?
+    // UniBase 负责 root.txt 与 ConfigDB 的初始化；应用侧不再自管 root.txt。
     UB := UniBase.Manager.UniBase;
     if not UB.Initialize then
     begin
       ShowMessage('UniBase init failed: ' + UB.LastError);
       Exit;
     end;
-
-    // 导入语言包到 UniBase I18nTexts 表（仅首次运行执行）
-    ImportLanguageFiles;
+    EnsureDataDirectory(UB.RootPath);
 
     // 使用 UniBase �?i18n，在启动时根据配�?操作系统语言选择界面语言
     // 优先级：用户配置 (fixed) > 系统语言 (auto)

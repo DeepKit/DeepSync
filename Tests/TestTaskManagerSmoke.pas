@@ -22,6 +22,9 @@ type
 
     [Test]
     procedure Test_MultipleAutoStartTasks_DestroyImmediately_NoAV;
+
+    [Test]
+    procedure Test_RealtimeTask_StopDuringInitialScan_Destroy_NoAV;
   end;
 
 implementation
@@ -45,7 +48,7 @@ var
 begin
   ConfigureQuietLogger;
   DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerSmoke_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+    TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(DataPath);
   Manager := nil;
   Stage := 'create';
@@ -78,7 +81,7 @@ var
 begin
   ConfigureQuietLogger;
   DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerAutoStart1_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+    TGUID.NewGuid.ToString);
   SrcDir := TPath.Combine(DataPath, 'src');
   DstDir := TPath.Combine(DataPath, 'dst');
   TDirectory.CreateDirectory(SrcDir);
@@ -128,7 +131,7 @@ var
 begin
   ConfigureQuietLogger;
   DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerAutoStart2_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+    TGUID.NewGuid.ToString);
   SrcDir := TPath.Combine(DataPath, 'src');
   DstDir := TPath.Combine(DataPath, 'dst');
   TDirectory.CreateDirectory(SrcDir);
@@ -186,7 +189,7 @@ var
 begin
   ConfigureQuietLogger;
   DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerAutoStartMulti_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+    TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(DataPath);
 
   Manager := nil;
@@ -225,6 +228,65 @@ begin
         Manager.StartLocalTask(TaskIDs[I]);
       end;
 
+      Stage := 'destroy-manager';
+      FreeAndNil(Manager);
+      Stage := 'cleanup';
+    except
+      on E: Exception do
+        Assert.Fail(Format('Stage=%s failed: %s: %s', [Stage, E.ClassName, E.Message]));
+    end;
+  finally
+    FreeAndNil(Manager);
+    ConfigureQuietLogger;
+    if TDirectory.Exists(DataPath) then
+      TDirectory.Delete(DataPath, True);
+  end;
+end;
+
+procedure TTestTaskManagerSmoke.Test_RealtimeTask_StopDuringInitialScan_Destroy_NoAV;
+var
+  DataPath, SrcDir, DstDir: string;
+  Manager: TTaskManager;
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  I: Integer;
+  Stage: string;
+begin
+  ConfigureQuietLogger;
+  DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerRealtimeStop_' +
+    TGUID.NewGuid.ToString);
+  SrcDir := TPath.Combine(DataPath, 'src');
+  DstDir := TPath.Combine(DataPath, 'dst');
+  TDirectory.CreateDirectory(SrcDir);
+  TDirectory.CreateDirectory(DstDir);
+
+  for I := 1 to 2000 do
+    TFile.WriteAllText(TPath.Combine(SrcDir, Format('f%.4d.txt', [I])), 'realtime');
+
+  Manager := nil;
+  Stage := 'create-manager';
+  try
+    try
+      Manager := TTaskManager.Create(DataPath);
+
+      FillChar(Data, SizeOf(Data), 0);
+      Data.TaskName := 'RealtimeStopDestroy';
+      Data.SourcePath := SrcDir;
+      Data.TargetPath := DstDir;
+      Data.SyncMode := 1;
+      Data.SyncDirection := 0;
+      Data.FileCategory := 0;
+      Data.Enabled := True;
+
+      Stage := 'add-realtime-task';
+      Task := Manager.AddLocalTask(Data);
+      Assert.IsNotNull(Task, 'Realtime task should be created');
+
+      Sleep(80);
+      Stage := 'stop-realtime-task';
+      Manager.StopLocalTask(Task.ID);
+
+      Sleep(120);
       Stage := 'destroy-manager';
       FreeAndNil(Manager);
       Stage := 'cleanup';

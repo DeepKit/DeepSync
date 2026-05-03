@@ -4,18 +4,29 @@ interface
 
 uses
   System.SysUtils,
-  System.IOUtils;
+  System.IOUtils,
+  System.Generics.Collections;
 
 function NormalizeDirectoryPath(const APath: string): string;
-function ResolveRootPath(const ARootValue, ABaseDir: string): string;
-function GetExeDirectoryPath: string;
-function GetRootTxtPath(const ABaseDir: string = ''): string;
-function ReadOrCreateRootPath(const ABaseDir: string = ''): string;
-function ResolveDataDirectory(const ABasePath: string): string;
-function EnsureDataDirectory(const ABasePath: string): string;
+function TryGetUniBaseRootPath(out ARootPath: string;
+  const AAutoInitialize: Boolean = True): Boolean;
+function GetUniBaseRootPath(const AAutoInitialize: Boolean = True): string;
+function TryGetUniBaseDataPath(out ADataPath: string;
+  const AAutoInitialize: Boolean = True): Boolean;
+function GetUniBaseDataPath(const AAutoInitialize: Boolean = True): string;
+function ResolveDataDirectory(const ABasePath: string = ''): string;
+function EnsureDataDirectory(const ABasePath: string = ''): string;
+function ResolveOptionalPathFromRoot(const APath: string;
+  const AAutoInitialize: Boolean = True): string;
+function GetManagedSyncthingConfigPath(
+  const AAutoInitialize: Boolean = True): string;
+function GetStandardSyncthingConfigDirs: TArray<string>;
 procedure MoveFileToDataDirectory(const ASourcePath, ATargetPath: string);
 
 implementation
+
+uses
+  UniBase.Manager;
 
 function NormalizeDirectoryPath(const APath: string): string;
 var
@@ -28,69 +39,56 @@ begin
   Result := IncludeTrailingPathDelimiter(TPath.GetFullPath(Value));
 end;
 
-function ResolveRootPath(const ARootValue, ABaseDir: string): string;
+function TryGetUniBaseRootPath(out ARootPath: string;
+  const AAutoInitialize: Boolean): Boolean;
 var
-  BaseDir: string;
-  RootValue: string;
+  UB: TUniBaseManager;
 begin
-  BaseDir := NormalizeDirectoryPath(ABaseDir);
-  if BaseDir = '' then
-    BaseDir := GetExeDirectoryPath;
+  Result := False;
+  ARootPath := '';
+  UB := UniBase.Manager.UniBase;
+  if not Assigned(UB) then
+    Exit;
 
-  RootValue := Trim(ARootValue);
-  if RootValue = '' then
-    Exit(BaseDir);
+  if (not UB.IsInitialized) and AAutoInitialize then
+  begin
+    if not UB.Initialize then
+      Exit;
+  end;
 
-  if not TPath.IsPathRooted(RootValue) then
-    RootValue := TPath.Combine(BaseDir, RootValue);
-
-  Result := NormalizeDirectoryPath(RootValue);
+  if UB.IsInitialized and (Trim(UB.RootPath) <> '') then
+  begin
+    ARootPath := NormalizeDirectoryPath(UB.RootPath);
+    Result := ARootPath <> '';
+  end;
 end;
 
-function GetExeDirectoryPath: string;
+function GetUniBaseRootPath(const AAutoInitialize: Boolean): string;
 begin
-  Result := NormalizeDirectoryPath(ExtractFilePath(ParamStr(0)));
+  if not TryGetUniBaseRootPath(Result, AAutoInitialize) then
+    raise Exception.Create('UniBase root path is unavailable');
 end;
 
-function GetRootTxtPath(const ABaseDir: string): string;
+function TryGetUniBaseDataPath(out ADataPath: string;
+  const AAutoInitialize: Boolean): Boolean;
 var
-  BaseDir: string;
+  RootPath: string;
 begin
-  BaseDir := NormalizeDirectoryPath(ABaseDir);
-  if BaseDir = '' then
-    BaseDir := GetExeDirectoryPath;
+  Result := TryGetUniBaseRootPath(RootPath, AAutoInitialize);
+  if not Result then
+  begin
+    ADataPath := '';
+    Exit;
+  end;
 
-  Result := TPath.Combine(ExcludeTrailingPathDelimiter(BaseDir), 'root.txt');
+  ADataPath := ResolveDataDirectory(RootPath);
+  Result := ADataPath <> '';
 end;
 
-function ReadOrCreateRootPath(const ABaseDir: string): string;
-var
-  BaseDir: string;
-  RootTxtPath: string;
-  StoredValue: string;
-  CanonicalValue: string;
+function GetUniBaseDataPath(const AAutoInitialize: Boolean): string;
 begin
-  BaseDir := NormalizeDirectoryPath(ABaseDir);
-  if BaseDir = '' then
-    BaseDir := GetExeDirectoryPath;
-
-  RootTxtPath := GetRootTxtPath(BaseDir);
-  if TFile.Exists(RootTxtPath) then
-    StoredValue := TFile.ReadAllText(RootTxtPath, TEncoding.UTF8)
-  else
-    StoredValue := '';
-
-  CanonicalValue := ResolveRootPath(StoredValue, BaseDir);
-  if CanonicalValue = '' then
-    CanonicalValue := BaseDir;
-
-  if not TDirectory.Exists(CanonicalValue) then
-    TDirectory.CreateDirectory(CanonicalValue);
-
-  if (not TFile.Exists(RootTxtPath)) or (Trim(StoredValue) <> CanonicalValue) then
-    TFile.WriteAllText(RootTxtPath, CanonicalValue, TEncoding.UTF8);
-
-  Result := CanonicalValue;
+  if not TryGetUniBaseDataPath(Result, AAutoInitialize) then
+    raise Exception.Create('UniBase data path is unavailable');
 end;
 
 function ResolveDataDirectory(const ABasePath: string): string;
@@ -100,7 +98,7 @@ var
 begin
   BasePath := NormalizeDirectoryPath(ABasePath);
   if BasePath = '' then
-    BasePath := ReadOrCreateRootPath;
+    BasePath := GetUniBaseRootPath;
 
   LastSegment := ExtractFileName(ExcludeTrailingPathDelimiter(BasePath));
   if SameText(LastSegment, 'data') then
@@ -114,6 +112,70 @@ begin
   Result := ResolveDataDirectory(ABasePath);
   if not TDirectory.Exists(Result) then
     TDirectory.CreateDirectory(Result);
+end;
+
+function ResolveOptionalPathFromRoot(const APath: string;
+  const AAutoInitialize: Boolean): string;
+var
+  Value: string;
+begin
+  Value := Trim(APath);
+  if Value = '' then
+    Exit('');
+
+  if TPath.IsPathRooted(Value) then
+    Result := TPath.GetFullPath(Value)
+  else
+    Result := TPath.Combine(GetUniBaseRootPath(AAutoInitialize), Value);
+end;
+
+function GetManagedSyncthingConfigPath(
+  const AAutoInitialize: Boolean): string;
+begin
+  Result := TPath.Combine(GetUniBaseDataPath(AAutoInitialize), 'syncthing-config');
+end;
+
+function GetStandardSyncthingConfigDirs: TArray<string>;
+var
+  Dirs: TList<string>;
+  HomePath: string;
+  ManagedDir: string;
+  procedure AddDir(const ADir: string);
+  var
+    ExistingDir: string;
+    NormalizedDir: string;
+  begin
+    NormalizedDir := Trim(ADir);
+    if NormalizedDir = '' then
+      Exit;
+    for ExistingDir in Dirs do
+      if SameText(ExistingDir, NormalizedDir) then
+        Exit;
+    Dirs.Add(NormalizedDir);
+  end;
+begin
+  Dirs := TList<string>.Create;
+  try
+    if TryGetUniBaseDataPath(ManagedDir) then
+      AddDir(TPath.Combine(ManagedDir, 'syncthing-config'));
+    HomePath := TPath.GetHomePath;
+    {$IFDEF MSWINDOWS}
+    AddDir(TPath.Combine(GetEnvironmentVariable('LOCALAPPDATA'), 'Syncthing'));
+    AddDir(TPath.Combine(GetEnvironmentVariable('APPDATA'), 'Syncthing'));
+    AddDir(TPath.Combine(TPath.Combine(HomePath, 'AppData\Local'), 'Syncthing'));
+    AddDir(TPath.Combine(TPath.Combine(HomePath, 'AppData\Roaming'), 'Syncthing'));
+    {$ENDIF}
+    {$IFDEF LINUX}
+    AddDir(TPath.Combine(HomePath, '.config\syncthing'));
+    AddDir(TPath.Combine(HomePath, '.local\state\syncthing'));
+    {$ENDIF}
+    {$IFDEF MACOS}
+    AddDir(TPath.Combine(HomePath, 'Library\Application Support\Syncthing'));
+    {$ENDIF}
+    Result := Dirs.ToArray;
+  finally
+    Dirs.Free;
+  end;
 end;
 
 procedure MoveFileToDataDirectory(const ASourcePath, ATargetPath: string);
