@@ -17,7 +17,8 @@
   - realtime watcher 已补目录树剪枝、Windows 保留设备路径过滤、原生监听异常自动重启/回退轮询
 - 当前主线：
   - 5位专家代码审阅已完成，修复了 16 个关键/高优先级问题（线程安全、use-after-free、静默异常吞噬、测试质量）
-  - 做外机 Syncthing / 局域网同步 smoke，与 watcher 健康显示/UI 卡顿一并回归
+  - Watcher 健康 i18n key 已对齐，运行时 JSON 状态文件已审计完毕
+  - **待做**：本机 GUI smoke + 双机 Syncthing smoke
 
 ## P0 当前迭代
 
@@ -42,14 +43,25 @@
 
 ### 3. 运行时状态收口
 
-- [ ] 审计并清理其他运行时 JSON 状态文件；能入 DB2 的入 DB2，确需落盘的明确标注为 cache / state，而不是 config
-- [ ] 为剩余 state / cache 文件补统一命名和生命周期说明
-- [x] 为实时局域网同步补底层 watcher 健康信号、自愈重启与轮询回退，先解决"状态仍在运行但监听线程已失效"
-- [ ] 把 watcher 健康状态显式透出到主 UI，区分"空闲监听 / 异常失联 / 已回退轮询"
+- [x] 审计并清理运行时 JSON 状态文件：WebDAV 传输状态（temp + 自动清理）、QuickShare 内容文件（用户数据）、Agent 快照（已入 SQLite）、local_task_runtime.json（已迁移并删除）
+- [x] 为 state/cache 文件补命名和生命周期说明（见下表）
+- [x] 为实时局域网同步补底层 watcher 健康信号、自愈重启与轮询回退
+- [x] Watcher 健康状态已透出到主 UI，区分"空闲监听 / 监听已失联 / 已回退轮询"，i18n key 已对齐到 `Main.UI.Watcher*`
+
+**运行时状态文件清单**：
+
+| 文件 | 类型 | 生命周期 |
+|------|------|----------|
+| `%TEMP%\syncLocal_webdav_transfer\*.json` | cache（断点续传） | 自动按 MaxResumeAge 清理 |
+| `<QuickSharePath>\*.quicktext` | 用户数据 | 随 QuickShare 生命周期 |
+| `<LocalFile>.osresum` | cache（并行续传位图） | 传输完成后删除 |
+| `agent_snapshots.db` | state（Agent IPC） | 持久化 SQLite |
 
 ### 4. i18n 标准化
 
-- [ ] 让 `I18nTexts` 成为发布态唯一语言真源，继续清理剩余文档 / 测试中的旧导入假设
+- [x] `I18nTexts` 已成为发布态唯一语言真源；运行期 100% 走 `UniBase.i18n.T()` / `TFmt()` 读 ConfigDB
+- [x] `uLanguageImporter` 仅在版本变更时导入 `.ini` 到 ConfigDB，运行期不读 `.ini`
+- [x] Watcher 健康 i18n key 已从 `[MachineWizard]` 修正到 `[Main.UI]`
 - [ ] 对开发 / 维护用语言导入工具补单独说明与 smoke 验证
 
 ### 5. Syncthing 配置收口
@@ -68,11 +80,10 @@
 - [x] 重新编译 `tests\OmniSyncTests.dpr`（Debug Win64）
 - [x] 定向回归 `TestTaskManager = 30/30`
 - [x] 定向回归 `TestTaskManagerSmoke = 5/5`
-- [x] 核心测试套件回归：294 passed / 4 ignored / 0 failed / 0 errored（含 crash logger）
-- [ ] 做一次本机 smoke：启动、设置页、Syncthing、局域网任务、关闭到托盘、确认 watcher 异常时可自动回退
+- [x] 核心测试套件回归：294 passed / 4 ignored / 0 failed / 0 errored
 - [x] 修复 3 个已知测试失败（QueueStress 条件 / 远程任务状态 / ShareForm BaseURL 克隆）
 - [x] 5 位专家代码审阅：修复线程安全 / use-after-free / 静默异常 / 测试质量共 16 项
-- [x] 核心测试套件回归：294 passed / 4 ignored / 0 failed / 0 errored（含 crash logger）
+- [ ] 做一次本机 GUI smoke：启动、设置页、Syncthing、局域网任务、关闭到托盘、确认 watcher 异常时可自动回退
 - [ ] 生成新的外测压缩包，并在说明中明确"配置只认 `root.txt` + UniBase ConfigDB"
 
 ## 测试分类说明
