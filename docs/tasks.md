@@ -1,7 +1,7 @@
 # OmniSync 当前任务
 
-**版本**: `v1.1.1-dev`  
-**更新日期**: `2026-05-03`  
+**版本**: `v1.1.1-dev`
+**更新日期**: `2026-05-04`
 **说明**: 当前任务已切换为"UniBase 标准化整改"。目标是：程序只保留 `root.txt` 作为参数文件，所有配置、语言、数据库路径与数据库访问统一走 UniBase。
 
 ## 当前状态
@@ -16,7 +16,7 @@
   - 最小化/关闭已统一走托盘回收；实时任务列表会补显示当前快照刷新时间
   - realtime watcher 已补目录树剪枝、Windows 保留设备路径过滤、原生监听异常自动重启/回退轮询
 - 当前主线：
-  - 完成剩余 DB / DoQry / 连接池改造
+  - 5位专家代码审阅已完成，修复了 16 个关键/高优先级问题（线程安全、use-after-free、静默异常吞噬、测试质量）
   - 做外机 Syncthing / 局域网同步 smoke，与 watcher 健康显示/UI 卡顿一并回归
 
 ## P0 当前迭代
@@ -68,9 +68,11 @@
 - [x] 重新编译 `tests\OmniSyncTests.dpr`（Debug Win64）
 - [x] 定向回归 `TestTaskManager = 30/30`
 - [x] 定向回归 `TestTaskManagerSmoke = 5/5`
-- [x] 核心测试套件回归：354 found / 348 passed / 3 failed / 3 ignored / 0 errored
+- [x] 核心测试套件回归：294 passed / 4 ignored / 0 failed / 0 errored（含 crash logger）
 - [ ] 做一次本机 smoke：启动、设置页、Syncthing、局域网任务、关闭到托盘、确认 watcher 异常时可自动回退
-- [ ] 修复 3 个已知测试失败（QueueStress 条件 / 远程任务状态 / ShareForm BaseURL 克隆）
+- [x] 修复 3 个已知测试失败（QueueStress 条件 / 远程任务状态 / ShareForm BaseURL 克隆）
+- [x] 5 位专家代码审阅：修复线程安全 / use-after-free / 静默异常 / 测试质量共 16 项
+- [x] 核心测试套件回归：294 passed / 4 ignored / 0 failed / 0 errored（含 crash logger）
 - [ ] 生成新的外测压缩包，并在说明中明确"配置只认 `root.txt` + UniBase ConfigDB"
 
 ## 测试分类说明
