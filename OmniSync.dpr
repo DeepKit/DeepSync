@@ -14,6 +14,7 @@ uses
   FireDAC.FMXUI.Wait,
   UniBase.Manager,
   UniBase.Config,
+  UniBase.Persistence.Manager.FireDAC,
   {$IFDEF MSWINDOWS}
   Winapi.Windows,
   uSingleInstance in 'src\core\uSingleInstance.pas',

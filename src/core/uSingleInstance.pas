@@ -36,14 +36,23 @@ var
 function EnumFindMainWindowProc(Wnd: HWND; lParam: LPARAM): BOOL; stdcall;
 var
   ProcessID: DWORD;
+  TitleLen: Integer;
+  Style: NativeUInt;
 begin
   Result := True;
 
   GetWindowThreadProcessId(Wnd, ProcessID);
   if (ProcessID <> 0) and (ProcessID = DWORD(lParam)) then
   begin
-    GFoundMainWindow := Wnd;
-    Result := False; // stop enumeration
+    TitleLen := GetWindowTextLength(Wnd);
+    Style := GetWindowLongPtr(Wnd, GWL_STYLE);
+    // Prefer windows that look like real forms: has a non-empty title and
+    // the WS_OVERLAPPEDWINDOW style typical of FMX main forms.
+    if (TitleLen > 0) and ((Style and WS_OVERLAPPEDWINDOW) = WS_OVERLAPPEDWINDOW) then
+    begin
+      GFoundMainWindow := Wnd;
+      Result := False; // stop enumeration
+    end;
   end;
 end;
 

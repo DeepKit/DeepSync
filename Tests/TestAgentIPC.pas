@@ -85,6 +85,8 @@ begin
 end;
 
 procedure RestoreChildProcessRoot(var AProcess: TChildProcess);
+var
+  BakPath: string;
 begin
   try
     if Trim(AProcess.RootTxtPath) <> '' then
@@ -93,6 +95,9 @@ begin
         TFile.WriteAllText(AProcess.RootTxtPath, AProcess.RootTxtOriginalContent, TEncoding.UTF8)
       else if TFile.Exists(AProcess.RootTxtPath) then
         TFile.Delete(AProcess.RootTxtPath);
+      BakPath := AProcess.RootTxtPath + '.test-bak';
+      if TFile.Exists(BakPath) then
+        TFile.Delete(BakPath);
     end;
   except
   end;
@@ -111,11 +116,30 @@ begin
   AProcess.CleanupProcessRoot := False;
 end;
 
+procedure RestoreLeftoverRootTxtBackup(const AExePath: string);
+var
+  RootTxtPath, BakPath: string;
+begin
+  RootTxtPath := TPath.Combine(TPath.GetDirectoryName(AExePath), 'root.txt');
+  BakPath := RootTxtPath + '.test-bak';
+  if TFile.Exists(BakPath) then
+  begin
+    try
+      TFile.Copy(BakPath, RootTxtPath, True);
+      TFile.Delete(BakPath);
+    except
+    end;
+  end;
+end;
+
 procedure ApplyChildProcessRoot(var AProcess: TChildProcess; const AExePath,
   ARootPath: string);
 var
   EffectiveRoot: string;
+  BakPath: string;
 begin
+  RestoreLeftoverRootTxtBackup(AExePath);
+
   EffectiveRoot := Trim(ARootPath);
   if EffectiveRoot = '' then
   begin
@@ -133,7 +157,11 @@ begin
   AProcess.RootTxtPath := TPath.Combine(TPath.GetDirectoryName(AExePath), 'root.txt');
   AProcess.RootTxtHadOriginal := TFile.Exists(AProcess.RootTxtPath);
   if AProcess.RootTxtHadOriginal then
-    AProcess.RootTxtOriginalContent := TFile.ReadAllText(AProcess.RootTxtPath, TEncoding.UTF8)
+  begin
+    AProcess.RootTxtOriginalContent := TFile.ReadAllText(AProcess.RootTxtPath, TEncoding.UTF8);
+    BakPath := AProcess.RootTxtPath + '.test-bak';
+    TFile.WriteAllText(BakPath, AProcess.RootTxtOriginalContent, TEncoding.UTF8);
+  end
   else
     AProcess.RootTxtOriginalContent := '';
   TFile.WriteAllText(AProcess.RootTxtPath, EffectiveRoot, TEncoding.UTF8);
