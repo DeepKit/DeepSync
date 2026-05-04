@@ -6,7 +6,7 @@ uses
   DUnitX.TestFramework;
 
 type
-  [TestFixture]
+  [TestFixture, Category('Subprocess')]
   TTestAgentIPC = class
   private
     FLastScreenViewerLog: string;

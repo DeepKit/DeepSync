@@ -298,6 +298,13 @@ end;
 
 procedure TQuickShareForm.FormDestroy(Sender: TObject);
 begin
+  if FManager <> nil then
+  begin
+    FManager.OnReceived := nil;
+    FManager.OnLog := nil;
+    FManager.OnError := nil;
+    FManager.OnProgress := nil;
+  end;
   FreeAndNil(FPendingFiles);
 end;
 

@@ -65,12 +65,15 @@ begin
 end;
 
 procedure TFrameOverlayBase.HideOverlay;
+var
+  FrameRef: TFrameOverlayBase;
 begin
   // Reverse animations manually or use TFloatAnimation Inverse logic
   TAnimator.AnimateFloat(Self, 'Opacity', 0, 0.2);
   TAnimator.AnimateFloat(ContentContainer, 'Position.Y', Self.Height, 0.2);
-  
+
   // Delay making it completely invisible/unclickable until animation finishes
+  FrameRef := Self;
   TThread.CreateAnonymousThread(
     procedure
     begin
@@ -78,9 +81,10 @@ begin
       TThread.Queue(nil,
         procedure
         begin
-          Self.Visible := False;
-          if Assigned(FOnClose) then
-            FOnClose(Self);
+          if (FrameRef = nil) or (csDestroying in FrameRef.ComponentState) then Exit;
+          FrameRef.Visible := False;
+          if Assigned(FrameRef.FOnClose) then
+            FrameRef.FOnClose(FrameRef);
         end);
     end).Start;
 end;

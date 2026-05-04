@@ -190,6 +190,8 @@ type
     property LogIntervalFiles: Integer read FLogIntervalFiles write FLogIntervalFiles;
     property OnLog: TSyncLogEvent read FOnLog write FOnLog;
     property CancelEvent: TEvent read FCancelEvent write FCancelEvent;
+    function GetWatcherHealthText: string;
+    function GetWatcherLastEventAt: TDateTime;
   end;
 
   TSyncEngine = class(TComponent)
@@ -2406,6 +2408,31 @@ procedure FileSystemChangeHandler(const Changes: TArray<TFileChange>; Task: TSyn
 begin
   if Assigned(Task) then
     Task.HandleFsChangesInternal(Changes);
+end;
+
+function TSyncTask.GetWatcherHealthText: string;
+begin
+  Result := '';
+  if not Assigned(FWatcher) then
+    Exit;
+
+  if not FWatcher.Active then
+    Result := 'inactive'
+  else if (FWatcher.EffectiveMode = wmPolling) and (FWatchMode = wmNative) then
+    Result := 'polling-fallback'
+  else
+    Result := 'monitoring';
+
+  if FWatcher.LastError <> '' then
+    Result := Result + ':' + Copy(FWatcher.LastError, 1, 80);
+end;
+
+function TSyncTask.GetWatcherLastEventAt: TDateTime;
+begin
+  if Assigned(FWatcher) then
+    Result := FWatcher.LastEventAt
+  else
+    Result := 0;
 end;
 
 end.

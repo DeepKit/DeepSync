@@ -33,6 +33,7 @@ type
     FLocalTaskData: TLocalTaskData;
     FRemoteTaskData: TRemoteTaskData;
     FCloudTaskData: TCloudTaskData;
+    FWatcherHealthText: string;
   public
     property ID: string read FID write FID;
     property TaskType: TOmniTaskType read FTaskType write FTaskType;
@@ -49,6 +50,7 @@ type
     property LocalTaskData: TLocalTaskData read FLocalTaskData write FLocalTaskData;
     property RemoteTaskData: TRemoteTaskData read FRemoteTaskData write FRemoteTaskData;
     property CloudTaskData: TCloudTaskData read FCloudTaskData write FCloudTaskData;
+    property WatcherHealthText: string read FWatcherHealthText write FWatcherHealthText;
   end;
   
   TTaskChangeEvent = procedure(Sender: TObject; Task: TOmniTask) of object;
@@ -244,6 +246,9 @@ uses
   uConflictResolveForm,
   uStoragePaths;
 
+const
+  DATA_SUBDIR = 'data';
+
 function GetTaskManagerTickCount: UInt64;
 begin
   Result := TThread.GetTickCount;
@@ -350,14 +355,24 @@ begin
       ProgressTask.FLastSync := Now;
     end;
     if Assigned(Mgr.FOnTaskUpdated) then
-      Mgr.FOnTaskUpdated(Mgr, ProgressTask);
+    begin
+      if Mgr.FDispatchLogOnMainThread then
+        TThread.Queue(nil,
+          procedure
+          begin
+            if not Mgr.FIsDestroying and Assigned(Mgr.FOnTaskUpdated) then
+              Mgr.FOnTaskUpdated(Mgr, ProgressTask);
+          end)
+      else
+        Mgr.FOnTaskUpdated(Mgr, ProgressTask);
+    end;
   end;
-  
+
   if Success then
     LogLevel := 0
   else
     LogLevel := 2;
-  
+
   // 记录同步结果到 UI 日志
   if Msg <> '' then
     Mgr.DoLog(Format('[%s] %s', [FTaskName, Msg]), LogLevel)
@@ -618,13 +633,13 @@ begin
       begin
         RelDbPath := GetConfig('DB2.Path', '');
         if RelDbPath = '' then
-          NormalizedRelDbPath := 'data' + PathDelim + 'omnisync.db'
+          NormalizedRelDbPath := DATA_SUBDIR + PathDelim + 'omnisync.db'
         else if TPath.IsRelativePath(RelDbPath) then
         begin
           if SameText(ExtractFileName(ExcludeTrailingPathDelimiter(TPath.GetDirectoryName(RelDbPath))), 'data') then
             NormalizedRelDbPath := RelDbPath
           else
-            NormalizedRelDbPath := TPath.Combine('data', TPath.GetFileName(RelDbPath));
+            NormalizedRelDbPath := TPath.Combine(DATA_SUBDIR, TPath.GetFileName(RelDbPath));
         end
         else
           NormalizedRelDbPath := TPath.Combine('data', TPath.GetFileName(RelDbPath));
@@ -1757,6 +1772,21 @@ begin
 end;
 
 procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
+
+  procedure NotifyTaskUpdated(ATask: TOmniTask);
+  begin
+    if not Assigned(FOnTaskUpdated) then Exit;
+    if FDispatchLogOnMainThread then
+      TThread.Queue(nil,
+        procedure
+        begin
+          if not FIsDestroying and Assigned(FOnTaskUpdated) then
+            FOnTaskUpdated(Self, ATask);
+        end)
+    else
+      FOnTaskUpdated(Self, ATask);
+  end;
+
 var
   Task: TOmniTask;
   FolderID, DeviceID, DeviceName, FileName, FromState, ToState: string;
@@ -1771,7 +1801,7 @@ begin
     Completion := AEvent.Data.GetValue<Double>('completion', 0);
     NeedBytes := AEvent.Data.GetValue<Int64>('needBytes', 0);
     GlobalBytes := AEvent.Data.GetValue<Int64>('globalBytes', 0);
-    
+
     for Task in FRemoteTasks do
     begin
       if Task.RemoteTaskData.FolderID = FolderID then
@@ -1787,12 +1817,11 @@ begin
           Task.FStatus := otsRunning;
           // 显示进度信息
           if (GlobalBytes > 0) and (NeedBytes > 0) then
-            DoLog(TFmt('TaskManager.Core.SyncthingRemoteSyncProgress', 
+            DoLog(TFmt('TaskManager.Core.SyncthingRemoteSyncProgress',
               [Task.Name, Completion, NeedBytes / (1024 * 1024)]), 0);
         end;
-        
-        if Assigned(FOnTaskUpdated) then
-          FOnTaskUpdated(Self, Task);
+
+        NotifyTaskUpdated(Task);
         Break;
       end;
     end;
@@ -1805,9 +1834,7 @@ begin
     begin
       if Task.RemoteTaskData.FolderID = FolderID then
       begin
-        // 触发 UI 更新
-        if Assigned(FOnTaskUpdated) then
-          FOnTaskUpdated(Self, Task);
+        NotifyTaskUpdated(Task);
         Break;
       end;
     end;
@@ -1862,8 +1889,7 @@ begin
           DoLog(TFmt('TaskManager.Core.SyncthingError', [Task.Name]), 2);
         end;
         
-        if Assigned(FOnTaskUpdated) then
-          FOnTaskUpdated(Self, Task);
+        NotifyTaskUpdated(Task);
         Break;
       end;
     end;
@@ -2698,6 +2724,7 @@ begin
                     begin
                       LocalTask.FStatus := otsRunning;
                       LocalTask.FRuntimePhase := otrpWatchingAndScanning;
+                      LocalTask.FWatcherHealthText := EngineTask.GetWatcherHealthText;
                       LocalTask.FLastSync := Now;
                       if Assigned(FOnTaskUpdated) then
                         FOnTaskUpdated(Self, LocalTask);
@@ -2776,6 +2803,7 @@ begin
                 begin
                   LocalTask.FStatus := otsPaused;
                   LocalTask.FRuntimePhase := otrpNone;
+                  LocalTask.FWatcherHealthText := '';
                   if FIsDestroying and IsRealtimeMode then
                     SetLocalTaskResumeState(TaskID, True)
                   else
@@ -2787,6 +2815,7 @@ begin
                   // 实时模式：保持运行状态（仅当仍处于实时运行）
                   LocalTask.FStatus := otsRunning;
                   LocalTask.FRuntimePhase := otrpNone;
+                  LocalTask.FWatcherHealthText := '';
                   LocalTask.FLastSync := Now;
                   SetLocalTaskResumeState(TaskID, True);
                   DoLog(TFmt('TaskManager.Core.StartedRealtimeSync', [TaskName]), 0);
@@ -2796,6 +2825,7 @@ begin
                   // 实时任务已被停止/删除（避免队列回调把状态改回 Running）
                   LocalTask.FStatus := otsPaused;
                   LocalTask.FRuntimePhase := otrpNone;
+                  LocalTask.FWatcherHealthText := '';
                   if FIsDestroying then
                     SetLocalTaskResumeState(TaskID, True)
                   else
@@ -2807,6 +2837,7 @@ begin
                   LocalTask.FStatus := otsComplete;
                   LocalTask.FProgress := 100;
                   LocalTask.FRuntimePhase := otrpNone;
+                  LocalTask.FWatcherHealthText := '';
                   LocalTask.FLastSync := Now;
                   SetLocalTaskResumeState(TaskID, False);
                   DoLog(TFmt('TaskManager.Core.CompletedLocalTask', [TaskName]), 0);
@@ -2858,6 +2889,7 @@ begin
                 begin
                   LocalTask.FStatus := otsError;
                   LocalTask.FRuntimePhase := otrpNone;
+                  LocalTask.FWatcherHealthText := '';
                   SetLocalTaskResumeState(TaskID, False);
                   DoLog(TFmt('TaskManager.Core.FailedLocalTask', [TaskName, FailureMessage]), 2);
                   if Assigned(FOnTaskUpdated) then
@@ -2962,6 +2994,7 @@ begin
 
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
+    Task.FWatcherHealthText := '';
     DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 0);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
@@ -2974,6 +3007,7 @@ begin
     // 立即更新状态为暂停，不等待线程响应
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
+    Task.FWatcherHealthText := '';
     DoLog(TFmt('TaskManager.Core.SendingCancelSignal', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
@@ -2984,6 +3018,7 @@ begin
     SetLocalTaskResumeState(TaskID, False);
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
+    Task.FWatcherHealthText := '';
     DoLog(TFmt('TaskManager.Core.PausedLocalTask', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);

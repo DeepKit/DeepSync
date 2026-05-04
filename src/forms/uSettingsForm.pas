@@ -984,26 +984,23 @@ end;
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
 var
   ClipboardService: IFMXClipboardService;
-  Btn: TLabel;
-  Proc: TThreadProcedure;
+  AsyncRef: ISettingsFormAsyncRef;
 begin
   if FEditMyDeviceID.Text = '' then Exit;
-  
+
   if TPlatformServices.Current.SupportsPlatformService(IFMXClipboardService, ClipboardService) then
   begin
     ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
     FLblBtnCopyID.Text := '✓ ' + T('Settings.CopyIDSucceeded');
-    // 2秒后恢复
-    Btn := FLblBtnCopyID;
+    AsyncRef := GetAsyncRef;
     TThread.CreateAnonymousThread(procedure
     begin
       Sleep(2000);
-      Proc := procedure
-      begin
-        if Assigned(Btn) then
-          Btn.Text := '📋 ' + T('Settings.CopyID');
-      end;
-      TThread.Queue(nil, Proc);
+      AsyncRef.Queue(
+        procedure(AForm: TSettingsForm)
+        begin
+          AForm.FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+        end);
     end).Start;
   end;
 end;

@@ -327,7 +327,7 @@ begin
   Stopwatch := TStopwatch.StartNew;
   
   // 检查快传文件夹
-  QuickSharePath := TPath.Combine(TPath.GetDocumentsPath, 'OmniSync\QuickShare');
+  QuickSharePath := TPath.Combine(GetUniBaseDataPath, 'QuickShare');
   
   if TDirectory.Exists(QuickSharePath) then
   begin
@@ -397,7 +397,7 @@ begin
   Report := THealthReport.Create;
   try
     // 获取数据目录所在的驱动器
-    DataPath := TPath.GetDocumentsPath;
+    DataPath := GetUniBaseDataPath;
     if Length(DataPath) >= 1 then
       DriveLetter := DataPath[1]
     else

@@ -151,7 +151,7 @@ type
 implementation
 
 uses
-  UniBase.i18n;
+  UniBase.i18n, uStoragePaths;
 
 { TTransferTask }
 
@@ -624,7 +624,7 @@ begin
   FServer.OnExecute := ServerExecute;
   FTasks := TObjectDictionary<TGUID, TTransferTask>.Create([doOwnsValues]);
   FTasksLock := TCriticalSection.Create;
-  FSaveDirectory := TPath.GetDocumentsPath;
+  FSaveDirectory := GetUniBaseDataPath;
 end;
 
 destructor TTCPFileReceiver.Destroy;
@@ -646,7 +646,7 @@ begin
     Result := True;
   except
     on E: Exception do
-      ; // 启动失败
+      DoError(nil, 11, 'Server start failed: ' + E.Message);
   end;
 end;
 
@@ -720,7 +720,7 @@ begin
     
   except
     on E: Exception do
-      ; // 处理异常
+      DoError(nil, 12, 'Packet processing error: ' + E.Message);
   end;
 end;
 
@@ -747,6 +747,8 @@ begin
     AContext.Connection.IOHandler.Write(TIdBytes(Buffer), Length(Buffer));
     Result := True;
   except
+    on E: Exception do
+      Result := False;
   end;
 end;
 
@@ -781,32 +783,38 @@ var
 begin
   if Length(AData) < SizeOf(HeaderData) then Exit;
   Move(AData[0], HeaderData, SizeOf(HeaderData));
-  
+
   TransferID := TransferIDToGUID(HeaderData.TransferID);
-  
+
   // 创建传输任务
   Task := TTransferTask.Create;
-  Task.TransferID := TransferID;
-  Task.FileSize := HeaderData.FileSize;
-  Task.FileName := HeaderData.FileName;
-  Task.ChunkSize := HeaderData.ChunkSize;
-  Task.TotalChunks := HeaderData.TotalChunks;
-  Task.UseCompression := (HeaderData.Compression = Ord(ctZLib));
-  Task.State := tsTransferring;
-  Task.StartTime := Now;
-  
-  // 创建临时文件
-  Task.TempFilePath := TPath.Combine(FSaveDirectory, Task.FileName + '.tmp');
-  Task.FilePath := TPath.Combine(FSaveDirectory, Task.FileName);
-  Task.FileStream := TFileStream.Create(Task.TempFilePath, fmCreate);
-  
-  FTasksLock.Enter;
   try
-    FTasks.AddOrSetValue(TransferID, Task);
-  finally
-    FTasksLock.Leave;
+    Task.TransferID := TransferID;
+    Task.FileSize := HeaderData.FileSize;
+    Task.FileName := HeaderData.FileName;
+    Task.ChunkSize := HeaderData.ChunkSize;
+    Task.TotalChunks := HeaderData.TotalChunks;
+    Task.UseCompression := (HeaderData.Compression = Ord(ctZLib));
+    Task.State := tsTransferring;
+    Task.StartTime := Now;
+
+    // 创建临时文件
+    Task.TempFilePath := TPath.Combine(FSaveDirectory, Task.FileName + '.tmp');
+    Task.FilePath := TPath.Combine(FSaveDirectory, Task.FileName);
+    Task.FileStream := TFileStream.Create(Task.TempFilePath, fmCreate);
+
+    FTasksLock.Enter;
+    try
+      FTasks.AddOrSetValue(TransferID, Task);
+    finally
+      FTasksLock.Leave;
+    end;
+    Task := nil; // Ownership transferred to FTasks
+  except
+    Task.Free;
+    Exit;
   end;
-  
+
   // 发送确认
   AckData := 0; // 接受
   SetLength(SendData, 1);
@@ -956,38 +964,47 @@ var
 begin
   if Length(AData) < SizeOf(CompleteData) then Exit;
   Move(AData[0], CompleteData, SizeOf(CompleteData));
-  
+
   TransferID := TransferIDToGUID(CompleteData.TransferID);
-  
+
   FTasksLock.Enter;
   try
     if not FTasks.TryGetValue(TransferID, Task) then Exit;
   finally
     FTasksLock.Leave;
   end;
-  
-  // 关闭文件流
+
+  // 关闭文件流并完成传输
   Task.Lock.Enter;
   try
-    if Assigned(Task.FileStream) then
-    begin
-      FreeAndNil(Task.FileStream);
-      // 重命名临时文件
-      if TFile.Exists(Task.FilePath) then
-        TFile.Delete(Task.FilePath);
-      TFile.Move(Task.TempFilePath, Task.FilePath);
+    try
+      if Assigned(Task.FileStream) then
+      begin
+        FreeAndNil(Task.FileStream);
+        // 重命名临时文件
+        if TFile.Exists(Task.FilePath) then
+          TFile.Delete(Task.FilePath);
+        TFile.Move(Task.TempFilePath, Task.FilePath);
+      end;
+      Task.State := tsCompleted;
+    except
+      on E: Exception do
+      begin
+        FreeAndNil(Task.FileStream);
+        Task.State := tsError;
+        Task.ErrorMessage := E.Message;
+      end;
     end;
-    Task.State := tsCompleted;
   finally
     Task.Lock.Leave;
   end;
-  
+
   // 发送完成确认
   AckData := 0;
   SetLength(SendData, 1);
   SendData[0] := AckData;
   SendPacket(AContext, tptFileCompleteAck, SendData);
-  
+
   if Assigned(FOnFileReceived) then
     FOnFileReceived(Self);
 end;

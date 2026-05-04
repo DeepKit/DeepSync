@@ -49,32 +49,32 @@ type
     /// <summary>
     /// 获取用户配置目录
     /// </summary>
-    class function GetConfigDir: string;
+    class function GetConfigDir: string; deprecated 'Use uStoragePaths.GetUniBaseRootPath';
 
     /// <summary>
     /// 获取用户数据目录
     /// </summary>
-    class function GetDataDir: string;
+    class function GetDataDir: string; deprecated 'Use uStoragePaths.GetUniBaseDataPath';
 
     /// <summary>
     /// 获取临时文件目录
     /// </summary>
-    class function GetTempDir: string;
+    class function GetTempDir: string; deprecated 'Use System.IOUtils.TPath.GetTempPath';
 
     /// <summary>
     /// 获取应用程序日志目录
     /// </summary>
-    class function GetLogDir: string;
+    class function GetLogDir: string; deprecated 'Use uStoragePaths.GetUniBaseDataPath + logs subdirectory';
 
     /// <summary>
     /// 获取用户主目录
     /// </summary>
-    class function GetHomeDir: string;
+    class function GetHomeDir: string; deprecated 'Use System.IOUtils.TPath.GetHomePath';
 
     /// <summary>
     /// 获取应用程序缓存目录
     /// </summary>
-    class function GetCacheDir: string;
+    class function GetCacheDir: string; deprecated 'Use UniBase paths';
 
     /// <summary>
     /// 获取平台特定的路径分隔符

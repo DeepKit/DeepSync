@@ -19,6 +19,7 @@ uses
   FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs,
   FireDAC.Phys.SQLiteWrapper.Stat,
+  UniBase.DB.DoQry,
   uCloudStorageInterface,
   uNewLocalTaskForm,
   uNewRemoteTaskForm,
@@ -226,25 +227,31 @@ function TAgentSnapshotStore.WriteSnapshotJSON(AKind: TAgentSnapshotKind;
 var
   Attempt: Integer;
   Connection: TFDConnection;
-  Query: TFDQuery;
+  Context: TUniQueryContext;
+  Root: TJSONObject;
+  ParamsJSON: string;
 begin
   Result := False;
   for Attempt := 1 to AGENT_SNAPSHOT_LOCK_RETRY_COUNT do
   begin
     Connection := nil;
-    Query := nil;
     try
       try
         Connection := CreateConnection(True);
-        Query := TFDQuery.Create(nil);
-        Query.Connection := Connection;
-        Query.SQL.Text :=
+        Context := UniDbMakeContext(Connection, udbSQLite, 30, UniDbNewCorrelationId);
+        Root := TJSONObject.Create;
+        try
+          Root.AddPair('kind', KindToName(AKind));
+          Root.AddPair('payload_json', APayloadJSON);
+          Root.AddPair('updated_at_utc', DateToISO8601(Now, True));
+          ParamsJSON := Root.ToJSON;
+        finally
+          Root.Free;
+        end;
+        UniDbExec(
           'REPLACE INTO agent_snapshots(kind, payload_json, updated_at_utc) ' +
-          'VALUES (:kind, :payload_json, :updated_at_utc)';
-        Query.ParamByName('kind').AsString := KindToName(AKind);
-        Query.ParamByName('payload_json').AsString := APayloadJSON;
-        Query.ParamByName('updated_at_utc').AsString := DateToISO8601(Now, True);
-        Query.ExecSQL;
+          'VALUES (:kind, :payload_json, :updated_at_utc)',
+          ParamsJSON, Context);
         Exit(True);
       except
         on E: Exception do
@@ -256,7 +263,6 @@ begin
         end;
       end;
     finally
-      Query.Free;
       Connection.Free;
     end;
   end;
@@ -275,8 +281,10 @@ function TAgentSnapshotStore.TryReadSnapshotInternal(AConnection: TFDConnection;
   AKind: TAgentSnapshotKind; out APayload: TJSONObject;
   out AUpdatedAt: TDateTime): Boolean;
 var
-  Query: TFDQuery;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
   PayloadText: string;
+  Root: TJSONObject;
 begin
   Result := False;
   APayload := nil;
@@ -284,29 +292,35 @@ begin
   if not Assigned(AConnection) then
     Exit(False);
 
-  Query := nil;
+  Data := nil;
   try
-    Query := TFDQuery.Create(nil);
-    Query.Connection := AConnection;
-    Query.SQL.Text :=
-      'SELECT payload_json, updated_at_utc FROM agent_snapshots WHERE kind = :kind';
-    Query.ParamByName('kind').AsString := KindToName(AKind);
-    Query.Open;
-    if Query.Eof then
+    Context := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
+    Root := TJSONObject.Create;
+    try
+      Root.AddPair('kind', KindToName(AKind));
+      UniDbSelect(
+        'SELECT payload_json, updated_at_utc FROM agent_snapshots WHERE kind = :kind',
+        Root.ToJSON, Data, Context);
+    finally
+      Root.Free;
+    end;
+
+    if not Assigned(Data) or Data.IsEmpty then
       Exit(False);
 
-    PayloadText := Trim(Query.FieldByName('payload_json').AsString);
+    Data.First;
+    PayloadText := Trim(Data.FieldByName('payload_json').AsString);
     if PayloadText = '' then
       Exit(False);
     if not TOmniIPC.TryParseObject(PayloadText, APayload) then
       Exit(False);
 
-    TryParseIsoDateTime(Trim(Query.FieldByName('updated_at_utc').AsString), AUpdatedAt);
+    TryParseIsoDateTime(Trim(Data.FieldByName('updated_at_utc').AsString), AUpdatedAt);
     Result := Assigned(APayload);
   finally
     if not Result and Assigned(APayload) then
       APayload.Free;
-    Query.Free;
+    Data.Free;
   end;
 end;
 

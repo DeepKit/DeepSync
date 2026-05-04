@@ -944,7 +944,8 @@ begin
   end;
   
   // 检查内存释放
-  Assert.IsTrue(True, 'StringList stress test completed');
+  Assert.IsTrue(MemAfter <= MemBefore + 1024 * 1024,
+    Format('StringList memory released (before=%d, after=%d)', [MemBefore, MemAfter]));
 end;
 
 { TTestQuickShareStress }
@@ -954,6 +955,7 @@ begin
   FTempDir := TStressTestHelper.CreateTempDir('QuickShare');
   // 禁用后台线程以避免测试中的竞争条件
   FManager := TQuickShareManager.Create(FTempDir, False);
+  FManager.ClearHistory;
 end;
 
 procedure TTestQuickShareStress.TearDown;

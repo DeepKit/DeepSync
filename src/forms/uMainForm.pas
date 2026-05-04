@@ -4221,6 +4221,16 @@ begin
       (MinutesBetween(FAgentLocalTasksUpdatedAt, ATask.LastSync) >= 1)) then
     Result := Result + ' | ' + TrFmt('Main.UI.TaskStateRefreshedFmt',
       '刷新 %s', [FormatDateTime('hh:nn', FAgentLocalTasksUpdatedAt)]);
+
+  if (ATask.RuntimePhase = otrpWatchingAndScanning) and (ATask.WatcherHealthText <> '') then
+  begin
+    if ATask.WatcherHealthText.StartsWith('polling-fallback') then
+      Result := Result + ' | ' + Tr('Main.UI.WatcherPollingFallback', '已回退轮询')
+    else if ATask.WatcherHealthText.StartsWith('inactive') then
+      Result := Result + ' | ' + Tr('Main.UI.WatcherInactive', '监听已失联')
+    else if ATask.WatcherHealthText.StartsWith('monitoring') then
+      Result := Result + ' | ' + Tr('Main.UI.WatcherMonitoring', '空闲监听');
+  end;
 end;
 
 class function TMainForm.GetTaskDisplayFileName(const APath: string): string;

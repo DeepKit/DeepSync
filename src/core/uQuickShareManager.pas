@@ -1251,6 +1251,15 @@ procedure TQuickShareManager.ClearHistory;
 var
   MRU: TUniBaseMRU;
 begin
+  // Drain pending callbacks first to prevent use-after-free
+  FFlushLock.Enter;
+  try
+    FPendingReceivedItems.Clear;
+    FPendingProgressEvents.Clear;
+  finally
+    FFlushLock.Leave;
+  end;
+
   FLock.Enter;
   try
     FReceivedItems.Clear;

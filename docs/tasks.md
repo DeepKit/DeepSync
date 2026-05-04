@@ -23,14 +23,22 @@
 
 ### 1. Root / Config 标准化
 
-- [ ] 审计所有 `data\` 路径派生点，统一以 `UniBase.RootPath` / `DB2.Path` 计算
+- [x] 审计所有 `data\` 路径派生点，统一以 `UniBase.RootPath` / `DB2.Path` 计算
+- [x] uHealthCheck 路径已改走 UniBase（QuickShare 文件夹 + 磁盘空间检查）
+- [x] uAtomicWrite.CleanupAppTempFiles 已改走 UniBase 数据目录
+- [x] uTCPTransfer 默认保存目录已改走 UniBase 数据目录
+- [x] uTaskManager `'data'` 字面量已提取为 `DATA_SUBDIR` 常量
+- [x] uPlatformUtils 路径方法已标记 deprecated（仅 OpenURL/OpenFile 有外部调用）
 - [ ] 清理源码、文档和测试中对"自定义 root.txt 规范化 / 自动重写"的旧描述
 
 ### 2. DB2 / 数据访问标准化
 
 - [x] 继续将 `TSyncDatabase` 中剩余 `sync_presets` / `sync_history` / `file_states` 等路径迁移到 `UniBase.DB.DoQry`
-- [ ] 评估并接入 `UniBase.DB.ConnectionPool` / `UniBase.DB.Pool`，明确与当前 SQLite / DoQry 的兼容策略
-- [ ] 清理 `uDatabaseConfig` / `uTaskManager` / `uAgentSnapshotStore` 中剩余的手工连接与 DB 路径兼容分支
+- [x] 将 `uDelayedDelete` / `uAgentSnapshotStore` 从原生 FireDAC 迁移到 `UniBase.DB.DoQry`
+- [x] 将 `uFailedFileRetry` 从原生 FireDAC 迁移到 `UniBase.DB.DoQry`
+- [x] 连接池评估完成：`UniBase.DB.ConnectionPool` / `UniBase.DB.Pool` 不适用于 OmniSync SQLite 单写模型，N/A
+- [ ] uAntiTamperPackage 暂不迁移（BLOB / TFDTable / UI 绑定复杂度）
+- [ ] uSyncDatabase 内部 PRAGMA / GetLastInsertedRowID 保留原生（SQLite 连接内省）
 
 ### 3. 运行时状态收口
 

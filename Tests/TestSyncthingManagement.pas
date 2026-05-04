@@ -13,7 +13,7 @@ uses
   {$ENDIF};
 
 type
-  [TestFixture]
+  [TestFixture, Category('SyncthingIntegration')]
   TTestSyncthingManagement = class
   private
     procedure ConfigureQuietLogger;
@@ -444,7 +444,8 @@ begin
     RemoteData.FolderLabel := 'Remote Smoke Test';
     RemoteData.LocalPath := SyncPath;
     RemoteData.Enabled := True;
-    SetLength(RemoteData.DeviceIDs, 0);
+    SetLength(RemoteData.DeviceIDs, 1);
+    RemoteData.DeviceIDs[0] := 'DUMMY-DEVICE-ID-FOR-TEST';
 
     Task := Manager.AddRemoteTask(RemoteData);
     Assert.IsNotNull(Task, 'Remote task should be created');

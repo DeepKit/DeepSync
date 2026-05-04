@@ -23,6 +23,9 @@ type
 
 implementation
 
+uses
+  uStoragePaths;
+
 {$IFDEF MSWINDOWS}
 const
   MOVEFILE_REPLACE_EXISTING = $00000001;
@@ -192,7 +195,7 @@ class procedure TAtomicWrite.CleanupAppTempFiles;
 var
   AppDataPath: string;
 begin
-  AppDataPath := TPath.Combine(TPath.GetDocumentsPath, 'OmniSync');
+  AppDataPath := GetUniBaseDataPath;
   CleanupTempFiles(AppDataPath);
 end;
 

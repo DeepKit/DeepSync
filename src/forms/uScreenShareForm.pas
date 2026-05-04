@@ -191,12 +191,28 @@ begin
   if FBroadcastViaAgent then
     StopBroadcastViaScreenAgent;
 
+  if Assigned(FAgentStatusTimer) then
+  begin
+    FAgentStatusTimer.Enabled := False;
+    FAgentStatusTimer.OnTimer := nil;
+  end;
+
   if Assigned(FScreenShare) then
   begin
+    FScreenShare.OnLog := nil;
+    FScreenShare.OnState := nil;
+    FScreenShare.OnStats := nil;
     FScreenShare.Stop;
     FreeAndNil(FScreenShare);
   end;
-  FreeAndNil(FSyncthingAPI);
+
+  if Assigned(FSyncthingAPI) then
+  begin
+    FSyncthingAPI.OnEvent := nil;
+    FSyncthingAPI.OnError := nil;
+    FreeAndNil(FSyncthingAPI);
+  end;
+
   FreeAndNil(FAgentStatusTimer);
   if Assigned(FToolbar) then
     FreeAndNil(FToolbar);
@@ -236,7 +252,8 @@ end;
 procedure TScreenShareForm.SetSyncthingAPI(AAPI: TSyncthingAPI);
 begin
   ReplaceSyncthingAPI(AAPI);
-  RefreshConnectedDevices;
+  if Assigned(AAPI) and AAPI.Connected then
+    RefreshConnectedDevices;
 end;
 
 function TScreenShareForm.HasEquivalentSyncthingAPI(AAPI: TSyncthingAPI): Boolean;

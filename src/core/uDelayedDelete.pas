@@ -4,8 +4,8 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
-  System.Generics.Collections, Winapi.Windows,
-  FireDAC.Comp.Client, uFastFileEnumerator, uExceptionHandler;
+  System.Generics.Collections, System.JSON, Winapi.Windows,
+  FireDAC.Comp.Client, UniBase.DB.DoQry, uFastFileEnumerator, uExceptionHandler;
 
 const
   RECYCLE_DIR_NAME = '.syncLocal_recycle';
@@ -182,7 +182,9 @@ var
   RetentionDays: Integer;
   ExpireDate: TDateTime;
   FileTime: TDateTime;
-  Query: TFDQuery;
+  Context: TUniQueryContext;
+  ParamsJSON: string;
+  Root: TJSONObject;
 begin
   Result := 0;
   RecyclePath := GetRecyclePath(BasePath);
@@ -207,14 +209,18 @@ begin
           // 更新数据库中的purge状态（如果提供了连接）
           if Assigned(AConnection) then
           begin
-            Query := TFDQuery.Create(nil);
             try
-              Query.Connection := AConnection;
-              Query.SQL.Text := 'UPDATE recycle_items SET is_purged = 1 WHERE recycle_path = :path';
-              Query.ParamByName('path').AsString := F;
-              Query.ExecSQL;
-            finally
-              Query.Free;
+              Context := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
+              Root := TJSONObject.Create;
+              try
+                Root.AddPair('path', F);
+                ParamsJSON := Root.ToJSON;
+              finally
+                Root.Free;
+              end;
+              UniDbExec('UPDATE recycle_items SET is_purged = 1 WHERE recycle_path = :path',
+                ParamsJSON, Context);
+            except
             end;
           end;
         end;
@@ -335,81 +341,95 @@ end;
 
 class function TDelayedDeleteManager.RecordToDatabase(const Item: TRecycleItem; AConnection: TFDConnection): Boolean;
 var
-  Query: TFDQuery;
+  Context: TUniQueryContext;
+  Root: TJSONObject;
 begin
   Result := False;
   if not Assigned(AConnection) then Exit;
-  
-  Query := TFDQuery.Create(nil);
+
   try
+    Context := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
+    Root := TJSONObject.Create;
     try
-      Query.Connection := AConnection;
-      Query.SQL.Text := 
+      Root.AddPair('task_id', TJSONNumber.Create(Item.TaskID));
+      Root.AddPair('original_path', Item.OriginalPath);
+      Root.AddPair('recycle_path', Item.RecyclePath);
+      Root.AddPair('deleted_at', FormatDateTime('yyyy-mm-dd hh:nn:ss', Item.DeletedAt));
+      Root.AddPair('scheduled_purge', FormatDateTime('yyyy-mm-dd hh:nn:ss', Item.ScheduledPurge));
+      Root.AddPair('file_hash', Item.FileHash);
+      Root.AddPair('file_size', TJSONNumber.Create(Item.FileSize));
+      Root.AddPair('is_purged', TJSONBool.Create(Item.IsPurged));
+      UniDbExec(
         'INSERT INTO recycle_items (task_id, original_path, recycle_path, deleted_at, ' +
         'scheduled_purge, file_hash, file_size, is_purged) ' +
         'VALUES (:task_id, :original_path, :recycle_path, :deleted_at, ' +
-        ':scheduled_purge, :file_hash, :file_size, :is_purged)';
-      Query.ParamByName('task_id').AsInteger := Item.TaskID;
-      Query.ParamByName('original_path').AsString := Item.OriginalPath;
-      Query.ParamByName('recycle_path').AsString := Item.RecyclePath;
-      Query.ParamByName('deleted_at').AsDateTime := Item.DeletedAt;
-      Query.ParamByName('scheduled_purge').AsDateTime := Item.ScheduledPurge;
-      Query.ParamByName('file_hash').AsString := Item.FileHash;
-      Query.ParamByName('file_size').AsLargeInt := Item.FileSize;
-      Query.ParamByName('is_purged').AsBoolean := Item.IsPurged;
-      Query.ExecSQL;
-      Result := True;
-    except
-      on E: Exception do
-        ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
+        ':scheduled_purge, :file_hash, :file_size, :is_purged)',
+        Root.ToJSON, Context);
+    finally
+      Root.Free;
     end;
-  finally
-    Query.Free;
+    Result := True;
+  except
+    on E: Exception do
+      ExceptionHandler.Handle(E, 'DelayedDelete.RecordToDatabase');
   end;
 end;
 
 class function TDelayedDeleteManager.GetPendingRecycleItems(TaskID: Integer; AConnection: TFDConnection): TArray<TRecycleItem>;
 var
-  Query: TFDQuery;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
   List: TList<TRecycleItem>;
   Item: TRecycleItem;
+  Root: TJSONObject;
 begin
   SetLength(Result, 0);
   if not Assigned(AConnection) then Exit;
-  
+
   List := TList<TRecycleItem>.Create;
+  Data := nil;
   try
-    Query := TFDQuery.Create(nil);
     try
-      Query.Connection := AConnection;
-      Query.SQL.Text := 
-        'SELECT id, task_id, original_path, recycle_path, deleted_at, ' +
-        'scheduled_purge, file_hash, file_size, is_purged ' +
-        'FROM recycle_items WHERE task_id = :task_id AND is_purged = 0 ' +
-        'ORDER BY deleted_at';
-      Query.ParamByName('task_id').AsInteger := TaskID;
-      Query.Open;
-      
-      while not Query.Eof do
-      begin
-        Item.ID := Query.FieldByName('id').AsInteger;
-        Item.TaskID := Query.FieldByName('task_id').AsInteger;
-        Item.OriginalPath := Query.FieldByName('original_path').AsString;
-        Item.RecyclePath := Query.FieldByName('recycle_path').AsString;
-        Item.DeletedAt := Query.FieldByName('deleted_at').AsDateTime;
-        Item.ScheduledPurge := Query.FieldByName('scheduled_purge').AsDateTime;
-        Item.FileHash := Query.FieldByName('file_hash').AsString;
-        Item.FileSize := Query.FieldByName('file_size').AsLargeInt;
-        Item.IsPurged := Query.FieldByName('is_purged').AsBoolean;
-        List.Add(Item);
-        Query.Next;
+      Context := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
+      Root := TJSONObject.Create;
+      try
+        Root.AddPair('task_id', TJSONNumber.Create(TaskID));
+        UniDbSelect(
+          'SELECT id, task_id, original_path, recycle_path, deleted_at, ' +
+          'scheduled_purge, file_hash, file_size, is_purged ' +
+          'FROM recycle_items WHERE task_id = :task_id AND is_purged = 0 ' +
+          'ORDER BY deleted_at',
+          Root.ToJSON, Data, Context);
+      finally
+        Root.Free;
       end;
-      
+
+      if Assigned(Data) then
+      begin
+        Data.First;
+        while not Data.Eof do
+        begin
+          Item.ID := Data.FieldByName('id').AsInteger;
+          Item.TaskID := Data.FieldByName('task_id').AsInteger;
+          Item.OriginalPath := Data.FieldByName('original_path').AsString;
+          Item.RecyclePath := Data.FieldByName('recycle_path').AsString;
+          Item.DeletedAt := Data.FieldByName('deleted_at').AsDateTime;
+          Item.ScheduledPurge := Data.FieldByName('scheduled_purge').AsDateTime;
+          Item.FileHash := Data.FieldByName('file_hash').AsString;
+          Item.FileSize := Data.FieldByName('file_size').AsLargeInt;
+          Item.IsPurged := Data.FieldByName('is_purged').AsBoolean;
+          List.Add(Item);
+          Data.Next;
+        end;
+      end;
+
       Result := List.ToArray;
-    finally
-      Query.Free;
+    except
+      on E: Exception do
+        ExceptionHandler.Handle(E, 'DelayedDelete.GetPendingRecycleItems');
     end;
   finally
+    Data.Free;
     List.Free;
   end;
 end;
