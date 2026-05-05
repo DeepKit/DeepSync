@@ -93,6 +93,7 @@ var
   Line: string;
   Query: TFDQuery;
   UB: TUniBaseManager;
+  Conn: TFDConnection;
   TotalImported: Integer;
 begin
   Result := 0;
@@ -103,14 +104,15 @@ begin
   if not Assigned(UB) or not UB.IsInitialized then
     Exit;
 
+  Conn := TFDConnection(UB.ConfigDB);
   Lines := TStringList.Create;
   try
     Lines.LoadFromFile(ASqlPath, TEncoding.UTF8);
     Query := TFDQuery.Create(nil);
     try
-      Query.Connection := UB.ConfigDB;
+      Query.Connection := Conn;
       TotalImported := 0;
-      UB.ConfigDB.StartTransaction;
+      Conn.StartTransaction;
       try
         for var I := 0 to Lines.Count - 1 do
         begin
@@ -125,9 +127,9 @@ begin
           Query.ExecSQL;
           Inc(TotalImported);
         end;
-        UB.ConfigDB.Commit;
+        Conn.Commit;
       except
-        UB.ConfigDB.Rollback;
+        Conn.Rollback;
         TotalImported := 0;
       end;
       Result := TotalImported;
@@ -264,7 +266,7 @@ begin
 
     Query := TFDQuery.Create(nil);
     try
-      Query.Connection := UB.ConfigDB;
+      Query.Connection := TFDConnection(UB.ConfigDB);
       Query.SQL.Text :=
         'INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) ' +
         'VALUES (:SourceText, :LangCode, :TranslatedText, :LastUsedAt)';
