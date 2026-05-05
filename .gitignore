@@ -76,3 +76,9 @@ data/syncthing-config/
 
 # Local release helper with personal token
 scripts/create_release.ps1
+
+# Release packages and build scripts
+OmniSync_v*.zip
+build_*.bat
+_build_output.txt
+package_*.ps1
