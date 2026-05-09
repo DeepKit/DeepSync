@@ -8,12 +8,12 @@ uses
   System.Generics.Collections;
 
 function NormalizeDirectoryPath(const APath: string): string;
-function TryGetUniBaseRootPath(out ARootPath: string;
+function TryGetDeepBaseRootPath(out ARootPath: string;
   const AAutoInitialize: Boolean = True): Boolean;
-function GetUniBaseRootPath(const AAutoInitialize: Boolean = True): string;
-function TryGetUniBaseDataPath(out ADataPath: string;
+function GetDeepBaseRootPath(const AAutoInitialize: Boolean = True): string;
+function TryGetDeepBaseDataPath(out ADataPath: string;
   const AAutoInitialize: Boolean = True): Boolean;
-function GetUniBaseDataPath(const AAutoInitialize: Boolean = True): string;
+function GetDeepBaseDataPath(const AAutoInitialize: Boolean = True): string;
 function ResolveDataDirectory(const ABasePath: string = ''): string;
 function EnsureDataDirectory(const ABasePath: string = ''): string;
 function ResolveOptionalPathFromRoot(const APath: string;
@@ -26,27 +26,23 @@ procedure MoveFileToDataDirectory(const ASourcePath, ATargetPath: string);
 implementation
 
 uses
-  UniBase.Manager;
+  DeepBase.Manager;
 
 function NormalizeDirectoryPath(const APath: string): string;
-var
-  Value: string;
 begin
-  Value := Trim(APath);
+  var Value := Trim(APath);
   if Value = '' then
     Exit('');
 
   Result := IncludeTrailingPathDelimiter(TPath.GetFullPath(Value));
 end;
 
-function TryGetUniBaseRootPath(out ARootPath: string;
+function TryGetDeepBaseRootPath(out ARootPath: string;
   const AAutoInitialize: Boolean): Boolean;
-var
-  UB: TUniBaseManager;
 begin
   Result := False;
   ARootPath := '';
-  UB := UniBase.Manager.UniBase;
+  var UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) then
     Exit;
 
@@ -63,18 +59,18 @@ begin
   end;
 end;
 
-function GetUniBaseRootPath(const AAutoInitialize: Boolean): string;
+function GetDeepBaseRootPath(const AAutoInitialize: Boolean): string;
 begin
-  if not TryGetUniBaseRootPath(Result, AAutoInitialize) then
-    raise Exception.Create('UniBase root path is unavailable');
+  if not TryGetDeepBaseRootPath(Result, AAutoInitialize) then
+    raise Exception.Create('DeepBase root path is unavailable');
 end;
 
-function TryGetUniBaseDataPath(out ADataPath: string;
+function TryGetDeepBaseDataPath(out ADataPath: string;
   const AAutoInitialize: Boolean): Boolean;
 var
   RootPath: string;
 begin
-  Result := TryGetUniBaseRootPath(RootPath, AAutoInitialize);
+  Result := TryGetDeepBaseRootPath(RootPath, AAutoInitialize);
   if not Result then
   begin
     ADataPath := '';
@@ -85,26 +81,23 @@ begin
   Result := ADataPath <> '';
 end;
 
-function GetUniBaseDataPath(const AAutoInitialize: Boolean): string;
+function GetDeepBaseDataPath(const AAutoInitialize: Boolean): string;
 begin
-  if not TryGetUniBaseDataPath(Result, AAutoInitialize) then
-    raise Exception.Create('UniBase data path is unavailable');
+  if not TryGetDeepBaseDataPath(Result, AAutoInitialize) then
+    raise Exception.Create('DeepBase data path is unavailable');
 end;
 
 function ResolveDataDirectory(const ABasePath: string): string;
-var
-  BasePath: string;
-  LastSegment: string;
 begin
-  BasePath := NormalizeDirectoryPath(ABasePath);
+  var BasePath := NormalizeDirectoryPath(ABasePath);
   if BasePath = '' then
-    BasePath := GetUniBaseRootPath;
+    BasePath := GetDeepBaseRootPath;
 
-  LastSegment := ExtractFileName(ExcludeTrailingPathDelimiter(BasePath));
-  if SameText(LastSegment, 'data') then
-    Result := BasePath
+  var LastSegment := ExtractFileName(ExcludeTrailingPathDelimiter(BasePath));
+  Result := if SameText(LastSegment, 'data') then
+    BasePath
   else
-    Result := NormalizeDirectoryPath(TPath.Combine(BasePath, 'data'));
+    NormalizeDirectoryPath(TPath.Combine(BasePath, 'data'));
 end;
 
 function EnsureDataDirectory(const ABasePath: string): string;
@@ -116,23 +109,21 @@ end;
 
 function ResolveOptionalPathFromRoot(const APath: string;
   const AAutoInitialize: Boolean): string;
-var
-  Value: string;
 begin
-  Value := Trim(APath);
+  var Value := Trim(APath);
   if Value = '' then
     Exit('');
 
-  if TPath.IsPathRooted(Value) then
-    Result := TPath.GetFullPath(Value)
+  Result := if TPath.IsPathRooted(Value) then
+    TPath.GetFullPath(Value)
   else
-    Result := TPath.Combine(GetUniBaseRootPath(AAutoInitialize), Value);
+    TPath.Combine(GetDeepBaseRootPath(AAutoInitialize), Value);
 end;
 
 function GetManagedSyncthingConfigPath(
   const AAutoInitialize: Boolean): string;
 begin
-  Result := TPath.Combine(GetUniBaseDataPath(AAutoInitialize), 'syncthing-config');
+  Result := TPath.Combine(GetDeepBaseDataPath(AAutoInitialize), 'syncthing-config');
 end;
 
 function GetStandardSyncthingConfigDirs: TArray<string>;
@@ -156,7 +147,7 @@ var
 begin
   Dirs := TList<string>.Create;
   try
-    if TryGetUniBaseDataPath(ManagedDir) then
+    if TryGetDeepBaseDataPath(ManagedDir) then
       AddDir(TPath.Combine(ManagedDir, 'syncthing-config'));
     HomePath := TPath.GetHomePath;
     {$IFDEF MSWINDOWS}
