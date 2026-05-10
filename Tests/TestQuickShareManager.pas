@@ -54,7 +54,7 @@ begin
   FBaseDir := TPath.Combine(TPath.GetTempPath, 'QuickShareTest_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(FBaseDir);
 
-  // 测试中关闭后台扫描/队列线程，避免并发与泄漏干扰
+  // 测试中关闭后台扫�?队列线程，避免并发与泄漏干扰
   FManager := TQuickShareManager.Create(FBaseDir, False);
   FLogCount := 0;
   FProgressCount := 0;

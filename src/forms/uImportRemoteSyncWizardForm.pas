@@ -56,7 +56,7 @@ type
 implementation
 
 uses
-  FMX.Platform, UniBase.i18n, System.StrUtils;
+  FMX.Platform, DeepBase.i18n, System.StrUtils;
 
 function Tr(const AKey, ADefault: string): string;
 begin
@@ -433,7 +433,7 @@ begin
   FPreviewPathLabel.Text := Tr('RemoteCommand.ImportWizardPreviewPath', 'Suggested local path') +
     ': ' + ACommand.LocalPath;
   FPreviewHintLabel.Text := Tr('RemoteCommand.ImportWizardPreviewHint',
-    'After clicking Import Now, OmniSync will add the source machine if needed, let you confirm sync mode, create the remote sync task, and start it immediately.');
+    'After clicking Import Now, DeepSync will add the source machine if needed, let you confirm sync mode, create the remote sync task, and start it immediately.');
 end;
 
 procedure TImportRemoteSyncWizardForm.HandlePasteClick(Sender: TObject);

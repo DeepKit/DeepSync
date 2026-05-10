@@ -34,7 +34,7 @@ type
     FAccessToken: string;
     FRefreshToken: string;
     FTokenExpiresAt: TDateTime;
-    FRemotePath: string;  // 默认远程路径，如 /apps/OmniSync
+    FRemotePath: string;  // 默认远程路径，如 /apps/DeepSync
   public
     constructor Create; reintroduce;
     property AppKey: string read FAppKey write FAppKey;
@@ -121,7 +121,7 @@ begin
   FAccessToken := '';
   FRefreshToken := '';
   FTokenExpiresAt := 0;
-  FRemotePath := '/apps/OmniSync';
+  FRemotePath := '/apps/DeepSync';
 end;
 
 { TBaiduPanClient }

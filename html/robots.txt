@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://omnisync.app/sitemap.xml
+Sitemap: https://deepsync.app/sitemap.xml

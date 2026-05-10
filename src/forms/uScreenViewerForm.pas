@@ -96,7 +96,7 @@ implementation
 
 uses
   System.NetEncoding,
-  UniBase.i18n, UniBase.Manager
+  DeepBase.i18n, DeepBase.Manager
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
   {$ENDIF}

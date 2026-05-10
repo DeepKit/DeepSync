@@ -2,7 +2,7 @@
 # Usage: .\translate_with_libre.ps1
 
 param(
-    [string]$SourceIni = "D:\_Progs\02Business\OmniSync\langs\zh-CN.ini",
+    [string]$SourceIni = "D:\_Progs\02Business\DeepSync\langs\zh-CN.ini",
     [string]$SourceLang = "zh",
     [string[]]$Targets = @('ar','de','es','fr','hi','id','it','ja','ko','nl','pl','pt','ru','sv','th','tr','vi'),
     [string]$LibreUrl = "https://libretranslate.com/translate"
@@ -55,7 +55,7 @@ function Convert-IniFile {
     $date = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     
     # Header
-    $result += "; OmniSync $targetCode Language File (Machine Translated)"
+    $result += "; DeepSync $targetCode Language File (Machine Translated)"
     $result += "; Source: $sourceLang -> $targetLang"
     $result += "; Generated: $date"
     $result += "; NOTE: Machine-translated, may need review"
@@ -66,7 +66,7 @@ function Convert-IniFile {
     
     foreach ($line in $lines) {
         # Skip original header comments
-        if ($line -match '^;\s*(OmniSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
+        if ($line -match '^;\s*(DeepSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
         
         # Keep section headers and comments
         if ($line -match '^\s*;' -or $line -match '^\s*\[' -or $line -eq '') {
@@ -99,7 +99,7 @@ function Convert-IniFile {
 }
 
 # Main
-Write-Host "=== OmniSync Translation Tool ===" -ForegroundColor Cyan
+Write-Host "=== DeepSync Translation Tool ===" -ForegroundColor Cyan
 Write-Host "Source: $SourceIni"
 Write-Host "Targets: $($Targets -join ', ')"
 Write-Host ""

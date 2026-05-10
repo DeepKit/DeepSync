@@ -1,7 +1,7 @@
 # Simple translation script - no placeholder protection
 param(
-    [string]$SourceIni = "D:\_Progs\02Business\OmniSync\langs\zh-CN.ini",
-    [string]$OutputDir = "D:\_Progs\02Business\OmniSync\langs",
+    [string]$SourceIni = "D:\_Progs\02Business\DeepSync\langs\zh-CN.ini",
+    [string]$OutputDir = "D:\_Progs\02Business\DeepSync\langs",
     [string]$TargetLang = "ko-KR"
 )
 
@@ -48,7 +48,7 @@ $outFile = Join-Path $OutputDir "$TargetLang.ini"
 Write-Host "Translating to $TargetLang ($langName)..."
 
 $output = [System.Collections.ArrayList]@()
-[void]$output.Add("; OmniSync $langName Language File")
+[void]$output.Add("; DeepSync $langName Language File")
 [void]$output.Add("; Language: $langName")
 [void]$output.Add("; Encoding: UTF-8")
 [void]$output.Add("; Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') (MT)")
@@ -56,7 +56,7 @@ $output = [System.Collections.ArrayList]@()
 
 $count = 0
 foreach ($line in $lines) {
-    if ($line -match '^;\s*(OmniSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
+    if ($line -match '^;\s*(DeepSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
     if ($line -match '^\s*;' -or $line -match '^\s*\[' -or [string]::IsNullOrWhiteSpace($line)) {
         [void]$output.Add($line); continue
     }

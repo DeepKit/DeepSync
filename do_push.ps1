@@ -2,7 +2,7 @@ $env:GIT_TERMINAL_PROMPT = "0"
 $env:GCM_INTERACTIVE = "never"
 $env:GIT_PAGER = "cat"
 
-Set-Location "D:\_Progs\02Business\OmniSync"
+Set-Location "D:\_Progs\02Business\DeepSync"
 
 Write-Host "Pushing dev branch..."
 $p1 = Start-Process -FilePath "git" -ArgumentList "push origin dev" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "push_dev.log" -RedirectStandardError "push_dev_err.log"

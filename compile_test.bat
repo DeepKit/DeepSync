@@ -1,5 +1,5 @@
 @echo off
-cd /d D:\_Progs\02Business\OmniSync
+cd /d D:\_Progs\02Business\DeepSync
 echo Compiling uSentryClient.pas...
 "d:\Program Files (x86)\Embarcadero\Studio\23.0\bin\dcc64.exe" -E"bin\Win64\Debug" -Usrc\core;src\frames;src\forms -NS"System;Xml;Data;Datasnap;Web;Soap" src\core\uSentryClient.pas > compile_sentry.log 2>&1
 type compile_sentry.log

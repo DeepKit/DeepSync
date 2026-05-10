@@ -1,6 +1,6 @@
-program OmniSyncTests;
+program DeepSyncTests;
 
-{$IFNDEF TESTINSIGHT}
+{$IFNDEF TESTDeepInsight}
 {$APPTYPE CONSOLE}
 {$ENDIF}
 
@@ -9,8 +9,8 @@ program OmniSyncTests;
 uses
   System.SysUtils,
   System.IOUtils,
-  {$IFDEF TESTINSIGHT}
-  TestInsight.DUnitX,
+  {$IFDEF TESTDeepInsight}
+  TestDeepInsight.DUnitX,
   {$ELSE}
   DUnitX.Loggers.Console,
   DUnitX.Loggers.Xml.NUnit,
@@ -44,7 +44,7 @@ uses
   TestSyncIntegration in 'TestSyncIntegration.pas',
   TestUserBehavior in 'TestUserBehavior.pas';
 
-{$IFNDEF TESTINSIGHT}
+{$IFNDEF TESTDeepInsight}
 type
   TCrashLogger = class(TInterfacedObject, ITestLogger)
   private
@@ -200,8 +200,8 @@ begin
     Exit;
   if TryRunRelayAcceptanceMode then
     Exit;
-{$IFDEF TESTINSIGHT}
-  TestInsight.DUnitX.RunRegisteredTests;
+{$IFDEF TESTDeepInsight}
+  TestDeepInsight.DUnitX.RunRegisteredTests;
 {$ELSE}
   try
     // Check command line options

@@ -137,7 +137,7 @@ begin
   FOnProgress := nil;
   FCancelled := False;
   FHttp := THTTPClient.Create;
-  FHttp.UserAgent := 'OmniSync/1.1 (+GoogleDrive)';
+  FHttp.UserAgent := 'DeepSync/1.1 (+GoogleDrive)';
   FHttp.ConnectionTimeout := 30000;
   FHttp.ResponseTimeout := 120000;
 end;
@@ -274,7 +274,7 @@ end;
 function TGoogleDriveClient.UploadMultipart(const AParentId, AFileName: string; AStream: TStream;
   const AContentType: string): IHTTPResponse;
 const
-  Boundary = 'omnisync_google_drive_boundary';
+  Boundary = 'deepsync_google_drive_boundary';
 var
   Body: TMemoryStream;
   Json: TJSONObject;

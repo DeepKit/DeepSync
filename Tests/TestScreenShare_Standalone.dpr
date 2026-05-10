@@ -21,7 +21,7 @@ var
   JpegData, Packet: TBytes;
   ParsedPacket: TScreenSharePacket;
 begin
-  WriteLn('=== 测试数据包协议 ===');
+  WriteLn('=== 测试数据包协�?===');
   
   Builder := TPacketBuilder.Create;
   Parser := TPacketParser.Create;
@@ -30,28 +30,26 @@ begin
     SetLength(JpegData, 100);
     FillChar(JpegData[0], 100, $FF);
     
-    // 构建关键帧
-    Packet := Builder.BuildKeyFrame(JpegData);
-    WriteLn('  关键帧大小: ', Length(Packet), ' bytes');
+    // 构建关键�?    Packet := Builder.BuildKeyFrame(JpegData);
+    WriteLn('  关键帧大�? ', Length(Packet), ' bytes');
     
     // 解析
     Parser.AddData(Packet);
     if Parser.TryParsePacket(ParsedPacket) then
     begin
       WriteLn('  解析成功!');
-      WriteLn('  帧类型: ', Ord(ParsedPacket.FrameType));
+      WriteLn('  帧类�? ', Ord(ParsedPacket.FrameType));
       WriteLn('  数据大小: ', ParsedPacket.DataSize);
     end
     else
       WriteLn('  解析失败!');
       
-    // 测试音频包
-    Packet := Builder.BuildAudioPacket(JpegData);
-    WriteLn('  音频包大小: ', Length(Packet), ' bytes');
+    // 测试音频�?    Packet := Builder.BuildAudioPacket(JpegData);
+    WriteLn('  音频包大�? ', Length(Packet), ' bytes');
     
     // 测试心跳
     Packet := Builder.BuildHeartbeat;
-    WriteLn('  心跳包大小: ', Length(Packet), ' bytes');
+    WriteLn('  心跳包大�? ', Length(Packet), ' bytes');
     
     WriteLn('  [OK] 数据包协议测试通过');
   finally
@@ -72,15 +70,14 @@ begin
   
   Capture := TScreenCapture.Create;
   try
-    // 获取显示器
-    Monitors := Capture.GetMonitors;
-    WriteLn('  发现显示器: ', Length(Monitors));
+    // 获取显示�?    Monitors := Capture.GetMonitors;
+    WriteLn('  发现显示�? ', Length(Monitors));
     if Length(Monitors) > 0 then
       WriteLn('    主显示器: ', Monitors[0].Bounds.Width, 'x', Monitors[0].Bounds.Height);
     
     // 获取窗口
     Windows := Capture.GetWindows;
-    WriteLn('  可捕获窗口: ', Length(Windows));
+    WriteLn('  可捕获窗�? ', Length(Windows));
     
     // 捕获全屏
     Capture.SetCaptureFullScreen;
@@ -126,7 +123,7 @@ begin
     
     // Relay 地址 (应该失败)
     if not Locator.ExtractIPPort('relay://relay.syncthing.net:443', IP, Port) then
-      WriteLn('  Relay: 正确拒绝 (不支持直连)')
+      WriteLn('  Relay: 正确拒绝 (不支持直�?')
     else
       WriteLn('  Relay: 错误地解析了!');
     
@@ -149,7 +146,7 @@ begin
     WriteLn('  广播模式创建: OK');
     WriteLn('    默认帧率: ', Broadcaster.FrameRate);
     WriteLn('    默认质量: ', Broadcaster.JPEGQuality);
-    WriteLn('    运行中: ', BoolToStr(Broadcaster.Running, True));
+    WriteLn('    运行�? ', BoolToStr(Broadcaster.Running, True));
   finally
     Broadcaster.Free;
   end;
@@ -158,7 +155,7 @@ begin
   Viewer := TSyncScreenShare.Create(nil, ssmViewer);
   try
     WriteLn('  观看模式创建: OK');
-    WriteLn('    运行中: ', BoolToStr(Viewer.Running, True));
+    WriteLn('    运行�? ', BoolToStr(Viewer.Running, True));
   finally
     Viewer.Free;
   end;
@@ -169,7 +166,7 @@ end;
 begin
   try
     WriteLn('=========================================');
-    WriteLn('   OmniSync 屏幕共享模块集成测试');
+    WriteLn('   DeepSync 屏幕共享模块集成测试');
     WriteLn('=========================================');
     WriteLn('');
     
@@ -194,6 +191,6 @@ begin
   end;
   
   WriteLn('');
-  Write('按 Enter 退出...');
+  Write('�?Enter 退�?..');
   ReadLn;
 end.

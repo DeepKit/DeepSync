@@ -246,7 +246,7 @@ implementation
 
 uses
   System.StrUtils, System.Math,
-  UniBase.Config, UniBase.i18n,
+  DeepBase.Config, DeepBase.i18n,
   uScreenShareProtocol;
 
 function Tr(const AKey, ADefault: string): string;

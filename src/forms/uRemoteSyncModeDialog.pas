@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Types, System.UITypes,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Layouts,
   FMX.Controls.Presentation, FMX.Graphics,
-  uAppTheme, UniBase.i18n;
+  uAppTheme, DeepBase.i18n;
 
 type
   TRemoteSyncModeDialog = class

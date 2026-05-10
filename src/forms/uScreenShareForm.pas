@@ -1,4 +1,4 @@
-﻿unit uScreenShareForm;
+unit uScreenShareForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -130,7 +130,7 @@ implementation
 {$R *.fmx}
 
 uses
-  UniBase.i18n, UniBase.Config;
+  DeepBase.i18n, DeepBase.Config;
 
 function Tr(const AKey, ADefault: string): string;
 begin

@@ -21,7 +21,7 @@ implementation
 uses
   uScreenViewerRuntime,
   uSyncthingAPI,
-  UniBase.i18n;
+  DeepBase.i18n;
 
 procedure TTestScreenViewerRuntime.RuntimeConnectWithoutAPIReportsError;
 var

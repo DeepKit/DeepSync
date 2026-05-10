@@ -1,4 +1,4 @@
-﻿unit uMainForm;
+unit uMainForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -455,7 +455,7 @@ implementation
 uses
   System.DateUtils,
   System.SyncObjs,
-  UniBase.Manager, UniBase.Config, UniBase.i18n,
+  DeepBase.Manager, DeepBase.Config, DeepBase.i18n,
   uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
@@ -589,7 +589,7 @@ var
 begin
   try
     TraceFile := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetTempPath,
-      'OmniSync_startup_trace.log');
+      'DeepSync_startup_trace.log');
     Line := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now) + ' ' + AMessage + sLineBreak;
     TFile.AppendAllText(TraceFile, Line, TEncoding.UTF8);
   except
@@ -599,13 +599,13 @@ end;
 
 function GetDataRootPath: string;
 var
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
 begin
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if Assigned(UB) and UB.IsInitialized and (UB.RootPath <> '') then
     Result := EnsureDataDirectory(UB.RootPath)
   else
-    Result := GetUniBaseDataPath;
+    Result := GetDeepBaseDataPath;
 end;
 
 function GetMachineName: string;
@@ -991,12 +991,12 @@ end;
 
 procedure TMainForm.InitializeLanguage;
 var
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   LangMode: string;
   Lang: string;
   RefreshRuntimeState: Boolean;
 begin
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) or not UB.IsInitialized then
     Exit;
 
@@ -1814,7 +1814,7 @@ var
   LocalData: TLocalTaskData;
 begin
   Result := False;
-  DatabasePath := System.IOUtils.TPath.Combine(GetDataRootPath, 'omnisync.db');
+  DatabasePath := System.IOUtils.TPath.Combine(GetDataRootPath, 'deepsync.db');
   if not TFile.Exists(DatabasePath) then
     Exit(False);
 
@@ -3512,7 +3512,7 @@ begin
   begin
     ATitle := Tr('Main.UI.ServiceApiErrorTitle', '设备服务需要处理');
     AHint := Tr('Main.UI.ServiceApiErrorHint',
-      'Syncthing 已启动，但 OmniSync 尚未完成 API 连接。请到设置中检查 API 地址、配置目录与密钥。');
+      'Syncthing 已启动，但 DeepSync 尚未完成 API 连接。请到设置中检查 API 地址、配置目录与密钥。');
     if DetailText <> '' then
       AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
     Exit;
@@ -3522,7 +3522,7 @@ begin
   begin
     ATitle := Tr('Main.UI.ServiceConnectingTitle', '正在连接机器列表');
     AHint := Tr('Main.UI.ServiceConnectingHint',
-      '设备服务已启动，OmniSync 正在连接它。连接完成后，这里会显示机器列表。');
+      '设备服务已启动，DeepSync 正在连接它。连接完成后，这里会显示机器列表。');
     if DetailText <> '' then
       AHint := AHint + sLineBreak + TrFmt('Main.UI.ServiceDetailFmt', '原因: %s', [DetailText]);
     Exit;
@@ -8178,7 +8178,7 @@ begin
     TDirectory.CreateDirectory(ExportDir);
 
   ExportFile := System.IOUtils.TPath.Combine(ExportDir,
-    'omnisync-ui-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.log');
+    'deepsync-ui-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.log');
   FLogBuffer.SaveToFile(ExportFile, TEncoding.UTF8);
   Log(TrFmt('Common.LogExported', 'Log exported: %s', [ExportFile]), 0);
 end;

@@ -50,8 +50,7 @@ begin
 end;
 
 // ============================================================================
-// 1. 协议层测试
-// ============================================================================
+// 1. 协议层测�?// ============================================================================
 
 procedure Test_Protocol_PacketTypes;
 var
@@ -61,36 +60,32 @@ var
   Parsed: TScreenSharePacket;
 begin
   Log('');
-  Log('=== 1.1 数据包类型测试 ===');
+  Log('=== 1.1 数据包类型测�?===');
   
   Builder := TPacketBuilder.Create;
   Parser := TPacketParser.Create;
   try
-    // 关键帧
-    SetLength(Data, 1000);
+    // 关键�?    SetLength(Data, 1000);
     FillChar(Data[0], 1000, $AA);
     Packet := Builder.BuildKeyFrame(Data);
     Parser.AddData(Packet);
     TestAssert(Parser.TryParsePacket(Parsed) and (Parsed.FrameType = ftKeyFrame),
       '关键帧构建和解析', 'FrameType mismatch');
-    TestAssert(Parsed.DataSize = 1000, '关键帧数据大小', Format('Expected 1000, got %d', [Parsed.DataSize]));
+    TestAssert(Parsed.DataSize = 1000, '关键帧数据大�?, Format('Expected 1000, got %d', [Parsed.DataSize]));
     
-    // 音频包
-    SetLength(Data, 4096);
+    // 音频�?    SetLength(Data, 4096);
     FillChar(Data[0], 4096, $BB);
     Packet := Builder.BuildAudioPacket(Data);
     Parser.AddData(Packet);
     TestAssert(Parser.TryParsePacket(Parsed) and (Parsed.FrameType = ftAudio),
       '音频包构建和解析', 'FrameType mismatch');
     
-    // 控制包
-    Packet := Builder.BuildControlPacket(ccRequestKeyFrame, 0);
+    // 控制�?    Packet := Builder.BuildControlPacket(ccRequestKeyFrame, 0);
     Parser.AddData(Packet);
     TestAssert(Parser.TryParsePacket(Parsed) and (Parsed.FrameType = ftControl),
       '控制包构建和解析', 'FrameType mismatch');
     
-    // 心跳包
-    Packet := Builder.BuildHeartbeat;
+    // 心跳�?    Packet := Builder.BuildHeartbeat;
     Parser.AddData(Packet);
     TestAssert(Parser.TryParsePacket(Parsed) and (Parsed.FrameType = ftHeartbeat),
       '心跳包构建和解析', 'FrameType mismatch');
@@ -120,17 +115,16 @@ begin
       Data[I] := I mod 256;
     
     Packet := Builder.BuildKeyFrame(Data);
-    TestAssert(Length(Packet) > 1024 * 1024, '1MB 数据包构建', 
+    TestAssert(Length(Packet) > 1024 * 1024, '1MB 数据包构�?, 
       Format('Packet size %d too small', [Length(Packet)]));
     
     Parser.AddData(Packet);
-    TestAssert(Parser.TryParsePacket(Parsed), '1MB 数据包解析', 'Parse failed');
-    TestAssert(Parsed.DataSize = 1024 * 1024, '1MB 数据包大小验证',
+    TestAssert(Parser.TryParsePacket(Parsed), '1MB 数据包解�?, 'Parse failed');
+    TestAssert(Parsed.DataSize = 1024 * 1024, '1MB 数据包大小验�?,
       Format('Expected %d, got %d', [1024 * 1024, Parsed.DataSize]));
     
-    // 验证数据完整性
-    TestAssert((Parsed.Data[0] = 0) and (Parsed.Data[1000] = (1000 mod 256)),
-      '数据完整性校验', 'Data corruption detected');
+    // 验证数据完整�?    TestAssert((Parsed.Data[0] = 0) and (Parsed.Data[1000] = (1000 mod 256)),
+      '数据完整性校�?, 'Data corruption detected');
   finally
     Parser.Free;
     Builder.Free;
@@ -155,7 +149,7 @@ begin
     FillChar(Data[0], 5000, $CD);
     Packet := Builder.BuildKeyFrame(Data);
     
-    // 模拟网络分片 - 每次只发送 100 字节
+    // 模拟网络分片 - 每次只发�?100 字节
     ChunkSize := 100;
     I := 0;
     while I < Length(Packet) do
@@ -193,8 +187,7 @@ begin
   try
     SetLength(AllPackets, 0);
     
-    // 构建 10 个不同的包
-    for I := 1 to 10 do
+    // 构建 10 个不同的�?    for I := 1 to 10 do
     begin
       SetLength(Data, I * 100);
       FillChar(Data[0], I * 100, I);
@@ -204,8 +197,7 @@ begin
       Move(Pkt[0], AllPackets[OldLen], Length(Pkt));
     end;
     
-    // 一次性添加所有数据
-    Parser.AddData(AllPackets);
+    // 一次性添加所有数�?    Parser.AddData(AllPackets);
     
     // 解析所有包
     Count := 0;
@@ -213,11 +205,11 @@ begin
     begin
       Inc(Count);
       TestAssert(Parsed.DataSize = Count * 100,
-        Format('包 #%d 大小', [Count]),
+        Format('�?#%d 大小', [Count]),
         Format('Expected %d, got %d', [Count * 100, Parsed.DataSize]));
     end;
     
-    TestAssert(Count = 10, '解析包数量', Format('Expected 10, got %d', [Count]));
+    TestAssert(Count = 10, '解析包数�?, Format('Expected 10, got %d', [Count]));
   finally
     Parser.Free;
     Builder.Free;
@@ -235,7 +227,7 @@ var
   I: Integer;
 begin
   Log('');
-  Log('=== 2.1 显示器枚举测试 ===');
+  Log('=== 2.1 显示器枚举测�?===');
   
   Capture := TScreenCapture.Create;
   try
@@ -245,13 +237,13 @@ begin
     
     for I := 0 to High(Monitors) do
     begin
-      Log(Format('    显示器 %d: %s (%dx%d) %s',
+      Log(Format('    显示�?%d: %s (%dx%d) %s',
         [Monitors[I].Index, Monitors[I].Name,
          Monitors[I].Bounds.Width, Monitors[I].Bounds.Height,
          IfThen(Monitors[I].IsPrimary, '[主显示器]', '')]));
       
       TestAssert((Monitors[I].Bounds.Width > 0) and (Monitors[I].Bounds.Height > 0),
-        Format('显示器 %d 分辨率有效', [I]), 'Invalid resolution');
+        Format('显示�?%d 分辨率有�?, [I]), 'Invalid resolution');
     end;
   finally
     Capture.Free;
@@ -282,9 +274,9 @@ begin
     end;
     
     if Length(Windows) > 5 then
-      Log(Format('    ... 及其他 %d 个窗口', [Length(Windows) - 5]));
+      Log(Format('    ... 及其�?%d 个窗�?, [Length(Windows) - 5]));
     
-    Log(Format('    共 %d 个窗口', [Length(Windows)]));
+    Log(Format('    �?%d 个窗�?, [Length(Windows)]));
   finally
     Capture.Free;
   end;
@@ -335,16 +327,14 @@ begin
   try
     Capture.SetCaptureFullScreen;
     
-    // 低质量
-    Capture.JPEGQuality := 20;
+    // 低质�?    Capture.JPEGQuality := 20;
     StreamLow := Capture.CaptureToJPEG;
     
     // 中等质量
     Capture.JPEGQuality := 50;
     StreamMid := Capture.CaptureToJPEG;
     
-    // 高质量
-    Capture.JPEGQuality := 90;
+    // 高质�?    Capture.JPEGQuality := 90;
     StreamHigh := Capture.CaptureToJPEG;
     
     try
@@ -352,9 +342,9 @@ begin
       Log(Format('    Q50: %.2f KB', [StreamMid.Size / 1024]));
       Log(Format('    Q90: %.2f KB', [StreamHigh.Size / 1024]));
       
-      TestAssert(StreamLow.Size < StreamMid.Size, '低质量 < 中等质量',
+      TestAssert(StreamLow.Size < StreamMid.Size, '低质�?< 中等质量',
         Format('%d >= %d', [StreamLow.Size, StreamMid.Size]));
-      TestAssert(StreamMid.Size < StreamHigh.Size, '中等质量 < 高质量',
+      TestAssert(StreamMid.Size < StreamHigh.Size, '中等质量 < 高质�?,
         Format('%d >= %d', [StreamMid.Size, StreamHigh.Size]));
     finally
       StreamLow.Free;
@@ -464,29 +454,25 @@ begin
   ClientConn := TDirectConnection.Create;
   
   try
-    // 服务端监听
-    TestAssert(ServerConn.Listen(19528), '服务端监听端口 19528', 'Listen failed');
+    // 服务端监�?    TestAssert(ServerConn.Listen(19528), '服务端监听端�?19528', 'Listen failed');
     
-    // 启动接受连接的线程
-    TThread.CreateAnonymousThread(procedure
+    // 启动接受连接的线�?    TThread.CreateAnonymousThread(procedure
     begin
       ServerConn.Accept(5000);
     end).Start;
     
     Sleep(100);
     
-    // 客户端连接
-    TestAssert(ClientConn.Connect('127.0.0.1', 19528), '客户端连接', 'Connect failed');
+    // 客户端连�?    TestAssert(ClientConn.Connect('127.0.0.1', 19528), '客户端连�?, 'Connect failed');
     
     Sleep(200);
     
-    // 发送测试数据
-    SetLength(TestData, 100);
+    // 发送测试数�?    SetLength(TestData, 100);
     for I := 0 to 99 do
       TestData[I] := I;
     
-    TestAssert(ClientConn.Send(TestData), '发送测试数据', 'Send failed');
-    TestAssert(ClientConn.Connected, '客户端连接状态', 'Should be connected');
+    TestAssert(ClientConn.Send(TestData), '发送测试数�?, 'Send failed');
+    TestAssert(ClientConn.Connected, '客户端连接状�?, 'Should be connected');
     
     Log('    TCP 连接和发送测试通过');
   finally
@@ -507,7 +493,7 @@ var
   Capture: TScreenCapture;
 begin
   Log('');
-  Log('=== 5.1 广播端组件集成测试 ===');
+  Log('=== 5.1 广播端组件集成测�?===');
   
   Share := TSyncScreenShare.Create(nil, ssmBroadcaster);
   try
@@ -521,9 +507,9 @@ begin
     Share.JPEGQuality := 80;
     Share.AudioEnabled := True;
     
-    TestAssert(Share.FrameRate = 30, '帧率设置为 30', Format('Got %d', [Share.FrameRate]));
-    TestAssert(Share.JPEGQuality = 80, '质量设置为 80', Format('Got %d', [Share.JPEGQuality]));
-    TestAssert(Share.AudioEnabled, '音频已启用', 'Audio should be enabled');
+    TestAssert(Share.FrameRate = 30, '帧率设置�?30', Format('Got %d', [Share.FrameRate]));
+    TestAssert(Share.JPEGQuality = 80, '质量设置�?80', Format('Got %d', [Share.JPEGQuality]));
+    TestAssert(Share.AudioEnabled, '音频已启�?, 'Audio should be enabled');
   finally
     Share.Free;
   end;
@@ -534,41 +520,39 @@ var
   Share: TSyncScreenShare;
 begin
   Log('');
-  Log('=== 5.2 观看端组件集成测试 ===');
+  Log('=== 5.2 观看端组件集成测�?===');
   
   Share := TSyncScreenShare.Create(nil, ssmViewer);
   try
     TestAssert(Share.Mode = ssmViewer, '观看模式', 'Wrong mode');
-    TestAssert(not Share.Running, '初始未运行', 'Should not be running');
-    TestAssert(not Share.Connected, '初始未连接', 'Should not be connected');
+    TestAssert(not Share.Running, '初始未运�?, 'Should not be running');
+    TestAssert(not Share.Connected, '初始未连�?, 'Should not be connected');
     
     // 验证属性可设置
     Share.FrameRate := 20;
     Share.JPEGQuality := 70;
     
-    TestAssert(Share.FrameRate = 20, '帧率可修改', Format('Got %d', [Share.FrameRate]));
-    TestAssert(Share.JPEGQuality = 70, '质量可修改', Format('Got %d', [Share.JPEGQuality]));
+    TestAssert(Share.FrameRate = 20, '帧率可修�?, Format('Got %d', [Share.FrameRate]));
+    TestAssert(Share.JPEGQuality = 70, '质量可修�?, Format('Got %d', [Share.JPEGQuality]));
   finally
     Share.Free;
   end;
 end;
 
 // ============================================================================
-// 主程序
-// ============================================================================
+// 主程�?// ============================================================================
 
 begin
   try
     WriteLn('=========================================');
-    WriteLn('   OmniSync 屏幕共享模块完整测试');
+    WriteLn('   DeepSync 屏幕共享模块完整测试');
     WriteLn('=========================================');
     
     TotalTests := 0;
     PassedTests := 0;
     FailedTests := 0;
     
-    // 1. 协议层测试
-    Test_Protocol_PacketTypes;
+    // 1. 协议层测�?    Test_Protocol_PacketTypes;
     Test_Protocol_LargeData;
     Test_Protocol_Fragmentation;
     Test_Protocol_MultiplePackets;
@@ -590,8 +574,7 @@ begin
     Test_Integration_BroadcastCapture;
     Test_Integration_ViewerComponents;
     
-    // 结果汇总
-    WriteLn('');
+    // 结果汇�?    WriteLn('');
     WriteLn('=========================================');
     WriteLn(Format('   测试结果: %d/%d 通过', [PassedTests, TotalTests]));
     if FailedTests > 0 then
@@ -612,6 +595,6 @@ begin
   end;
   
   WriteLn('');
-  Write('按 Enter 退出...');
+  Write('�?Enter 退�?..');
   ReadLn;
 end.

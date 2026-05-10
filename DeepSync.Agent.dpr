@@ -1,4 +1,4 @@
-program OmniSync_Agent;
+program DeepSync_Agent;
 
 {$APPTYPE CONSOLE}
 
@@ -7,7 +7,7 @@ uses
   System.Classes,
   System.IOUtils,
   Winapi.Windows,
-  UniBase.Manager,
+  DeepBase.Manager,
   uLogger in 'src\core\uLogger.pas',
   uAgentHost in 'src\agents\uAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
@@ -17,12 +17,12 @@ uses
 var
   Host: TAgentHost;
   RootPathDir: string;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   InstanceMutex: THandle = 0;
 
 function TryAcquireSingleInstance: Boolean;
 begin
-  InstanceMutex := CreateMutex(nil, True, 'OmniSync_Agent_SingleInstance_Mutex');
+  InstanceMutex := CreateMutex(nil, True, 'DeepSync_Agent_SingleInstance_Mutex');
   Result := (InstanceMutex <> 0) and (GetLastError <> ERROR_ALREADY_EXISTS);
   if not Result and (InstanceMutex <> 0) then
   begin
@@ -52,7 +52,7 @@ begin
   end;
 
   try
-    LogPath := TPath.Combine(TPath.GetTempPath, 'OmniSync_Agent_unhandled.log');
+    LogPath := TPath.Combine(TPath.GetTempPath, 'DeepSync_Agent_unhandled.log');
     Line := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now) + ' [' + AContext + '] ' +
       E.ClassName + ': ' + E.Message + sLineBreak;
     TFile.AppendAllText(LogPath, Line, TEncoding.UTF8);
@@ -90,13 +90,13 @@ begin
       Exit;
 
     try
-      UB := UniBase.Manager.UniBase;
+      UB := DeepBase.Manager.DeepBase;
       if not Assigned(UB) then
-        raise Exception.Create('UniBase manager is unavailable');
+        raise Exception.Create('DeepBase manager is unavailable');
       if not UB.Initialize then
-        raise Exception.Create('UniBase init failed: ' + UB.LastError);
+        raise Exception.Create('DeepBase init failed: ' + UB.LastError);
 
-      RootPathDir := GetUniBaseRootPath(False);
+      RootPathDir := GetDeepBaseRootPath(False);
       EnsureDataDirectory(RootPathDir);
 
       try

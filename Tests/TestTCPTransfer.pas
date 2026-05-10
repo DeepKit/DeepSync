@@ -1,9 +1,9 @@
 unit TestTCPTransfer;
 
 {*******************************************************************************
-  OmniSync - TCP Transfer Unit Tests
+  DeepSync - TCP Transfer Unit Tests
   
-  测试 TCP 分块传输协议：
+  测试 TCP 分块传输协议�?
   - 协议定义 (uTransferProtocol)
   - 分块传输 (uTCPTransfer)
   - 连接管理 (uConnectionManager)
@@ -1234,7 +1234,7 @@ begin
   Caller := TP2PConnection.Create('caller-process');
   CallerClient := TSignalingClient.Create(FServer.BaseURL, 'caller-process');
   HelperLogPath := TPath.Combine(TPath.GetTempPath,
-    'OmniSync_P2P_Helper_' + FormatDateTime('yyyymmddhhnnsszzz', Now) + '.log');
+    'DeepSync_P2P_Helper_' + FormatDateTime('yyyymmddhhnnsszzz', Now) + '.log');
   HelperProcess.ProcessHandle := 0;
   HelperProcess.ThreadHandle := 0;
   HelperProcess.ProcessID := 0;

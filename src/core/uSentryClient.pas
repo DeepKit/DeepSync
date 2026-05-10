@@ -169,7 +169,7 @@ begin
   FConfig := AConfig;
   FEnabled := False;
   FClient := THTTPClient.Create;
-  FClient.UserAgent := 'OmniSync-Sentry/1.0';
+  FClient.UserAgent := 'DeepSync-Sentry/1.0';
   // Note: THTTPClient 没有 Timeout 属性，使用默认超时
   FQueue := TThreadList.Create;
   FQueueLock := TCriticalSection.Create;
@@ -272,7 +272,7 @@ begin
 
     // 添加 sdk
     var SDK := TJSONObject.Create;
-    SDK.AddPair('name', 'omnisync-sentry');
+    SDK.AddPair('name', 'deepsync-sentry');
     SDK.AddPair('version', '1.0.0');
     EventJson.AddPair('sdk', SDK);
 
@@ -342,7 +342,7 @@ begin
   Result.AddPair('platform', 'other');
 
   // logger
-  Result.AddPair('logger', 'OmniSync');
+  Result.AddPair('logger', 'DeepSync');
 
   // exception
   ExceptionValues := TJSONArray.Create;
@@ -407,7 +407,7 @@ begin
 
   // sdk
   var SDK := TJSONObject.Create;
-  SDK.AddPair('name', 'omnisync-sentry');
+  SDK.AddPair('name', 'deepsync-sentry');
   SDK.AddPair('version', '1.0.0');
   Result.AddPair('sdk', SDK);
 end;

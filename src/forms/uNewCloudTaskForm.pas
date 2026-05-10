@@ -1,4 +1,4 @@
-﻿unit uNewCloudTaskForm;
+unit uNewCloudTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -11,7 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
-  UniBase.i18n,
+  DeepBase.i18n,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
   uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient,
   uGoogleDriveClient, uCloudPathBrowserForm, uPlatformUtils;
@@ -512,7 +512,7 @@ begin
     FTaskData.BaiduPanSecretKey := Trim(EditS3SecretKey.Text);
     FTaskData.BaiduPanRemotePath := Trim(EditRemoteBucketOrDrive.Text);
     if FTaskData.BaiduPanRemotePath = '' then
-      FTaskData.BaiduPanRemotePath := '/apps/OmniSync';
+      FTaskData.BaiduPanRemotePath := '/apps/DeepSync';
   end;
   // Conflict strategy
   case ComboConflictStrategy.ItemIndex of
@@ -634,7 +634,7 @@ begin
       BaiduCfg.RefreshToken := FRefreshToken;
       BaiduCfg.RemotePath := Trim(EditRemoteBucketOrDrive.Text);
       if BaiduCfg.RemotePath = '' then
-        BaiduCfg.RemotePath := '/apps/OmniSync';
+        BaiduCfg.RemotePath := '/apps/DeepSync';
       BaiduCli := TBaiduPanClient.Create(BaiduCfg, True);
       try
         R := BaiduCli.TestConnection;
@@ -873,8 +873,8 @@ begin
   if ClientId = '' then Exit;
   FClientId := ClientId;  // 保存以便后续使用
 
-  // 约定回调：建议使用 http://localhost/omnisync-pkce（手动粘贴 code）
-  RedirectURI := 'http://localhost/omnisync-pkce';
+  // 约定回调：建议使用 http://localhost/deepsync-pkce（手动粘贴 code）
+  RedirectURI := 'http://localhost/deepsync-pkce';
   FCodeVerifier := GenerateCodeVerifier(64);
   FAuthState := IntToHex(Random(MaxInt), 8);
   CodeChallenge := CodeChallengeFromVerifier(FCodeVerifier);
@@ -1005,7 +1005,7 @@ begin
 
   // Aliyun Token 交换
   if ComboStorageType.ItemIndex <> 1 then Exit;
-  RedirectURI := 'http://localhost/omnisync-pkce';
+  RedirectURI := 'http://localhost/deepsync-pkce';
 
   Cfg := TAliyunDriveConfig.Create;
   try

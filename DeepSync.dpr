@@ -1,4 +1,4 @@
-﻿program OmniSync;
+﻿program DeepSync;
 
 uses
   System.SysUtils,
@@ -12,9 +12,9 @@ uses
   FireDAC.Comp.UI,
   FireDAC.Comp.Client,
   FireDAC.FMXUI.Wait,
-  UniBase.Manager,
-  UniBase.Config,
-  UniBase.Persistence.Manager.FireDAC,
+  DeepBase.Manager,
+  DeepBase.Config,
+  DeepBase.Persistence.Manager.FireDAC,
   {$IFDEF MSWINDOWS}
   Winapi.Windows,
   uSingleInstance in 'src\core\uSingleInstance.pas',
@@ -30,11 +30,11 @@ uses
   uFrameOverlayBase in 'src\frames\uFrameOverlayBase.pas' {FrameOverlayBase: TFrame},
   uFrameQuickTransmit in 'src\frames\uFrameQuickTransmit.pas' {FrameQuickTransmit: TFrame},
   uStatusPanelFrame in 'src\frames\uStatusPanelFrame.pas' {StatusPanelFrame: TFrame},
-  // Syncthing 模块
+  // Syncthing ģ��
   uSyncthingModels in 'src\core\uSyncthingModels.pas',
   uSyncthingAPI in 'src\core\uSyncthingAPI.pas',
   uSyncthingProcess in 'src\core\uSyncthingProcess.pas',
-  // 任务管理
+  // �������
   uTaskManager in 'src\core\uTaskManager.pas',
   uNewLocalTaskForm in 'src\forms\uNewLocalTaskForm.pas' {NewLocalTaskForm},
   uNewRemoteTaskForm in 'src\forms\uNewRemoteTaskForm.pas' {NewRemoteTaskForm},
@@ -43,19 +43,19 @@ uses
   uConflictResolveForm in 'src\forms\uConflictResolveForm.pas',
   uSyncHistoryForm in 'src\forms\uSyncHistoryForm.pas',
   uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
-  // 解锁模块
-  uOmniSyncUnlock in 'src\core\uOmniSyncUnlock.pas',
-  // 快传模块
+  // ����ģ��
+  uDeepSyncUnlock in 'src\core\uDeepSyncUnlock.pas',
+  // �촫ģ��
   uQuickShareManager in 'src\core\uQuickShareManager.pas',
   uQuickShareForm in 'src\forms\uQuickShareForm.pas' {QuickShareForm},
-  // 屏幕共享模块
+  // ��Ļ����ģ��
   uScreenCapture in 'src\core\uScreenCapture.pas',
   uScreenShareServer in 'src\core\uScreenShareServer.pas',
   uScreenShareClient in 'src\core\uScreenShareClient.pas',
   uAudioCapture in 'src\core\uAudioCapture.pas',
   uScreenShareForm in 'src\forms\uScreenShareForm.pas' {ScreenShareForm},
   uScreenViewerForm in 'src\forms\uScreenViewerForm.pas' {ScreenViewerForm},
-  // Syncthing 屏幕共享
+  // Syncthing ��Ļ����
   uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
   uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
   uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
@@ -68,7 +68,7 @@ uses
 {$R *.res}
 
 var
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   GSentryExceptionBridge: TObject;
 
 type
@@ -104,7 +104,7 @@ var
   Primary: Word;
 begin
   GlobalUseSkia := True;
-  // 使用 Windows 用户界面语言作为默认界面语言
+  // ʹ�� Windows �û�����������ΪĬ�Ͻ�������
   LangID := Winapi.Windows.GetUserDefaultUILanguage;
   Primary := LangID and $3FF;
   case Primary of
@@ -113,20 +113,20 @@ begin
     Winapi.Windows.LANG_ENGLISH:
       Result := 'en-US';
   else
-    // 其他语言暂时回退到英文（可按需扩展到更多语言代码�?
+    // ����������ʱ���˵�Ӣ�ģ��ɰ�����չ���������Դ���??
     Result := 'en-US';
   end;
 end;
 {$ELSE}
 begin
-  // �?Windows 平台暂时统一使用英文
+  // ??Windows ƽ̨��ʱͳһʹ��Ӣ��
   Result := 'en-US';
 end;
 {$ENDIF}
 
 /// <summary>
-/// 解析初始语言：优先用户配置，其次系统语言
-/// 配置�?
+/// ������ʼ���ԣ������û����ã����ϵͳ����
+/// ����??
 ///   UI.LanguageMode = 'auto' | 'fixed'
 ///   UI.Language = 'zh-CN' | 'en-US' | ...
 /// </summary>
@@ -135,41 +135,41 @@ var
   Mode: string;
   Lang: string;
 begin
-  // 1. 读取语言模式，默�?auto（跟随系统）
+  // 1. ��ȡ����ģʽ��Ĭ??auto������ϵͳ��
   Mode := GetConfig('UI.LanguageMode', 'auto');
 
-  // 2. 读取固定语言�?
+  // 2. ��ȡ�̶�����??
   Lang := GetConfig('UI.Language', '');
 
   if SameText(Mode, 'fixed') and (Lang <> '') then
   begin
-    // 用户已经显式选过某个语言
+    // �û��Ѿ���ʽѡ��ĳ������
     Result := Lang;
   end
   else
   begin
-    // 3. 其余情况都按系统语言自动决定
+    // 3. �����������ϵͳ�����Զ�����
     Result := DetectSystemLanguage;
 
-    // 4. 第一次运行时，把自动选择结果存一份，作为默认�?
+    // 4. ��һ������ʱ�����Զ�ѡ������һ�ݣ���ΪĬ��??
     if Lang = '' then
     begin
       SetConfig('UI.Language', Result);
-      // 保持 auto 模式，后续用户可在设置中切换�?fixed
+      // ���� auto ģʽ�������û������������л�??fixed
       SetConfig('UI.LanguageMode', 'auto');
     end;
   end;
 
-  // 5. 同步更新 App.Language (UniBase 使用此键)
+  // 5. ͬ������ App.Language (DeepBase ʹ�ô˼�)
   SetConfig('App.Language', Result);
 end;
 
 begin
   {$IFDEF MSWINDOWS}
-  // 单实例检�?
+  // ��ʵ����??
   if not TSingleInstance.TryLock then
   begin
-    // 已有实例在运行，通知它显示窗�?
+    // ����ʵ�������У�֪ͨ����ʾ��??
     TSingleInstance.BroadcastShowMessage;
     Exit;
   end;
@@ -179,33 +179,33 @@ begin
     FDManager.SilentMode := True;
     FDManager.WaitCursor := gcrNone;
 
-    // UniBase 负责 root.txt 与 ConfigDB 的初始化；应用侧不再自管 root.txt。
-    UB := UniBase.Manager.UniBase;
+    // DeepBase ���� root.txt �� ConfigDB �ĳ�ʼ����Ӧ�ò಻���Թ� root.txt��
+    UB := DeepBase.Manager.DeepBase;
     if not UB.Initialize then
     begin
-      ShowMessage('UniBase init failed: ' + UB.LastError);
+      ShowMessage('DeepBase init failed: ' + UB.LastError);
       Exit;
     end;
     EnsureDataDirectory(UB.RootPath);
 
-    // 使用 UniBase �?i18n，在启动时根据配�?操作系统语言选择界面语言
-    // 优先级：用户配置 (fixed) > 系统语言 (auto)
+    // ʹ�� DeepBase ??i18n�������ʱ������??����ϵͳ����ѡ���������
+    // ���ȼ����û����� (fixed) > ϵͳ���� (auto)
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
 
-    // 触发 UniBase 延迟初始化回�?
+    // ���� DeepBase �ӳٳ�ʼ����??
     UB.FireReadyCallbacks;
 
-    // 初始�?Sentry 崩溃报告 (如已配置 DSN)
+    // ��ʼ??Sentry �������� (�������� DSN)
     InitSentry(GetConfig('Sentry.DSN', ''), 'production');
     HookGlobalExceptionHandlers;
 
     Application.Run;
 
-    // 应用退出前释放 UniBase
+    // Ӧ���˳�ǰ�ͷ� DeepBase
 
-    // 关闭 Sentry
+    // �ر� Sentry
     CloseSentry;
     FreeAndNil(GSentryExceptionBridge);
     UB.Finalize;

@@ -1,4 +1,4 @@
-﻿unit uDeviceManagerForm;
+unit uDeviceManagerForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -88,7 +88,7 @@ implementation
 {$R *.fmx}
 
 uses
-  FMX.Platform, FMX.DialogService, UniBase.i18n;
+  FMX.Platform, FMX.DialogService, DeepBase.i18n;
 
 function Tr(const AKey, ADefault: string): string;
 begin

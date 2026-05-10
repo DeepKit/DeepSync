@@ -1,14 +1,12 @@
 unit TestIntegration;
 
 {*******************************************************************************
-  OmniSync - Integration Tests
+  DeepSync - Integration Tests
   
   集成测试：测试多个模块协同工作的场景
   - 网络恢复测试
-  - 大文件传输测试
-  - 冲突管理测试
-  - 限速传输测试
-  
+  - 大文件传输测�?  - 冲突管理测试
+  - 限速传输测�?  
   Created: 2025-12-28
 *******************************************************************************}
 
@@ -131,7 +129,7 @@ uses
 
 procedure TTestNetworkResilience.Setup;
 begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_Test_' + TGUID.NewGuid.ToString);
+  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_Test_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDir);
 end;
 
@@ -209,7 +207,7 @@ end;
 
 procedure TTestLargeFileTransfer.Setup;
 begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_Test_' + TGUID.NewGuid.ToString);
+  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_Test_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDir);
   FSourceFile := TPath.Combine(FTestDir, 'source.bin');
   FDestFile := TPath.Combine(FTestDir, 'dest.bin');
@@ -354,7 +352,7 @@ end;
 
 procedure TTestConflictManager.Setup;
 begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_Test_' + TGUID.NewGuid.ToString);
+  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_Test_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDir);
   ConflictManager.ClearAll;
 end;
@@ -457,7 +455,7 @@ end;
 
 procedure TTestSpeedLimiting.Setup;
 begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_Test_' + TGUID.NewGuid.ToString);
+  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_Test_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDir);
   FSourceFile := TPath.Combine(FTestDir, 'source.bin');
   FDestFile := TPath.Combine(FTestDir, 'dest.bin');

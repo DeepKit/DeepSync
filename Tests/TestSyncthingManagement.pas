@@ -194,7 +194,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingApi_' +
+  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingApi_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
@@ -225,7 +225,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingApiFile_' +
+  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingApiFile_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
@@ -258,7 +258,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingMissing_' +
+  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingMissing_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
@@ -290,7 +290,7 @@ var
   Api: TSyncthingAPI;
   Devices: TObjectList<TSTDevice>;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingDevicesFile_' +
+  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingDevicesFile_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
@@ -365,7 +365,7 @@ begin
   Assert.IsTrue(TFile.Exists(SyncthingExe),
     'bundled syncthing.exe should be discoverable for directory-path resolution test');
 
-  TempDir := TPath.Combine(TPath.GetTempPath, 'OmniSync_SyncthingDirPath_' +
+  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingDirPath_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(TempDir);
   try
@@ -418,7 +418,7 @@ begin
   end;
 
   ConfigureQuietLogger;
-  DataPath := TPath.Combine(TPath.GetTempPath, 'OmniSync_RemoteTask_' +
+  DataPath := TPath.Combine(TPath.GetTempPath, 'DeepSync_RemoteTask_' +
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   SyncPath := TPath.Combine(DataPath, 'sync-root');
   ConfigPath := TPath.Combine(DataPath, 'syncthing-config');

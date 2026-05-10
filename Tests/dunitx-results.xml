@@ -1,7 +1,7 @@
-﻿<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<test-results name="D:\_Progs\02Business\OmniSync\Tests\OmniSyncTests.exe" total="255" errors="0" failures="0" ignored="14" inconclusive="0" not-run="14" skipped="0" invalid="0" date="2026-02-12" time="76.802">
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<test-results name="D:\_Progs\02Business\DeepSync\Tests\DeepSyncTests.exe" total="255" errors="0" failures="0" ignored="14" inconclusive="0" not-run="14" skipped="0" invalid="0" date="2026-02-12" time="76.802">
   <culture-info current-culture="en" current-uiculture="en" />
-  <test-suite type="Assembly" name="OmniSyncTests.exe" executed="true" result="Success" success="True" time="76.802" asserts="0">
+  <test-suite type="Assembly" name="DeepSyncTests.exe" executed="true" result="Success" success="True" time="76.802" asserts="0">
     <results>
         <test-suite type="Namespace" name="TestAsyncLogger" executed="true" result="Success" success="True" time="1.604" asserts="0" >
           <results>
@@ -87,7 +87,7 @@
                   <test-case name="Test_S3ProviderEndpoint_AliyunOSS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
                 </results>
               </test-suite>
-              <test-suite type="Fixture" name="TTestS3ConfigBuilder" executed="True" result="Success" success="True" time="0.001" >
+              <test-suite type="Fixture" name="TTestS3DeepConfiger" executed="True" result="Success" success="True" time="0.001" >
                 <results>
                   <test-case name="Test_Builder_Chain" executed="True" result="Success" success="True" time="0.001" asserts="0" />
                   <test-case name="Test_Builder_Build" executed="True" result="Success" success="True" time="0.000" asserts="0" />
@@ -387,7 +387,7 @@
                 <results>
                   <test-case name="Test_SendMultipleTexts" executed="True" result="Success" success="True" time="0.021" asserts="0" />
                   <test-case name="Test_QueueStress" executed="True" result="Success" success="True" time="0.042" asserts="0" />
-                  <test-case name="Test_HistoryCleanup" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                  <test-case name="Test_HiDeepStoryCleanup" executed="True" result="Success" success="True" time="0.009" asserts="0" />
                 </results>
               </test-suite>
           </results>
@@ -477,7 +477,7 @@
                   <test-case name="Test_GenerateUniqueIDs" executed="False" result="Ignored"  time="0.000" asserts="0" >
                     <reason>
                       <message>
-                        <![CDATA[ Has access violation due to UniBase global state ]]>
+                        <![CDATA[ Has access violation due to DeepBase global state ]]>
                       </message>
                     </reason>
                   </test-case>

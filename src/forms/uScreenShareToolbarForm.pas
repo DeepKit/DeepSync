@@ -53,7 +53,7 @@ implementation
 
 uses
   System.Math,
-  UniBase.i18n, uOmniSyncUnlock;
+  DeepBase.i18n, uDeepSyncUnlock;
 
 { TScreenShareToolbarForm }
 
@@ -306,8 +306,8 @@ var
   CursorLimit: Integer;
   Prefix, CursorLine: string;
 begin
-  LevelText := OmniSyncUnlock.GetStatusText;
-  CursorLimit := OmniSyncUnlock.GetCursorLimit;
+  LevelText := DeepSyncUnlock.GetStatusText;
+  CursorLimit := DeepSyncUnlock.GetCursorLimit;
 
   Prefix := T('Unlock.StatusPrefix') + ' ' + LevelText;
   CursorLine := TFmt('Unlock.CursorLimit', [CursorLimit]);

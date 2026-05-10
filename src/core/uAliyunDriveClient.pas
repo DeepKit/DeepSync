@@ -117,7 +117,7 @@ begin
   FOnProgress := nil;
   FCancelled := False;
   FHttp := THTTPClient.Create;
-  FHttp.UserAgent := 'OmniSync/1.1 (+AliyunDrive)';
+  FHttp.UserAgent := 'DeepSync/1.1 (+AliyunDrive)';
 end;
 
 destructor TAliyunDriveClient.Destroy;

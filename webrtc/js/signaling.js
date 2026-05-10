@@ -1,6 +1,5 @@
 /**
- * OmniSync 信令客户端
- * 支持 WebSocket 和 HTTP 轮询两种模式
+ * DeepSync 信令客户�? * 支持 WebSocket �?HTTP 轮询两种模式
  */
 
 class SignalingClient {
@@ -99,8 +98,7 @@ class SignalingClient {
     }
     
     /**
-     * 开始轮询
-     */
+     * 开始轮�?     */
     startPolling() {
         this.pollInterval = setInterval(() => {
             fetch(`${this.serverUrl}/poll?id=${this.localId}`)
@@ -128,8 +126,7 @@ class SignalingClient {
     }
     
     /**
-     * 处理收到的消息
-     */
+     * 处理收到的消�?     */
     handleMessage(data) {
         console.log('[Signaling] Received:', data.type || 'message');
         
@@ -149,8 +146,7 @@ class SignalingClient {
     }
     
     /**
-     * 发送消息
-     */
+     * 发送消�?     */
     send(data) {
         if (this.useWebSocket && this.ws && this.ws.readyState === WebSocket.OPEN) {
             this.ws.send(JSON.stringify(data));
@@ -168,8 +164,7 @@ class SignalingClient {
     }
     
     /**
-     * 发送给指定对等端
-     */
+     * 发送给指定对等�?     */
     sendTo(peerId, data) {
         this.send({
             ...data,

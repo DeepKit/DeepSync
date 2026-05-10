@@ -1,8 +1,8 @@
-﻿{ ============================================================================
+{ ============================================================================
   uLanguageImporter - Language Pack Importer
   
   Version: 1.0
-  Description: Imports language assets into UniBase I18nTexts.
+  Description: Imports language assets into DeepBase I18nTexts.
                Intended for development and maintenance tooling.
   
   Usage:
@@ -18,7 +18,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.IOUtils;
 
 /// <summary>
-/// Import language assets into UniBase I18nTexts.
+/// Import language assets into DeepBase I18nTexts.
 /// Runtime calls are ignored unless `I18n.AllowRuntimeImport=1`.
 /// </summary>
 procedure ImportLanguageFiles;
@@ -40,8 +40,8 @@ implementation
 
 uses
   FireDAC.Comp.Client,
-  UniBase.Manager,
-  UniBase.Config,
+  DeepBase.Manager,
+  DeepBase.Config,
   uStoragePaths,
   uLogger;
 
@@ -62,7 +62,7 @@ end;
 function GetI18nSqlPath: string;
 var
   ExeDir: string;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   Candidate: string;
 begin
   Result := '';
@@ -75,7 +75,7 @@ begin
   if FileExists(Candidate) then
     Exit(Candidate);
 
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if Assigned(UB) and UB.IsInitialized then
   begin
     Candidate := TPath.Combine(UB.RootPath, 'import_i18n.sql');
@@ -92,7 +92,7 @@ var
   Lines: TStringList;
   Line: string;
   Query: TFDQuery;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   Conn: TFDConnection;
   TotalImported: Integer;
 begin
@@ -100,7 +100,7 @@ begin
   if not FileExists(ASqlPath) then
     Exit;
 
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) or not UB.IsInitialized then
     Exit;
 
@@ -144,7 +144,7 @@ end;
 procedure LogI18nImport(const ASource: string; const ACount: Integer);
 begin
   try
-    Logger.LogInfo('OmniSync.I18n', Format('I18n imported from %s: %d entries', [ASource, ACount]));
+    Logger.LogInfo('DeepSync.I18n', Format('I18n imported from %s: %d entries', [ASource, ACount]));
   except
     // ignore logging failures
   end;
@@ -157,7 +157,7 @@ var
 begin
   if ASqlPath = '' then
     Exit;
-  DataDir := GetUniBaseDataPath;
+  DataDir := GetDeepBaseDataPath;
   TargetPath := TPath.Combine(DataDir, TPath.GetFileName(ASqlPath));
   try
     MoveFileToDataDirectory(ASqlPath, TargetPath);
@@ -206,7 +206,7 @@ function GetLangsDirectory: string;
 var
   ExeDir: string;
   Candidate: string;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
 begin
   // 1) Prefer EXE-relative langs folder (release mode)
   ExeDir := TPath.GetDirectoryName(ParamStr(0));
@@ -214,8 +214,8 @@ begin
   if IsValidLangsDir(Candidate) then
     Exit(Candidate);
 
-  // 2) Try UniBase RootPath (if available)
-  UB := UniBase.Manager.UniBase;
+  // 2) Try DeepBase RootPath (if available)
+  UB := DeepBase.Manager.DeepBase;
   if Assigned(UB) and UB.IsInitialized then
   begin
     Candidate := TPath.Combine(UB.RootPath, 'langs');
@@ -245,7 +245,7 @@ var
   TranslatedText: string;
   P: Integer;
   Query: TFDQuery;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   NowStr: string;
 begin
   Result := 0;
@@ -253,7 +253,7 @@ begin
   if not FileExists(AIniPath) then
     Exit;
 
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) or not UB.IsInitialized then
     Exit;
 

@@ -1,4 +1,4 @@
-﻿unit uFileSystemWatcher;
+unit uFileSystemWatcher;
 
 interface
 

@@ -1,4 +1,4 @@
-﻿unit uOneDriveClient;
+unit uOneDriveClient;
 
 {$REGION 'Documentation'}
 /// <summary>
@@ -136,7 +136,7 @@ begin
   FOnProgress := nil;
   FCancelled := False;
   FHttp := THTTPClient.Create;
-  FHttp.UserAgent := 'OmniSync/1.1 (+OneDrive)';
+  FHttp.UserAgent := 'DeepSync/1.1 (+OneDrive)';
   FHttp.ConnectionTimeout := 30000;
   FHttp.ResponseTimeout := 60000;
 end;

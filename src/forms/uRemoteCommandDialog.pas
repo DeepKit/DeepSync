@@ -10,7 +10,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Layouts,
   FMX.Controls.Presentation, FMX.Memo, FMX.ScrollBox, FMX.Memo.Types, FMX.Graphics,
   FMX.Platform,
-  uAppTheme, UniBase.i18n;
+  uAppTheme, DeepBase.i18n;
 
 type
   TRemoteCommandDialog = class

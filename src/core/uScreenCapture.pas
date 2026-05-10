@@ -135,7 +135,7 @@ type
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
 
 const
   PW_RENDERFULLCONTENT = $00000002;

@@ -1,4 +1,4 @@
-# OmniSync API Reference
+﻿# DeepSync API Reference
 
 **Version**: v1.1.1-dev  
 **Last Updated**: 2026-03-26
@@ -7,7 +7,7 @@
 
 ## Overview
 
-This document describes the public APIs provided by OmniSync core modules:
+This document describes the public APIs provided by DeepSync core modules:
 - **Quick Share Manager** - File and text quick transfer
 - **Screen Share Protocol** - Screen capture and streaming
 - **Transfer Protocol** - Low-level transfer protocol
@@ -19,7 +19,7 @@ This document describes the public APIs provided by OmniSync core modules:
 - `TQuickShareTransferMode.qtmDirect` currently logs not implemented and falls back to local copy flow.
 - `uConnectionManager` now supports signaling-based WebRTC/P2P connect flow; `ctWebRTC` is only selectable when `LocalDeviceID + SignalingServerURL` are configured.
 - `uSyncScreenShare` / `uSyncthingRelay` now expose the same signaling-based P2P path to the screen-share flow when `WebRTC.SignalingServerURL` is configured; direct TCP remains first choice.
-- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`), but screen-share Relay devices now surface explicit “signaling required” / “WebRTC/P2P fallback failed” reasons instead of a generic connect failure.
+- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`), but screen-share Relay devices now surface explicit “signaling required�?/ “WebRTC/P2P fallback failed�?reasons instead of a generic connect failure.
 - `uScreenCapture` / `uAudioCapture` now expose `IsSupported`; non-Windows targets currently compile with explicit degraded stubs rather than full screen/audio capture support.
 - `uSyncthingRelay.TDirectConnection` now exposes `IsSupported`; non-Windows targets currently compile with explicit degraded direct-TCP behavior rather than full direct socket support.
 - `TAliyunDriveClient` includes resumable interface declarations, but multipart/range methods remain unimplemented.
@@ -104,21 +104,21 @@ function GetReceivedItems: TArray<TQuickShareItem>;
 function GetSentItems: TArray<TQuickShareItem>;
 function GetQueuedItems: TArray<TQuickShareItem>;
 ```
-Retrieve history and queue items.
+Retrieve hiDeepDeepDeepDeepDeepStory and queue items.
 
-**DeleteHistoryItem / ResendHistoryItem**
+**DeleteHiDeepDeepDeepDeepDeepStoryItem / ResendHiDeepDeepDeepDeepDeepStoryItem**
 ```pascal
-function DeleteHistoryItem(const AID: string): Boolean;
-function ResendHistoryItem(const AID: string): Boolean;
+function DeleteHiDeepDeepDeepDeepDeepStoryItem(const AID: string): Boolean;
+function ResendHiDeepDeepDeepDeepDeepStoryItem(const AID: string): Boolean;
 ```
-Manage history items.
+Manage hiDeepDeepDeepDeepDeepStory items.
 
-**ClearHistory / ClearQueue**
+**ClearHiDeepDeepDeepDeepDeepStory / ClearQueue**
 ```pascal
-procedure ClearHistory;
+procedure ClearHiDeepDeepDeepDeepDeepStory;
 procedure ClearQueue;
 ```
-Clear all history or pending queue items.
+Clear all hiDeepDeepDeepDeepDeepStory or pending queue items.
 
 #### Properties
 
@@ -147,7 +147,7 @@ Defines the screen sharing communication protocol (OSSP).
 ### Constants
 
 ```pascal
-PACKET_MAGIC = $4F53;              // 'OS' for OmniSync
+PACKET_MAGIC = $4F53;              // 'OS' for DeepSync
 PACKET_VERSION = 1;
 MAX_PACKET_SIZE = 1024 * 1024;     // 1MB max packet
 ```
@@ -214,7 +214,7 @@ procedure Clear;
 
 ### TDeltaEncoder
 
-Delta encoding — only transmits changed screen regions.
+Delta encoding �?only transmits changed screen regions.
 
 ```pascal
 function DetectChangedRegions(const ACurrentFrame: TBytes;
@@ -243,7 +243,7 @@ var
   Sync: TS3SyncProvider;
   R: TCloudResult;
 begin
-  Config := TS3ConfigBuilder.Create
+  Config := TS3DeepConfiger.Create
     .Provider(s3pAWS)
     .AccessKey('AKID')
     .SecretKey('SECRET')
@@ -258,7 +258,7 @@ begin
 
   Sync := TS3SyncProvider.Create(Storage as TS3Client, 'my-bucket');
   try
-    // Local → S3 example
+    // Local �?S3 example
     var Result := Sync.Sync('D:\\data', 'backup/');
   finally
     Sync.Free;
@@ -267,7 +267,7 @@ end;
 ```
 
 #### Notes
-- Credentials are kept in-memory using DPAPI/AES (Windows) via UniBase.Security.
+- Credentials are kept in-memory using DPAPI/AES (Windows) via DeepBase.Security.
 - Multipart upload is automatically used for files over `MultipartThreshold` (default 100MB).
 - `TS3Client.DeleteObjects` uses S3 batch delete API (`?delete`) with Content-MD5.
 - Cancellation is thread-safe; multipart uploads are aborted on errors.
@@ -680,7 +680,7 @@ Common error codes used across modules:
 
 ## Cloud Storage Clients
 
-OmniSync supports multiple cloud storage providers through a unified interface.
+DeepSync supports multiple cloud storage providers through a unified interface.
 
 ### Common Interface: `ICloudStorage`
 
@@ -749,7 +749,7 @@ TBaiduPanConfig = class(TCloudStorageConfig)
   property AccessToken: string;
   property RefreshToken: string;
   property TokenExpiresAt: TDateTime;
-  property RemotePath: string;  // Default: /apps/OmniSync
+  property RemotePath: string;  // Default: /apps/DeepSync
 end;
 
 TBaiduPanClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
@@ -846,7 +846,7 @@ end;
 
 ---
 
-## Version History
+## Version HiDeepDeepDeepDeepDeepStory
 
 | Version | Date | Changes |
 |---------|------|---------|

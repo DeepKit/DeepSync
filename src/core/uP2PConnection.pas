@@ -129,7 +129,7 @@ const
 implementation
 
 uses
-  System.Net.HttpClient, IdException, UniBase.i18n;
+  System.Net.HttpClient, IdException, DeepBase.i18n;
 
 const
   SIGNALING_HTTP_TIMEOUT_MS = 3000;
@@ -795,7 +795,7 @@ begin
     try
       JSON.AddPair('id', FLocalID);
       Info := TJSONObject.Create;
-      Info.AddPair('client', 'OmniSync');
+      Info.AddPair('client', 'DeepSync');
       JSON.AddPair('info', Info);
 
       Content := TStringStream.Create(JSON.ToJSON, TEncoding.UTF8);

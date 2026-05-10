@@ -7,7 +7,7 @@ interface
 
 uses
   System.SysUtils, System.IOUtils, System.NetEncoding, Winapi.Windows,
-  UniBase.i18n;
+  DeepBase.i18n;
 
 type
   TPathValidationResult = (

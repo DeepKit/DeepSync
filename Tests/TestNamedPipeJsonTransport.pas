@@ -38,7 +38,7 @@ type
 
 function BuildTestPipeName(const ASuffix: string): string;
 begin
-  Result := Format('\\.\pipe\OmniSync.Tests.NamedPipe.%d.%s.%d',
+  Result := Format('\\.\pipe\DeepSync.Tests.NamedPipe.%d.%s.%d',
     [GetCurrentProcessId, ASuffix, Cardinal(GetTickCount64 mod High(Cardinal))]);
 end;
 

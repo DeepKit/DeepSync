@@ -1,4 +1,4 @@
-﻿unit uNewLocalTaskForm;
+unit uNewLocalTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -93,7 +93,7 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, System.IOUtils, UniBase.i18n;
+  FMX.Platform, System.IOUtils, DeepBase.i18n;
 
 procedure TNewLocalTaskForm.FormCreate(Sender: TObject);
 begin

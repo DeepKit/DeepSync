@@ -12,7 +12,7 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, UniBase.i18n, UniBase.DB.DoQry, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
   uExceptionHandler;
 
 type
@@ -521,7 +521,7 @@ begin
       FConnection.LoginPrompt := False;
       FConnection.Connected := True;
       
-      // OmniSync creates short-lived SQLite connections in tests and worker flows.
+      // DeepSync creates short-lived SQLite connections in tests and worker flows.
       // Disable global DoQry prepared pooling to avoid reusing stale pooled queries
       // after a previous connection object has been destroyed.
       UniDbSetPreparedStatementPooling(False);
@@ -783,7 +783,7 @@ begin
     ExecQueryWithRetry(FQuery);
     LogDebug('CreateTables: file_states table created successfully');
     
-    // NOTE: DB2 不再创建 app_settings（配置统一使用 UniBase.Config / UniBase.Settings）
+    // NOTE: DB2 不再创建 app_settings（配置统一使用 DeepBase.Config / DeepBase.Settings）
     // 创建回收站记录表
     LogDebug('CreateTables: Creating recycle_items table...');
     FQuery.SQL.Text := 
@@ -1405,7 +1405,7 @@ var
   MutexName: string;
   HasMutex: Boolean;
 begin
-  MutexName := 'Local\OmniSync.DbSchema.' +
+  MutexName := 'Local\DeepSync.DbSchema.' +
     THashMD5.GetHashString(LowerCase(ExpandFileName(FDatabasePath)));
   MutexHandle := CreateMutex(nil, False, PChar(MutexName));
   if MutexHandle = 0 then

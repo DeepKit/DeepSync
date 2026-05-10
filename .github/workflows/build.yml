@@ -49,13 +49,13 @@ jobs:
         shell: cmd
         run: |
           call "%BDS%\bin\rsvars.bat"
-          msbuild OmniSync.dproj /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=${{ inputs.platform || 'Win64' }} /t:Build /v:minimal
+          msbuild DeepSync.dproj /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=${{ inputs.platform || 'Win64' }} /t:Build /v:minimal
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniSync-${{ inputs.platform || 'Win64' }}-${{ inputs.configuration || 'Release' }}
-          path: bin/${{ inputs.platform || 'Win64' }}/${{ inputs.configuration || 'Release' }}/OmniSync.exe
+          name: DeepSync-${{ inputs.platform || 'Win64' }}-${{ inputs.configuration || 'Release' }}
+          path: bin/${{ inputs.platform || 'Win64' }}/${{ inputs.configuration || 'Release' }}/DeepSync.exe
           retention-days: 30
 
   test:
@@ -76,17 +76,17 @@ jobs:
         shell: cmd
         run: |
           call "%BDS%\bin\rsvars.bat"
-          set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\UniBase\Core;%CD%\..\UniBase\FMX"
-          dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\OmniSyncTests.dpr
+          set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\DeepBase\Core;%CD%\..\DeepBase\FMX"
+          dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\DeepSyncTests.dpr
 
       - name: Run DUnit tests
         shell: cmd
         run: |
-          if not exist bin\Win64\Debug\OmniSyncTests.exe (
-            echo ERROR: Test runner not found at bin\Win64\Debug\OmniSyncTests.exe
+          if not exist bin\Win64\Debug\DeepSyncTests.exe (
+            echo ERROR: Test runner not found at bin\Win64\Debug\DeepSyncTests.exe
             exit /b 1
           )
-          bin\Win64\Debug\OmniSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
+          bin\Win64\Debug\DeepSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
 
       - name: Upload test results
         uses: actions/upload-artifact@v4

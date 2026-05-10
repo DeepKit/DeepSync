@@ -1,4 +1,4 @@
-$raw = [System.IO.File]::ReadAllBytes('D:\_Progs\02Business\OmniSync\build.log')
+$raw = [System.IO.File]::ReadAllBytes('D:\_Progs\02Business\DeepSync\build.log')
 $text = [System.Text.Encoding]::Unicode.GetString($raw)
 $lines = $text.Split("`n")
 $errors = $lines | Where-Object { $_ -match ' Error:| Fatal:' }

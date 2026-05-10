@@ -1,4 +1,4 @@
-﻿unit uAutoStart;
+unit uAutoStart;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -28,7 +28,7 @@ implementation
 
 const
   REGISTRY_RUN_KEY = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  APP_NAME = 'OmniSync';
+  APP_NAME = 'DeepSync';
 
 class function TAutoStart.GetAppPath: string;
 begin

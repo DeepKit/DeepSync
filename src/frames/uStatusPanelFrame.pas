@@ -1,4 +1,4 @@
-﻿unit uStatusPanelFrame;
+unit uStatusPanelFrame;
 
 interface
 
@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes,
   System.Math, System.Generics.Collections,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls, FMX.Effects,
-  uAppTheme, UniBase.i18n;
+  uAppTheme, DeepBase.i18n;
 
 type
   TStatusPanelTaskType = (sptLocal, sptRemote);

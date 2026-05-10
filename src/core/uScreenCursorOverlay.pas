@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.UITypes,
   System.Types,
   FMX.Types, FMX.Controls, FMX.Objects, FMX.Graphics, FMX.Layouts, FMX.StdCtrls,
-  uAppTheme, uSyncScreenShare, uOmniSyncUnlock;
+  uAppTheme, uSyncScreenShare, uDeepSyncUnlock;
 
 const
   // 光标空闲时长与淡出时间（秒）
@@ -16,7 +16,7 @@ const
   // 光标视觉尺寸
   CURSOR_RADIUS = 8;
 
-  // 最多保留的历史光标（防御性上限，解锁真正限制由 OmniSyncUnlock 控制）
+  // 最多保留的历史光标（防御性上限，解锁真正限制由 DeepSyncUnlock 控制）
   CURSOR_HARD_LIMIT = 16;
 
 type
@@ -38,7 +38,7 @@ type
   /// - 监听 TSyncScreenShare.OnCursor 事件
   /// - 在指定 Parent 控件上绘制彩色圆点 + 昵称
   /// - 2 秒静止后开始 0.5 秒淡出，淡出完毕后移除
-  /// - 使用 OmniSyncUnlock 限制远程光标数量（1/3）
+  /// - 使用 DeepSyncUnlock 限制远程光标数量（1/3）
   /// </summary>
   TScreenCursorOverlay = class
   private
@@ -66,7 +66,7 @@ type
     /// <summary>清空所有光标</summary>
     procedure Clear;
 
-    /// <summary>最大光标数量（会根据 OmniSyncUnlock.GetCursorLimit 进行设置）</summary>
+    /// <summary>最大光标数量（会根据 DeepSyncUnlock.GetCursorLimit 进行设置）</summary>
     property MaxCursors: Integer read FMaxCursors write FMaxCursors;
     property CursorCount: Integer read GetCursorCount;
   end;
@@ -83,7 +83,7 @@ begin
   inherited Create;
   FParent := AParent;
   FCursors := TObjectDictionary<string, TCursorVisual>.Create([doOwnsValues]);
-  FMaxCursors := OmniSyncUnlock.GetCursorLimit;
+  FMaxCursors := DeepSyncUnlock.GetCursorLimit;
   EnsureLayer;
 end;
 
@@ -161,7 +161,7 @@ begin
   end;
 
   // 新光标：检查解锁上限
-  if (GetCursorCount >= FMaxCursors) or OmniSyncUnlock.IsCursorLimitExceeded(GetCursorCount) then
+  if (GetCursorCount >= FMaxCursors) or DeepSyncUnlock.IsCursorLimitExceeded(GetCursorCount) then
   begin
     // 超出限制，忽略新光标
     Exit(nil);

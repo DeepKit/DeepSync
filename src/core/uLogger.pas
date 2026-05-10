@@ -1,4 +1,4 @@
-﻿unit uLogger;
+unit uLogger;
 
 interface
 
@@ -86,7 +86,7 @@ implementation
 
 uses
   System.IOUtils,
-  UniBase.Manager;
+  DeepBase.Manager;
 
 function Logger: TLogger;
 begin
@@ -279,7 +279,7 @@ end;
 
 procedure TLogger.WriteToDebugOutput(const AEntry: TLogEntry);
 begin
-  // Route to UniBase persistent logger (avoid direct OutputDebugString usage)
+  // Route to DeepBase persistent logger (avoid direct OutputDebugString usage)
   try
     case AEntry.Level of
       llDebug:   UBLogger.Debug(AEntry.Message, AEntry.Category);
@@ -422,7 +422,7 @@ begin
       begin
         FLogFileOpen := False;
         try
-          UBLogger.Error('Logger: Failed to open log file: ' + E.Message, 'OmniSync.Logger');
+          UBLogger.Error('Logger: Failed to open log file: ' + E.Message, 'DeepSync.Logger');
         except
           // Never raise from logging
         end;

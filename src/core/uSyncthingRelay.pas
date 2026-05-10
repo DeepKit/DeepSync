@@ -193,7 +193,7 @@ const
 implementation
 
 uses
-  UniBase.i18n, System.NetEncoding, System.StrUtils, uStoragePaths;
+  DeepBase.i18n, System.NetEncoding, System.StrUtils, uStoragePaths;
 
 const
   SCREEN_SHARE_WEBRTC_TIMEOUT_MS = 20000;

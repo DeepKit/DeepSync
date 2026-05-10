@@ -1,7 +1,7 @@
 unit TestThumbnailGenerator;
 
 {*******************************************************************************
-  OmniSync - Thumbnail Generator Unit Tests
+  DeepSync - Thumbnail Generator Unit Tests
 *******************************************************************************}
 
 interface
@@ -88,7 +88,7 @@ implementation
 
 procedure TTestThumbnailGenerator.Setup;
 begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'OmniSyncThumbTest_' + 
+  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSyncThumbTest_' + 
     FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(FTestDir);
   FGenerator := TThumbnailGenerator.Create(FTestDir);
@@ -97,8 +97,7 @@ end;
 procedure TTestThumbnailGenerator.TearDown;
 begin
   FreeAndNil(FGenerator);
-  // 给工作线程时间完全退出
-  Sleep(50);
+  // 给工作线程时间完全退�?  Sleep(50);
   if TDirectory.Exists(FTestDir) then
   try
     TDirectory.Delete(FTestDir, True);

@@ -1,4 +1,4 @@
-﻿unit uFrameDeviceCard;
+unit uFrameDeviceCard;
 
 interface
 
@@ -7,7 +7,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Effects,
   FMX.Graphics,
   FMX.Controls.Presentation, FMX.Ani, System.Skia, FMX.Skia,
-  uAppTheme, UniBase.i18n;
+  uAppTheme, DeepBase.i18n;
 
 type
   TDeviceCardState = (dcsIdle, dcsHover, dcsDragOver, dcsTransferring, dcsError);

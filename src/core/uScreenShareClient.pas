@@ -75,7 +75,7 @@ const
 implementation
 
 uses
-  System.DateUtils, FMX.Types, UniBase.i18n;
+  System.DateUtils, FMX.Types, DeepBase.i18n;
 
 constructor TScreenShareClientViewer.Create;
 begin

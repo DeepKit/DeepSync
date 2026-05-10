@@ -1,18 +1,18 @@
 unit TestSyncIntegration;
 
 {*******************************************************************************
-  OmniSync - Sync Engine Integration Tests
+  DeepSync - Sync Engine Integration Tests
 
   端到端集成测试覆盖：
   - 源→目标完整同步
-  - 增量同步（仅复制变化文件）
+  - 增量同步（仅复制变化文件�?
   - 双向同步
   - 删除传播
   - 忽略规则
   - 取消操作
   - 冲突策略
 
-  这些测试使用真实的文件系统和 SQLite 数据库，验证核心同步功能可用。
+  这些测试使用真实的文件系统和 SQLite 数据库，验证核心同步功能可用�?
 *******************************************************************************}
 
 interface
@@ -98,7 +98,7 @@ uses
 procedure TTestSyncE2E.Setup;
 begin
   FTempDir := TPath.Combine(TPath.GetTempPath,
-    'OmniSyncE2E_' + TGUID.NewGuid.ToString);
+    'DeepSyncE2E_' + TGUID.NewGuid.ToString);
   FSourceDir := TPath.Combine(FTempDir, 'source');
   FTargetDir := TPath.Combine(FTempDir, 'target');
   FDBPath := TPath.Combine(FTempDir, 'test_sync.db');
@@ -159,7 +159,7 @@ var
   DB: TSyncDatabase;
   Task: uSyncEngine.TSyncTask;
 begin
-  // 准备：在源目录创建文件
+  // 准备：在源目录创建文�?
   CreateTestFile(FSourceDir, 'hello.txt', 'Hello World');
   CreateTestFile(FSourceDir, 'data.json', '{"key": "value"}');
   CreateTestFile(FSourceDir, 'readme.md', '# Test');
@@ -186,12 +186,12 @@ begin
       Assert.IsTrue(FCompleteCalled, 'OnComplete should be called');
       Assert.IsTrue(FCompleteSuccess, 'Sync should succeed');
 
-      // 验证文件已同步
+      // 验证文件已同�?
       Assert.IsTrue(FileExistsIn(FTargetDir, 'hello.txt'), 'hello.txt should exist in target');
       Assert.IsTrue(FileExistsIn(FTargetDir, 'data.json'), 'data.json should exist in target');
       Assert.IsTrue(FileExistsIn(FTargetDir, 'readme.md'), 'readme.md should exist in target');
 
-      // 验证内容一致
+      // 验证内容一�?
       Assert.AreEqual('Hello World', ReadTestFile(FTargetDir, 'hello.txt'));
       Assert.AreEqual('{"key": "value"}', ReadTestFile(FTargetDir, 'data.json'));
     finally
@@ -208,18 +208,18 @@ var
   Task: uSyncEngine.TSyncTask;
   OriginalTime: TDateTime;
 begin
-  // 准备：源和目标都有相同文件
+  // 准备：源和目标都有相同文�?
   CreateTestFile(FSourceDir, 'same.txt', 'unchanged');
   CreateTestFile(FTargetDir, 'same.txt', 'unchanged');
-  // 源有新文件
+  // 源有新文�?
   CreateTestFile(FSourceDir, 'new.txt', 'new file');
-  // 源有修改的文件
+  // 源有修改的文�?
   CreateTestFile(FSourceDir, 'modified.txt', 'version 2');
   CreateTestFile(FTargetDir, 'modified.txt', 'version 1');
 
   // 确保源文件时间戳更新（目标文件更旧）
   Sleep(100);
-  OriginalTime := Now - (1.0 / 24);  // 1小时前
+  OriginalTime := Now - (1.0 / 24);  // 1小时�?
   TFile.SetLastWriteTime(TPath.Combine(FTargetDir, 'modified.txt'), OriginalTime);
 
   DB := TSyncDatabase.Create(FDBPath);
@@ -240,7 +240,7 @@ begin
       Assert.IsTrue(FileExistsIn(FTargetDir, 'new.txt'), 'new.txt should be synced');
       Assert.AreEqual('new file', ReadTestFile(FTargetDir, 'new.txt'));
 
-      // 修改的文件应该被更新（源更新）
+      // 修改的文件应该被更新（源更新�?
       Assert.AreEqual('version 2', ReadTestFile(FTargetDir, 'modified.txt'));
     finally
       Task.Free;
@@ -255,7 +255,7 @@ var
   DB: TSyncDatabase;
   Task: uSyncEngine.TSyncTask;
 begin
-  // 源只有 a.txt，目标只有 b.txt
+  // 源只�?a.txt，目标只�?b.txt
   CreateTestFile(FSourceDir, 'a.txt', 'from source');
   CreateTestFile(FTargetDir, 'b.txt', 'from target');
 
@@ -273,7 +273,7 @@ begin
 
       Task.Execute;
 
-      // 双向同步后
+      // 双向同步�?
       Assert.IsTrue(FileExistsIn(FTargetDir, 'a.txt'), 'a.txt should be in target');
       Assert.IsTrue(FileExistsIn(FSourceDir, 'b.txt'), 'b.txt should be in source');
       Assert.AreEqual('from source', ReadTestFile(FTargetDir, 'a.txt'));
@@ -301,7 +301,7 @@ begin
   try
     Assert.IsTrue(DB.Connect, 'Database should connect');
 
-    // 注册任务到数据库（删除传播需要 TaskID）
+    // 注册任务到数据库（删除传播需�?TaskID�?
     FillChar(DBTask, SizeOf(DBTask), 0);
     DBTask.Name := 'E2E-Delete';
     DBTask.SourcePath := FSourceDir;
@@ -312,7 +312,7 @@ begin
     TaskID := DB.CreateSyncTask(DBTask);
     Assert.IsTrue(TaskID > 0, 'TaskID should be > 0');
 
-    // 第一次同步：复制所有文件
+    // 第一次同步：复制所有文�?
     Task := uSyncEngine.TSyncTask.CreateWithDatabase(DB);
     try
       Task.TaskID := TaskID;
@@ -329,10 +329,10 @@ begin
       Task.Free;
     end;
 
-    // 删除源中的 remove.txt
+    // 删除源中�?remove.txt
     TFile.Delete(TPath.Combine(FSourceDir, 'remove.txt'));
 
-    // 第二次同步：应检测删除
+    // 第二次同步：应检测删�?
     Task := uSyncEngine.TSyncTask.CreateWithDatabase(DB);
     try
       Task.TaskID := TaskID;
@@ -345,7 +345,7 @@ begin
 
       // keep.txt 仍在
       Assert.IsTrue(FileExistsIn(FTargetDir, 'keep.txt'), 'keep.txt should still exist');
-      // remove.txt 应该被移到回收站（不再在原位）
+      // remove.txt 应该被移到回收站（不再在原位�?
       Assert.IsFalse(FileExistsIn(FTargetDir, 'remove.txt'),
         'remove.txt should be moved to recycle bin');
     finally
@@ -399,7 +399,7 @@ var
   Task: uSyncEngine.TSyncTask;
   CancelEvent: TEvent;
 begin
-  // 创建一些文件
+  // 创建一些文�?
   for var I := 1 to 20 do
     CreateTestFile(FSourceDir, Format('file_%02d.txt', [I]),
       StringOfChar('X', 1024));
@@ -424,7 +424,7 @@ begin
 
         Task.Execute;
 
-        // 取消后不应复制所有文件
+        // 取消后不应复制所有文�?
         Assert.IsTrue(GetFileCount(FTargetDir) < 20,
           'Cancelled sync should not copy all files');
       finally
@@ -443,7 +443,7 @@ var
   DB: TSyncDatabase;
   Task: uSyncEngine.TSyncTask;
 begin
-  // 源目录为空
+  // 源目录为�?
   DB := TSyncDatabase.Create(FDBPath);
   try
     Assert.IsTrue(DB.Connect, 'Database should connect');
@@ -584,7 +584,7 @@ begin
     DBTask.IsEnabled := True;
     TaskID := DB.CreateSyncTask(DBTask);
 
-    // 第一次同步
+    // 第一次同�?
     Task := uSyncEngine.TSyncTask.CreateWithDatabase(DB);
     try
       Task.TaskID := TaskID;
@@ -602,7 +602,7 @@ begin
 
     // 记录目标文件时间
     TargetTimeBefore := TFile.GetLastWriteTime(TPath.Combine(FTargetDir, 'cached.txt'));
-    Sleep(1100); // 确保时间有差异
+    Sleep(1100); // 确保时间有差�?
 
     // 第二次同步（文件未变化，DB 缓存应跳过）
     Task := uSyncEngine.TSyncTask.CreateWithDatabase(DB);
@@ -615,7 +615,7 @@ begin
       Task.UseParallelCopy := False;
       Task.Execute;
 
-      // 目标文件时间戳不应改变
+      // 目标文件时间戳不应改�?
       TargetTimeAfter := TFile.GetLastWriteTime(TPath.Combine(FTargetDir, 'cached.txt'));
       Assert.AreEqual(TargetTimeBefore, TargetTimeAfter,
         'Target file should not be recopied when unchanged');

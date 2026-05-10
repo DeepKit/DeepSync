@@ -144,7 +144,7 @@ begin
   if EffectiveRoot = '' then
   begin
     EffectiveRoot := TPath.Combine(TPath.GetTempPath,
-      'omnisync-agent-test-root-' + TOmniIPC.NewRequestID);
+      'DeepSync-agent-test-root-' + TOmniIPC.NewRequestID);
     AProcess.CleanupProcessRoot := True;
   end
   else
@@ -314,7 +314,7 @@ var
   WaitResult: Cardinal;
 begin
   ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), AExeName);
-  Assert.IsTrue(TFile.Exists(ExePath), AExeName + ' must exist beside OmniSyncTests.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), AExeName + ' must exist beside DeepSyncTests.exe');
 
   ProcessRef := StartChildProcess(ExePath);
   try
@@ -359,13 +359,13 @@ end;
 
 procedure TTestAgentIPC.AgentRespondsToPingInfoAndStop;
 begin
-  AssertProcessRespondsToPingInfoAndStop('OmniSync.Agent.exe',
+  AssertProcessRespondsToPingInfoAndStop('DeepSync.Agent.exe',
     OMNI_PIPE_AGENT_COMMAND, 'agent');
 end;
 
 procedure TTestAgentIPC.ScreenAgentRespondsToPingInfoAndStop;
 begin
-  AssertProcessRespondsToPingInfoAndStop('OmniSync.ScreenAgent.exe',
+  AssertProcessRespondsToPingInfoAndStop('DeepSync.ScreenAgent.exe',
     OMNI_PIPE_SCREEN_COMMAND, 'screen-agent');
 end;
 
@@ -378,8 +378,8 @@ var
   RequestPayload: TJSONObject;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.ScreenAgent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.ScreenAgent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.ScreenAgent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.ScreenAgent.exe must exist beside DeepSyncTests.exe');
 
   Response := nil;
   Payload := nil;
@@ -477,8 +477,8 @@ var
   RequestPayload: TJSONObject;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.ScreenAgent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.ScreenAgent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.ScreenAgent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.ScreenAgent.exe must exist beside DeepSyncTests.exe');
 
   Response := nil;
   Payload := nil;
@@ -565,8 +565,8 @@ var
   Payload: TJSONObject;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.ScreenAgent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.ScreenAgent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.ScreenAgent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.ScreenAgent.exe must exist beside DeepSyncTests.exe');
 
   Response := nil;
   Payload := nil;
@@ -839,10 +839,10 @@ var
   UpdatedName: string;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.Agent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.Agent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
 
-  TempRoot := TPath.Combine(TPath.GetTempPath, 'omnisync-agent-ipc-' + TOmniIPC.NewRequestID);
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-ipc-' + TOmniIPC.NewRequestID);
   SourceDir := TPath.Combine(TempRoot, 'source');
   TargetDir := TPath.Combine(TempRoot, 'target');
   ForceDirectories(SourceDir);
@@ -1016,10 +1016,10 @@ var
   StatusText: string;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.Agent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.Agent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
 
-  TempRoot := TPath.Combine(TPath.GetTempPath, 'omnisync-agent-realtime-' + TOmniIPC.NewRequestID);
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-realtime-' + TOmniIPC.NewRequestID);
   SourceDir := TPath.Combine(TempRoot, 'source');
   TargetDir := TPath.Combine(TempRoot, 'target');
   ForceDirectories(SourceDir);
@@ -1198,10 +1198,10 @@ var
   UpdatedName: string;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.Agent.exe');
-  Assert.IsTrue(TFile.Exists(ExePath), 'OmniSync.Agent.exe must exist beside OmniSyncTests.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
 
-  TempRoot := TPath.Combine(TPath.GetTempPath, 'omnisync-agent-cloud-ipc-' + TOmniIPC.NewRequestID);
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-cloud-ipc-' + TOmniIPC.NewRequestID);
   LocalDir := TPath.Combine(TempRoot, 'local');
   ForceDirectories(LocalDir);
 

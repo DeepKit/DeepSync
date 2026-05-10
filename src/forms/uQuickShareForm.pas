@@ -1,4 +1,4 @@
-﻿unit uQuickShareForm;
+unit uQuickShareForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -13,7 +13,7 @@ uses
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Memo, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects, System.Actions, FMX.ActnList, FMX.Menus, FMX.Platform, FMX.DialogService,
   FMX.TabControl,
-  uAppTheme, uQuickShareManager, UniBase.i18n, uOmniSyncUnlock;
+  uAppTheme, uQuickShareManager, DeepBase.i18n, uDeepSyncUnlock;
 
 type
   TQuickShareDockMode = (qsdDocked, qsdFloating);

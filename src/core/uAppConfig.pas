@@ -1,4 +1,4 @@
-﻿unit uAppConfig;
+unit uAppConfig;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -105,8 +105,8 @@ type
     
     constructor Create;
     procedure LoadDefaults;
-    procedure LoadFromUniBase;
-    function SaveToUniBase: Boolean;
+    procedure LoadFromDeepBase;
+    function SaveToDeepBase: Boolean;
   public
     destructor Destroy; override;
     
@@ -119,7 +119,7 @@ type
     procedure ResetToDefaults;
 
     /// <summary>
-    /// 保存到 UniBase.Config / Security
+    /// 保存到 DeepBase.Config / Security
     /// </summary>
     function Save: Boolean;
     
@@ -153,9 +153,9 @@ implementation
 
 uses
   System.Variants,
-  UniBase.Manager,
-  UniBase.Config,
-  UniBase.Security;
+  DeepBase.Manager,
+  DeepBase.Config,
+  DeepBase.Security;
 
 function AppConfig: TAppConfig;
 begin
@@ -238,11 +238,11 @@ begin
   inherited Create;
   // 先加载内置默认值
   LoadDefaults;
-  // 再从 UniBase.Config 覆盖（如有配置）
+  // 再从 DeepBase.Config 覆盖（如有配置）
   try
-    LoadFromUniBase;
+    LoadFromDeepBase;
   except
-    // 如果 UniBase 尚未完全初始化或表结构未就绪，保持默认值即可
+    // 如果 DeepBase 尚未完全初始化或表结构未就绪，保持默认值即可
   end;
   FDirty := False;
 end;
@@ -307,10 +307,10 @@ end;
 
 function TAppConfig.Save: Boolean;
 begin
-  Result := SaveToUniBase;
+  Result := SaveToDeepBase;
 end;
 
-procedure TAppConfig.LoadFromUniBase;
+procedure TAppConfig.LoadFromDeepBase;
 var
   S: string;
   Parts: TArray<string>;
@@ -366,7 +366,7 @@ begin
   // QuickShare
   FQuickShare.EnableSoundNotification := GetConfigBool('QuickShare.EnableSoundNotification', FQuickShare.EnableSoundNotification);
   FQuickShare.EnableE2EEncryption := GetConfigBool('QuickShare.EnableE2EEncryption', FQuickShare.EnableE2EEncryption);
-  // E2E 共享密钥使用 UniBase.Security 安全存储
+  // E2E 共享密钥使用 DeepBase.Security 安全存储
   try
     FQuickShare.E2ESharedKey := LoadSecret('QuickShare.E2ESharedKey');
   except
@@ -374,7 +374,7 @@ begin
   end;
 end;
 
-function TAppConfig.SaveToUniBase: Boolean;
+function TAppConfig.SaveToDeepBase: Boolean;
 var
   I: Integer;
   DelaysStr: string;
@@ -427,7 +427,7 @@ begin
     // QuickShare
     SetConfigBool('QuickShare.EnableSoundNotification', FQuickShare.EnableSoundNotification);
     SetConfigBool('QuickShare.EnableE2EEncryption', FQuickShare.EnableE2EEncryption);
-    // E2E 共享密钥使用 UniBase.Security 安全存储
+    // E2E 共享密钥使用 DeepBase.Security 安全存储
     if FQuickShare.E2ESharedKey <> '' then
       SaveSecret('QuickShare.E2ESharedKey', FQuickShare.E2ESharedKey, 'QuickShare E2E Shared Key')
     else if SecretExists('QuickShare.E2ESharedKey') then

@@ -177,8 +177,7 @@ var
   I: Integer;
   Entries: TArray<TLogEntry>;
 begin
-  // 启动 5 个并发任务，每个写入 20 条日志
-  for I := 0 to 4 do
+  // 启动 5 个并发任务，每个写入 20 条日�?  for I := 0 to 4 do
   begin
     Threads[I] := TThread.CreateAnonymousThread(
       procedure
@@ -192,8 +191,7 @@ begin
     Threads[I].Start;
   end;
   
-  // 等待所有线程完成
-  for I := 0 to High(Threads) do
+  // 等待所有线程完�?  for I := 0 to High(Threads) do
   begin
     Threads[I].WaitFor;
     Threads[I].Free;

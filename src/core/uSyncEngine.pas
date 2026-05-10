@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.SyncObjs, System.Masks, System.RegularExpressions, System.DateUtils,
   System.Threading,
-  Winapi.Windows, UniBase.Config, UniBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
+  Winapi.Windows, DeepBase.Config, DeepBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
   uFileHasher, uFileCopyUtils, uStoragePaths;
 
@@ -1920,7 +1920,7 @@ var
 begin
   Paths := TList<string>.Create;
   try
-    if TryGetUniBaseDataPath(DataPath, False) then
+    if TryGetDeepBaseDataPath(DataPath, False) then
     begin
       AddPath(DataPath);
       AddPath(TPath.Combine(DataPath, 'syncthing-config'));

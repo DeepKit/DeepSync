@@ -1,10 +1,10 @@
-﻿unit uFileHasher;
+unit uFileHasher;
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.Hash, System.Math,
-  UniBase.i18n;
+  DeepBase.i18n;
 
 type
   // 哈希计算选项

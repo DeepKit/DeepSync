@@ -7,7 +7,7 @@ uses
   FMX.Types, FMX.Graphics, FMX.Controls, FMX.Forms, FMX.Dialogs, FMX.StdCtrls,
   FMX.Layouts, FMX.Memo, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Objects,
   System.Skia, FMX.Skia,
-  UniBase.i18n, uQuickShareManager;
+  DeepBase.i18n, uQuickShareManager;
 
 type
   TFrameQuickTransmit = class(TFrame)

@@ -1,6 +1,6 @@
-# Changelog
+﻿# Changelog
 
-All notable changes to OmniSync will be documented in this file.
+All notable changes to DeepSync will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,7 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### ✨ Changed
+### 🔧 Delphi 13.1 Migration
+- Migrated from Delphi 12.3 to 13.1
+- Upgraded 3 dproj files (DeepSync / Agent / ScreenAgent)
+- Search Path: added `../DeepBase/TestResults/dcu64/dcp64` and `../DeepBase/Features`; removed `Studio\23.0` hardcoded paths
+- FastReport BPL reference updated to version 370
+- Applied ternary operator + inline var refactoring to `uStoragePaths.pas`
+- Win64 Release Build: 90,535 lines / 5.33s → `bin\Win64\Release\DeepSync.exe` (26 MB)
+
+### 🔄 Changed
 - Main UI machine flow now uses a dedicated two-step add-machine wizard instead of routing users back through the legacy device-manager window
 - Realtime log page now includes secondary tabs for `All | Sync | Machines | Errors`
 - Main header local-machine summary now renders a second line for proxy-chain status so testers can directly see `disabled / configured / pending / running`
@@ -30,15 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cloud task edit flow added (load existing config, edit, save through `UpdateCloudTask`)
 - Remote task edit dialog now restores selected devices from existing `DeviceIDs`
 - QuickShare callback dispatch refactored from per-event `TThread.Queue` to batched UI callback flushing
-- `TTaskManager.Create` now normalizes all DataDB paths into `data\\omnisync.db`, even when UniBase is not initialized
+- `TTaskManager.Create` now normalizes all DataDB paths into `data\\DeepSync.db`, even when DeepBase is not initialized
 - `root.txt` and runtime storage paths are now canonicalized through `uStoragePaths`; first run auto-creates `root.txt` and `data\\`
 - Local task persistence now deduplicates existing `sync_tasks` rows and blocks duplicate task creation/update in code
 - Syncthing management now uses an API-first strategy with `config.xml` fallback when the embedded GUI/API is not yet reachable
 - Remote task start/stop can now update Syncthing folder config through `config.xml` and restart the process to apply changes
-- Syncthing startup command line is now aligned with Syncthing 2.x `serve` mode and disables self-restart/auto-upgrade under OmniSync management
-- `TTaskManager.Destroy` hardened for test/non-UniBase environments (safe logger fallback in exception paths)
+- Syncthing startup command line is now aligned with Syncthing 2.x `serve` mode and disables self-restart/auto-upgrade under DeepSync management
+- `TTaskManager.Destroy` hardened for test/non-DeepBase environments (safe logger fallback in exception paths)
 - `AddLocalTask` / `UpdateLocalTask` now normalize enum-like integer inputs before DB/model use
-- GitHub Actions test job now compiles and runs `tests\OmniSyncTests.dpr` (replacing stale `tests\TestRunner.exe` path)
+- GitHub Actions test job now compiles and runs `tests\DeepSyncTests.dpr` (replacing stale `tests\TestRunner.exe` path)
 - `TTaskManager` now tracks local task worker threads and removes their queued main-thread callbacks before shutdown, preventing exit-phase hangs in combined suites
 
 ### 🐛 Fixed
@@ -54,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added targeted remote-proxy tunnel regression coverage on 2026-04-01:
   `TestRemoteProxyTunnel = 2/2`
   `build_tests.bat`
-  `OmniSync.dproj Debug Win64 build`
+  `DeepSync.dproj Debug Win64 build`
 - Added final local closure regression pass on 2026-03-30:
   `build_tests.bat`
   `TestScreenShare.TTestRelayBridgeIntegration.Test_ScreenShareBridge_FallsBackToP2P_WhenRelayConnectFails_CrossProcess_WithFirstSixteenOffersAndFirstSixteenAnswersDropped = 1/1`
@@ -64,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TestSyncthingManagement = 7/7`
   `TestCloudStorage.TTestCloudStorageFactory = 7/7`
   `TestUIForms.TTestUIForms = 32/32`
-  `OmniSyncTests.exe --relay-acceptance help`
+  `DeepSyncTests.exe --relay-acceptance help`
 - Rebuilt and reran DUnitX test suite on 2026-03-10
 - Added targeted Google Drive / ConnectionManager regression coverage on 2026-03-25:
   `TestCloudStorage.TTestCloudStorageFactory = 7/7`
@@ -85,11 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Current baseline: 322 found, 319 passed, 3 ignored, 0 failed, 0 errored
 
 ### 📝 Documentation
-- Updated `tasks.md`, `history.md`, `bugfix.md`, and `CHANGELOG.md` for the add-machine wizard, log sub-tabs, and UI runtime-fix pass
-- Added `测试包外测清单.md` for friend/external testers and linked it from `Testing.md`
-- Reopened `tasks.md` / `history.md` / `CHANGELOG.md` for the new remote-proxy tunnel workstream and documented that this MVP is TCP tunnel forwarding, not a system VPN
-- Updated `tasks.md`, `history.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
-- Aligned `README.md`, `tasks.md`, `history.md`, `Testing.md`, and `API_Reference.md` with current implementation status
+- Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `bugfix.md`, and `CHANGELOG.md` for the add-machine wizard, log sub-tabs, and UI runtime-fix pass
+- Added `测试包外测清�?md` for friend/external testers and linked it from `Testing.md`
+- Reopened `tasks.md` / `hiDeepDeepDeepDeepDeepStory.md` / `CHANGELOG.md` for the new remote-proxy tunnel workstream and documented that this MVP is TCP tunnel forwarding, not a system VPN
+- Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
+- Aligned `README.md`, `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `Testing.md`, and `API_Reference.md` with current implementation status
 - Updated status of QuickShare `TThread.Queue` optimization (#34) to completed
 - Updated TaskManager AV issue (#39) to resolved with latest regression coverage
 - Clarified current scope boundaries after Google Drive main-flow integration and screen-share WebRTC main-path landing; Syncthing relay protocol, cross-process/NAT-like signaling hole-punching validation, Aliyun resumable APIs, and full non-Windows support remain open
@@ -106,7 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Enhanced E2E Extension Protection**: Changed file extension encryption from XOR to AES-256-CBC
 - **GetDynamicKey Cleanup**: Now returns machine fingerprint key instead of empty string
 
-### ✨ New Features
+### �?New Features
 - **Transfer Speed Limiting**: Added `SpeedLimitKBps` option to `TFileCopyOptions` for bandwidth control
 - **Conflict Manager**: New `uConflictManager.pas` with conflict detection, recording, and batch resolution
 - **Aliyun Drive Client**: Complete ICloudStorage implementation (GetObjectInfo, Download, Upload, Delete, Copy, CreateDirectory)
@@ -138,7 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Health Check**: System health monitoring (disk space, network, Syncthing)
 - **Theme System**: Light/Dark/System theme switching
 
-### ✨ New Features
+### �?New Features
 - 🔍 Device preview panel showing ID (masked), name, address, and status
 - 🔄 `TSimpleCircuitBreaker` - Circuit breaker for network fault tolerance
 - 🔄 `TNetworkResilience.ExecuteWithRetry` - Exponential backoff retry
@@ -149,16 +157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 📱 QR code device pairing
 - 🔊 Sound notification for received items
 - 📋 QuickShare context menu (Copy/Open, Open folder, Resend, Delete)
-- 🖱️ Drag-and-drop auto-send for QuickShare
+- 🖱�?Drag-and-drop auto-send for QuickShare
 
 ### 🐛 Bug Fixes
 - Fixed SyncthingAPI retry logic to use circuit breaker protection
-- Fixed UniBase.Resilience generic compilation issues (replaced with simplified implementation)
+- Fixed DeepBase.Resilience generic compilation issues (replaced with simplified implementation)
 
 ### 🔧 Improvements
-- Integrated UniBase.FormState for ScreenViewerForm window state persistence
-- Integrated UniBase.MRU for QuickShare history persistence
-- Integrated UniBase.Config for theme settings persistence
+- Integrated DeepBase.FormState for ScreenViewerForm window state persistence
+- Integrated DeepBase.MRU for QuickShare hiDeepDeepDeepDeepDeepStory persistence
+- Integrated DeepBase.Config for theme settings persistence
 - Health check thresholds: 80% warning, 95% critical, 1GB minimum free space
 
 ### 📝 Documentation
@@ -170,11 +178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0-beta.2] - 2025-12-16
 
 ### 🎉 Highlights
-- **UniBase Integration**: i18n, logging, and config system unified
+- **DeepBase Integration**: i18n, logging, and config system unified
 - **BaiduPan & OneDrive**: Full cloud storage API support
 - **S3 Conflict Resolution**: Manual conflict selection UI
 
-### ✨ New Features
+### �?New Features
 - 🌐 System language auto-detection on startup
 - 🌐 Language settings UI with "Follow System" option
 - ☁️ OneDrive API client with OAuth2 + PKCE
@@ -188,9 +196,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed S3 stream position reset for retry
 
 ### 🔧 Improvements
-- Logs routed to UniBase.Logging
-- Config unified to UniBase.Config
-- FormState for MainForm using UniBase.FormState
+- Logs routed to DeepBase.Logging
+- Config unified to DeepBase.Config
+- FormState for MainForm using DeepBase.FormState
 
 ---
 
@@ -200,7 +208,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cloud Storage**: S3/AliyunDrive/OneDrive integration
 - **i18n Expansion**: 20 languages supported
 
-### ✨ New Features
+### �?New Features
 - ☁️ S3-compatible storage support (AWS/OSS/COS/MinIO/OBS)
 - ☁️ AliyunDrive API with OAuth2 PKCE
 - 🌐 18 new language packs (ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR, nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW)
@@ -220,14 +228,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Syncthing Integration**: P2P encrypted sync
 - **Multi-platform**: Windows primary, macOS/Android planned
 
-### ✨ New Features
+### �?New Features
 - 📁 Local folder sync with bidirectional support
 - 🔄 Syncthing integration for remote sync
 - 📡 WebDAV sync for NAS/cloud storage
-- ⚡ QuickShare: Text/file/image quick transfer
-- 🖥️ Share Screen: Multi-cursor collaborative viewing
-- 🗑️ Delayed delete with recycle bin management
-- 📊 Sync history and statistics
+- �?QuickShare: Text/file/image quick transfer
+- 🖥�?Share Screen: Multi-cursor collaborative viewing
+- 🗑�?Delayed delete with recycle bin management
+- 📊 Sync hiDeepDeepDeepDeepDeepStory and statistics
 - 🔔 System tray with notifications
 
 ### 🔧 Improvements
@@ -238,21 +246,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## Version History Summary
+## Version HiDeepDeepDeepDeepDeepStory Summary
 
 | Version | Date | Highlights |
 |---------|------|------------|
 | 1.1.0-rc.2 | 2025-12-28 | Machine Fingerprint Key, Conflict Manager, Speed Limiting |
 | 1.1.0-rc.1 | 2025-12-24 | Device Preview, Resilience, Health Check, Themes |
-| 1.1.0-beta.2 | 2025-12-16 | UniBase Integration, BaiduPan, OneDrive |
+| 1.1.0-beta.2 | 2025-12-16 | DeepBase Integration, BaiduPan, OneDrive |
 | 1.1.0-beta.1 | 2025-12-15 | S3 Cloud Storage, i18n 20 Languages |
 | 1.0.0 | 2025-12-14 | Initial Release |
 
 ---
 
-[1.1.0-rc.2]: https://github.com/user/OmniSync/compare/v1.1.0-rc.1...v1.1.0-rc.2
-[Unreleased]: https://github.com/user/OmniSync/compare/v1.1.0-rc.2...HEAD
-[1.1.0-rc.1]: https://github.com/user/OmniSync/compare/v1.1.0-beta.2...v1.1.0-rc.1
-[1.1.0-beta.2]: https://github.com/user/OmniSync/compare/v1.1.0-beta.1...v1.1.0-beta.2
-[1.1.0-beta.1]: https://github.com/user/OmniSync/compare/v1.0.0...v1.1.0-beta.1
-[1.0.0]: https://github.com/user/OmniSync/releases/tag/v1.0.0
+[1.1.0-rc.2]: https://github.com/user/DeepSync/compare/v1.1.0-rc.1...v1.1.0-rc.2
+[Unreleased]: https://github.com/user/DeepSync/compare/v1.1.0-rc.2...HEAD
+[1.1.0-rc.1]: https://github.com/user/DeepSync/compare/v1.1.0-beta.2...v1.1.0-rc.1
+[1.1.0-beta.2]: https://github.com/user/DeepSync/compare/v1.1.0-beta.1...v1.1.0-beta.2
+[1.1.0-beta.1]: https://github.com/user/DeepSync/compare/v1.0.0...v1.1.0-beta.1
+[1.0.0]: https://github.com/user/DeepSync/releases/tag/v1.0.0

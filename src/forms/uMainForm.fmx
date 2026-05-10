@@ -1,7 +1,7 @@
 object MainForm: TMainForm
   Left = 0
   Top = 0
-  Caption = 'OmniSync'
+  Caption = 'DeepSync'
   ClientHeight = 600
   ClientWidth = 900
   FormFactor.Width = 320
@@ -53,7 +53,7 @@ object MainForm: TMainForm
           Size.PlatformDefault = False
           TextSettings.Font.Family = 'Segoe UI'
           TextSettings.Font.Size = 20.000000000000000000
-          Text = 'OmniSync'
+          Text = 'DeepSync'
         end
         object LblSelfStatus: TLabel
           Align = Left

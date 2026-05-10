@@ -1,47 +1,29 @@
-# UniUpdater - 通用程序更新工具 开发文档
-
+﻿# UniUpdater - 通用程序更新工具 开发文�?
 > 版本: 1.0  
 > 日期: 2024-12-09  
 > 技术栈: Delphi 12 + VCL + SQLite3
 
 ---
 
-## 一、项目结构
-
+## 一、项目结�?
 ```
 UniUpdater/
-├── UniUpdater.dpr              # 主项目文件
-├── UniUpdater.dproj            # 项目配置
-│
-├── src/
-│   ├── base/                   # UniBase 基础层
-│   │   ├── uLogger.pas         # 日志模块
-│   │   ├── uConfig.pas         # 配置管理
-│   │   ├── uHttpClient.pas     # HTTP 客户端
-│   │   ├── uCrypto.pas         # 哈希/签名
-│   │   └── uSQLiteDB.pas       # SQLite 封装
-│   │
-│   ├── core/                   # 核心业务层
-│   │   ├── uUpdateManager.pas  # 更新管理器
-│   │   ├── uVersionChecker.pas # 版本检测器
-│   │   ├── uDownloader.pas     # 多源下载器
-│   │   ├── uPackageInstaller.pas # 安装/解压
-│   │   └── uAppRegistry.pas    # 应用注册表
-│   │
-│   └── forms/                  # UI 界面层
-│       ├── uMainForm.pas/.dfm  # 主界面
-│       ├── uDownloadForm.pas   # 下载进度
-│       └── uSettingsForm.pas   # 设置界面
-│
-├── data/
-│   ├── schema.sql              # 数据库建表脚本
-│   └── seed.sql                # 初始数据
-│
-├── config/
-│   ├── apps.json               # 应用配置模板
-│   └── settings.json           # 程序设置
-│
-├── res/                        # 资源文件
+├── UniUpdater.dpr              # 主项目文�?├── UniUpdater.dproj            # 项目配置
+�?├── src/
+�?  ├── base/                   # DeepBase 基础�?�?  �?  ├── uLogger.pas         # 日志模块
+�?  �?  ├── uConfig.pas         # 配置管理
+�?  �?  ├── uHttpClient.pas     # HTTP 客户�?�?  �?  ├── uCrypto.pas         # 哈希/签名
+�?  �?  └── uSQLiteDB.pas       # SQLite 封装
+�?  �?�?  ├── core/                   # 核心业务�?�?  �?  ├── uUpdateManager.pas  # 更新管理�?�?  �?  ├── uVersionChecker.pas # 版本检测器
+�?  �?  ├── uDownloader.pas     # 多源下载�?�?  �?  ├── uPackageInstaller.pas # 安装/解压
+�?  �?  └── uAppRegistry.pas    # 应用注册�?�?  �?�?  └── forms/                  # UI 界面�?�?      ├── uMainForm.pas/.dfm  # 主界�?�?      ├── uDownloadForm.pas   # 下载进度
+�?      └── uSettingsForm.pas   # 设置界面
+�?├── data/
+�?  ├── schema.sql              # 数据库建表脚�?�?  └── seed.sql                # 初始数据
+�?├── config/
+�?  ├── apps.json               # 应用配置模板
+�?  └── settings.json           # 程序设置
+�?├── res/                        # 资源文件
 ├── bin/                        # 编译输出
 └── tests/                      # 测试
 ```
@@ -53,26 +35,23 @@ UniUpdater/
 ### 2.1 建表脚本 `schema.sql`
 
 ```sql
--- 应用注册表
-CREATE TABLE IF NOT EXISTS apps (
+-- 应用注册�?CREATE TABLE IF NOT EXISTS apps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    app_id TEXT UNIQUE NOT NULL,          -- 'omnisync', 'syncthing'
+    app_id TEXT UNIQUE NOT NULL,          -- 'DeepSync', 'syncthing'
     app_name TEXT NOT NULL,               -- '同步助手'
     description TEXT,
     current_version TEXT,                  -- '1.0.0'
     install_path TEXT,                     -- 安装路径
-    exe_name TEXT,                         -- 'OmniSync.exe'
+    exe_name TEXT,                         -- 'DeepSync.exe'
     auto_update INTEGER DEFAULT 0,
     check_interval INTEGER DEFAULT 86400,
     last_check_time INTEGER,
-    file_pattern TEXT,                     -- 'OmniSync-{version}-win64.zip'
-    extract_subdir TEXT,                   -- 压缩包内子目录
-    created_at INTEGER DEFAULT (strftime('%s', 'now')),
+    file_pattern TEXT,                     -- 'DeepSync-{version}-win64.zip'
+    extract_subdir TEXT,                   -- 压缩包内子目�?    created_at INTEGER DEFAULT (strftime('%s', 'now')),
     updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
--- 下载源
-CREATE TABLE IF NOT EXISTS sources (
+-- 下载�?CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     app_id TEXT NOT NULL,
     source_type TEXT NOT NULL,             -- 'github', 'gitee', 'oss', 'http'
@@ -136,18 +115,18 @@ INSERT OR REPLACE INTO settings (key, value) VALUES
     ('minimize_to_tray', '1'),
     ('language', 'zh-CN');
 
--- OmniSync
+-- DeepSync
 INSERT OR REPLACE INTO apps (app_id, app_name, description, exe_name, file_pattern) 
-VALUES ('omnisync', 'OmniSync 同步助手', '基于 Syncthing 的文件同步工具', 
-        'OmniSync.exe', 'OmniSync-{version}-win64.zip');
+VALUES ('DeepSync', 'DeepSync 同步助手', '基于 Syncthing 的文件同步工�?, 
+        'DeepSync.exe', 'DeepSync-{version}-win64.zip');
 
 INSERT OR REPLACE INTO sources (app_id, source_type, owner, repo, priority) VALUES 
-    ('omnisync', 'gitee', 'yourname', 'OmniSync', 20),
-    ('omnisync', 'github', 'yourname', 'OmniSync', 10);
+    ('DeepSync', 'gitee', 'yourname', 'DeepSync', 20),
+    ('DeepSync', 'github', 'yourname', 'DeepSync', 10);
 
 -- Syncthing
 INSERT OR REPLACE INTO apps (app_id, app_name, description, exe_name, file_pattern, extract_subdir) 
-VALUES ('syncthing', 'Syncthing', '分布式文件同步工具', 'syncthing.exe', 
+VALUES ('syncthing', 'Syncthing', '分布式文件同步工�?, 'syncthing.exe', 
         'syncthing-windows-amd64-v{version}.zip', 'syncthing-windows-amd64-v{version}');
 
 INSERT OR REPLACE INTO sources (app_id, source_type, owner, repo, priority) 
@@ -198,8 +177,7 @@ type
   end;
 ```
 
-### 3.2 TMultiSourceDownloader - 多源下载器
-
+### 3.2 TMultiSourceDownloader - 多源下载�?
 ```pascal
 unit uDownloader;
 
@@ -242,13 +220,9 @@ type
 ```
 
 **功能要点:**
-- 按优先级排序下载源
-- 自动切换失败源
-- 支持断点续传 (HTTP Range)
-- 速度计算和预估剩余时间
-
-### 3.3 TUpdateManager - 更新管理器
-
+- 按优先级排序下载�?- 自动切换失败�?- 支持断点续传 (HTTP Range)
+- 速度计算和预估剩余时�?
+### 3.3 TUpdateManager - 更新管理�?
 ```pascal
 unit uUpdateManager;
 
@@ -282,8 +256,7 @@ type
     procedure UnregisterApp(const AppID: string);
     function GetAllApps: TArray<TAppInfo>;
     
-    // 版本检测
-    function CheckUpdate(const AppID: string): TUpdateInfo;
+    // 版本检�?    function CheckUpdate(const AppID: string): TUpdateInfo;
     function CheckAllUpdates: TArray<TUpdateInfo>;
     
     // 下载更新
@@ -292,28 +265,26 @@ type
     // 安装更新
     function InstallUpdate(const AppID, ZipPath: string): Boolean;
     
-    // 一键更新
-    function DownloadAndInstall(const AppID: string): Boolean;
+    // 一键更�?    function DownloadAndInstall(const AppID: string): Boolean;
   end;
 ```
 
 ---
 
-## 四、配置文件
-
+## 四、配置文�?
 ### 4.1 `config/apps.json`
 
 ```json
 {
   "apps": [
     {
-      "id": "omnisync",
-      "name": "OmniSync 同步助手",
-      "exe": "OmniSync.exe",
-      "filePattern": "OmniSync-{version}-win64.zip",
+      "id": "DeepSync",
+      "name": "DeepSync 同步助手",
+      "exe": "DeepSync.exe",
+      "filePattern": "DeepSync-{version}-win64.zip",
       "sources": [
-        { "type": "gitee", "owner": "yourname", "repo": "OmniSync", "priority": 20 },
-        { "type": "github", "owner": "yourname", "repo": "OmniSync", "priority": 10 }
+        { "type": "gitee", "owner": "yourname", "repo": "DeepSync", "priority": 20 },
+        { "type": "github", "owner": "yourname", "repo": "DeepSync", "priority": 10 }
       ]
     },
     {
@@ -353,47 +324,19 @@ type
 
 ---
 
-## 五、界面设计
-
-### 5.1 主界面
-
+## 五、界面设�?
+### 5.1 主界�?
 ```
-┌─────────────────────────────────────────────────────────┐
-│  UniUpdater - 程序更新管理                       [_][X] │
-├─────────────────────────────────────────────────────────┤
-│  ┌───────────────────────────────────────────────────┐  │
-│  │ [图标] OmniSync 同步助手                          │  │
-│  │        当前: 1.0.0  →  最新: 1.1.0  🟢 有更新     │  │
-│  │        [检查更新] [下载] [安装目录]               │  │
-│  └───────────────────────────────────────────────────┘  │
-│  ┌───────────────────────────────────────────────────┐  │
-│  │ [图标] Syncthing                                  │  │
-│  │        当前: 2.0.12  ✓ 已是最新                   │  │
-│  │        [检查更新] [重新下载] [安装目录]           │  │
-│  └───────────────────────────────────────────────────┘  │
-├─────────────────────────────────────────────────────────┤
-│  [+ 添加]  [全部检查]                        [设置]     │
-└─────────────────────────────────────────────────────────┘
-```
+┌─────────────────────────────────────────────────────────�?�? UniUpdater - 程序更新管理                       [_][X] �?├─────────────────────────────────────────────────────────�?�? ┌───────────────────────────────────────────────────�? �?�? �?[图标] DeepSync 同步助手                          �? �?�? �?       当前: 1.0.0  �? 最�? 1.1.0  🟢 有更�?    �? �?�? �?       [检查更新] [下载] [安装目录]               �? �?�? └───────────────────────────────────────────────────�? �?�? ┌───────────────────────────────────────────────────�? �?�? �?[图标] Syncthing                                  �? �?�? �?       当前: 2.0.12  �?已是最�?                  �? �?�? �?       [检查更新] [重新下载] [安装目录]           �? �?�? └───────────────────────────────────────────────────�? �?├─────────────────────────────────────────────────────────�?�? [+ 添加]  [全部检查]                        [设置]     �?└─────────────────────────────────────────────────────────�?```
 
 ### 5.2 下载进度
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│  正在下载                                               │
-├─────────────────────────────────────────────────────────┤
-│  OmniSync-1.1.0-win64.zip                              │
-│  ████████████████░░░░░░░░  68%                         │
-│  已下载: 15.2 MB / 22.4 MB    速度: 2.3 MB/s           │
-│  下载源: Gitee                                          │
-│                    [暂停]  [取消]                        │
-└─────────────────────────────────────────────────────────┘
-```
+┌─────────────────────────────────────────────────────────�?�? 正在下载                                               �?├─────────────────────────────────────────────────────────�?�? DeepSync-1.1.0-win64.zip                              �?�? ████████████████░░░░░░░░  68%                         �?�? 已下�? 15.2 MB / 22.4 MB    速度: 2.3 MB/s           �?�? 下载�? Gitee                                          �?�?                   [暂停]  [取消]                        �?└─────────────────────────────────────────────────────────�?```
 
 ---
 
-## 六、API 参考
-
+## 六、API 参�?
 ### GitHub Releases API
 ```
 GET https://api.github.com/repos/{owner}/{repo}/releases/latest
@@ -410,9 +353,9 @@ GET https://api.github.com/repos/{owner}/{repo}/releases
   "published_at": "2024-12-09T00:00:00Z",
   "assets": [
     {
-      "name": "OmniSync-1.0.0-win64.zip",
+      "name": "DeepSync-1.0.0-win64.zip",
       "size": 23456789,
-      "browser_download_url": "https://github.com/.../OmniSync-1.0.0-win64.zip"
+      "browser_download_url": "https://github.com/.../DeepSync-1.0.0-win64.zip"
     }
   ]
 }
@@ -425,15 +368,14 @@ GET https://gitee.com/api/v5/repos/{owner}/{repo}/releases/latest
 
 ---
 
-## 七、开发计划
-
+## 七、开发计�?
 | 阶段 | 任务 | 预计工时 |
 |------|------|----------|
-| P1 | 项目框架 + SQLite 数据层 | 2h |
-| P2 | TDownloader 多源下载器 | 3h |
+| P1 | 项目框架 + SQLite 数据�?| 2h |
+| P2 | TDownloader 多源下载�?| 3h |
 | P3 | TVersionChecker GitHub/Gitee API | 2h |
 | P4 | TUpdateManager 核心逻辑 | 2h |
-| P5 | VCL 主界面 | 2h |
+| P5 | VCL 主界�?| 2h |
 | P6 | 下载进度界面 | 1h |
 | P7 | 设置界面 + 托盘 | 1h |
 | P8 | 测试打包 | 1h |
@@ -441,16 +383,15 @@ GET https://gitee.com/api/v5/repos/{owner}/{repo}/releases/latest
 
 ---
 
-## 八、已有资源
-
+## 八、已有资�?
 | 资源 | 路径 |
 |------|------|
-| Syncthing v2.0.12 | `D:\_Progs\02Business\OmniSync\dist\syncthing-windows-amd64-v2.0.12.zip` |
+| Syncthing v2.0.12 | `D:\_Progs\02Business\DeepSync\dist\syncthing-windows-amd64-v2.0.12.zip` |
 | 规范文档 | `C:\Users\Administrator\.factory\specs\2025-12-09-uniupdater.md` |
 
 ---
 
-## 九、与 OmniSync 集成
+## 九、与 DeepSync 集成
 
 ```pascal
 uses uUpdateManager;

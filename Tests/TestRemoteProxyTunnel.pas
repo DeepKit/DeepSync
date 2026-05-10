@@ -157,7 +157,7 @@ begin
     Client.ReadTimeout := 5000;
     Client.Connect;
 
-    Payload := 'hello via omnisync proxy tunnel';
+    Payload := 'hello via DeepSync proxy tunnel';
     Client.IOHandler.Write(ToIdBytes(Payload));
     Client.IOHandler.ReadBytes(Received, Length(Payload), False);
 

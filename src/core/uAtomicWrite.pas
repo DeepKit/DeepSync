@@ -195,7 +195,7 @@ class procedure TAtomicWrite.CleanupAppTempFiles;
 var
   AppDataPath: string;
 begin
-  AppDataPath := GetUniBaseDataPath;
+  AppDataPath := GetDeepBaseDataPath;
   CleanupTempFiles(AppDataPath);
 end;
 

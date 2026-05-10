@@ -1,7 +1,7 @@
 unit TestUserBehavior;
 
 {*******************************************************************************
-  OmniSync - User Behavior Mock Tests
+  DeepSync - User Behavior Mock Tests
   
   用户行为模拟测试，覆盖关键用户场景：
   - 创建同步任务流程
@@ -10,8 +10,7 @@ unit TestUserBehavior;
   - 表单验证
   - 快传功能
   
-  使用 Mock 对象模拟 UI 交互，不依赖真实 FMX 表单。
-  
+  使用 Mock 对象模拟 UI 交互，不依赖真实 FMX 表单�?  
   Created: 2026-02-21
 *******************************************************************************}
 
@@ -31,8 +30,7 @@ type
     Timestamp: TDateTime;
   end;
 
-  // Mock UI 控制器
-  TMockUIController = class
+  // Mock UI 控制�?  TMockUIController = class
   private
     FActions: TList<TUIAction>;
     FCurrentNav: string;
@@ -73,8 +71,7 @@ type
     Status: Integer;
   end;
 
-  // Mock 任务管理器
-  TMockTaskManager = class
+  // Mock 任务管理�?  TMockTaskManager = class
   private
     FTasks: TDictionary<string, TMockTaskData>;
     FOnTaskAdded: TNotifyEvent;
@@ -97,8 +94,7 @@ type
     property OnTaskUpdated: TNotifyEvent read FOnTaskUpdated write FOnTaskUpdated;
   end;
 
-  // Mock 表单验证器
-  TMockFormValidator = class
+  // Mock 表单验证�?  TMockFormValidator = class
   public
     class function ValidateTaskName(const AName: string; out AError: string): Boolean;
     class function ValidatePath(const APath: string; out AError: string): Boolean;
@@ -178,8 +174,7 @@ type
     [Test]
     procedure Test_User_RetryAfterError;
 
-    // 端到端场景测试
-    [Test]
+    // 端到端场景测�?    [Test]
     procedure Test_User_CompleteTaskWorkflow;
   end;
 
@@ -613,8 +608,7 @@ begin
   TaskData.TargetPath := 'D:\Target';
   TaskID := FTaskManager.AddTask(TaskData);
   
-  // 启动后暂停
-  FTaskManager.StartTask(TaskID);
+  // 启动后暂�?  FTaskManager.StartTask(TaskID);
   FUIController.SimulateClick('BtnPause');
   FTaskManager.PauseTask(TaskID);
   
@@ -726,8 +720,7 @@ begin
   FUIController.SimulateClick('BtnCancel');
   
   Assert.IsTrue(FUIController.FindAction('Click'));
-  // 任务不应被创建
-  Assert.AreEqual(0, FTaskManager.GetTaskCount);
+  // 任务不应被创�?  Assert.AreEqual(0, FTaskManager.GetTaskCount);
 end;
 
 procedure TTestUserBehavior.Test_User_EditExistingTask;
@@ -791,8 +784,7 @@ end;
 
 procedure TTestUserBehavior.Test_User_RetryAfterError;
 begin
-  // 第一次失败
-  FUIController.LastError := 'Connection timeout';
+  // 第一次失�?  FUIController.LastError := 'Connection timeout';
   FUIController.RecordAction('Error', 'SyncTask', 'Timeout');
   
   // 用户点击重试
@@ -810,8 +802,7 @@ var
   TaskData: TMockTaskData;
   TaskID: string;
 begin
-  // 1. 用户导航到本地任务
-  FUIController.SimulateNavClick('LocalTasks');
+  // 1. 用户导航到本地任�?  FUIController.SimulateNavClick('LocalTasks');
   Assert.AreEqual('LocalTasks', FUIController.CurrentNav);
   
   // 2. 点击新建任务

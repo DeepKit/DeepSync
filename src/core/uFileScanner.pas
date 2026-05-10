@@ -1,4 +1,4 @@
-﻿unit uFileScanner;
+unit uFileScanner;
 
 interface
 

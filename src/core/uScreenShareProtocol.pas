@@ -99,7 +99,7 @@ type
   end;
 
 const
-  PACKET_MAGIC = $4F53; // 'OS' for OmniSync
+  PACKET_MAGIC = $4F53; // 'OS' for DeepSync
   PACKET_VERSION = 1;
   MAX_PACKET_SIZE = 1024 * 1024; // 1MB
 

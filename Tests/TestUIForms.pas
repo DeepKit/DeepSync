@@ -7,7 +7,7 @@ uses
   System.Classes, System.Types, System.Generics.Collections, System.Generics.Defaults,
   System.Math,
   FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms,
-  UniBase.i18n,
+  DeepBase.i18n,
   uConflictResolveForm, uFilterRulesForm, uAppTheme,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,

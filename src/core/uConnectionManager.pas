@@ -1,7 +1,7 @@
 unit uConnectionManager;
 
 {*******************************************************************************
-  OmniSync - Connection Manager
+  DeepSync - Connection Manager
 
   实现多种连接策略：
   1. TCP 直连 (优先)

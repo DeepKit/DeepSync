@@ -1,4 +1,4 @@
-﻿unit uFileCopyUtils;
+unit uFileCopyUtils;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
   System.Generics.Collections, System.Threading, Winapi.Windows,
   uLogger, uAppConfig, uExceptionHandler,
-  UniBase.i18n;
+  DeepBase.i18n;
 
 type
   // 复制进度回调

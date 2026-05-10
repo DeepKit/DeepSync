@@ -1,4 +1,4 @@
-program OmniSync_ScreenAgent;
+program DeepSync_ScreenAgent;
 
 {$APPTYPE CONSOLE}
 
@@ -7,8 +7,8 @@ uses
   System.Classes,
   System.IOUtils,
   Winapi.Windows,
-  UniBase.Manager,
-  UniBase.Config,
+  DeepBase.Manager,
+  DeepBase.Config,
   uScreenAgentHost in 'src\agents\uScreenAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
   uNamedPipeJsonTransport in 'src\core\uNamedPipeJsonTransport.pas',
@@ -17,12 +17,12 @@ uses
 var
   Host: TScreenAgentHost;
   StopRequested: Boolean = False;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   InstanceMutex: THandle = 0;
 
 function TryAcquireSingleInstance: Boolean;
 begin
-  InstanceMutex := CreateMutex(nil, True, 'OmniSync_ScreenAgent_SingleInstance_Mutex');
+  InstanceMutex := CreateMutex(nil, True, 'DeepSync_ScreenAgent_SingleInstance_Mutex');
   Result := (InstanceMutex <> 0) and (GetLastError <> ERROR_ALREADY_EXISTS);
   if not Result and (InstanceMutex <> 0) then
   begin
@@ -76,11 +76,11 @@ begin
 
   SetConsoleCtrlHandler(@ConsoleHandler, True);
   try
-    UB := UniBase.Manager.UniBase;
+    UB := DeepBase.Manager.DeepBase;
     if not Assigned(UB) then
-      raise Exception.Create('UniBase manager is unavailable');
+      raise Exception.Create('DeepBase manager is unavailable');
     if not UB.Initialize then
-      raise Exception.Create('UniBase init failed: ' + UB.LastError);
+      raise Exception.Create('DeepBase init failed: ' + UB.LastError);
     EnsureDataDirectory(UB.RootPath);
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
     Host := TScreenAgentHost.Create;

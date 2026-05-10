@@ -1,16 +1,16 @@
-# OmniSync UI/UX Guidelines 2.0
+﻿# DeepSync UI/UX Guidelines 2.0
 **Status**: Draft / Blueprint
 **Target Stack**: Delphi FMX + Skia4Delphi
 
 ## 1. Core Philosophy: Device-Centric & "Zero-Click" Readiness
-OmniSync's UI must shift from "Feature-First" (Sync vs. Share) to **"Device-First"**. 
+DeepSync's UI must shift from "Feature-First" (Sync vs. Share) to **"Device-First"**. 
 - **The primary view is a list/grid of known devices (PCs/Phones).**
 - Users think: *"I want to send this to my MacBook"*, not *"I want to open a file transfer protocol"*.
 - **No initial configuration should block the user.** Launching the app should immediately display nearby devices using zero-conf (mDNS/UDP broadcast) where possible.
 
 ## 2. The Big Three Core Features
 We will ruthlessly prioritize these three main interactions:
-1. **QuickShare (局域网极速快传)**: Drag, drop, and send. Peer-to-peer, no cloud routing.
+1. **QuickShare (局域网极速快�?**: Drag, drop, and send. Peer-to-peer, no cloud routing.
 2. **Folder Sync (双向/单向目录同步)**: Silent background synchronization built on the Syncthing engine. 
 3. **ScreenShare (实时屏幕协作)**: Multi-cursor collaboration over direct TCP/OSSP.
 

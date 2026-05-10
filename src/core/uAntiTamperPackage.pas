@@ -1,4 +1,4 @@
-﻿unit uAntiTamperPackage;
+unit uAntiTamperPackage;
 
 {
   防篡改机制打包模块
@@ -32,7 +32,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Hash, System.NetEncoding, System.StrUtils,
   Vcl.Dialogs, Vcl.Graphics, Vcl.ExtCtrls, Winapi.ShellAPI, Winapi.Windows,
-  FireDAC.Comp.Client, FireDAC.Stan.Param, Data.DB, UniBase.i18n, uBasicProtection;
+  FireDAC.Comp.Client, FireDAC.Stan.Param, Data.DB, DeepBase.i18n, uBasicProtection;
 
 type
   // 加密算法类型

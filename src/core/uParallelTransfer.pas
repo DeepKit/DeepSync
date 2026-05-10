@@ -1,7 +1,7 @@
 unit uParallelTransfer;
 
 {*******************************************************************************
-  OmniSync - Parallel File Transfer
+  DeepSync - Parallel File Transfer
   
   多线程并行传输，提升大文件同步速度：
   - 4-8 个并发连接
@@ -348,7 +348,7 @@ begin
   try
     Stream := TFileStream.Create(AFileName, fmCreate);
     try
-      Header.Magic := $4F535253; // 'OSRS' - OmniSync Resume State
+      Header.Magic := $4F535253; // 'OSRS' - DeepSync Resume State
       Header.TotalChunks := FTotalChunks;
       Header.CompletedCount := FCompletedCount;
       

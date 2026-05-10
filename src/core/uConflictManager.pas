@@ -1,7 +1,7 @@
 unit uConflictManager;
 
 {*******************************************************************************
-  OmniSync - Conflict Manager
+  DeepSync - Conflict Manager
   
   管理同步冲突的检测、记录和解决。
   提供冲突列表视图和批量处理功能。
@@ -127,7 +127,7 @@ type
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
 
 var
   _ConflictManager: TConflictManager;

@@ -1,10 +1,10 @@
-﻿unit uBasicProtection;
+unit uBasicProtection;
 
 interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.Hash, System.NetEncoding, System.IOUtils,
-  System.AnsiStrings, System.DateUtils, System.Math, UniBase.i18n;
+  System.AnsiStrings, System.DateUtils, System.Math, DeepBase.i18n;
 
 const
   // Windows Crypto API 常量
@@ -106,7 +106,7 @@ begin
   GetVolumeInformation('C:\', nil, 0, @VolumeSerial, MaxCompLen, FSFlags, nil, 0);
   
   // 组合生成指纹
-  Combined := string(ComputerName) + IntToStr(VolumeSerial) + 'OmniSync_Salt_2024';
+  Combined := string(ComputerName) + IntToStr(VolumeSerial) + 'DeepSync_Salt_2024';
   Result := THashSHA2.GetHashString(Combined, THashSHA2.TSHA2Version.SHA256);
 end;
 

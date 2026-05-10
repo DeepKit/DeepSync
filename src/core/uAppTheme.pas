@@ -1,10 +1,10 @@
-﻿unit uAppTheme;
+unit uAppTheme;
 
 {*******************************************************************************
-  OmniSync - Application Theme Module
+  DeepSync - Application Theme Module
   
   支持深色/浅色主题切换，可跟随系统主题。
-  使用 UniBase.Config 持久化主题设置。
+  使用 DeepBase.Config 持久化主题设置。
 *******************************************************************************}
 
 interface
@@ -114,7 +114,7 @@ uses
   {$IFDEF MSWINDOWS}
   Winapi.Windows, System.Win.Registry,
   {$ENDIF}
-  UniBase.i18n, UniBase.Config;
+  DeepBase.i18n, DeepBase.Config;
 
 class procedure TAppTheme.Initialize;
 var

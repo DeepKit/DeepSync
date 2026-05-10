@@ -19,7 +19,7 @@ uses
   FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs,
   FireDAC.Phys.SQLiteWrapper.Stat,
-  UniBase.DB.DoQry,
+  DeepBase.DB.DoQry,
   uCloudStorageInterface,
   uNewLocalTaskForm,
   uNewRemoteTaskForm,
@@ -152,7 +152,7 @@ begin
   if Trim(ADataRoot) <> '' then
     DataRoot := EnsureDataDirectory(ADataRoot)
   else
-    DataRoot := GetUniBaseDataPath;
+    DataRoot := GetDeepBaseDataPath;
   FDatabasePath := TPath.Combine(DataRoot, 'agent_snapshot.db');
 end;
 

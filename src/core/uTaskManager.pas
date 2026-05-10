@@ -1,4 +1,4 @@
-﻿unit uTaskManager;
+unit uTaskManager;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -230,11 +230,11 @@ uses
   System.Variants,
   Xml.XMLDoc,
   Xml.XMLIntf,
-  UniBase.Manager,
-  UniBase.Config,
-  UniBase.i18n,
-  UniBase.Security,
-  UniBase.MRU,
+  DeepBase.Manager,
+  DeepBase.Config,
+  DeepBase.i18n,
+  DeepBase.Security,
+  DeepBase.MRU,
   uAppConfig,
   uAliyunDriveClient,
   uOneDriveClient,
@@ -569,13 +569,13 @@ var
   OldDBPath: string;
   DataDir: string;
   NormalizedExplicitDataDir: string;
-  NormalizedUniBaseDataDir: string;
+  NormalizedDeepBaseDataDir: string;
   DefaultSyncthingConfigPath: string;
   ConfiguredSyncthingPath: string;
   ConfiguredSyncthingConfigPath: string;
   ConfiguredSyncthingBaseURL: string;
   UseManagedSyncthingConfig: Boolean;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   InitStage: string;
   TaskComparer: IComparer<TOmniTask>;
   ConnectAttempt: Integer;
@@ -612,20 +612,20 @@ begin
     FSyncthingWarmupThread := nil;
 
     InitStage := 'resolve-db-path';
-    // 优先走 UniBase 配置；若 UniBase 未初始化，则回退到 ADataPath（便于测试与独立运行）
-    UB := UniBase.Manager.UniBase;
+    // 优先走 DeepBase 配置；若 DeepBase 未初始化，则回退到 ADataPath（便于测试与独立运行）
+    UB := DeepBase.Manager.DeepBase;
     NormalizedExplicitDataDir := NormalizeDirectoryPath(ADataPath);
-    NormalizedUniBaseDataDir := '';
+    NormalizedDeepBaseDataDir := '';
     if Assigned(UB) and UB.IsInitialized then
-      NormalizedUniBaseDataDir := NormalizeDirectoryPath(ResolveDataDirectory(UB.RootPath));
+      NormalizedDeepBaseDataDir := NormalizeDirectoryPath(ResolveDataDirectory(UB.RootPath));
     UseExplicitDataPath := (NormalizedExplicitDataDir <> '') and
-      ((NormalizedUniBaseDataDir = '') or
-       (not SameText(NormalizedExplicitDataDir, NormalizedUniBaseDataDir)));
+      ((NormalizedDeepBaseDataDir = '') or
+       (not SameText(NormalizedExplicitDataDir, NormalizedDeepBaseDataDir)));
 
     if UseExplicitDataPath then
     begin
       DataDir := EnsureDataDirectory(ADataPath);
-      DBPath := TPath.Combine(DataDir, 'omnisync.db');
+      DBPath := TPath.Combine(DataDir, 'deepsync.db');
     end
     else if Assigned(UB) then
     begin
@@ -633,7 +633,7 @@ begin
       begin
         RelDbPath := GetConfig('DB2.Path', '');
         if RelDbPath = '' then
-          NormalizedRelDbPath := DATA_SUBDIR + PathDelim + 'omnisync.db'
+          NormalizedRelDbPath := DATA_SUBDIR + PathDelim + 'deepsync.db'
         else if TPath.IsRelativePath(RelDbPath) then
         begin
           if SameText(ExtractFileName(ExcludeTrailingPathDelimiter(TPath.GetDirectoryName(RelDbPath))), 'data') then
@@ -664,12 +664,12 @@ begin
         if ADataPath <> '' then
         begin
           DataDir := EnsureDataDirectory(ADataPath);
-          DBPath := TPath.Combine(DataDir, 'omnisync.db');
+          DBPath := TPath.Combine(DataDir, 'deepsync.db');
         end
         else
         begin
           DataDir := EnsureDataDirectory(TPath.GetTempPath);
-          DBPath := TPath.Combine(DataDir, 'omnisync.db');
+          DBPath := TPath.Combine(DataDir, 'deepsync.db');
         end;
       end;
     end
@@ -678,12 +678,12 @@ begin
       if ADataPath <> '' then
       begin
         DataDir := EnsureDataDirectory(ADataPath);
-        DBPath := TPath.Combine(DataDir, 'omnisync.db');
+        DBPath := TPath.Combine(DataDir, 'deepsync.db');
       end
       else
       begin
         DataDir := EnsureDataDirectory(TPath.GetTempPath);
-        DBPath := TPath.Combine(DataDir, 'omnisync.db');
+        DBPath := TPath.Combine(DataDir, 'deepsync.db');
       end;
     end;
 
@@ -1089,7 +1089,7 @@ begin
       UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
         [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
          IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
-         IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'OmniSync.TaskManager');
+         IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'DeepSync.TaskManager');
     except
     end;
 
@@ -1108,17 +1108,17 @@ begin
     except
       on E: Exception do
         try
-          UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'OmniSync.TaskManager');
+          UBLogger.Debug('CancelTokens signaling error: ' + E.Message, 'DeepSync.TaskManager');
         except
         end;
     end;
     DestroyStage := 'log-cancel-signaled';
     try
-      UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+      UBLogger.Info(Format('Destroy step: CancelTokens signaled (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
       on E: Exception do
         try
-          UBLogger.Debug('Log error: ' + E.Message, 'OmniSync.TaskManager');
+          UBLogger.Debug('Log error: ' + E.Message, 'DeepSync.TaskManager');
         except
         end;
     end;
@@ -1154,7 +1154,7 @@ begin
             LName := '(error)';
         end;
         try
-          UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'OmniSync.TaskManager');
+          UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'DeepSync.TaskManager');
         except
         end;
         try
@@ -1163,7 +1163,7 @@ begin
         except
           on E: Exception do
             try
-              UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+              UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'DeepSync.TaskManager');
             except
             end;
         end;
@@ -1172,7 +1172,7 @@ begin
     end;
     DestroyStage := 'log-realtime-engines-freed';
     try
-      UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+      UBLogger.Info(Format('Destroy step: RealtimeEngines freed (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
     end;
 
@@ -1187,7 +1187,7 @@ begin
         except
           on E: Exception do
             try
-              UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+              UBLogger.Debug('RealtimeDb cleanup error: ' + E.Message, 'DeepSync.TaskManager');
             except
             end;
         end;
@@ -1211,20 +1211,20 @@ begin
     except
       on E: Exception do
         try
-          UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'OmniSync.TaskManager');
+          UBLogger.Debug('CancelTokens cleanup error: ' + E.Message, 'DeepSync.TaskManager');
         except
         end;
     end;
     FreeAndNil(FCancelTokens);
     DestroyStage := 'log-cancel-freed';
     try
-      UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+      UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
     end;
 
     DestroyStage := 'log-realtime-resources-freed';
     try
-      UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+      UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
     end;
 
@@ -1255,14 +1255,14 @@ begin
 
     DestroyStage := 'log-end';
     try
-      UBLogger.Info(Format('Destroy end (%dms)', [GetTaskManagerTickCount - T0]), 'OmniSync.TaskManager');
+      UBLogger.Info(Format('Destroy end (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
     end;
   except
     on E: Exception do
       try
         UBLogger.Error(Format('TTaskManager.Destroy failed at [%s]: %s: %s',
-          [DestroyStage, E.ClassName, E.Message]), 'OmniSync.TaskManager');
+          [DestroyStage, E.ClassName, E.Message]), 'DeepSync.TaskManager');
       except
       end;
   end;
@@ -1463,14 +1463,14 @@ begin
       FOnLog(Self, AMessage, ALevel);
   end;
 
-  // Also forward to UniBase logger for persistent logging
+  // Also forward to DeepBase logger for persistent logging
   try
     case ALevel of
-      0: UBLogger.Info(AMessage, 'OmniSync.TaskManager');
-      1: UBLogger.Warn(AMessage, 'OmniSync.TaskManager');
-      2: UBLogger.Error(AMessage, 'OmniSync.TaskManager');
+      0: UBLogger.Info(AMessage, 'DeepSync.TaskManager');
+      1: UBLogger.Warn(AMessage, 'DeepSync.TaskManager');
+      2: UBLogger.Error(AMessage, 'DeepSync.TaskManager');
     else
-      UBLogger.Debug(AMessage, 'OmniSync.TaskManager');
+      UBLogger.Debug(AMessage, 'DeepSync.TaskManager');
     end;
   except
     // Never raise from logging
@@ -1903,12 +1903,12 @@ end;
 
 procedure TTaskManager.RecordTaskMRU(Task: TOmniTask);
 var
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   Category, ItemKey, DisplayName: string;
 begin
   if not Assigned(Task) then Exit;
   
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) or not UB.IsInitialized then Exit;
   
   try
@@ -4496,7 +4496,7 @@ begin
           var BDCfg: TBaiduPanConfig := TBaiduPanConfig.Create;
           var BDCli: TBaiduPanClient := nil;
           try
-            // 从 Task 保存的字段推断：使用 RemoteBucketOrDrive 作为根路径（若为空则 /apps/OmniSync）
+            // 从 Task 保存的字段推断：使用 RemoteBucketOrDrive 作为根路径（若为空则 /apps/DeepSync）
             BDCfg.AppKey := Task.CloudTaskData.BaiduPanAppKey;
             BDCfg.SecretKey := Task.CloudTaskData.BaiduPanSecretKey;
             BDCfg.AccessToken := TaskAccessToken;
@@ -4504,7 +4504,7 @@ begin
             if Task.CloudTaskData.BaiduPanRemotePath <> '' then
               BDCfg.RemotePath := Task.CloudTaskData.BaiduPanRemotePath
             else
-              BDCfg.RemotePath := '/apps/OmniSync';
+              BDCfg.RemotePath := '/apps/DeepSync';
 
             BDCli := TBaiduPanClient.Create(BDCfg, True);
 

@@ -1,4 +1,4 @@
-﻿unit uTrayIcon;
+unit uTrayIcon;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -10,7 +10,7 @@ uses
   System.SysUtils, System.Classes,
   Winapi.Windows, Winapi.Messages, Winapi.ShellAPI,
   FMX.Forms, FMX.Platform.Win,
-  UniBase.i18n;
+  DeepBase.i18n;
 
 const
   WM_TRAYICON = WM_USER + 100;

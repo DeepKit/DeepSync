@@ -1,5 +1,5 @@
 # 生成多语言INI文件脚本
-# 此脚本基于英文(en-US.ini)和简体中文(zh-CN.ini)生成其他18种语言版本
+# 此脚本基于英�?en-US.ini)和简体中�?zh-CN.ini)生成其他18种语言版本
 
 # 语言配置
 $languages = @{
@@ -23,10 +23,10 @@ $languages = @{
     "hi-IN" = "Hindi (India)";
 }
 
-$langsDir = "D:\_Progs\02Business\OmniSync\langs"
+$langsDir = "D:\_Progs\02Business\DeepSync\langs"
 $enFile = Join-Path $langsDir "en-US.ini"
 
-# 验证源文件存在
+# 验证源文件存�?
 if (-not (Test-Path $enFile)) {
     Write-Error "Source file not found: $enFile"
     exit 1
@@ -36,31 +36,31 @@ if (-not (Test-Path $enFile)) {
 $enContent = Get-Content $enFile -Raw
 
 Write-Host "Generated language files:"
-Write-Host "✓ en-US (English - USA) - already exists"
-Write-Host "✓ zh-CN (Chinese - Simplified) - already exists"
+Write-Host "�?en-US (English - USA) - already exists"
+Write-Host "�?zh-CN (Chinese - Simplified) - already exists"
 
 foreach ($langCode in $languages.Keys) {
     $langName = $languages[$langCode]
     $outputFile = Join-Path $langsDir "$langCode.ini"
     
-    # 生成文件头注释
+    # 生成文件头注�?
     $header = @"
-; OmniSync $langName Language File
+; DeepSync $langName Language File
 ; Language: $langName
 ; Encoding: UTF-8
 ; Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 ; NOTE: This is a template file. For better quality translations, please contribute
-;       to the OmniSync translation project or provide professional translations.
+;       to the DeepSync translation project or provide professional translations.
 ;
 "@
     
-    # 基于英文版本创建新文件，仅更新头部注释
+    # 基于英文版本创建新文件，仅更新头部注�?
     $content = $header + $enContent.Substring($enContent.IndexOf("`n[App]"))
     
-    # 写入文件（无BOM UTF-8）
+    # 写入文件（无BOM UTF-8�?
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($outputFile, $content, $utf8NoBom)
-    Write-Host "✓ $langCode ($langName) - generated"
+    Write-Host "�?$langCode ($langName) - generated"
 }
 
 Write-Host "`nTotal language files created: $(Get-ChildItem $langsDir -Filter '*.ini' | Measure-Object | Select-Object -ExpandProperty Count)"

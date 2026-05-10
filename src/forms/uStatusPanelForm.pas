@@ -40,7 +40,7 @@ begin
   Transparency := True;
   FormStyle := TFormStyle.Normal;
   Position := TFormPosition.Designed;
-  Caption := 'OmniSync Status Panel';
+  Caption := 'DeepSync Status Panel';
 
   FPanel := TStatusPanelFrame.Create(Self);
   FPanel.Parent := Self;

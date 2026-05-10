@@ -1,11 +1,11 @@
-﻿unit uDelayedDelete;
+unit uDelayedDelete;
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
   System.Generics.Collections, System.JSON, Winapi.Windows,
-  FireDAC.Comp.Client, UniBase.DB.DoQry, uFastFileEnumerator, uExceptionHandler;
+  FireDAC.Comp.Client, DeepBase.DB.DoQry, uFastFileEnumerator, uExceptionHandler;
 
 const
   RECYCLE_DIR_NAME = '.syncLocal_recycle';
@@ -73,7 +73,7 @@ procedure CleanupEmptyDirs(const RootPath: string); forward;
 implementation
 
 uses
-  UniBase.Config;
+  DeepBase.Config;
 
 { TDelayedDeleteManager }
 

@@ -1,16 +1,16 @@
 $version = "1.1.1"
-$releaseDir = "D:\_Progs\02Business\OmniSync\bin\Win64\Release"
-$distDir = "D:\_Progs\02Business\OmniSync\dist"
-$packageName = "OmniSync-$version-win64"
+$releaseDir = "D:\_Progs\02Business\DeepSync\bin\Win64\Release"
+$distDir = "D:\_Progs\02Business\DeepSync\dist"
+$packageName = "DeepSync-$version-win64"
 $packageDir = "$distDir\$packageName"
 $zipPath = "$distDir\$packageName.zip"
 $syncthingZipName = "syncthing-windows-amd64-v2.0.12.zip"
 $syncthingZipPath = Join-Path $distDir $syncthingZipName
-$i18nSqlPath = "D:\_Progs\02Business\OmniSync\langs\import_i18n.sql"
+$i18nSqlPath = "D:\_Progs\02Business\DeepSync\langs\import_i18n.sql"
 $skiaCandidates = @(
     (Join-Path $releaseDir "sk4d.dll"),
     "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin64\sk4d.dll",
-    "D:\_Progs\02Business\OmniSync\bin\Win64\Debug\sk4d.dll"
+    "D:\_Progs\02Business\DeepSync\bin\Win64\Debug\sk4d.dll"
 )
 
 function Resolve-RequiredFile {
@@ -37,15 +37,15 @@ New-Item -ItemType Directory -Path "$packageDir\syncthing" | Out-Null
 New-Item -ItemType Directory -Path "$packageDir\Plugins" | Out-Null
 New-Item -ItemType Directory -Path "$packageDir\data" | Out-Null
 New-Item -ItemType Directory -Path "$packageDir\data\QuickShare" | Out-Null
-Set-Content -Path "$packageDir\data\.keep" -Value "OmniSync data directory placeholder" -Encoding UTF8
-Set-Content -Path "$packageDir\data\QuickShare\.keep" -Value "OmniSync QuickShare data placeholder" -Encoding UTF8
+Set-Content -Path "$packageDir\data\.keep" -Value "DeepSync data directory placeholder" -Encoding UTF8
+Set-Content -Path "$packageDir\data\QuickShare\.keep" -Value "DeepSync QuickShare data placeholder" -Encoding UTF8
 
 $sk4dPath = Resolve-RequiredFile -Candidates $skiaCandidates -Description "sk4d.dll"
 $syncthingExePath = Resolve-RequiredFile -Candidates @("$releaseDir\syncthing\syncthing.exe") -Description "syncthing.exe"
-$mainExePath = Resolve-RequiredFile -Candidates @("$releaseDir\OmniSync.exe") -Description "OmniSync.exe"
+$mainExePath = Resolve-RequiredFile -Candidates @("$releaseDir\DeepSync.exe") -Description "DeepSync.exe"
 
 # Copy main exe
-Copy-Item $mainExePath "$packageDir\OmniSync.exe"
+Copy-Item $mainExePath "$packageDir\DeepSync.exe"
 Copy-Item $sk4dPath "$packageDir\sk4d.dll"
 
 # Copy syncthing

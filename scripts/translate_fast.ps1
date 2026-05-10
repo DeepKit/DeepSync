@@ -2,8 +2,8 @@
 # Translates multiple texts at once for efficiency
 
 param(
-    [string]$SourceIni = "D:\_Progs\02Business\OmniSync\langs\zh-CN.ini",
-    [string]$OutputDir = "D:\_Progs\02Business\OmniSync\langs",
+    [string]$SourceIni = "D:\_Progs\02Business\DeepSync\langs\zh-CN.ini",
+    [string]$OutputDir = "D:\_Progs\02Business\DeepSync\langs",
     [string[]]$TargetLangs = @('ja-JP','ko-KR','zh-TW','fr-FR','de-DE','es-ES','it-IT','pt-BR','ru-RU','ar-SA','hi-IN','th-TH','vi-VN','id-ID','nl-NL','pl-PL','sv-SE','tr-TR')
 )
 
@@ -70,7 +70,7 @@ $entries = @()
 $structure = @()
 
 foreach ($line in $lines) {
-    if ($line -match '^;\s*(OmniSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
+    if ($line -match '^;\s*(DeepSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
     if ($line -match '^\s*;' -or $line -match '^\s*\[' -or [string]::IsNullOrWhiteSpace($line)) {
         $structure += @{ type='raw'; value=$line }
     }
@@ -98,7 +98,7 @@ foreach ($langCode in $TargetLangs) {
     
     # Build output
     $output = @()
-    $output += "; OmniSync $langName Language File"
+    $output += "; DeepSync $langName Language File"
     $output += "; Language: $langName"
     $output += "; Encoding: UTF-8"
     $output += "; Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') (MT)"

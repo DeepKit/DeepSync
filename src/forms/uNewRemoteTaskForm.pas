@@ -1,4 +1,4 @@
-﻿unit uNewRemoteTaskForm;
+unit uNewRemoteTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -101,7 +101,7 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, UniBase.i18n;
+  FMX.Platform, DeepBase.i18n;
 
 function TNewRemoteTaskForm.GenerateFolderID: string;
 var

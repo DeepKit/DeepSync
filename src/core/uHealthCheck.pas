@@ -111,7 +111,7 @@ type
 implementation
 
 uses
-  System.IOUtils, System.Diagnostics, UniBase.Config, uStoragePaths
+  System.IOUtils, System.Diagnostics, DeepBase.Config, uStoragePaths
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.WinInet
   {$ENDIF};
@@ -327,7 +327,7 @@ begin
   Stopwatch := TStopwatch.StartNew;
   
   // 检查快传文件夹
-  QuickSharePath := TPath.Combine(GetUniBaseDataPath, 'QuickShare');
+  QuickSharePath := TPath.Combine(GetDeepBaseDataPath, 'QuickShare');
   
   if TDirectory.Exists(QuickSharePath) then
   begin
@@ -397,7 +397,7 @@ begin
   Report := THealthReport.Create;
   try
     // 获取数据目录所在的驱动器
-    DataPath := GetUniBaseDataPath;
+    DataPath := GetDeepBaseDataPath;
     if Length(DataPath) >= 1 then
       DriveLetter := DataPath[1]
     else

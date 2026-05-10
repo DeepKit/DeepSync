@@ -148,7 +148,7 @@ end;
 function GetUnsupportedProcessMessage: string;
 begin
   Result := Format(
-    'Syncthing process management is not supported on %s yet; start Syncthing manually and point OmniSync to the running service.',
+    'Syncthing process management is not supported on %s yet; start Syncthing manually and point DeepSync to the running service.',
     [GetPlatformDisplayName]);
 end;
 

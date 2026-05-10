@@ -1,5 +1,5 @@
 { ============================================================================
-  uQRCode - Simple QR Code Generator for OmniSync
+  uQRCode - Simple QR Code Generator for DeepSync
   
   Description: Pure Delphi QR Code encoding implementation.
                Based on ZXing QR code encoding algorithm.

@@ -1,8 +1,8 @@
 { ============================================================================
-  uGlobalHotkeys - Global Hotkey Manager for OmniSync
+  uGlobalHotkeys - Global Hotkey Manager for DeepSync
   
   Description: Provides global hotkey registration using Windows API,
-               integrated with UniBase.Hotkeys for configuration storage.
+               integrated with DeepBase.Hotkeys for configuration storage.
   ============================================================================ }
 
 unit uGlobalHotkeys;
@@ -87,10 +87,10 @@ type
     /// <summary>注册默认快捷键</summary>
     procedure RegisterDefaults;
     
-    /// <summary>从 UniBase 配置加载快捷键</summary>
+    /// <summary>从 DeepBase 配置加载快捷键</summary>
     procedure LoadFromConfig;
     
-    /// <summary>保存快捷键到 UniBase 配置</summary>
+    /// <summary>保存快捷键到 DeepBase 配置</summary>
     procedure SaveToConfig;
     
     /// <summary>获取快捷键信息</summary>
@@ -124,7 +124,7 @@ function GlobalHotkeys: TGlobalHotkeyManager;
 implementation
 
 uses
-  UniBase.Manager, UniBase.Types, UniBase.i18n;
+  DeepBase.Manager, DeepBase.Types, DeepBase.i18n;
 
 var
   _HotkeyManager: TGlobalHotkeyManager = nil;
@@ -132,7 +132,7 @@ var
   _ClassRegistered: Boolean = False;
 
 const
-  WND_CLASS_NAME = 'OmniSyncHotkeyWnd';
+  WND_CLASS_NAME = 'DeepSyncHotkeyWnd';
   
   // 默认快捷键配置
   DEFAULT_HOTKEYS: array[0..4] of record
@@ -369,17 +369,17 @@ procedure TGlobalHotkeyManager.LoadFromConfig;
 var
   I: Integer;
   Shortcut: string;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
 begin
   try
-    UB := UniBase.Manager.UniBase;
+    UB := DeepBase.Manager.DeepBase;
     if (UB = nil) or (UB.Hotkeys = nil) then
     begin
       RegisterDefaults;
       Exit;
     end;
     
-    // 注册默认配置到 UniBase (只在不存在时插入)
+    // 注册默认配置到 DeepBase (只在不存在时插入)
     var Defaults: TArray<THotkeyDefault>;
     SetLength(Defaults, Length(DEFAULT_HOTKEYS));
     for I := Low(DEFAULT_HOTKEYS) to High(DEFAULT_HOTKEYS) do
@@ -387,7 +387,7 @@ begin
       Defaults[I].ActionName := DEFAULT_HOTKEYS[I].ActionName;
       Defaults[I].Shortcut := DEFAULT_HOTKEYS[I].Shortcut;
       Defaults[I].Description := DEFAULT_HOTKEYS[I].Description;
-      Defaults[I].Category := 'OmniSync';
+      Defaults[I].Category := 'DeepSync';
     end;
     UB.Hotkeys.RegisterDefaultHotkeys(Defaults);
     
@@ -408,11 +408,11 @@ end;
 procedure TGlobalHotkeyManager.SaveToConfig;
 var
   I: Integer;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   Shortcut: TShortCut;
 begin
   try
-    UB := UniBase.Manager.UniBase;
+    UB := DeepBase.Manager.DeepBase;
     if (UB = nil) or (UB.Hotkeys = nil) then Exit;
     
     for I := 0 to FHotkeys.Count - 1 do

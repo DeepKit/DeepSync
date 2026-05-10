@@ -59,7 +59,7 @@ begin
   if EffectiveRoot = '' then
   begin
     EffectiveRoot := TPath.Combine(TPath.GetTempPath,
-      'omnisync-agent-smoke-root-' + TOmniIPC.NewRequestID);
+      'DeepSync-agent-smoke-root-' + TOmniIPC.NewRequestID);
     AProcess.CleanupProcessRoot := True;
   end
   else
@@ -191,9 +191,9 @@ var
   RequestPayload: TJSONObject;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.ScreenAgent.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.ScreenAgent.exe');
   if not TFile.Exists(ExePath) then
-    raise Exception.Create('OmniSync.ScreenAgent.exe not found: ' + ExePath);
+    raise Exception.Create('DeepSync.ScreenAgent.exe not found: ' + ExePath);
 
   ProcessRef := StartChildProcess(ExePath);
   try
@@ -356,9 +356,9 @@ var
   Items: TJSONArray;
   WaitResult: Cardinal;
 begin
-  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'OmniSync.Agent.exe');
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
   if not TFile.Exists(ExePath) then
-    raise Exception.Create('OmniSync.Agent.exe not found: ' + ExePath);
+    raise Exception.Create('DeepSync.Agent.exe not found: ' + ExePath);
 
   ProcessRef := StartChildProcess(ExePath);
   try

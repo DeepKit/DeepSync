@@ -1,4 +1,4 @@
-﻿unit uExceptionHandler;
+unit uExceptionHandler;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, Winapi.Windows, UniBase.i18n;
+  System.SysUtils, System.Classes, Winapi.Windows, DeepBase.i18n;
 
 type
   /// <summary>异常类别</summary>

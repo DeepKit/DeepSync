@@ -11,12 +11,12 @@ unit uQuickShareCrypto;
   
   密钥派生:
   - 使用 PBKDF2-SHA256 从共享密钥派生 AES 密钥
-  - 盐值固定为 'OmniSync.QuickShare.E2E.Salt.v1' 以确保同一密钥产生同一派生密钥
+  - 盐值固定为 'DeepSync.QuickShare.E2E.Salt.v1' 以确保同一密钥产生同一派生密钥
   
   安全改进 (2025-12-28):
   - 文件扩展名从简单 XOR 改为 AES-256-CBC 加密
   
-  Author: OmniSync Team
+  Author: DeepSync Team
   Created: 2025-12-24
   Updated: 2025-12-28
 *******************************************************************************}
@@ -24,13 +24,13 @@ unit uQuickShareCrypto;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.IOUtils, UniBase.Crypto;
+  System.SysUtils, System.Classes, System.IOUtils, DeepBase.Crypto;
 
 const
   // 加密文件扩展名
   ENCRYPTED_EXT = '.e2e';
   // 盐值（固定，确保相同密钥产生相同派生密钥）
-  E2E_SALT = 'OmniSync.QuickShare.E2E.Salt.v1';
+  E2E_SALT = 'DeepSync.QuickShare.E2E.Salt.v1';
   // PBKDF2 迭代次数
   E2E_ITERATIONS = 100000;
   // IV 长度

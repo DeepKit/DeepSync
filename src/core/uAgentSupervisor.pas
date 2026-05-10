@@ -470,11 +470,11 @@ function TOmniAgentSupervisor.GetExeFileName(AKind: TOmniAgentKind): string;
 begin
   case AKind of
     oakTask:
-      Result := 'OmniSync.Agent.exe';
+      Result := 'DeepSync.Agent.exe';
     oakScreen:
-      Result := 'OmniSync.ScreenAgent.exe';
+      Result := 'DeepSync.ScreenAgent.exe';
   else
-    Result := 'OmniSync.Agent.exe';
+    Result := 'DeepSync.Agent.exe';
   end;
 end;
 

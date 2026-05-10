@@ -1,9 +1,9 @@
 unit TestParallelTransfer;
 
 {*******************************************************************************
-  OmniSync - Parallel Transfer Unit Tests
+  DeepSync - Parallel Transfer Unit Tests
   
-  测试覆盖：
+  测试覆盖�?
   - TChunkRange 分片范围计算
   - TChunkBitmap 位图操作与持久化
   - TMemoryMappedFile 内存映射 I/O
@@ -187,7 +187,7 @@ end;
 
 procedure TTestChunkBitmap.Setup;
 begin
-  FTempDir := TPath.Combine(TPath.GetTempPath, 'OmniSyncTest_Bitmap_' + TGUID.NewGuid.ToString);
+  FTempDir := TPath.Combine(TPath.GetTempPath, 'DeepSyncTest_Bitmap_' + TGUID.NewGuid.ToString);
   ForceDirectories(FTempDir);
 end;
 
@@ -257,12 +257,12 @@ begin
   // 全未完成
   Assert.AreEqual(0, FBitmap.GetNextIncompleteChunk(0));
   
-  // 标记前两个完成
+  // 标记前两个完�?
   FBitmap.SetCompleted(0);
   FBitmap.SetCompleted(1);
   Assert.AreEqual(2, FBitmap.GetNextIncompleteChunk(0));
   
-  // 从中间开始搜索
+  // 从中间开始搜�?
   Assert.AreEqual(2, FBitmap.GetNextIncompleteChunk(2));
   
   // 标记中间完成
@@ -322,11 +322,11 @@ procedure TTestChunkBitmap.TestLargeBitmap;
 var
   I: Integer;
 begin
-  // 测试大量分块（10000个）
+  // 测试大量分块�?0000个）
   FBitmap := TChunkBitmap.Create(10000);
   Assert.AreEqual(10000, FBitmap.TotalChunks);
   
-  // 标记一半完成
+  // 标记一半完�?
   for I := 0 to 4999 do
     FBitmap.SetCompleted(I);
     
@@ -341,7 +341,7 @@ end;
 
 procedure TTestMemoryMappedFile.Setup;
 begin
-  FTempDir := TPath.Combine(TPath.GetTempPath, 'OmniSyncTest_MMap_' + TGUID.NewGuid.ToString);
+  FTempDir := TPath.Combine(TPath.GetTempPath, 'DeepSyncTest_MMap_' + TGUID.NewGuid.ToString);
   ForceDirectories(FTempDir);
   FTestFile := TPath.Combine(FTempDir, 'test.dat');
 end;
@@ -391,7 +391,7 @@ begin
   FillChar(WriteData[0], 100, $AA);
   Assert.IsTrue(FMappedFile.Write(0, WriteData));
   
-  // 读取并验证
+  // 读取并验�?
   ReadData := FMappedFile.Read(0, 100);
   Assert.AreEqual<Integer>(100, Length(ReadData));
   Assert.AreEqual<Byte>($AA, ReadData[0]);
@@ -421,12 +421,12 @@ begin
   FMappedFile := TMemoryMappedFile.Create;
   Assert.IsTrue(FMappedFile.Open(FTestFile, 1024, False));
   
-  // 写入第一块
+  // 写入第一�?
   SetLength(Data1, 256);
   FillChar(Data1[0], 256, $11);
   Assert.IsTrue(FMappedFile.Write(0, Data1));
   
-  // 写入第二块
+  // 写入第二�?
   SetLength(Data2, 256);
   FillChar(Data2[0], 256, $22);
   Assert.IsTrue(FMappedFile.Write(512, Data2));
@@ -450,7 +450,7 @@ begin
   SetLength(Data, 100);
   Assert.IsTrue(FMappedFile.Write(924, Data));
   
-  // 超出边界（应失败）
+  // 超出边界（应失败�?
   Assert.IsFalse(FMappedFile.Write(1000, Data));
 end;
 
@@ -458,7 +458,7 @@ end;
 
 procedure TTestParallelDownloader.Setup;
 begin
-  FTempDir := TPath.Combine(TPath.GetTempPath, 'OmniSyncTest_Parallel_' + TGUID.NewGuid.ToString);
+  FTempDir := TPath.Combine(TPath.GetTempPath, 'DeepSyncTest_Parallel_' + TGUID.NewGuid.ToString);
   ForceDirectories(FTempDir);
 end;
 
@@ -505,7 +505,7 @@ procedure TTestParallelDownloader.TestProgressCalculation;
 begin
   FDownloader := TParallelDownloader.Create;
   
-  // 初始进度为0
+  // 初始进度�?
   Assert.AreEqual(0.0, FDownloader.Progress, 0.01);
   Assert.AreEqual<Int64>(0, FDownloader.TotalReceived);
 end;
@@ -522,7 +522,7 @@ end;
 procedure TTestParallelDownloader.TestChunkRangeCalculation;
 begin
   // 测试范围计算逻辑
-  // 这里通过验证配置常量来测试
+  // 这里通过验证配置常量来测�?
   Assert.AreEqual(4, DEFAULT_THREAD_COUNT);
   Assert.AreEqual(8, MAX_THREAD_COUNT);
   Assert.AreEqual(1, MIN_THREAD_COUNT);

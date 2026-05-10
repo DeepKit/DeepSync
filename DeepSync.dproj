@@ -51,7 +51,7 @@
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
         <SanitizedProjectName>DeepSync</SanitizedProjectName>
         <Icon_MainIcon>DeepSync.ico</Icon_MainIcon>
-        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\Core;..\DeepBase\Persistence;..\DeepBase\FMX;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;..\DeepBase\Core;..\DeepBase\Persistence;..\DeepBase\FMX;..\DeepBase\Features;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_Define>SKIA;$(DCC_Define)</DCC_Define>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">

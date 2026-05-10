@@ -1,4 +1,4 @@
-﻿unit uCloudPathBrowserForm;
+unit uCloudPathBrowserForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -47,7 +47,7 @@ type
 
 implementation
 
-uses System.StrUtils, FMX.Dialogs, UniBase.i18n;
+uses System.StrUtils, FMX.Dialogs, DeepBase.i18n;
 
 { TCloudPathBrowserForm }
 

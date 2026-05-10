@@ -2,8 +2,8 @@
 # This script reads all language INI files and imports them into the I18nTexts table
 
 param(
-    [string]$DbPath = "D:\_Progs\02Business\OmniSync\data\OmniSyncConfig.db",
-    [string]$LangsDir = "D:\_Progs\02Business\OmniSync\langs",
+    [string]$DbPath = "D:\_Progs\02Business\DeepSync\data\DeepSyncConfig.db",
+    [string]$LangsDir = "D:\_Progs\02Business\DeepSync\langs",
     [switch]$Force
 )
 

@@ -1,4 +1,4 @@
-# OmniSync Architecture Design
+﻿# DeepSync Architecture Design
 
 **Version**: v1.1.0-rc.2  
 **Last Updated**: 2025-12-28
@@ -7,55 +7,55 @@
 
 ## Overview
 
-OmniSync is a cross-device synchronization application built with Delphi FMX, designed for file transfer, text sharing, and screen sharing between devices. The architecture follows a layered design with clear separation of concerns.
+DeepSync is a cross-device synchronization application built with Delphi FMX, designed for file transfer, text sharing, and screen sharing between devices. The architecture follows a layered design with clear separation of concerns.
 
 ---
 
 ## System Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        UI Layer (FMX + Skia)                    │
-│  ┌─────────────┐ ┌────────────────┐ ┌───────────────────┐       │
-│  │ MainForm    │ │ TFrame         │ │ TFrameOverlayBase │       │
-│  │             │ │ DeviceCard     │ │ (Dialog/Settings) │       │
-│  └─────────────┘ └────────────────┘ └───────────────────┘       │
-│                  ┌────────────────┐ ┌───────────────────┐       │
-│                  │ TFrame         │ │ TFrameSyncFolder  │       │
-│                  │ QuickTransmit  │ │ Manager           │       │
-│                  └────────────────┘ └───────────────────┘       │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     Manager Layer                                │
-│  ┌─────────────────┐ ┌─────────────────┐ ┌──────────────────┐   │
-│  │ QuickShare      │ │ ScreenShare     │ │ Connection       │   │
-│  │ Manager         │ │ Manager         │ │ Manager          │   │
-│  └─────────────────┘ └─────────────────┘ └──────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                       Core Layer                                 │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌───────────┐  │
-│  │ Transfer    │ │ Parallel    │ │ Screen      │ │ Thumbnail │  │
-│  │ Protocol    │ │ Transfer    │ │ Capture     │ │ Generator │  │
-│  └─────────────┘ └─────────────┘ └─────────────┘ └───────────┘  │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐                │
-│  │ Adaptive    │ │ TCP         │ │ Cursor      │                │
-│  │ Encoder     │ │ Transfer    │ │ Overlay     │                │
-│  └─────────────┘ └─────────────┘ └─────────────┘                │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     Infrastructure Layer                         │
-│  ┌─────────────────┐ ┌─────────────────┐ ┌──────────────────┐   │
-│  │ Syncthing API   │ │ Indy TCP        │ │ Windows API      │   │
-│  │                 │ │ Components      │ │ (GDI/DirectX)    │   │
-│  └─────────────────┘ └─────────────────┘ └──────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────�?
+�?                       UI Layer (FMX + Skia)                    �?
+�? ┌─────────────�?┌────────────────�?┌───────────────────�?      �?
+�? �?MainForm    �?�?TFrame         �?�?TFrameOverlayBase �?      �?
+�? �?            �?�?DeviceCard     �?�?(Dialog/Settings) �?      �?
+�? └─────────────�?└────────────────�?└───────────────────�?      �?
+�?                 ┌────────────────�?┌───────────────────�?      �?
+�?                 �?TFrame         �?�?TFrameSyncFolder  �?      �?
+�?                 �?QuickTransmit  �?�?Manager           �?      �?
+�?                 └────────────────�?└───────────────────�?      �?
+└─────────────────────────────────────────────────────────────────�?
+                              �?
+                              �?
+┌─────────────────────────────────────────────────────────────────�?
+�?                    Manager Layer                                �?
+�? ┌─────────────────�?┌─────────────────�?┌──────────────────�?  �?
+�? �?QuickShare      �?�?ScreenShare     �?�?Connection       �?  �?
+�? �?Manager         �?�?Manager         �?�?Manager          �?  �?
+�? └─────────────────�?└─────────────────�?└──────────────────�?  �?
+└─────────────────────────────────────────────────────────────────�?
+                              �?
+                              �?
+┌─────────────────────────────────────────────────────────────────�?
+�?                      Core Layer                                 �?
+�? ┌─────────────�?┌─────────────�?┌─────────────�?┌───────────�? �?
+�? �?Transfer    �?�?Parallel    �?�?Screen      �?�?Thumbnail �? �?
+�? �?Protocol    �?�?Transfer    �?�?Capture     �?�?Generator �? �?
+�? └─────────────�?└─────────────�?└─────────────�?└───────────�? �?
+�? ┌─────────────�?┌─────────────�?┌─────────────�?               �?
+�? �?Adaptive    �?�?TCP         �?�?Cursor      �?               �?
+�? �?Encoder     �?�?Transfer    �?�?Overlay     �?               �?
+�? └─────────────�?└─────────────�?└─────────────�?               �?
+└─────────────────────────────────────────────────────────────────�?
+                              �?
+                              �?
+┌─────────────────────────────────────────────────────────────────�?
+�?                    Infrastructure Layer                         �?
+�? ┌─────────────────�?┌─────────────────�?┌──────────────────�?  �?
+�? �?Syncthing API   �?�?Indy TCP        �?�?Windows API      �?  �?
+�? �?                �?�?Components      �?�?(GDI/DirectX)    �?  �?
+�? └─────────────────�?└─────────────────�?└──────────────────�?  �?
+└─────────────────────────────────────────────────────────────────�?
 ```
 
 ---
@@ -67,39 +67,39 @@ OmniSync is a cross-device synchronization application built with Delphi FMX, de
 All source files use a flat layout with `u` prefix. Classification is by directory, not subdirectories.
 
 ```
-OmniSync/
+DeepSync/
 ├── src/
-│   ├── core/           # All core logic (flat, prefix-based classification)
-│   │   ├── uQuickShare*.pas      # Quick Share (Manager, Crypto)
-│   │   ├── uScreenShare*.pas     # Screen Share (Protocol, Server, Client)
-│   │   ├── uScreenCapture.pas    # Screen capture & delta encoding
-│   │   ├── uAdaptiveEncoder.pas  # Adaptive quality encoder
-│   │   ├── uTransferProtocol.pas # TCP transfer protocol (OSFT)
-│   │   ├── uTCPTransfer.pas      # TCP transfer implementation
-│   │   ├── uParallelTransfer.pas # Multi-threaded parallel download
-│   │   ├── uConnectionManager.pas# Device connection management
-│   │   ├── uTaskManager.pas      # Sync task management
-│   │   ├── uConflictManager.pas  # Sync conflict detection & resolution
-│   │   ├── uS3Client.pas         # S3-compatible cloud storage
-│   │   ├── uOneDriveClient.pas   # OneDrive API client
-│   │   ├── uBaiduPanClient.pas   # BaiduPan API client
-│   │   ├── uAliyunDriveClient.pas# AliyunDrive API client
-│   │   ├── uCloudStorageInterface.pas  # Unified ICloudStorage
-│   │   ├── uSyncthingAPI.pas     # Syncthing REST API
-│   │   ├── uNetworkResilience.pas# Retry + circuit breaker
-│   │   ├── uHealthCheck.pas      # System health monitoring
-│   │   ├── uGlobalHotkeys.pas    # Global hotkey registration
-│   │   ├── uAppTheme.pas         # Light/Dark/System theme
-│   │   ├── uLanguageImporter.pas # i18n import to UniBase
-│   │   ├── uThumbnailGenerator.pas
-│   │   ├── uAtomicWrite.pas      # Atomic file write
-│   │   ├── uSingleInstance.pas   # Single instance enforcement
-│   │   └── ...                   # ~39 units total
-│   ├── forms/          # UI forms (uMainForm - single window strategy)
-│   └── frames/         # Reusable FMX+Skia frames (uFrameDeviceCard, uFrameOverlayBase, uFrameQuickTransmit)
+�?  ├── core/           # All core logic (flat, prefix-based classification)
+�?  �?  ├── uQuickShare*.pas      # Quick Share (Manager, Crypto)
+�?  �?  ├── uScreenShare*.pas     # Screen Share (Protocol, Server, Client)
+�?  �?  ├── uScreenCapture.pas    # Screen capture & delta encoding
+�?  �?  ├── uAdaptiveEncoder.pas  # Adaptive quality encoder
+�?  �?  ├── uTransferProtocol.pas # TCP transfer protocol (OSFT)
+�?  �?  ├── uTCPTransfer.pas      # TCP transfer implementation
+�?  �?  ├── uParallelTransfer.pas # Multi-threaded parallel download
+�?  �?  ├── uConnectionManager.pas# Device connection management
+�?  �?  ├── uTaskManager.pas      # Sync task management
+�?  �?  ├── uConflictManager.pas  # Sync conflict detection & resolution
+�?  �?  ├── uS3Client.pas         # S3-compatible cloud storage
+�?  �?  ├── uOneDriveClient.pas   # OneDrive API client
+�?  �?  ├── uBaiduPanClient.pas   # BaiduPan API client
+�?  �?  ├── uAliyunDriveClient.pas# AliyunDrive API client
+�?  �?  ├── uCloudStorageInterface.pas  # Unified ICloudStorage
+�?  �?  ├── uSyncthingAPI.pas     # Syncthing REST API
+�?  �?  ├── uNetworkResilience.pas# Retry + circuit breaker
+�?  �?  ├── uHealthCheck.pas      # System health monitoring
+�?  �?  ├── uGlobalHotkeys.pas    # Global hotkey registration
+�?  �?  ├── uAppTheme.pas         # Light/Dark/System theme
+�?  �?  ├── uLanguageImporter.pas # i18n import to DeepBase
+�?  �?  ├── uThumbnailGenerator.pas
+�?  �?  ├── uAtomicWrite.pas      # Atomic file write
+�?  �?  ├── uSingleInstance.pas   # Single instance enforcement
+�?  �?  └── ...                   # ~39 units total
+�?  ├── forms/          # UI forms (uMainForm - single window strategy)
+�?  └── frames/         # Reusable FMX+Skia frames (uFrameDeviceCard, uFrameOverlayBase, uFrameQuickTransmit)
 ├── docs/               # Documentation
 ├── tests/              # DUnitX unit tests
-└── langs/              # i18n language files (.ini, auto-imported to UniBase)
+└── langs/              # i18n language files (.ini, auto-imported to DeepBase)
 ```
 
 ---
@@ -109,92 +109,92 @@ OmniSync/
 ### 1. Quick Share System
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│                  TQuickShareManager                         │
-├────────────────────────────────────────────────────────────┤
-│ Responsibilities:                                           │
-│ - File/text queuing and priority management                 │
-│ - Background file monitoring                                │
-│ - History management                                        │
-│ - Transfer coordination                                     │
-├────────────────────────────────────────────────────────────┤
-│ Key Components:                                             │
-│ - FReceivedItems: TObjectList<TQuickShareItem>             │
-│ - FSentItems: TObjectList<TQuickShareItem>                 │
-│ - FPriorityQueue: TObjectList<TQuickShareItem>             │
-│ - FWatchThread: TThread (directory monitoring)              │
-│ - FQueueThread: TThread (queue processing)                  │
-└────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────�?
+�?                 TQuickShareManager                         �?
+├────────────────────────────────────────────────────────────�?
+�?Responsibilities:                                           �?
+�?- File/text queuing and priority management                 �?
+�?- Background file monitoring                                �?
+�?- HiDeepDeepDeepDeepDeepStory management                                        �?
+�?- Transfer coordination                                     �?
+├────────────────────────────────────────────────────────────�?
+�?Key Components:                                             �?
+�?- FReceivedItems: TObjectList<TQuickShareItem>             �?
+�?- FSentItems: TObjectList<TQuickShareItem>                 �?
+�?- FPriorityQueue: TObjectList<TQuickShareItem>             �?
+�?- FWatchThread: TThread (directory monitoring)              �?
+�?- FQueueThread: TThread (queue processing)                  �?
+└────────────────────────────────────────────────────────────�?
 ```
 
 **Data Flow:**
 ```
-User Action → Manager → Priority Queue → Transfer Thread → Syncthing Folder
-                                    ↓
-                              Status Update → UI Callback
+User Action �?Manager �?Priority Queue �?Transfer Thread �?Syncthing Folder
+                                    �?
+                              Status Update �?UI Callback
 ```
 
 ### 2. Screen Share System
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│                Screen Share Architecture                    │
-├────────────────────────────────────────────────────────────┤
-│                                                             │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐  │
-│  │ TScreenCapture│───▶│TAdaptiveEncoder│───▶│ TScreenShare │  │
-│  │              │    │              │    │ Server       │  │
-│  └──────────────┘    └──────────────┘    └──────────────┘  │
-│         │                   │                   │          │
-│         │                   │                   ▼          │
-│         │                   │            ┌──────────────┐  │
-│         │                   │            │  TCP/WebRTC  │  │
-│         │                   │            │  Transport   │  │
-│         │                   │            └──────────────┘  │
-│         │                   │                   │          │
-│         ▼                   ▼                   ▼          │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐  │
-│  │TCursorOverlay│    │   Quality    │    │ TScreenShare │  │
-│  │              │    │   Feedback   │    │ Client       │  │
-│  └──────────────┘    └──────────────┘    └──────────────┘  │
-└────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────�?
+�?               Screen Share Architecture                    �?
+├────────────────────────────────────────────────────────────�?
+�?                                                            �?
+�? ┌──────────────�?   ┌──────────────�?   ┌──────────────�? �?
+�? �?TScreenCapture│───▶│TAdaptiveEncoder│───▶│ TScreenShare �? �?
+�? �?             �?   �?             �?   �?Server       �? �?
+�? └──────────────�?   └──────────────�?   └──────────────�? �?
+�?        �?                  �?                  �?         �?
+�?        �?                  �?                  �?         �?
+�?        �?                  �?           ┌──────────────�? �?
+�?        �?                  �?           �? TCP/WebRTC  �? �?
+�?        �?                  �?           �? Transport   �? �?
+�?        �?                  �?           └──────────────�? �?
+�?        �?                  �?                  �?         �?
+�?        �?                  �?                  �?         �?
+�? ┌──────────────�?   ┌──────────────�?   ┌──────────────�? �?
+�? │TCursorOverlay�?   �?  Quality    �?   �?TScreenShare �? �?
+�? �?             �?   �?  Feedback   �?   �?Client       �? �?
+�? └──────────────�?   └──────────────�?   └──────────────�? �?
+└────────────────────────────────────────────────────────────�?
 ```
 
 **Protocol Stack:**
 ```
-Application Layer: OmniSync Screen Share Protocol (OSSP)
-                       │
+Application Layer: DeepSync Screen Share Protocol (OSSP)
+                       �?
 Transport Layer:   TCP Direct / WebRTC / Syncthing Relay
-                       │
+                       �?
 Network Layer:     IPv4 / IPv6
 ```
 
 ### 3. Transfer Protocol
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│              Transfer Protocol Stack                        │
-├────────────────────────────────────────────────────────────┤
-│                                                             │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │         Application Protocol (OSFT)                  │   │
-│  │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌──────────┐   │   │
-│  │  │Handshake│ │FileHeader│ │FileChunk│ │ Control  │   │   │
-│  │  └─────────┘ └─────────┘ └─────────┘ └──────────┘   │   │
-│  └─────────────────────────────────────────────────────┘   │
-│                          │                                  │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │              Packet Layer                            │   │
-│  │  ┌────────────────────────────────────────────┐     │   │
-│  │  │ Magic │ Ver │ Type │ Flags │ Size │ CRC32 │     │   │
-│  │  └────────────────────────────────────────────┘     │   │
-│  └─────────────────────────────────────────────────────┘   │
-│                          │                                  │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │              Transport Layer                         │   │
-│  │         TCP Socket (Indy TIdTCPClient)               │   │
-│  └─────────────────────────────────────────────────────┘   │
-└────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────�?
+�?             Transfer Protocol Stack                        �?
+├────────────────────────────────────────────────────────────�?
+�?                                                            �?
+�? ┌─────────────────────────────────────────────────────�?  �?
+�? �?        Application Protocol (OSFT)                  �?  �?
+�? �? ┌─────────�?┌─────────�?┌─────────�?┌──────────�?  �?  �?
+�? �? │Handshake�?│FileHeader�?│FileChunk�?�?Control  �?  �?  �?
+�? �? └─────────�?└─────────�?└─────────�?└──────────�?  �?  �?
+�? └─────────────────────────────────────────────────────�?  �?
+�?                         �?                                 �?
+�? ┌─────────────────────────────────────────────────────�?  �?
+�? �?             Packet Layer                            �?  �?
+�? �? ┌────────────────────────────────────────────�?    �?  �?
+�? �? �?Magic �?Ver �?Type �?Flags �?Size �?CRC32 �?    �?  �?
+�? �? └────────────────────────────────────────────�?    �?  �?
+�? └─────────────────────────────────────────────────────�?  �?
+�?                         �?                                 �?
+�? ┌─────────────────────────────────────────────────────�?  �?
+�? �?             Transport Layer                         �?  �?
+�? �?        TCP Socket (Indy TIdTCPClient)               �?  �?
+�? └─────────────────────────────────────────────────────�?  �?
+└────────────────────────────────────────────────────────────�?
 ```
 
 **Packet Structure:**
@@ -208,33 +208,33 @@ Network Layer:     IPv4 / IPv6
 ### 4. Connection Management
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│              TConnectionManager                             │
-├────────────────────────────────────────────────────────────┤
-│                                                             │
-│  Device Discovery                                           │
-│  ┌────────────────────────────────────────────────────┐    │
-│  │ Syncthing Discovery ────▶ Device Registry          │    │
-│  └────────────────────────────────────────────────────┘    │
-│                          │                                  │
-│  Connection Strategy                                        │
-│  ┌────────────────────────────────────────────────────┐    │
-│  │ 1. Try TCP Direct (same LAN)                        │    │
-│  │    ├─ Success → ctTCPDirect                         │    │
-│  │    └─ Fail → Try WebRTC                             │    │
-│  │ 2. Try WebRTC Relay                                 │    │
-│  │    ├─ Success → ctWebRTC                            │    │
-│  │    └─ Fail → Use Syncthing                          │    │
-│  │ 3. Fallback to Syncthing Relay                      │    │
-│  │    └─ ctSyncthing                                   │    │
-│  └────────────────────────────────────────────────────┘    │
-│                                                             │
-│  Connection Pool                                            │
-│  ┌────────────────────────────────────────────────────┐    │
-│  │ FDevices: TDictionary<DeviceID, TDeviceInfo>       │    │
-│  │ FConnections: TDictionary<DeviceID, TConnectionType>│   │
-│  └────────────────────────────────────────────────────┘    │
-└────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────�?
+�?             TConnectionManager                             �?
+├────────────────────────────────────────────────────────────�?
+�?                                                            �?
+�? Device Discovery                                           �?
+�? ┌────────────────────────────────────────────────────�?   �?
+�? �?Syncthing Discovery ────�?Device Registry          �?   �?
+�? └────────────────────────────────────────────────────�?   �?
+�?                         �?                                 �?
+�? Connection Strategy                                        �?
+�? ┌────────────────────────────────────────────────────�?   �?
+�? �?1. Try TCP Direct (same LAN)                        �?   �?
+�? �?   ├─ Success �?ctTCPDirect                         �?   �?
+�? �?   └─ Fail �?Try WebRTC                             �?   �?
+�? �?2. Try WebRTC Relay                                 �?   �?
+�? �?   ├─ Success �?ctWebRTC                            �?   �?
+�? �?   └─ Fail �?Use Syncthing                          �?   �?
+�? �?3. Fallback to Syncthing Relay                      �?   �?
+�? �?   └─ ctSyncthing                                   �?   �?
+�? └────────────────────────────────────────────────────�?   �?
+�?                                                            �?
+�? Connection Pool                                            �?
+�? ┌────────────────────────────────────────────────────�?   �?
+�? �?FDevices: TDictionary<DeviceID, TDeviceInfo>       �?   �?
+�? �?FConnections: TDictionary<DeviceID, TConnectionType>�?  �?
+�? └────────────────────────────────────────────────────�?   �?
+└────────────────────────────────────────────────────────────�?
 ```
 
 ---
@@ -271,35 +271,35 @@ Network Layer:     IPv4 / IPv6
 
 **Transfer State Machine:**
 ```
-         ┌─────────┐
-         │  Idle   │
-         └────┬────┘
-              │ Connect
-              ▼
-         ┌─────────┐
-    ┌────│Connecting│────┐
-    │    └────┬────┘    │
-    │         │ Success  │ Fail
-    │         ▼          ▼
-    │    ┌─────────┐ ┌─────────┐
-    │    │Handshake│ │  Error  │
-    │    └────┬────┘ └─────────┘
-    │         │ Ack
-    │         ▼
-    │    ┌─────────┐
-    │    │Transferring│◀─────────┐
-    │    └────┬────┘             │
-    │         │                   │ Resume
-    │    ┌────┴────┐              │
-    │    │         │              │
-    │    ▼         ▼              │
-    │ ┌─────────┐ ┌─────────┐     │
-    │ │Complete │ │ Paused  │─────┘
-    │ └─────────┘ └─────────┘
-    │
-    └──────────▶ Cancel ──▶ ┌─────────┐
-                            │Cancelled│
-                            └─────────┘
+         ┌─────────�?
+         �? Idle   �?
+         └────┬────�?
+              �?Connect
+              �?
+         ┌─────────�?
+    ┌────│Connecting│────�?
+    �?   └────┬────�?   �?
+    �?        �?Success  �?Fail
+    �?        �?         �?
+    �?   ┌─────────�?┌─────────�?
+    �?   │Handshake�?�? Error  �?
+    �?   └────┬────�?└─────────�?
+    �?        �?Ack
+    �?        �?
+    �?   ┌─────────�?
+    �?   │Transferring│◀─────────�?
+    �?   └────┬────�?            �?
+    �?        �?                  �?Resume
+    �?   ┌────┴────�?             �?
+    �?   �?        �?             �?
+    �?   �?        �?             �?
+    �?┌─────────�?┌─────────�?    �?
+    �?│Complete �?�?Paused  │─────�?
+    �?└─────────�?└─────────�?
+    �?
+    └──────────�?Cancel ──�?┌─────────�?
+                            │Cancelled�?
+                            └─────────�?
 ```
 
 ---
@@ -309,84 +309,84 @@ Network Layer:     IPv4 / IPv6
 ### Quick Share Flow
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│ SENDER                                                        │
-│                                                               │
-│  User selects file                                            │
-│       │                                                       │
-│       ▼                                                       │
-│  QuickShareManager.SendFile()                                 │
-│       │                                                       │
-│       ▼                                                       │
-│  Enqueue with priority                                        │
-│       │                                                       │
-│       ▼                                                       │
-│  Queue Thread picks item                                      │
-│       │                                                       │
-│       ▼                                                       │
-│  Copy to Syncthing QuickShare folder                         │
-│       │                                                       │
-│       ▼                                                       │
-│  Syncthing syncs to remote device                            │
-└──────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌──────────────────────────────────────────────────────────────┐
-│ RECEIVER                                                      │
-│                                                               │
-│  Watch Thread detects new file                                │
-│       │                                                       │
-│       ▼                                                       │
-│  Parse .quicktext or copy file                               │
-│       │                                                       │
-│       ▼                                                       │
-│  Create TQuickShareItem                                       │
-│       │                                                       │
-│       ▼                                                       │
-│  Add to ReceivedItems                                         │
-│       │                                                       │
-│       ▼                                                       │
-│  Fire OnReceived callback                                     │
-│       │                                                       │
-│       ▼                                                       │
-│  UI displays notification                                     │
-└──────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────�?
+�?SENDER                                                        �?
+�?                                                              �?
+�? User selects file                                            �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? QuickShareManager.SendFile()                                 �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Enqueue with priority                                        �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Queue Thread picks item                                      �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Copy to Syncthing QuickShare folder                         �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Syncthing syncs to remote device                            �?
+└──────────────────────────────────────────────────────────────�?
+                              �?
+                              �?
+┌──────────────────────────────────────────────────────────────�?
+�?RECEIVER                                                      �?
+�?                                                              �?
+�? Watch Thread detects new file                                �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Parse .quicktext or copy file                               �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Create TQuickShareItem                                       �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Add to ReceivedItems                                         �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? Fire OnReceived callback                                     �?
+�?      �?                                                      �?
+�?      �?                                                      �?
+�? UI displays notification                                     �?
+└──────────────────────────────────────────────────────────────�?
 ```
 
 ### Screen Share Flow
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│ SERVER (Broadcaster)                                             │
-│                                                                  │
-│  ┌──────────┐     ┌──────────┐     ┌──────────┐                 │
-│  │ Capture  │────▶│  Encode  │────▶│  Send    │                 │
-│  │ Screen   │     │  JPEG    │     │  Frame   │                 │
-│  └──────────┘     └──────────┘     └──────────┘                 │
-│       │                │                │                        │
-│       │ 30 FPS         │ Quality        │ TCP/WebRTC            │
-│       │ Timer          │ Adaptive       │                        │
-│       ▼                ▼                ▼                        │
-│  GDI BitBlt      Turbo JPEG       Socket Send                   │
-│  or DXGI         Compression      Buffer Queue                   │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              │ Network
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ CLIENT (Viewer)                                                  │
-│                                                                  │
-│  ┌──────────┐     ┌──────────┐     ┌──────────┐                 │
-│  │ Receive  │────▶│  Decode  │────▶│  Display │                 │
-│  │  Frame   │     │  JPEG    │     │  Image   │                 │
-│  └──────────┘     └──────────┘     └──────────┘                 │
-│       │                │                │                        │
-│       │ Async          │ Turbo JPEG     │ TImage.Bitmap         │
-│       │ Read           │                │                        │
-│       ▼                ▼                ▼                        │
-│  Socket Recv      Decompress       FMX Painting                 │
-│  Background       to TBitmap       Main Thread                   │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────�?
+�?SERVER (Broadcaster)                                             �?
+�?                                                                 �?
+�? ┌──────────�?    ┌──────────�?    ┌──────────�?                �?
+�? �?Capture  │────▶│  Encode  │────▶│  Send    �?                �?
+�? �?Screen   �?    �? JPEG    �?    �? Frame   �?                �?
+�? └──────────�?    └──────────�?    └──────────�?                �?
+�?      �?               �?               �?                       �?
+�?      �?30 FPS         �?Quality        �?TCP/WebRTC            �?
+�?      �?Timer          �?Adaptive       �?                       �?
+�?      �?               �?               �?                       �?
+�? GDI BitBlt      Turbo JPEG       Socket Send                   �?
+�? or DXGI         Compression      Buffer Queue                   �?
+└─────────────────────────────────────────────────────────────────�?
+                              �?
+                              �?Network
+                              �?
+┌─────────────────────────────────────────────────────────────────�?
+�?CLIENT (Viewer)                                                  �?
+�?                                                                 �?
+�? ┌──────────�?    ┌──────────�?    ┌──────────�?                �?
+�? �?Receive  │────▶│  Decode  │────▶│  Display �?                �?
+�? �? Frame   �?    �? JPEG    �?    �? Image   �?                �?
+�? └──────────�?    └──────────�?    └──────────�?                �?
+�?      �?               �?               �?                       �?
+�?      �?Async          �?Turbo JPEG     �?TImage.Bitmap         �?
+�?      �?Read           �?               �?                       �?
+�?      �?               �?               �?                       �?
+�? Socket Recv      Decompress       FMX Painting                 �?
+�? Background       to TBitmap       Main Thread                   �?
+└─────────────────────────────────────────────────────────────────�?
 ```
 
 ---
@@ -394,33 +394,33 @@ Network Layer:     IPv4 / IPv6
 ## Threading Model
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                     Thread Architecture                          │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  Main Thread (VCL/FMX)                                          │
-│  ├── UI Event Loop                                               │
-│  ├── Form Rendering                                              │
-│  └── TThread.Queue callbacks                                     │
-│                                                                  │
-│  QuickShare Threads                                              │
-│  ├── Watch Thread: Directory monitoring                         │
-│  └── Queue Thread: Item processing                              │
-│                                                                  │
-│  Screen Share Threads                                            │
-│  ├── Capture Thread: Screen capture + encode                    │
-│  ├── Send Thread: Frame transmission                            │
-│  └── Receive Thread: Frame reception + decode                   │
-│                                                                  │
-│  Transfer Threads                                                │
-│  ├── Download Workers (4-8): Parallel chunk download            │
-│  └── Upload Workers: File upload                                │
-│                                                                  │
-│  Utility Threads                                                 │
-│  ├── Thumbnail Worker: Async thumbnail generation               │
-│  └── Syncthing Monitor: API polling                             │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────�?
+�?                    Thread Architecture                          �?
+├─────────────────────────────────────────────────────────────────�?
+�?                                                                 �?
+�? Main Thread (VCL/FMX)                                          �?
+�? ├── UI Event Loop                                               �?
+�? ├── Form Rendering                                              �?
+�? └── TThread.Queue callbacks                                     �?
+�?                                                                 �?
+�? QuickShare Threads                                              �?
+�? ├── Watch Thread: Directory monitoring                         �?
+�? └── Queue Thread: Item processing                              �?
+�?                                                                 �?
+�? Screen Share Threads                                            �?
+�? ├── Capture Thread: Screen capture + encode                    �?
+�? ├── Send Thread: Frame transmission                            �?
+�? └── Receive Thread: Frame reception + decode                   �?
+�?                                                                 �?
+�? Transfer Threads                                                �?
+�? ├── Download Workers (4-8): Parallel chunk download            �?
+�? └── Upload Workers: File upload                                �?
+�?                                                                 �?
+�? Utility Threads                                                 �?
+�? ├── Thumbnail Worker: Async thumbnail generation               �?
+�? └── Syncthing Monitor: API polling                             �?
+�?                                                                 �?
+└─────────────────────────────────────────────────────────────────�?
 ```
 
 **Thread Safety:**
@@ -517,14 +517,14 @@ end;
 
 ## Configuration
 
-### Storage: UniBase ConfigDB (SQLite)
+### Storage: DeepBase ConfigDB (SQLite)
 
-All configuration is persisted via UniBase ConfigDB. Key configuration groups:
+All configuration is persisted via DeepBase ConfigDB. Key configuration groups:
 
 | Group | Key Examples | Description |
 |-------|-------------|-------------|
 | device | name, id | Device identity |
-| quickshare | storagePath, maxHistoryItems, maxFileSizeMB | QuickShare settings |
+| quickshare | storagePath, maxHiDeepDeepDeepDeepDeepStoryItems, maxFileSizeMB | QuickShare settings |
 | screenshare | defaultFPS, defaultQuality, maxViewers | Screen share defaults |
 | transfer | chunkSizeKB, parallelThreads, timeout | Transfer tuning |
 | syncthing | apiPort, syncPort | Syncthing ports |
@@ -543,8 +543,8 @@ All configuration is persisted via UniBase ConfigDB. Key configuration groups:
 | JPEG Codec | System.JPEG | Image compression |
 | Compression | System.ZLib | Data compression |
 | HTTP Client | Indy | Syncthing API |
-| Config/i18n/Logging | UniBase | Unified app framework |
-| Encryption | UniBase.Crypto, Windows CryptoAPI | AES-256, PBKDF2, DPAPI |
+| Config/i18n/Logging | DeepBase | Unified app framework |
+| Encryption | DeepBase.Crypto, Windows CryptoAPI | AES-256, PBKDF2, DPAPI |
 
 ---
 
@@ -559,7 +559,7 @@ All configuration is persisted via UniBase ConfigDB. Key configuration groups:
 
 ---
 
-## Version History
+## Version HiDeepDeepDeepDeepDeepStory
 
 | Version | Date | Changes |
 |---------|------|---------|

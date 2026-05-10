@@ -246,7 +246,7 @@ begin
       BDCfg.SecretKey := JsonObj.GetValue<string>('secretKey', '');
       BDCfg.AccessToken := JsonObj.GetValue<string>('accessToken', '');
       BDCfg.RefreshToken := JsonObj.GetValue<string>('refreshToken', '');
-      BDCfg.RemotePath := JsonObj.GetValue<string>('remotePath', '/apps/OmniSync');
+      BDCfg.RemotePath := JsonObj.GetValue<string>('remotePath', '/apps/DeepSync');
       BDCfg.TimeoutSec := JsonObj.GetValue<Integer>('timeout', 30);
       Result := TBaiduPanClient.Create(BDCfg, True);
     end

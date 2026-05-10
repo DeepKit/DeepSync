@@ -1,4 +1,4 @@
-﻿unit uSyncthingAPI;
+unit uSyncthingAPI;
 
 interface
 
@@ -136,7 +136,7 @@ implementation
 
 uses
   System.IOUtils, System.NetEncoding, System.Variants, Xml.XMLDoc,
-  UniBase.Config, UniBase.i18n, uNetworkResilience, uStoragePaths;
+  DeepBase.Config, DeepBase.i18n, uNetworkResilience, uStoragePaths;
 
 const
   EVENT_POLL_INTERVAL_MS = 250;
@@ -551,9 +551,9 @@ begin
   ConfiguredConfigPath := '';
   try
     ConfiguredPath := ResolveOptionalPathFromRoot(
-      UniBase.Config.GetConfig('Syncthing.Path', ''));
+      DeepBase.Config.GetConfig('Syncthing.Path', ''));
     ConfiguredConfigPath := ResolveOptionalPathFromRoot(
-      UniBase.Config.GetConfig('Syncthing.ConfigPath', ''));
+      DeepBase.Config.GetConfig('Syncthing.ConfigPath', ''));
   except
   end;
 

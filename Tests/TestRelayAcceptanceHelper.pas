@@ -14,16 +14,16 @@ uses
   System.DateUtils, uSyncthingRelayProtocol, uStoragePaths;
 
 const
-  ENV_RELAY_URL = 'OMNISYNC_RELAY_URL';
-  ENV_RELAY_TARGET_DEVICE_ID = 'OMNISYNC_RELAY_TARGET_DEVICE_ID';
-  ENV_RELAY_CERT_FILE = 'OMNISYNC_RELAY_CERT_FILE';
-  ENV_RELAY_KEY_FILE = 'OMNISYNC_RELAY_KEY_FILE';
-  ENV_RELAY_CONFIG_PATH = 'OMNISYNC_RELAY_CONFIG_PATH';
-  ENV_RELAY_TIMEOUT_MS = 'OMNISYNC_RELAY_TIMEOUT_MS';
-  ENV_RELAY_LOG_PATH = 'OMNISYNC_RELAY_LOG_PATH';
-  ENV_RELAY_LOCAL_DEVICE_ID = 'OMNISYNC_RELAY_LOCAL_DEVICE_ID';
-  ENV_RELAY_PAYLOAD = 'OMNISYNC_RELAY_PAYLOAD';
-  ENV_RELAY_ACK_PAYLOAD = 'OMNISYNC_RELAY_ACK_PAYLOAD';
+  ENV_RELAY_URL = 'DeepSync_RELAY_URL';
+  ENV_RELAY_TARGET_DEVICE_ID = 'DeepSync_RELAY_TARGET_DEVICE_ID';
+  ENV_RELAY_CERT_FILE = 'DeepSync_RELAY_CERT_FILE';
+  ENV_RELAY_KEY_FILE = 'DeepSync_RELAY_KEY_FILE';
+  ENV_RELAY_CONFIG_PATH = 'DeepSync_RELAY_CONFIG_PATH';
+  ENV_RELAY_TIMEOUT_MS = 'DeepSync_RELAY_TIMEOUT_MS';
+  ENV_RELAY_LOG_PATH = 'DeepSync_RELAY_LOG_PATH';
+  ENV_RELAY_LOCAL_DEVICE_ID = 'DeepSync_RELAY_LOCAL_DEVICE_ID';
+  ENV_RELAY_PAYLOAD = 'DeepSync_RELAY_PAYLOAD';
+  ENV_RELAY_ACK_PAYLOAD = 'DeepSync_RELAY_ACK_PAYLOAD';
 
   DEFAULT_RELAY_ACCEPTANCE_TIMEOUT_MS = 60000;
   DEFAULT_RELAY_PAYLOAD = 'relay-acceptance-ping';
@@ -109,7 +109,7 @@ end;
 
 procedure TRelayAcceptanceRunner.PrintUsage;
 begin
-  System.Writeln('Usage: OmniSyncTests.exe --relay-acceptance listener|requester');
+  System.Writeln('Usage: DeepSyncTests.exe --relay-acceptance listener|requester');
   System.Writeln('Required env:');
   System.Writeln('  ' + ENV_RELAY_URL + '=relay://host:port/?id=...');
   System.Writeln('Requester also requires:');

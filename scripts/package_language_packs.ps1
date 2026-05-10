@@ -1,6 +1,6 @@
 param(
-    [string]$LangsDir = "D:\\_Progs\\02Business\\OmniSync\\langs",
-    [string]$OutRoot = "D:\\_Progs\\02Business\\OmniSync\\dist\\langs-packs"
+    [string]$LangsDir = "D:\\_Progs\\02Business\\DeepSync\\langs",
+    [string]$OutRoot = "D:\\_Progs\\02Business\\DeepSync\\dist\\langs-packs"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,14 +23,14 @@ Get-ChildItem -Path $LangsDir -Filter '*.ini' | Where-Object { $builtin -notcont
     New-Item -ItemType Directory -Force -Path $langOut | Out-Null
 
     $readme = @"
-OmniSync 语言包 - $code
+DeepSync 语言包 - $code
 ====================================
 
 文件：$($_.Name)
 安装：
-1) 关闭 OmniSync
-2) 将 $($_.Name) 复制到 OmniSync 安装目录下的 langs/ 目录（若不存在请新建）
-3) 启动 OmniSync，在 设置 → Language 中选择对应语言（或下次启动自动识别）
+1) 关闭 DeepSync
+2) 将 $($_.Name) 复制到 DeepSync 安装目录下的 langs/ 目录（若不存在请新建）
+3) 启动 DeepSync，在 设置 → Language 中选择对应语言（或下次启动自动识别）
 
 说明：
 - 缺失的键会回退到英文(en-US)
@@ -50,7 +50,7 @@ OmniSync 语言包 - $code
     Copy-Item -Path $readmePath -Destination (Join-Path $tempDir 'README.txt')
 
     # 压缩
-    $zipPath = Join-Path $langOut ("OmniSync-$code.zip")
+    $zipPath = Join-Path $langOut ("DeepSync-$code.zip")
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Compress-Archive -Path (Join-Path $tempDir '*') -DestinationPath $zipPath -Force
 

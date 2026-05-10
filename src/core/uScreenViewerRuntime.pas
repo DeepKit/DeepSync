@@ -43,7 +43,7 @@ type
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
 
 constructor TScreenViewerRuntime.Create;
 begin

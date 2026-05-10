@@ -1,4 +1,4 @@
-﻿unit uSingleInstance;
+unit uSingleInstance;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -10,7 +10,7 @@ uses
   Winapi.Windows, Winapi.Messages, TlHelp32, System.SysUtils;
 
 const
-  MUTEX_NAME = 'OmniSync_SingleInstance_Mutex';
+  MUTEX_NAME = 'DeepSync_SingleInstance_Mutex';
   WM_SHOW_MAINFORM = WM_USER + 200;  // 与 uTrayIcon 中定义一致
 
 type

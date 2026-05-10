@@ -4,7 +4,7 @@ unit uThumbnailGenerator;
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
 {*******************************************************************************
-  OmniSync - Thumbnail Generator
+  DeepSync - Thumbnail Generator
   
   为快传文件列表生成缩略图预览：
   - 图片文件 (BMP/JPG/PNG/GIF/WebP)
@@ -149,7 +149,7 @@ begin
   if ACacheDir <> '' then
     FCacheDir := ACacheDir
   else
-    FCacheDir := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetCachePath, 'OmniSync' + PathDelim + 'thumbnails');
+    FCacheDir := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetCachePath, 'DeepSync' + PathDelim + 'thumbnails');
   
   if not TDirectory.Exists(FCacheDir) then
     TDirectory.CreateDirectory(FCacheDir);

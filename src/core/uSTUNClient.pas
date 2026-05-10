@@ -70,7 +70,7 @@ const
 implementation
 
 uses
-  IdStack, UniBase.i18n;
+  IdStack, DeepBase.i18n;
 
 constructor TSTUNClient.Create;
 begin

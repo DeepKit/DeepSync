@@ -2,8 +2,8 @@
 # This script translates zh-CN.ini to all target languages
 
 param(
-    [string]$SourceIni = "D:\_Progs\02Business\OmniSync\langs\zh-CN.ini",
-    [string]$OutputDir = "D:\_Progs\02Business\OmniSync\langs"
+    [string]$SourceIni = "D:\_Progs\02Business\DeepSync\langs\zh-CN.ini",
+    [string]$OutputDir = "D:\_Progs\02Business\DeepSync\langs"
 )
 
 $ErrorActionPreference = 'Continue'
@@ -89,7 +89,7 @@ function Convert-IniFile {
     $date = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     
     # Header
-    [void]$result.Add("; OmniSync $langName Language File")
+    [void]$result.Add("; DeepSync $langName Language File")
     [void]$result.Add("; Language: $langName")
     [void]$result.Add("; Encoding: UTF-8")
     [void]$result.Add("; Generated: $date (Machine Translated)")
@@ -101,7 +101,7 @@ function Convert-IniFile {
     
     foreach ($line in $lines) {
         # Skip original header
-        if ($line -match '^;\s*(OmniSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
+        if ($line -match '^;\s*(DeepSync|Language:|Encoding:|Generated:|NOTE:)') { continue }
         
         # Keep comments, sections, empty lines
         if ($line -match '^\s*;' -or $line -match '^\s*\[' -or [string]::IsNullOrWhiteSpace($line)) {
@@ -136,7 +136,7 @@ function Convert-IniFile {
 # Main
 Add-Type -AssemblyName System.Web
 
-Write-Host "=== OmniSync Multi-Language Translation ===" -ForegroundColor Cyan
+Write-Host "=== DeepSync Multi-Language Translation ===" -ForegroundColor Cyan
 Write-Host "Source: $SourceIni (zh-CN)"
 Write-Host "Output: $OutputDir"
 Write-Host "Languages: $($languages.Count)"

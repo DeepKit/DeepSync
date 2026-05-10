@@ -35,3 +35,32 @@
 
 - DeepSync 有独立 git 仓库，分支和 tag 已正确创建
 - compile_check.bat / compile_test.bat 等脚本未更新（非主要编译入口，保留原样）
+
+
+---
+
+## DeepBase 13.1 集成记录（2026-05-10）
+
+### 集成状态
+
+- **DeepBase 分支**：`upgrade/delphi-13`
+- **DeepBase commit**：`68356aa` (HEAD)
+- **Delphi 版本**：13.1 Florence / BDS 37.0
+- **编译结果**：✅ 成功
+- **输出 exe**：`bin\Win64\Release\DeepSync.exe` (26MB)
+- **编译行数**：90,535 行
+- **编译耗时**：5.33 秒
+
+### 修改过的文件
+
+- `DeepSync/DeepSync.dproj` — Search Path 新增 `..\DeepBase\TestResults\dcu64` 和 `dcp64` 优先查找；新增 `..\DeepBase\Features` 目录
+
+### 无 DeepBase 断链
+
+所有 `uses DeepBase.*` 正确解析。
+
+### 仍需人工确认
+
+- [ ] 冒烟测试：启动 DeepSync.exe 验证同步功能
+- [ ] Agent / ScreenAgent 两个子项目编译
+- [ ] Win32 平台编译

@@ -2,7 +2,7 @@ $env:GIT_TERMINAL_PROMPT = "0"
 $env:GCM_INTERACTIVE = "never"
 $env:GIT_PAGER = "cat"
 
-Set-Location "D:\_Progs\02Business\OmniSync"
+Set-Location "D:\_Progs\02Business\DeepSync"
 
 Write-Host "Pushing tag v1.1.1..."
 $p = Start-Process -FilePath "git" `

@@ -317,7 +317,7 @@ uses
   System.JSON, System.IOUtils, System.StrUtils,
   uScreenShareProtocol, uSyncthingRelay, uSyncScreenShare, uScreenShareServer,
   uScreenCapture, uAudioCapture, uSyncthingAPI, uSyncthingModels, uP2PConnection,
-  UniBase.i18n,
+  DeepBase.i18n,
   TestScreenShareBridgeProcessHelper;
 
 function AcquireFreeTcpPort: Word;
@@ -1812,8 +1812,7 @@ begin
     Packet1 := Builder.BuildKeyFrame(Data1);
     Packet2 := Builder.BuildAudioPacket(Data2);
     
-    // 一次性添加两个包的数据
-    Parser.AddData(Packet1);
+    // 一次性添加两个包的数�?    Parser.AddData(Packet1);
     Parser.AddData(Packet2);
     
     Count := 0;
@@ -1921,8 +1920,7 @@ begin
     SetLength(Data, 100);
     Packet := Builder.BuildKeyFrame(Data);
     
-    // 只添加一半数据
-    var HalfPacket: TBytes;
+    // 只添加一半数�?    var HalfPacket: TBytes;
     SetLength(HalfPacket, Length(Packet) div 2);
     Move(Packet[0], HalfPacket[0], Length(HalfPacket));
     
@@ -2024,7 +2022,7 @@ begin
       Assert.IsNotNull(Stream, 'Stream should not be nil');
       Assert.IsTrue(Stream.Size > 0, 'Stream should have data');
       
-      // 检查 JPEG 魔数
+      // 检�?JPEG 魔数
       Stream.Position := 0;
       var Magic: Word;
       Stream.ReadBuffer(Magic, 2);
@@ -2046,12 +2044,10 @@ begin
   try
     Capture.SetCaptureFullScreen;
     
-    // 低质量
-    Capture.JPEGQuality := 20;
+    // 低质�?    Capture.JPEGQuality := 20;
     StreamLow := Capture.CaptureToJPEG;
     
-    // 高质量
-    Capture.JPEGQuality := 90;
+    // 高质�?    Capture.JPEGQuality := 90;
     StreamHigh := Capture.CaptureToJPEG;
     
     try
@@ -2251,7 +2247,7 @@ begin
   try
     ConnectionsServer.Start;
 
-    ConfigDir := CreateTempTestDir('omnisync-device-list-fallback');
+    ConfigDir := CreateTempTestDir('DeepSync-device-list-fallback');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-relay', 'Relay Device', RelayAddress);
 
     API := TSyncthingAPI.Create(ConnectionsServer.BaseURL, 'test-key');
@@ -2303,7 +2299,7 @@ begin
     ConnectionsServer.Start;
     ConnectionsServer.SetConnection('device-relay', '', True, False);
 
-    ConfigDir := CreateTempTestDir('omnisync-device-address-fallback');
+    ConfigDir := CreateTempTestDir('DeepSync-device-address-fallback');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-relay', 'Relay Device', RelayAddress);
 
     API := TSyncthingAPI.Create(ConnectionsServer.BaseURL, 'test-key');
@@ -2737,7 +2733,7 @@ begin
     ViewerConnectionsServer.Start;
 
     RelayAddress := Format('relay://127.0.0.1:%d/?insecure=1', [RelayServer.Port]);
-    ConfigDir := CreateTempTestDir('omnisync-relay-config');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-config');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-viewer', 'Viewer', RelayAddress);
     ViewerConnectionsServer.SetConnection('device-listener', RelayAddress, True, False);
 
@@ -2840,7 +2836,7 @@ begin
 
     RelayAddress := Format('relay://127.0.0.1:%d/?insecure=1', [RelayServer.Port]);
     BroadcasterConnectionsServer.SetConnection('device-listener', RelayAddress, True, False);
-    ConfigDir := CreateTempTestDir('omnisync-viewer-relay-config');
+    ConfigDir := CreateTempTestDir('DeepSync-viewer-relay-config');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-listener', 'Listener', RelayAddress);
 
     BroadcasterAPI := TSyncthingAPI.Create(BroadcasterConnectionsServer.BaseURL, 'test-key');
@@ -3015,7 +3011,7 @@ begin
     ConnectionsServer.SetConnection('device-listener',
       'relay://127.0.0.1:1/?tls=1&id=relay-prod', True, False);
 
-    ConfigDir := CreateTempTestDir('omnisync-relay-config-file');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-config-file');
     ConfigFile := TPath.Combine(ConfigDir, 'config.xml');
     TFile.WriteAllText(ConfigFile, '<configuration />', TEncoding.UTF8);
     TFile.WriteAllText(TPath.Combine(ConfigDir, 'cert.pem'), 'dummy-cert', TEncoding.UTF8);
@@ -3063,7 +3059,7 @@ begin
     ConnectionsServer.SetConnection('device-listener',
       'relay://relay.example.com:443/', True, False);
 
-    ConfigDir := CreateTempTestDir('omnisync-relay-missing-id');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-missing-id');
     TFile.WriteAllText(TPath.Combine(ConfigDir, 'cert.pem'), 'dummy-cert', TEncoding.UTF8);
     TFile.WriteAllText(TPath.Combine(ConfigDir, 'key.pem'), 'dummy-key', TEncoding.UTF8);
 
@@ -3113,7 +3109,7 @@ begin
     ConnectionsServer.SetConnection('device-listener',
       'relay://127.0.0.1:1/?tls=1', True, False);
 
-    ConfigDir := CreateTempTestDir('omnisync-relay-viewer-merge');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-viewer-merge');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-listener', 'Listener',
       'relay://127.0.0.1:1/?tls=1&id=relay-prod');
     TFile.WriteAllText(TPath.Combine(ConfigDir, 'cert.pem'), 'dummy-cert', TEncoding.UTF8);
@@ -3166,7 +3162,7 @@ begin
     ConnectionsServer.SetConnection('device-viewer',
       'relay://127.0.0.1:1/?tls=1', True, False);
 
-    ConfigDir := CreateTempTestDir('omnisync-relay-listener-merge');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-listener-merge');
     WriteSyncthingConfigWithRelayAddress(ConfigDir, 'device-viewer', 'Viewer',
       'relay://127.0.0.1:1/?tls=1&id=relay-prod');
     TFile.WriteAllText(TPath.Combine(ConfigDir, 'cert.pem'), 'dummy-cert', TEncoding.UTF8);
@@ -3218,7 +3214,7 @@ begin
       'relay://relay.example.com:443/?id=relay-prod', True, False);
 
     ViewerAPI := TSyncthingAPI.Create(ConnectionsServer.BaseURL, 'test-key');
-    ConfigDir := CreateTempTestDir('omnisync-relay-no-cert');
+    ConfigDir := CreateTempTestDir('DeepSync-relay-no-cert');
     ViewerAPI.ConfigPath := ConfigDir;
     Viewer := TSyncthingScreenShareBridge.Create(ViewerAPI);
     Viewer.LocalDeviceID := 'device-viewer';
@@ -3469,7 +3465,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.Start;
     ViewerConnectionsServer.Start;
@@ -3587,7 +3583,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.Start;
     ViewerConnectionsServer.Start;
@@ -3705,7 +3701,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     if not CurrentMachineHasNonLoopbackHostCandidate then
       Assert.Pass('Current machine does not expose a non-loopback host candidate; strict candidate filtering regression skipped');
@@ -3829,7 +3825,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DeliveryDelayMs := SIGNALING_DELAY_MS;
     SignalingServer.Start;
@@ -3950,7 +3946,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.AnswerDeliveryDelayMs := ANSWER_DELAY_MS;
     SignalingServer.Start;
@@ -4069,7 +4065,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropFirstAnswer := True;
     SignalingServer.Start;
@@ -4186,7 +4182,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropFirstOffer := True;
     SignalingServer.Start;
@@ -4305,7 +4301,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 2;
     SignalingServer.Start;
@@ -4424,7 +4420,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropAnswerCount := 2;
     SignalingServer.Start;
@@ -4545,7 +4541,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.FirstAnswerDeliveryDelayMs := FIRST_ANSWER_DELAY_MS;
     SignalingServer.Start;
@@ -4674,7 +4670,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.FirstOfferDeliveryDelayMs := FIRST_OFFER_DELAY_MS;
     SignalingServer.Start;
@@ -4803,7 +4799,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 1;
     SignalingServer.FirstAnswerDeliveryDelayMs := FIRST_ANSWER_DELAY_MS;
@@ -4933,7 +4929,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 1;
     SignalingServer.FirstOfferDeliveryDelayMs := FIRST_RETRIED_OFFER_DELAY_MS;
@@ -5064,7 +5060,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 1;
     SignalingServer.FirstOfferDeliveryDelayMs := FIRST_RETRIED_OFFER_DELAY_MS;
@@ -5193,7 +5189,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 4;
     SignalingServer.DropAnswerCount := 4;
@@ -5313,7 +5309,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 8;
     SignalingServer.DropAnswerCount := 8;
@@ -5433,7 +5429,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 12;
     SignalingServer.DropAnswerCount := 12;
@@ -5553,7 +5549,7 @@ begin
   HelperProcess.ProcessID := 0;
   HelperProcess.LogPath := '';
   FLogMessages := TStringList.Create;
-  HelperLogPath := CreateTempLogFilePath('OmniSync_ScreenShare_Helper');
+  HelperLogPath := CreateTempLogFilePath('DeepSync_ScreenShare_Helper');
   try
     SignalingServer.DropOfferCount := 16;
     SignalingServer.DropAnswerCount := 16;
@@ -5711,8 +5707,7 @@ var
 begin
   Share := TSyncScreenShare.Create(nil, ssmBroadcaster);
   try
-    // 测试默认值
-    Assert.AreEqual(15, Share.FrameRate, 'Default FrameRate should be 15');
+    // 测试默认�?    Assert.AreEqual(15, Share.FrameRate, 'Default FrameRate should be 15');
     Assert.AreEqual(60, Share.JPEGQuality, 'Default JPEGQuality should be 60');
     Assert.IsFalse(Share.AudioEnabled, 'AudioEnabled should be false by default');
     

@@ -108,8 +108,8 @@ uses
   Winapi.Windows,
   {$ENDIF}
   System.DateUtils,
-  UniBase.Manager,
-  UniBase.Config,
+  DeepBase.Manager,
+  DeepBase.Config,
   uLogger;
 
 constructor TAgentHost.Create;
@@ -120,7 +120,7 @@ begin
   FStopRequested := 0;
   FStartedAt := Now;
   FTaskManager := nil;
-  DataRoot := GetUniBaseDataPath;
+  DataRoot := GetDeepBaseDataPath;
   FSnapshotStore := TAgentSnapshotStore.Create(DataRoot);
   FSnapshotThread := nil;
   FSnapshotWakeEvent := TEvent.Create(nil, True, False, '');
@@ -435,7 +435,7 @@ end;
 procedure TAgentHost.EnsureTaskManager;
 var
   DataRoot: string;
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   LangMode: string;
   Lang: string;
 begin
@@ -447,7 +447,7 @@ begin
     if Assigned(FTaskManager) then
       Exit;
 
-    UB := UniBase.Manager.UniBase;
+    UB := DeepBase.Manager.DeepBase;
     if Assigned(UB) and not UB.IsInitialized then
     begin
       if UB.Initialize then
@@ -469,7 +469,7 @@ begin
       end;
     end;
 
-    DataRoot := GetUniBaseDataPath;
+    DataRoot := GetDeepBaseDataPath;
     FTaskManager := TTaskManager.Create(DataRoot, True);
     FTaskManager.DispatchLogOnMainThread := False;
     FTaskManager.OnTaskAdded := HandleTaskManagerChanged;

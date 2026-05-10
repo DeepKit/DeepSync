@@ -186,7 +186,7 @@ const
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
 
 function GetScreenShareServerTickCount: UInt64;
 begin

@@ -140,7 +140,7 @@ implementation
 
 uses
   FMX.Platform,
-  UniBase.i18n, UniBase.Config,
+  DeepBase.i18n, DeepBase.Config,
   uSyncthingModels;
 
 function GetScreenShareTickCount: UInt64;

@@ -11,10 +11,10 @@ uses
   System.JSON;
 
 const
-  OMNI_PIPE_AGENT_COMMAND = '\\.\pipe\OmniSync.Agent.Command';
-  OMNI_PIPE_AGENT_EVENTS = '\\.\pipe\OmniSync.Agent.Events';
-  OMNI_PIPE_SCREEN_COMMAND = '\\.\pipe\OmniSync.ScreenAgent.Command';
-  OMNI_PIPE_SCREEN_EVENTS = '\\.\pipe\OmniSync.ScreenAgent.Events';
+  OMNI_PIPE_AGENT_COMMAND = '\\.\pipe\DeepSync.Agent.Command';
+  OMNI_PIPE_AGENT_EVENTS = '\\.\pipe\DeepSync.Agent.Events';
+  OMNI_PIPE_SCREEN_COMMAND = '\\.\pipe\DeepSync.ScreenAgent.Command';
+  OMNI_PIPE_SCREEN_EVENTS = '\\.\pipe\DeepSync.ScreenAgent.Events';
 
   OMNI_IPC_TYPE_REQUEST = 'request';
   OMNI_IPC_TYPE_RESPONSE = 'response';

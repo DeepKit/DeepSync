@@ -1,4 +1,4 @@
-﻿unit uSettingsForm;
+unit uSettingsForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -202,7 +202,7 @@ uses
   {$IFDEF MSWINDOWS}
   , uAutoStart
   {$ENDIF}
-  , FMX.Platform, System.Rtti, UniBase.i18n, UniBase.Config, UniBase.Manager,
+  , FMX.Platform, System.Rtti, DeepBase.i18n, DeepBase.Config, DeepBase.Manager,
   FMX.DialogService;
 
 type
@@ -1518,7 +1518,7 @@ var
   Mode, Lang: string;
   I: Integer;
 begin
-  // 从 UniBase.Config 读取语言设置
+  // 从 DeepBase.Config 读取语言设置
   Mode := GetConfig('UI.LanguageMode', 'auto');
   Lang := GetConfig('UI.Language', 'zh-CN');
   
@@ -1606,7 +1606,7 @@ begin
   end;
   Config.QuickShare := QuickShareConfig;
   
-  // 保存到 UniBase 配置库
+  // 保存到 DeepBase 配置库
   Config.Save;
 
   if Assigned(FEditSyncthingPath) then
@@ -1677,14 +1677,14 @@ begin
   // 获取旧语言，用于检查是否需要重启提示
   OldLang := GetConfig('UI.Language', '');
   
-  // 保存到 UniBase.Config
+  // 保存到 DeepBase.Config
   SetConfig('UI.LanguageMode', NewMode);
   SetConfig('UI.Language', NewLang);
   
   // 如果语言改变，立即应用新语言
   if not SameText(OldLang, NewLang) then
   begin
-    UniBase.Manager.UniBase.I18n.CurrentLanguage := NewLang;
+    DeepBase.Manager.DeepBase.I18n.CurrentLanguage := NewLang;
     // 提示用户重启应用以完全应用新语言
     ShowMessage(T('Settings.LanguageChangeHint'));
   end;

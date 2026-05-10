@@ -1,4 +1,4 @@
-﻿unit uDatabaseConfig;
+unit uDatabaseConfig;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -6,7 +6,7 @@
 interface
 
 uses
-  System.SysUtils, System.IOUtils, UniBase.i18n, UniBase.Manager, UniBase.Config,
+  System.SysUtils, System.IOUtils, DeepBase.i18n, DeepBase.Manager, DeepBase.Config,
   uStoragePaths;
 
 type
@@ -57,16 +57,16 @@ end;
 
 class function TDatabaseConfig.GetDatabasePath: string;
 var
-  UB: TUniBaseManager;
+  UB: TDeepBaseManager;
   ExeName: string;
   ConfiguredPath: string;
 begin
   ExeName := TPath.GetFileNameWithoutExtension(GetProgramPath);
-  UB := UniBase.Manager.UniBase;
+  UB := DeepBase.Manager.DeepBase;
   if not Assigned(UB) then
-    raise Exception.Create('UniBase manager is unavailable');
+    raise Exception.Create('DeepBase manager is unavailable');
   if not UB.Initialize then
-    raise Exception.Create('UniBase init failed: ' + UB.LastError);
+    raise Exception.Create('DeepBase init failed: ' + UB.LastError);
 
   ConfiguredPath := Trim(GetConfig('DB2.Path', ''));
   if ConfiguredPath = '' then
@@ -75,7 +75,7 @@ begin
   if TPath.IsPathRooted(ConfiguredPath) then
     Result := ConfiguredPath
   else
-    Result := TPath.Combine(GetUniBaseRootPath(False), ConfiguredPath);
+    Result := TPath.Combine(GetDeepBaseRootPath(False), ConfiguredPath);
 end;
 
 end.

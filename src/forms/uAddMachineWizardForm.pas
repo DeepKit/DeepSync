@@ -54,7 +54,7 @@ type
 implementation
 
 uses
-  FMX.Platform, UniBase.i18n;
+  FMX.Platform, DeepBase.i18n;
 
 function Tr(const AKey, ADefault: string): string;
 begin
@@ -331,12 +331,12 @@ begin
     'Paste the remote Syncthing device ID');
   FPasteButton.Text := Tr('MachineWizard.PasteButton', 'Paste');
   FDeviceIDHint.Text := Tr('MachineWizard.DeviceIDHint',
-    'Paste the device ID from the other machine. OmniSync will write it to the local Syncthing config first.');
+    'Paste the device ID from the other machine. DeepSync will write it to the local Syncthing config first.');
   FDeviceNameLabel.Text := Tr('MachineWizard.DeviceNameLabel', 'Machine Name');
   FDeviceNameEdit.TextPrompt := Tr('MachineWizard.DeviceNamePrompt',
     'Optional. Leave empty to use the default name');
   FDeviceNameHint.Text := Tr('MachineWizard.DeviceNameHint',
-    'This name is only for easier recognition in the machine list. On finish, OmniSync will save the machine and test whether the local side can already see its connection state.');
+    'This name is only for easier recognition in the machine list. On finish, DeepSync will save the machine and test whether the local side can already see its connection state.');
   FBackButton.Text := Tr('Common.Back', 'Back');
   FNextButton.Text := Tr('Common.Next', 'Next');
   FCancelButton.Text := Tr('Common.Cancel', 'Cancel');
@@ -359,7 +359,7 @@ begin
   begin
     FStepBadge.Text := Tr('MachineWizard.StepTwo', 'Step 2 / 2');
     FSubtitleLabel.Text := TrFmt('MachineWizard.StepTwoHintFmt',
-      'Optionally name this machine. If left empty, OmniSync will use the default name "Device %s".',
+      'Optionally name this machine. If left empty, DeepSync will use the default name "Device %s".',
       [Copy(StringReplace(DeviceID, '-', '', [rfReplaceAll]), 1, 7)]);
     FBackButton.Visible := True;
     FNextButton.Text := Tr('MachineWizard.FinishAndTest', 'Finish and Test');

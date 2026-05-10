@@ -49,12 +49,12 @@ type
     /// <summary>
     /// 获取用户配置目录
     /// </summary>
-    class function GetConfigDir: string; deprecated 'Use uStoragePaths.GetUniBaseRootPath';
+    class function GetConfigDir: string; deprecated 'Use uStoragePaths.GetDeepBaseRootPath';
 
     /// <summary>
     /// 获取用户数据目录
     /// </summary>
-    class function GetDataDir: string; deprecated 'Use uStoragePaths.GetUniBaseDataPath';
+    class function GetDataDir: string; deprecated 'Use uStoragePaths.GetDeepBaseDataPath';
 
     /// <summary>
     /// 获取临时文件目录
@@ -64,7 +64,7 @@ type
     /// <summary>
     /// 获取应用程序日志目录
     /// </summary>
-    class function GetLogDir: string; deprecated 'Use uStoragePaths.GetUniBaseDataPath + logs subdirectory';
+    class function GetLogDir: string; deprecated 'Use uStoragePaths.GetDeepBaseDataPath + logs subdirectory';
 
     /// <summary>
     /// 获取用户主目录
@@ -74,7 +74,7 @@ type
     /// <summary>
     /// 获取应用程序缓存目录
     /// </summary>
-    class function GetCacheDir: string; deprecated 'Use UniBase paths';
+    class function GetCacheDir: string; deprecated 'Use DeepBase paths';
 
     /// <summary>
     /// 获取平台特定的路径分隔符
@@ -212,18 +212,18 @@ var
 begin
   HomePath := TPath.GetHomePath;
   {$IFDEF MSWINDOWS}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Roaming'), 'OmniSync');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Roaming'), 'DeepSync');
   {$ENDIF}
   {$IFDEF LINUX}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.config'), 'omnisync'), '');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.config'), 'deepsync'), '');
   {$ENDIF}
   {$IFDEF MACOS}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'Library'), 'Application Support'), 'OmniSync');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'Library'), 'Application Support'), 'DeepSync');
   {$ENDIF}
   {$IFNDEF MSWINDOWS}
   {$IFNDEF LINUX}
   {$IFNDEF MACOS}
-  Result := TPath.Combine(HomePath, '.omnisync');
+  Result := TPath.Combine(HomePath, '.deepsync');
   {$ENDIF}
   {$ENDIF}
   {$ENDIF}
@@ -235,10 +235,10 @@ var
 begin
   HomePath := TPath.GetHomePath;
   {$IFDEF MSWINDOWS}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Local'), 'OmniSync');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Local'), 'DeepSync');
   {$ENDIF}
   {$IFDEF LINUX}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.local'), 'share'), 'omnisync');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.local'), 'share'), 'deepsync');
   {$ENDIF}
   {$IFDEF MACOS}
   Result := GetConfigDir;
@@ -246,7 +246,7 @@ begin
   {$IFNDEF MSWINDOWS}
   {$IFNDEF LINUX}
   {$IFNDEF MACOS}
-  Result := TPath.Combine(TPath.Combine(HomePath, '.omnisync'), 'data');
+  Result := TPath.Combine(TPath.Combine(HomePath, '.deepsync'), 'data');
   {$ENDIF}
   {$ENDIF}
   {$ENDIF}
@@ -273,13 +273,13 @@ var
 begin
   HomePath := TPath.GetHomePath;
   {$IFDEF MSWINDOWS}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Local'), 'OmniSync'), 'cache');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'AppData'), 'Local'), 'DeepSync'), 'cache');
   {$ENDIF}
   {$IFDEF LINUX}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.cache'), 'omnisync'), '');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, '.cache'), 'deepsync'), '');
   {$ENDIF}
   {$IFDEF MACOS}
-  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'Library'), 'Caches'), 'OmniSync');
+  Result := TPath.Combine(TPath.Combine(TPath.Combine(HomePath, 'Library'), 'Caches'), 'DeepSync');
   {$ENDIF}
   {$IFNDEF MSWINDOWS}
   {$IFNDEF LINUX}

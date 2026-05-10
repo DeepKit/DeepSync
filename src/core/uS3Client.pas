@@ -14,7 +14,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Net.HttpClient,
   System.Net.URLClient, System.NetEncoding, System.Generics.Collections,
   System.Hash, System.DateUtils, Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows,
-  UniBase.Crypto, UniBase.Config,
+  DeepBase.Crypto, DeepBase.Config,
   uCloudStorageInterface, uLogger;
 
 type
@@ -152,7 +152,7 @@ implementation
 
 uses
   System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults,
-  UniBase.Security;
+  DeepBase.Security;
 
 const
   AWS_ALGORITHM = 'AWS4-HMAC-SHA256';
@@ -201,7 +201,7 @@ begin
   end;
 end;
 
-{ AES-256 portable encryption helpers using UniBase.Crypto }
+{ AES-256 portable encryption helpers using DeepBase.Crypto }
 
 function AesEncryptString(const APlaintext, AKey: string): TBytes;
 var

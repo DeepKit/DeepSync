@@ -9,8 +9,8 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
   System.JSON, System.DateUtils, System.SyncObjs, System.Types, System.StrUtils,
   System.NetEncoding,
-  UniBase.i18n, UniBase.Manager, UniBase.MRU, UniBase.Types,
-  uSyncthingAPI, uSyncthingModels, uOmniSyncUnlock, uSoundNotification, uAppConfig,
+  DeepBase.i18n, DeepBase.Manager, DeepBase.MRU, DeepBase.Types,
+  uSyncthingAPI, uSyncthingModels, uDeepSyncUnlock, uSoundNotification, uAppConfig,
   uQuickShareCrypto;
 
 const
@@ -412,7 +412,7 @@ begin
   // 文件大小检测：根据解锁状态判断是否超限
   try
     var Size := TFile.GetSize(FilePath);
-    if OmniSyncUnlock.IsFileSizeExceeded(Size) then
+    if DeepSyncUnlock.IsFileSizeExceeded(Size) then
     begin
       DoError(TFmt('QuickShare.FileTooLarge', [Size / (1024 * 1024)]));
       Exit;
@@ -1114,7 +1114,7 @@ begin
   FLock.Enter;
   try
     // 根据解锁状态限制返回的历史记录数量
-    Limit := OmniSyncUnlock.GetHistoryLimit;
+    Limit := DeepSyncUnlock.GetHistoryLimit;
     Count := FReceivedItems.Count;
     if Count > Limit then
       Count := Limit;
@@ -1146,7 +1146,7 @@ function TQuickShareManager.DeleteHistoryItem(const AID: string): Boolean;
 var
   I: Integer;
   FilePath, FileName: string;
-  MRU: TUniBaseMRU;
+  MRU: TDeepBaseMRU;
 begin
   Result := False;
   if AID = '' then
@@ -1179,7 +1179,7 @@ begin
   if Result then
   begin
     try
-      MRU := UniBase.Manager.UniBase().MRU;
+      MRU := DeepBase.Manager.DeepBase().MRU;
       if MRU <> nil then
         MRU.RemoveMRU(MRU_CATEGORY_RECEIVED, AID);
     except
@@ -1249,7 +1249,7 @@ end;
 
 procedure TQuickShareManager.ClearHistory;
 var
-  MRU: TUniBaseMRU;
+  MRU: TDeepBaseMRU;
 begin
   // Drain pending callbacks first to prevent use-after-free
   FFlushLock.Enter;
@@ -1271,7 +1271,7 @@ begin
   
   // 清空 MRU 中的历史记录
   try
-    MRU := UniBase.Manager.UniBase().MRU;
+    MRU := DeepBase.Manager.DeepBase().MRU;
     if MRU <> nil then
     begin
       MRU.ClearMRU(MRU_CATEGORY_RECEIVED);
@@ -1312,7 +1312,7 @@ end;
 
 procedure TQuickShareManager.SaveHistoryToMRU(Item: TQuickShareItem);
 var
-  MRU: TUniBaseMRU;
+  MRU: TDeepBaseMRU;
   Category: string;
   ItemKey, DisplayName: string;
   JSON: TJSONObject;
@@ -1320,7 +1320,7 @@ begin
   if Item = nil then Exit;
   
   try
-    MRU := UniBase.Manager.UniBase().MRU;
+    MRU := DeepBase.Manager.DeepBase().MRU;
     if MRU = nil then Exit;
     
     // 确定类别
@@ -1411,7 +1411,7 @@ procedure TQuickShareManager.LoadHistoryFromMRU;
   end;
 
 var
-  MRU: TUniBaseMRU;
+  MRU: TDeepBaseMRU;
   MRUItems: TMRUItemArray;
   LMRUItem: TMRUItem;
   LJSON: TJSONObject;
@@ -1420,11 +1420,11 @@ var
   LJSONValue: TJSONValue;
 begin
   try
-    MRU := UniBase.Manager.UniBase().MRU;
+    MRU := DeepBase.Manager.DeepBase().MRU;
     if MRU = nil then Exit;
     
     // 根据解锁状态限制加载的历史记录数量
-    Limit := OmniSyncUnlock.GetHistoryLimit;
+    Limit := DeepSyncUnlock.GetHistoryLimit;
     
     // 加载接收的历史
     MRUItems := MRU.GetMRUItems(MRU_CATEGORY_RECEIVED, Limit);

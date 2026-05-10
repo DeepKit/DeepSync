@@ -1,7 +1,7 @@
 unit uTCPTransfer;
 
 {*******************************************************************************
-  OmniSync - TCP Chunked File Transfer
+  DeepSync - TCP Chunked File Transfer
   
   实现分块文件传输：
   - 64KB 分块传输
@@ -151,7 +151,7 @@ type
 implementation
 
 uses
-  UniBase.i18n, uStoragePaths;
+  DeepBase.i18n, uStoragePaths;
 
 { TTransferTask }
 
@@ -624,7 +624,7 @@ begin
   FServer.OnExecute := ServerExecute;
   FTasks := TObjectDictionary<TGUID, TTransferTask>.Create([doOwnsValues]);
   FTasksLock := TCriticalSection.Create;
-  FSaveDirectory := GetUniBaseDataPath;
+  FSaveDirectory := GetDeepBaseDataPath;
 end;
 
 destructor TTCPFileReceiver.Destroy;

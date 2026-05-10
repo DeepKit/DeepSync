@@ -1,8 +1,8 @@
-# CI/CD Automation Setup
+﻿# CI/CD Automation Setup
 
 ## Overview
 
-This directory contains GitHub Actions workflows for automated building, testing, and releasing of OmniSync.
+This directory contains GitHub Actions workflows for automated building, testing, and releasing of DeepSync.
 
 ## Prerequisites
 
