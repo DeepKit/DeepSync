@@ -1,4 +1,4 @@
-ï»¿# WARP.md
+# WARP.md
 
 This file provides guidance to WARP (warp.dev) when working with code in this repository.
 
@@ -7,14 +7,14 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 DeepSync is a Windows-focused, Delphi-based file synchronization suite built on top of the mature `syncLocal` engine and expanded with a cross-platform FMX UI and optional P2P screen-sharing.
 
 Key pieces:
-- **FMX desktop app (`DeepSync.dpr` at repo root)** ï¿½?Main GUI application (`src/forms/uMainForm.pas`, `src/frames/*`, `src/core/*`) that manages sync tasks, integrates with Syncthing, exposes quick file sharing, and screen sharing.
-- **Core sync engine (`uSync*`, `uFile*`, `uWebDAV*`, etc.)** ï¿½?VCL-style units at repo root implementing scanning, comparison, copying, delayed delete/recycle, WebDAV sync, path security, credential storage, logging, performance monitoring, and exception handling. These are consumed by both the legacy `syncLocal` app and the FMX DeepSync frontend via `uTaskManager`.
-- **Syncthing integration (`src/core/uSyncthing*.pas`)** ï¿½?Wraps the Syncthing process and REST API to provide device and folder management and remote-sync capabilities.
-- **QuickShare & screen sharing (`src/core/uQuickShare*`, `src/core/uScreenShare*`, `src/forms/uQuickShareForm.pas`, `uScreenShareForm.pas`, `uScreenViewerForm.pas`)** ï¿½?Local quick-send flows and screen-sharing features that reuse the sync engine for data transfer and can also leverage a WebRTC path.
-- **WebRTC layer (`webrtc/js/*.js`, `scripts/signaling_server.py`)** ï¿½?Browser-based WebRTC frontend (embedded via WebView2) plus a small Python signaling server, used for P2P screen broadcasting and viewing.
-- **Tests (`tests/*.pas`, `tests/DeepSyncTests.dpr`)** ï¿½?DUnitX test runner plus focused unit tests around logging, atomic writes, TaskManager behavior, UI-related DTOs, and screen sharing. NUnit XML output is written to `tests/dunitx-results.xml`.
-- **FMX prototype under `DeepSync/`** ï¿½?Earlier cross-platform DeepSync project with its own `DeepSync.dpr` and `src/` tree. It mirrors the main appâ€™s structure and is useful as reference, but the primary shipping app and build script target the root-level `DeepSync.dpr`.
-- **Documentation (`docs/*.md`)** ï¿½?`docs/hiDeepDeepDeepDeepDeepStory.md` and `docs/tasks.md` describe the phased development, list major subsystems (sync engine, WebDAV, logging, exception framework, WebDAV resume, secure strings, i18n, performance monitor, etc.), and are the best entry point to understand past decisions and completed work.
+- **FMX desktop app (`DeepSync.dpr` at repo root)** ??Main GUI application (`src/forms/uMainForm.pas`, `src/frames/*`, `src/core/*`) that manages sync tasks, integrates with Syncthing, exposes quick file sharing, and screen sharing.
+- **Core sync engine (`uSync*`, `uFile*`, `uWebDAV*`, etc.)** ??VCL-style units at repo root implementing scanning, comparison, copying, delayed delete/recycle, WebDAV sync, path security, credential storage, logging, performance monitoring, and exception handling. These are consumed by both the legacy `syncLocal` app and the FMX DeepSync frontend via `uTaskManager`.
+- **Syncthing integration (`src/core/uSyncthing*.pas`)** ??Wraps the Syncthing process and REST API to provide device and folder management and remote-sync capabilities.
+- **QuickShare & screen sharing (`src/core/uQuickShare*`, `src/core/uScreenShare*`, `src/forms/uQuickShareForm.pas`, `uScreenShareForm.pas`, `uScreenViewerForm.pas`)** ??Local quick-send flows and screen-sharing features that reuse the sync engine for data transfer and can also leverage a WebRTC path.
+- **WebRTC layer (`webrtc/js/*.js`, `scripts/signaling_server.py`)** ??Browser-based WebRTC frontend (embedded via WebView2) plus a small Python signaling server, used for P2P screen broadcasting and viewing.
+- **Tests (`tests/*.pas`, `tests/DeepSyncTests.dpr`)** ??DUnitX test runner plus focused unit tests around logging, atomic writes, TaskManager behavior, UI-related DTOs, and screen sharing. NUnit XML output is written to `tests/dunitx-results.xml`.
+- **FMX prototype under `DeepSync/`** ??Earlier cross-platform DeepSync project with its own `DeepSync.dpr` and `src/` tree. It mirrors the main app¡¯s structure and is useful as reference, but the primary shipping app and build script target the root-level `DeepSync.dpr`.
+- **Documentation (`docs/*.md`)** ??`docs/hiDeepDeepDeepDeepDeepStory.md` and `docs/tasks.md` describe the phased development, list major subsystems (sync engine, WebDAV, logging, exception framework, WebDAV resume, secure strings, i18n, performance monitor, etc.), and are the best entry point to understand past decisions and completed work.
 
 High-level architecture:
 - **Sync engine layer (root `u*` units)**
@@ -36,7 +36,7 @@ High-level architecture:
   - Forms such as `uNewLocalTaskForm`, `uNewRemoteTaskForm`, `uDeviceManagerForm`, `uSettingsForm`, `uConflictResolveForm`, `uSyncHiDeepDeepDeepDeepDeepStoryForm`, and `uFilterRulesForm` encapsulate discrete workflows and dialogs.
   - The FMX project is explicitly structured to be cross-platform, but many integrations (tray icon, auto-start, single-instance) are `{$IFDEF MSWINDOWS}` and only active on Windows.
 - **QuickShare and screen sharing**
-  - `uQuickShareManager` and `uQuickShareForm` provide a simplified â€œsend this quicklyï¿½?flow on top of existing sync capabilities.
+  - `uQuickShareManager` and `uQuickShareForm` provide a simplified ¡°send this quickly??flow on top of existing sync capabilities.
   - Screen sharing is split across core units (`uScreenCapture`, `uScreenShareServer`, `uScreenShareClient`, `uAudioCapture`, `uScreenShareProtocol`, `uSyncScreenShare`, `uSyncthingRelay`) and forms (`uScreenShareForm`, `uScreenViewerForm`).
   - The browser-based WebRTC frontend in `webrtc/js` uses:
     - `WebRTCManager` for getting a display capture stream and managing `RTCPeerConnection` instances.
@@ -49,7 +49,7 @@ The `docs/hiDeepDeepDeepDeepDeepStory.md` file documents each development phase 
 ## Version and branching
 
 - **v1.0.0** (tag on master): First stable release with LAN sync, Syncthing remote sync, QuickShare, screen sharing, WebDAV support.
-- **v1.1.0-rc.2** (dev): Cloud storage, E2E encryption, resilience, themes. 266 tests (252 passed, 14 ignored).
+- **v1.1.1** (dev): Cloud storage, E2E encryption, resilience, themes. 266 tests (252 passed, 14 ignored).
 - **master branch**: Stable release branch. Only merge verified features.
 - **dev branch**: Active development.
 
@@ -94,7 +94,7 @@ After a successful build (via the script or IDE), run the main app from PowerShe
   - `.& .\DeepSync.exe`
 
 Command-line options used by the app:
-- `--minimized` or `-m` ï¿½?Start minimized to the system tray (see `uMainForm.FormCreate`).
+- `--minimized` or `-m` ??Start minimized to the system tray (see `uMainForm.FormCreate`).
 
 ### Running tests (DUnitX)
 
@@ -122,7 +122,7 @@ Local development workflow:
    - `/register`, `/users`, `/signal`, `/poll`, `/offer`, `/answer`, `/candidate`, `/health`, and a simple HTML status page at `/`.
 4. In the WebRTC web UI, set the signaling server URL to match (e.g. `ws://localhost:8080` or `http://localhost:8080` for HTTP polling).
 
-For production-like deployment, the scriptâ€™s header comments outline a minimal approach using `gunicorn` behind an HTTP(S) proxy; follow those notes if you need a hardened deployment.
+For production-like deployment, the script¡¯s header comments outline a minimal approach using `gunicorn` behind an HTTP(S) proxy; follow those notes if you need a hardened deployment.
 
 ### WebRTC browser client
 
@@ -133,7 +133,7 @@ Typical development steps:
 - Start the signaling server as described above.
 - Use the web UI to:
   - Start a broadcast session (screen capture via `WebRTCManager.captureScreen`) and share screen/audio.
-  - Connect from a viewer using the broadcasterâ€™s ID and observe remote video playback, stats, and optional full-screen/PiP controls.
+  - Connect from a viewer using the broadcaster¡¯s ID and observe remote video playback, stats, and optional full-screen/PiP controls.
 - The JS `App` object communicates with Delphi through `window.chrome.webview.postMessage` and a matching message listener to synchronize state and invoke app actions from the Delphi side.
 
 ## Quick transfer and screen sharing architecture (Phase 9)

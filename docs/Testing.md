@@ -1,77 +1,77 @@
-ï»¿# DeepSync æµ‹è¯•æ–‡æ¡£
+# DeepSync ²âÊÔÎÄµµ
 
-**ç‰ˆæœ¬**: v1.1.1-dev
-**æ›´æ–°æ—¶é—´**: 2026-03-11
+**°æ±¾**: v1.1.1
+**¸üĞÂÊ±¼ä**: 2026-03-11
 
 ---
 
-## æ¦‚è¿°
+## ¸ÅÊö
 
-DeepSync ä½¿ç”¨ DUnitX æµ‹è¯•æ¡†æ¶è¿›è¡Œå•å…ƒæµ‹è¯•ã€é›†æˆæµ‹è¯•å’Œç”¨æˆ·è¡Œä¸ºæ¨¡æ‹Ÿæµ‹è¯•ï¿½?
-å¤–éƒ¨æœ‹å‹æµ‹è¯•è¯·åŒæ—¶å‚ï¿½?[æµ‹è¯•åŒ…å¤–æµ‹æ¸…ï¿½?md](æµ‹è¯•åŒ…å¤–æµ‹æ¸…ï¿½?md)ã€‚è¯¥æ¸…å•é¢å‘éå¼€å‘æµ‹è¯•è€…ï¼Œèšç„¦å¯åŠ¨ã€æœºå™¨åˆ—è¡¨ã€åŒæ­¥ã€åˆ†äº«å±å¹•ã€é“¾å¼ä»£ç†ä¸é—®é¢˜åé¦ˆæ ¼å¼ï¿½?
+DeepSync Ê¹ÓÃ DUnitX ²âÊÔ¿ò¼Ü½øĞĞµ¥Ôª²âÊÔ¡¢¼¯³É²âÊÔºÍÓÃ»§ĞĞÎªÄ£Äâ²âÊÔ??
+Íâ²¿ÅóÓÑ²âÊÔÇëÍ¬Ê±²Î??[²âÊÔ°üÍâ²âÇå??md](²âÊÔ°üÍâ²âÇå??md)¡£¸ÃÇåµ¥ÃæÏò·Ç¿ª·¢²âÊÔÕß£¬¾Û½¹Æô¶¯¡¢»úÆ÷ÁĞ±í¡¢Í¬²½¡¢·ÖÏíÆÁÄ»¡¢Á´Ê½´úÀíÓëÎÊÌâ·´À¡¸ñÊ½??
 ---
 
-## æµ‹è¯•ç»Ÿè®¡
+## ²âÊÔÍ³¼Æ
 
-| æŒ‡æ ‡ | æ•°ï¿½?|
+| Ö¸±ê | Êı??|
 |------|---------|
-| æ€»æµ‹è¯•æ•° | 322 |
-| é€šè¿‡ | 319 |
-| å¿½ç•¥ | 3 |
-| å¤±è´¥ | 0 |
-| é€šè¿‡ï¿½?| 99.1% |
-| æµ‹è¯•æ–‡ä»¶ | 18 |
+| ×Ü²âÊÔÊı | 322 |
+| Í¨¹ı | 319 |
+| ºöÂÔ | 3 |
+| Ê§°Ü | 0 |
+| Í¨¹ı??| 99.1% |
+| ²âÊÔÎÄ¼ş | 18 |
 
-> åŸºçº¿æ¥æºï¿½?026-03-11 è¿è¡Œ `bin\Win64\Debug\DeepSyncTests.exe` å…¨é‡æµ‹è¯•ï¼ˆæ§åˆ¶å°æ˜¾ç¤º `322 found / 319 passed / 3 ignored`ï¼‰ï¿½?
+> »ùÏßÀ´Ô´??026-03-11 ÔËĞĞ `bin\Win64\Debug\DeepSyncTests.exe` È«Á¿²âÊÔ£¨¿ØÖÆÌ¨ÏÔÊ¾ `322 found / 319 passed / 3 ignored`£©??
 ---
 
-## æµ‹è¯•æ–‡ä»¶æ¸…å•
+## ²âÊÔÎÄ¼şÇåµ¥
 
-| æ–‡ä»¶ | æè¿° | æµ‹è¯•ï¿½?|
+| ÎÄ¼ş | ÃèÊö | ²âÊÔ??|
 |------|------|--------|
-| `DeepSyncTests.dpr` | ä¸»æµ‹è¯•é¡¹ï¿½?| - |
-| `TestStoragePaths.pas` | root.txt / data è·¯å¾„è§„èŒƒåŒ–æµ‹ï¿½?| 3 |
-| `TestTaskManager.pas` | ä»»åŠ¡ç®¡ç†å™¨æµ‹ï¿½?| 17 |
-| `TestTaskManagerSmoke.pas` | ä»»åŠ¡ç®¡ç†å™¨å†’çƒŸæµ‹ï¿½?| 3 |
-| `TestAtomicWrite.pas` | åŸå­å†™å…¥æµ‹è¯• | 8 |
-| `TestAsyncLogger.pas` | å¼‚æ­¥æ—¥å¿—æµ‹è¯• | 6 |
-| `TestTCPTransfer.pas` | TCP ä¼ è¾“æµ‹è¯• | 27 |
-| `TestParallelTransfer.pas` | å¹¶è¡Œä¼ è¾“æµ‹è¯• | 24 |
-| `TestThumbnailGenerator.pas` | ç¼©ç•¥å›¾ç”Ÿæˆæµ‹ï¿½?| 18 |
-| `TestScreenShare.pas` | å±å¹•å…±äº«æµ‹è¯• | 24 |
-| `TestScreenCapture.pas` | å±å¹•æ•è·æµ‹è¯• | 24 |
-| `TestQuickShareManager.pas` | å¿«ä¼ ç®¡ç†å™¨æµ‹ï¿½?| 3 |
-| `TestSyncthingManagement.pas` | Syncthing ç®¡ç†å›å½’æµ‹è¯• | 4 |
-| `TestCloudStorage.pas` | äº‘å­˜å‚¨æµ‹ï¿½?| 14 |
-| `TestStress.pas` | å‹åŠ›æµ‹è¯• | 30+ |
-| `TestCompatibility.pas` | å…¼å®¹æ€§æµ‹ï¿½?| 40+ |
-| `TestUIForms.pas` | UI çª—ä½“æµ‹è¯• | 9 |
-| `TestSyncIntegration.pas` | åŒæ­¥é›†æˆæµ‹è¯• | 13 |
-| `TestUserBehavior.pas` | **ç”¨æˆ·è¡Œä¸ºæµ‹è¯•** | **20+** |
+| `DeepSyncTests.dpr` | Ö÷²âÊÔÏî??| - |
+| `TestStoragePaths.pas` | root.txt / data Â·¾¶¹æ·¶»¯²â??| 3 |
+| `TestTaskManager.pas` | ÈÎÎñ¹ÜÀíÆ÷²â??| 17 |
+| `TestTaskManagerSmoke.pas` | ÈÎÎñ¹ÜÀíÆ÷Ã°ÑÌ²â??| 3 |
+| `TestAtomicWrite.pas` | Ô­×ÓĞ´Èë²âÊÔ | 8 |
+| `TestAsyncLogger.pas` | Òì²½ÈÕÖ¾²âÊÔ | 6 |
+| `TestTCPTransfer.pas` | TCP ´«Êä²âÊÔ | 27 |
+| `TestParallelTransfer.pas` | ²¢ĞĞ´«Êä²âÊÔ | 24 |
+| `TestThumbnailGenerator.pas` | ËõÂÔÍ¼Éú³É²â??| 18 |
+| `TestScreenShare.pas` | ÆÁÄ»¹²Ïí²âÊÔ | 24 |
+| `TestScreenCapture.pas` | ÆÁÄ»²¶»ñ²âÊÔ | 24 |
+| `TestQuickShareManager.pas` | ¿ì´«¹ÜÀíÆ÷²â??| 3 |
+| `TestSyncthingManagement.pas` | Syncthing ¹ÜÀí»Ø¹é²âÊÔ | 4 |
+| `TestCloudStorage.pas` | ÔÆ´æ´¢²â??| 14 |
+| `TestStress.pas` | Ñ¹Á¦²âÊÔ | 30+ |
+| `TestCompatibility.pas` | ¼æÈİĞÔ²â??| 40+ |
+| `TestUIForms.pas` | UI ´°Ìå²âÊÔ | 9 |
+| `TestSyncIntegration.pas` | Í¬²½¼¯³É²âÊÔ | 13 |
+| `TestUserBehavior.pas` | **ÓÃ»§ĞĞÎª²âÊÔ** | **20+** |
 
 ---
 
-## è¿è¡Œæµ‹è¯•
+## ÔËĞĞ²âÊÔ
 
-### å‘½ä»¤è¡Œè¿ï¿½?
+### ÃüÁîĞĞÔË??
 ```batch
 bin\Win64\Debug\DeepSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results.xml
 ```
 
-### ç»“æœæ–‡ä»¶çº¦å®š
+### ½á¹ûÎÄ¼şÔ¼¶¨
 
-- `tests\dunitx-results.xml`: æœ¬åœ°æ‰‹å·¥è¿è¡Œæ—¶çš„æ ‡å‡† XML è¾“å‡º
-- `tests\dunitx-results-ci.xml`: CI è¿è¡Œäº§å‡ºçš„æ ‡ï¿½?XML è¾“å‡ºï¼Œä¹Ÿæ˜¯æµæ°´çº¿å½’æ¡£æ–‡ä»¶
-- `tests\_*.log`ã€`tests\*.out.log`ã€`tests\*.err.log`: ä¸´æ—¶è¯Šæ–­æ—¥å¿—ï¼Œä¸ä½œä¸ºåŸºçº¿å¼•ç”¨ä¾æ®
-- æ–‡æ¡£ä¸­å¼•ç”¨æµ‹è¯•åŸºçº¿æ—¶ï¼Œä»¥æœ€è¿‘ä¸€æ¬¡å®Œæ•´è¿è¡Œçš„æ§åˆ¶å°æ±‡æ€»å’Œå¯¹åº” XML è¾“å‡ºä¸ºå‡†
+- `tests\dunitx-results.xml`: ±¾µØÊÖ¹¤ÔËĞĞÊ±µÄ±ê×¼ XML Êä³ö
+- `tests\dunitx-results-ci.xml`: CI ÔËĞĞ²ú³öµÄ±ê??XML Êä³ö£¬Ò²ÊÇÁ÷Ë®Ïß¹éµµÎÄ¼ş
+- `tests\_*.log`¡¢`tests\*.out.log`¡¢`tests\*.err.log`: ÁÙÊ±Õï¶ÏÈÕÖ¾£¬²»×÷Îª»ùÏßÒıÓÃÒÀ¾İ
+- ÎÄµµÖĞÒıÓÃ²âÊÔ»ùÏßÊ±£¬ÒÔ×î½üÒ»´ÎÍêÕûÔËĞĞµÄ¿ØÖÆÌ¨»ã×ÜºÍ¶ÔÓ¦ XML Êä³öÎª×¼
 
-### IDE è¿è¡Œ
+### IDE ÔËĞĞ
 
-1. æ‰“å¼€ `tests/DeepSyncTests.dpr`
-2. ç¼–è¯‘é¡¹ç›® (Ctrl+F9)
-3. è¿è¡Œ (F9)
+1. ´ò¿ª `tests/DeepSyncTests.dpr`
+2. ±àÒëÏîÄ¿ (Ctrl+F9)
+3. ÔËĞĞ (F9)
 
-### å•ç‹¬è¿è¡Œå±å¹•å…±äº«æµ‹è¯•
+### µ¥¶ÀÔËĞĞÆÁÄ»¹²Ïí²âÊÔ
 
 ```batch
 cd tests
@@ -81,67 +81,67 @@ TestScreenShare_Standalone.exe
 
 ---
 
-## æµ‹è¯•åˆ†ç±»
+## ²âÊÔ·ÖÀà
 
-### å•å…ƒæµ‹è¯•
+### µ¥Ôª²âÊÔ
 
-| æ¨¡å— | æµ‹è¯•å¥—ä»¶ | è¦†ç›–å†…å®¹ |
+| Ä£¿é | ²âÊÔÌ×¼ş | ¸²¸ÇÄÚÈİ |
 |------|----------|----------|
-| ä¼ è¾“åè®® | TTestTransferProtocol | åŒ…å¤´ã€åŒ…ç±»å‹ã€CRC32 |
-| TCP ä¼ è¾“ | TTestTCPTransfer | åˆ†å—ä¼ è¾“ã€æ–­ç‚¹ç»­ï¿½?|
+| ´«ÊäĞ­Òé | TTestTransferProtocol | °üÍ·¡¢°üÀàĞÍ¡¢CRC32 |
+| TCP ´«Êä | TTestTCPTransfer | ·Ö¿é´«Êä¡¢¶ÏµãĞø??|
 
-### ç”¨æˆ·è¡Œä¸ºæµ‹è¯• (TestUserBehavior.pas)
+### ÓÃ»§ĞĞÎª²âÊÔ (TestUserBehavior.pas)
 
-| æµ‹è¯•ç±»åˆ« | æµ‹è¯•åœºæ™¯ |
+| ²âÊÔÀà±ğ | ²âÊÔ³¡¾° |
 |----------|----------|
-| å¯¼èˆªæµ‹è¯• | åˆ‡æ¢åˆ°æœ¬åœ°ä»»ï¿½?å¿«ä¼ /è®¾ç½®ç­‰é¡µï¿½?|
-| ä»»åŠ¡åˆ›å»º | æœ‰æ•ˆè¾“å…¥ã€ç©ºåç§°ã€æ— æ•ˆè·¯å¾„ã€ç›¸åŒæºç›®æ ‡ |
-| ä»»åŠ¡æ“ä½œ | å¯åŠ¨ã€æš‚åœã€åˆ é™¤ã€æ‰¹é‡å¯ï¿½?æš‚åœ |
-| è¡¨å•äº¤äº’ | å¡«å†™é¡ºåºã€å–æ¶ˆã€ç¼–è¾‘ç°æœ‰ä»»ï¿½?|
-| å¿«ä¼ åŠŸèƒ½ | å‘é€æ–‡ä»¶ã€å‘é€æ–‡ï¿½?|
-| é”™è¯¯å¤„ç† | é”™è¯¯æ˜¾ç¤ºã€é‡è¯•æœºï¿½?|
-| ç«¯åˆ°ï¿½?| å®Œæ•´ä»»åŠ¡å·¥ä½œæµï¼ˆåˆ›å»ºâ†’å¯åŠ¨â†’æš‚åœâ†’åˆ é™¤ï¼‰ |
+| µ¼º½²âÊÔ | ÇĞ»»µ½±¾µØÈÎ??¿ì´«/ÉèÖÃµÈÒ³??|
+| ÈÎÎñ´´½¨ | ÓĞĞ§ÊäÈë¡¢¿ÕÃû³Æ¡¢ÎŞĞ§Â·¾¶¡¢ÏàÍ¬Ô´Ä¿±ê |
+| ÈÎÎñ²Ù×÷ | Æô¶¯¡¢ÔİÍ£¡¢É¾³ı¡¢ÅúÁ¿Æô??ÔİÍ£ |
+| ±íµ¥½»»¥ | ÌîĞ´Ë³Ğò¡¢È¡Ïû¡¢±à¼­ÏÖÓĞÈÎ??|
+| ¿ì´«¹¦ÄÜ | ·¢ËÍÎÄ¼ş¡¢·¢ËÍÎÄ??|
+| ´íÎó´¦Àí | ´íÎóÏÔÊ¾¡¢ÖØÊÔ»ú??|
+| ¶Ëµ½??| ÍêÕûÈÎÎñ¹¤×÷Á÷£¨´´½¨¡úÆô¶¯¡úÔİÍ£¡úÉ¾³ı£© |
 
-#### Mock ç»„ä»¶
+#### Mock ×é¼ş
 
-| ç»„ä»¶ | æè¿° |
+| ×é¼ş | ÃèÊö |
 |------|------|
-| `TMockUIController` | æ¨¡æ‹Ÿ UI æ§åˆ¶å™¨ï¼Œè®°å½•ç”¨æˆ·æ“ä½œ |
-| `TMockTaskManager` | æ¨¡æ‹Ÿä»»åŠ¡ç®¡ç†å™¨ï¼Œæµ‹è¯•ä»»åŠ¡ CRUD |
-| `TMockFormValidator` | è¡¨å•éªŒè¯å™¨ï¼Œæµ‹è¯•è¾“å…¥æ ¡éªŒ |
-| å¹¶è¡Œä¼ è¾“ | TTestParallelTransfer | åˆ†ç‰‡ã€ä½å›¾ã€å†…å­˜æ˜ ï¿½?|
-| ç¼©ç•¥ï¿½?| TTestThumbnailGenerator | å›¾ç‰‡ç¼©ç•¥å›¾ã€æ–‡ä»¶å›¾ï¿½?|
-| å±å¹•æ•è· | TTestScreenCapture | å¢é‡ç¼–ç ã€è„çŸ©å½¢ |
-| è‡ªé€‚åº”ç¼–ç  | TTestAdaptiveEncoder | è´¨é‡ç­–ç•¥ã€å¸¦å®½è‡ªé€‚åº” |
+| `TMockUIController` | Ä£Äâ UI ¿ØÖÆÆ÷£¬¼ÇÂ¼ÓÃ»§²Ù×÷ |
+| `TMockTaskManager` | Ä£ÄâÈÎÎñ¹ÜÀíÆ÷£¬²âÊÔÈÎÎñ CRUD |
+| `TMockFormValidator` | ±íµ¥ÑéÖ¤Æ÷£¬²âÊÔÊäÈëĞ£Ñé |
+| ²¢ĞĞ´«Êä | TTestParallelTransfer | ·ÖÆ¬¡¢Î»Í¼¡¢ÄÚ´æÓ³??|
+| ËõÂÔ??| TTestThumbnailGenerator | Í¼Æ¬ËõÂÔÍ¼¡¢ÎÄ¼şÍ¼??|
+| ÆÁÄ»²¶»ñ | TTestScreenCapture | ÔöÁ¿±àÂë¡¢Ôà¾ØĞÎ |
+| ×ÔÊÊÓ¦±àÂë | TTestAdaptiveEncoder | ÖÊÁ¿²ßÂÔ¡¢´ø¿í×ÔÊÊÓ¦ |
 
-### å‹åŠ›æµ‹è¯• (TestStress.pas)
+### Ñ¹Á¦²âÊÔ (TestStress.pas)
 
-| æµ‹è¯•å¥—ä»¶ | æµ‹è¯•å†…å®¹ |
+| ²âÊÔÌ×¼ş | ²âÊÔÄÚÈİ |
 |----------|----------|
-| TTestMassFileSync | 100/500/1000 å°æ–‡ä»¶åŒï¿½?|
-| TTestLargeFileTransfer | 10MB/50MB/100MB/500MB å¤§æ–‡ï¿½?|
-| TTestConcurrentConnections | 100 è®¾å¤‡å¹¶å‘è¿æ¥ |
-| TTestMemoryPressure | å†…å­˜å‹åŠ›æµ‹è¯• |
-| TTestQuickShareStress | å¿«ä¼ å‹åŠ›æµ‹è¯• |
-| TTestFileOperationStress | æ–‡ä»¶æ“ä½œå‹åŠ›æµ‹è¯• |
+| TTestMassFileSync | 100/500/1000 Ğ¡ÎÄ¼şÍ¬??|
+| TTestLargeFileTransfer | 10MB/50MB/100MB/500MB ´óÎÄ??|
+| TTestConcurrentConnections | 100 Éè±¸²¢·¢Á¬½Ó |
+| TTestMemoryPressure | ÄÚ´æÑ¹Á¦²âÊÔ |
+| TTestQuickShareStress | ¿ì´«Ñ¹Á¦²âÊÔ |
+| TTestFileOperationStress | ÎÄ¼ş²Ù×÷Ñ¹Á¦²âÊÔ |
 
-### å…¼å®¹æ€§æµ‹ï¿½?(TestCompatibility.pas)
+### ¼æÈİĞÔ²â??(TestCompatibility.pas)
 
-| æµ‹è¯•å¥—ä»¶ | æµ‹è¯•å†…å®¹ |
+| ²âÊÔÌ×¼ş | ²âÊÔÄÚÈİ |
 |----------|----------|
-| TTestNetworkCompatibility | IPv4/IPv6ã€ç§ï¿½?IP |
-| TTestProtocolCompatibility | åŒ…å¤´ã€CRC32ã€è¾¹ç•Œï¿½?|
-| TTestFileSystemCompatibility | é•¿è·¯å¾„ã€Unicode æ–‡ä»¶ï¿½?|
-| TTestDataFormatCompatibility | UTF-8/UTF-16ã€BOMã€è¡Œï¿½?|
-| TTestCrossplatformPath | è·¯å¾„åˆ†éš”ç¬¦ã€UNC |
-| TTestTimeCompatibility | UTCã€ISO8601ã€æ—¶ï¿½?|
+| TTestNetworkCompatibility | IPv4/IPv6¡¢Ë½??IP |
+| TTestProtocolCompatibility | °üÍ·¡¢CRC32¡¢±ß½ç??|
+| TTestFileSystemCompatibility | ³¤Â·¾¶¡¢Unicode ÎÄ¼ş??|
+| TTestDataFormatCompatibility | UTF-8/UTF-16¡¢BOM¡¢ĞĞ??|
+| TTestCrossplatformPath | Â·¾¶·Ö¸ô·û¡¢UNC |
+| TTestTimeCompatibility | UTC¡¢ISO8601¡¢Ê±??|
 
 ---
 
-## å¿½ç•¥çš„æµ‹ï¿½?
-ä»¥ä¸‹ 3 ä¸ªæµ‹è¯•ä¸ºé•¿è€—æ—¶å‹åŠ›åœºæ™¯ï¼Œé»˜è®¤å¿½ç•¥ï¼š
+## ºöÂÔµÄ²â??
+ÒÔÏÂ 3 ¸ö²âÊÔÎª³¤ºÄÊ±Ñ¹Á¦³¡¾°£¬Ä¬ÈÏºöÂÔ£º
 
-| æµ‹è¯• | åŸå›  |
+| ²âÊÔ | Ô­Òò |
 |------|------|
 | `TTestLargeFileTransfer.Test_Transfer500MB` | Long running test - run manually |
 | `TTestConcurrentConnections.Test_100ConcurrentConnections` | Long running test - run manually |
@@ -149,36 +149,36 @@ TestScreenShare_Standalone.exe
 
 ---
 
-## æµ‹è¯•é…ç½®
+## ²âÊÔÅäÖÃ
 
-### ç¯å¢ƒå˜é‡
+### »·¾³±äÁ¿
 
 ```ini
-# äº‘å­˜å‚¨æµ‹è¯•å‡­ï¿½?(å¯ï¿½?
+# ÔÆ´æ´¢²âÊÔÆ¾??(¿É??
 S3_ACCESS_KEY=your_access_key
 S3_SECRET_KEY=your_secret_key
 S3_BUCKET=your_bucket
 S3_REGION=us-east-1
 
-# WebDAV æµ‹è¯• (å¯ï¿½?
+# WebDAV ²âÊÔ (¿É??
 WEBDAV_URL=https://your.webdav.server/
 WEBDAV_USER=username
 WEBDAV_PASS=password
 ```
 
-### æµ‹è¯•æ•°æ®ç›®å½•
+### ²âÊÔÊı¾İÄ¿Â¼
 
 ```
 tests/
-â”œâ”€â”€ data/           # æµ‹è¯•æ•°æ®æ–‡ä»¶
-â”œâ”€â”€ temp/           # ä¸´æ—¶æµ‹è¯•æ–‡ä»¶ (è‡ªåŠ¨æ¸…ç†)
-â””â”€â”€ output/         # æµ‹è¯•è¾“å‡º
+©À©¤©¤ data/           # ²âÊÔÊı¾İÎÄ¼ş
+©À©¤©¤ temp/           # ÁÙÊ±²âÊÔÎÄ¼ş (×Ô¶¯ÇåÀí)
+©¸©¤©¤ output/         # ²âÊÔÊä³ö
 ```
 
 ---
 
-## ç¼–å†™æ–°æµ‹ï¿½?
-### æµ‹è¯•æ¨¡æ¿
+## ±àĞ´ĞÂ²â??
+### ²âÊÔÄ£°å
 
 ```pascal
 unit TestMyModule;
@@ -210,11 +210,11 @@ implementation
 
 procedure TTestMyModule.Setup;
 begin
-  // åˆå§‹ï¿½?end;
+  // ³õÊ¼??end;
 
 procedure TTestMyModule.TearDown;
 begin
-  // æ¸…ç†
+  // ÇåÀí
 end;
 
 procedure TTestMyModule.TestBasicFunction;
@@ -233,14 +233,14 @@ initialization
 end.
 ```
 
-### æ·»åŠ åˆ°æµ‹è¯•é¡¹ï¿½?
-1. ï¿½?`DeepSyncTests.dpr` ä¸­æ·»ï¿½?uses å¼•ç”¨
-2. ç¼–è¯‘å¹¶è¿ï¿½?
+### Ìí¼Óµ½²âÊÔÏî??
+1. ??`DeepSyncTests.dpr` ÖĞÌí??uses ÒıÓÃ
+2. ±àÒë²¢ÔË??
 ---
 
-## CI/CD é›†æˆ
+## CI/CD ¼¯³É
 
-### GitHub Actions (ç¤ºä¾‹)
+### GitHub Actions (Ê¾Àı)
 
 ```yaml
 - name: Build Tests
@@ -256,20 +256,20 @@ end.
 
 ---
 
-## æ•…éšœæ’é™¤
+## ¹ÊÕÏÅÅ³ı
 
-### å¸¸è§é—®é¢˜
+### ³£¼ûÎÊÌâ
 
-| é—®é¢˜ | è§£å†³æ–¹æ¡ˆ |
+| ÎÊÌâ | ½â¾ö·½°¸ |
 |------|----------|
-| æµ‹è¯•è¶…æ—¶ | å¢åŠ  `[Timeout(60000)]` å±ï¿½?|
-| æ–‡ä»¶é”å®š | ç¡®ä¿ TearDown é‡Šæ”¾æ‰€æœ‰èµ„ï¿½?|
-| å†…å­˜æ³„æ¼ | ä½¿ç”¨ ReportMemoryLeaksOnShutdown |
-| éšæœºå¤±è´¥ | æ£€æŸ¥çº¿ç¨‹å®‰å…¨å’Œèµ„æºç«äº‰ |
+| ²âÊÔ³¬Ê± | Ôö¼Ó `[Timeout(60000)]` Êô??|
+| ÎÄ¼şËø¶¨ | È·±£ TearDown ÊÍ·ÅËùÓĞ×Ê??|
+| ÄÚ´æĞ¹Â© | Ê¹ÓÃ ReportMemoryLeaksOnShutdown |
+| Ëæ»úÊ§°Ü | ¼ì²éÏß³Ì°²È«ºÍ×ÊÔ´¾ºÕù |
 
-### è°ƒè¯•æµ‹è¯•
+### µ÷ÊÔ²âÊÔ
 
 ```pascal
-// åœ¨æµ‹è¯•ä¸­æ·»åŠ æ—¥å¿—
+// ÔÚ²âÊÔÖĞÌí¼ÓÈÕÖ¾
 TDUnitX.CurrentRunner.Log(TLogLevel.Information, 'Debug info');
 ```

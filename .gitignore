@@ -82,3 +82,7 @@ OmniSync_v*.zip
 build_*.bat
 _build_output.txt
 package_*.ps1
+
+# Development machine-specific root.txt (points to project root path)
+root.txt
+**/root.txt

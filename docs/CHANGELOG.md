@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 All notable changes to DeepSync will be documented in this file.
 
@@ -7,17 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.1.1] - 2026-05-11
 
-### 🔧 Delphi 13.1 Migration
+### ?? Delphi 13.1 Migration
 - Migrated from Delphi 12.3 to 13.1
 - Upgraded 3 dproj files (DeepSync / Agent / ScreenAgent)
 - Search Path: added `../DeepBase/TestResults/dcu64/dcp64` and `../DeepBase/Features`; removed `Studio\23.0` hardcoded paths
 - FastReport BPL reference updated to version 370
 - Applied ternary operator + inline var refactoring to `uStoragePaths.pas`
-- Win64 Release Build: 90,535 lines / 5.33s → `bin\Win64\Release\DeepSync.exe` (26 MB)
+- Win64 Release Build: 90,535 lines / 5.33s �� `bin\Win64\Release\DeepSync.exe` (26 MB)
 
-### 🔄 Changed
+### ?? Changed
 - Main UI machine flow now uses a dedicated two-step add-machine wizard instead of routing users back through the legacy device-manager window
 - Realtime log page now includes secondary tabs for `All | Sync | Machines | Errors`
 - Main header local-machine summary now renders a second line for proxy-chain status so testers can directly see `disabled / configured / pending / running`
@@ -49,11 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Actions test job now compiles and runs `tests\DeepSyncTests.dpr` (replacing stale `tests\TestRunner.exe` path)
 - `TTaskManager` now tracks local task worker threads and removes their queued main-thread callbacks before shutdown, preventing exit-phase hangs in combined suites
 
-### 🐛 Fixed
+### ?? Fixed
 - Fixed the Quick Share overlay runtime error `BgRectangle.Fill.Color: Invalid property value`
 - Fixed intermittent `FrameDeviceCard already exists` errors during machine-list background refresh
 
-### 🧪 Testing
+### ?? Testing
 - Revalidated build after the add-machine wizard, log sub-tabs, and UI runtime-fix pass on 2026-04-02:
   `build_tests.bat`
 - Revalidated i18n-complete packaging pass on 2026-04-02:
@@ -92,9 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Expanded `TestSyncthingManagement` to cover remote-task `config.xml` write/pause regression
 - Current baseline: 322 found, 319 passed, 3 ignored, 0 failed, 0 errored
 
-### 📝 Documentation
+### ?? Documentation
 - Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `bugfix.md`, and `CHANGELOG.md` for the add-machine wizard, log sub-tabs, and UI runtime-fix pass
-- Added `测试包外测清�?md` for friend/external testers and linked it from `Testing.md`
+- Added `���԰������??md` for friend/external testers and linked it from `Testing.md`
 - Reopened `tasks.md` / `hiDeepDeepDeepDeepDeepStory.md` / `CHANGELOG.md` for the new remote-proxy tunnel workstream and documented that this MVP is TCP tunnel forwarding, not a system VPN
 - Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
 - Aligned `README.md`, `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `Testing.md`, and `API_Reference.md` with current implementation status
@@ -109,22 +109,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0-rc.2] - 2025-12-28
 
-### 🔒 Security Improvements
+### ?? Security Improvements
 - **Machine Fingerprint Key**: Replaced hardcoded default password with machine-specific key derived from ComputerName + VolumeSerial + Salt (SHA-256)
 - **Enhanced E2E Extension Protection**: Changed file extension encryption from XOR to AES-256-CBC
 - **GetDynamicKey Cleanup**: Now returns machine fingerprint key instead of empty string
 
-### �?New Features
+### ??New Features
 - **Transfer Speed Limiting**: Added `SpeedLimitKBps` option to `TFileCopyOptions` for bandwidth control
 - **Conflict Manager**: New `uConflictManager.pas` with conflict detection, recording, and batch resolution
 - **Aliyun Drive Client**: Complete ICloudStorage implementation (GetObjectInfo, Download, Upload, Delete, Copy, CreateDirectory)
 
-### 🐛 Bug Fixes
+### ?? Bug Fixes
 - Fixed `Test_AppTheme_Colors` test failure by adding `TAppTheme.Initialize` call
 - Fixed encrypt/decrypt key inconsistency in `uBasicProtection.pas`
 - Fixed memory leak in `uNetworkResilience.pas` ExecuteWithRetry
 
-### 🧪 Testing
+### ?? Testing
 - Added `TestIntegration.pas` with integration tests for:
   - Network resilience (circuit breaker, retry policy)
   - Large file transfer (copy, progress, cancellation)
@@ -132,7 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Speed limiting
 - All 266 tests passing (252 passed, 14 ignored, 0 failed)
 
-### 📝 Documentation
+### ?? Documentation
 - Added Cloud Storage Clients section to API_Reference.md
 - Created tasks.md for tracking improvement tasks
 
@@ -140,36 +140,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0-rc.1] - 2025-12-24
 
-### 🎉 Highlights
+### ?? Highlights
 - **Device Preview**: Preview device info before adding
 - **Network Resilience**: Exponential backoff retry + circuit breaker pattern
 - **Health Check**: System health monitoring (disk space, network, Syncthing)
 - **Theme System**: Light/Dark/System theme switching
 
-### �?New Features
-- 🔍 Device preview panel showing ID (masked), name, address, and status
-- 🔄 `TSimpleCircuitBreaker` - Circuit breaker for network fault tolerance
-- 🔄 `TNetworkResilience.ExecuteWithRetry` - Exponential backoff retry
-- 🏥 `THealthChecker` - System health monitoring with disk/network/Syncthing checks
-- 🎨 Dynamic theme system with Light/Dark/System modes
-- ⌨️ Global hotkeys: Ctrl+Shift+V (QuickShare), Ctrl+Shift+O (Main window)
-- 🔐 E2E encryption for QuickShare (AES-256-CBC)
-- 📱 QR code device pairing
-- 🔊 Sound notification for received items
-- 📋 QuickShare context menu (Copy/Open, Open folder, Resend, Delete)
-- 🖱�?Drag-and-drop auto-send for QuickShare
+### ??New Features
+- ?? Device preview panel showing ID (masked), name, address, and status
+- ?? `TSimpleCircuitBreaker` - Circuit breaker for network fault tolerance
+- ?? `TNetworkResilience.ExecuteWithRetry` - Exponential backoff retry
+- ?? `THealthChecker` - System health monitoring with disk/network/Syncthing checks
+- ?? Dynamic theme system with Light/Dark/System modes
+- ?? Global hotkeys: Ctrl+Shift+V (QuickShare), Ctrl+Shift+O (Main window)
+- ?? E2E encryption for QuickShare (AES-256-CBC)
+- ?? QR code device pairing
+- ?? Sound notification for received items
+- ?? QuickShare context menu (Copy/Open, Open folder, Resend, Delete)
+- ????Drag-and-drop auto-send for QuickShare
 
-### 🐛 Bug Fixes
+### ?? Bug Fixes
 - Fixed SyncthingAPI retry logic to use circuit breaker protection
 - Fixed DeepBase.Resilience generic compilation issues (replaced with simplified implementation)
 
-### 🔧 Improvements
+### ?? Improvements
 - Integrated DeepBase.FormState for ScreenViewerForm window state persistence
 - Integrated DeepBase.MRU for QuickShare hiDeepDeepDeepDeepDeepStory persistence
 - Integrated DeepBase.Config for theme settings persistence
 - Health check thresholds: 80% warning, 95% critical, 1GB minimum free space
 
-### 📝 Documentation
+### ?? Documentation
 - Streamlined README with Roadmap and FAQ sections
 - Added CHANGELOG.md with standardized format
 
@@ -177,25 +177,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0-beta.2] - 2025-12-16
 
-### 🎉 Highlights
+### ?? Highlights
 - **DeepBase Integration**: i18n, logging, and config system unified
 - **BaiduPan & OneDrive**: Full cloud storage API support
 - **S3 Conflict Resolution**: Manual conflict selection UI
 
-### �?New Features
-- 🌐 System language auto-detection on startup
-- 🌐 Language settings UI with "Follow System" option
-- ☁️ OneDrive API client with OAuth2 + PKCE
-- ☁️ BaiduPan API client with chunked upload (4MB)
-- 🔄 S3 manual conflict resolution with "Apply to all" option
+### ??New Features
+- ?? System language auto-detection on startup
+- ?? Language settings UI with "Follow System" option
+- ?? OneDrive API client with OAuth2 + PKCE
+- ?? BaiduPan API client with chunked upload (4MB)
+- ?? S3 manual conflict resolution with "Apply to all" option
 
-### 🐛 Bug Fixes
+### ?? Bug Fixes
 - Fixed S3 `FOwnsConfig` ownership management
 - Fixed S3 `AbortMultipartUpload` on exception
 - Fixed S3 XML document parsing `Active` state check
 - Fixed S3 stream position reset for retry
 
-### 🔧 Improvements
+### ?? Improvements
 - Logs routed to DeepBase.Logging
 - Config unified to DeepBase.Config
 - FormState for MainForm using DeepBase.FormState
@@ -204,17 +204,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0-beta.1] - 2025-12-15
 
-### 🎉 Highlights
+### ?? Highlights
 - **Cloud Storage**: S3/AliyunDrive/OneDrive integration
 - **i18n Expansion**: 20 languages supported
 
-### �?New Features
-- ☁️ S3-compatible storage support (AWS/OSS/COS/MinIO/OBS)
-- ☁️ AliyunDrive API with OAuth2 PKCE
-- 🌐 18 new language packs (ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR, nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW)
-- 📜 Language pack generation and translation scripts
+### ??New Features
+- ?? S3-compatible storage support (AWS/OSS/COS/MinIO/OBS)
+- ?? AliyunDrive API with OAuth2 PKCE
+- ?? 18 new language packs (ar-SA, de-DE, es-ES, fr-FR, hi-IN, id-ID, it-IT, ja-JP, ko-KR, nl-NL, pl-PL, pt-BR, ru-RU, sv-SE, th-TH, tr-TR, vi-VN, zh-TW)
+- ?? Language pack generation and translation scripts
 
-### 🔧 Improvements
+### ?? Improvements
 - S3 incremental sync with ETag/MD5 comparison
 - S3 multipart upload for files >100MB
 - Cloud storage unified abstraction layer (`ICloudStorage`)
@@ -223,22 +223,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - 2025-12-14
 
-### 🎉 Highlights
+### ?? Highlights
 - **Initial Release**: Core sync engine, QuickShare, Share Screen
 - **Syncthing Integration**: P2P encrypted sync
 - **Multi-platform**: Windows primary, macOS/Android planned
 
-### �?New Features
-- 📁 Local folder sync with bidirectional support
-- 🔄 Syncthing integration for remote sync
-- 📡 WebDAV sync for NAS/cloud storage
-- �?QuickShare: Text/file/image quick transfer
-- 🖥�?Share Screen: Multi-cursor collaborative viewing
-- 🗑�?Delayed delete with recycle bin management
-- 📊 Sync hiDeepDeepDeepDeepDeepStory and statistics
-- 🔔 System tray with notifications
+### ??New Features
+- ?? Local folder sync with bidirectional support
+- ?? Syncthing integration for remote sync
+- ?? WebDAV sync for NAS/cloud storage
+- ??QuickShare: Text/file/image quick transfer
+- ????Share Screen: Multi-cursor collaborative viewing
+- ????Delayed delete with recycle bin management
+- ?? Sync hiDeepDeepDeepDeepDeepStory and statistics
+- ?? System tray with notifications
 
-### 🔧 Improvements
+### ?? Improvements
 - Atomic file writing to prevent corruption
 - Single instance enforcement
 - Auto-start on Windows login
@@ -259,7 +259,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 [1.1.0-rc.2]: https://github.com/user/DeepSync/compare/v1.1.0-rc.1...v1.1.0-rc.2
-[Unreleased]: https://github.com/user/DeepSync/compare/v1.1.0-rc.2...HEAD
+[1.1.1] - 2026-05-11: https://github.com/user/DeepSync/compare/v1.1.0-rc.2...HEAD
 [1.1.0-rc.1]: https://github.com/user/DeepSync/compare/v1.1.0-beta.2...v1.1.0-rc.1
 [1.1.0-beta.2]: https://github.com/user/DeepSync/compare/v1.1.0-beta.1...v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/user/DeepSync/compare/v1.0.0...v1.1.0-beta.1

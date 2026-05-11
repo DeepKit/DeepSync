@@ -1,85 +1,85 @@
-ï»¿# DeepSync å½“å‰ä»»åŠ¡
+# DeepSync µ±Ç°ÈÎÎñ
 
-**ç‰ˆæœ¬**: `v1.1.1-dev`
-**æ›´æ–°æ—¥æœŸ**: `2026-05-04`
-**è¯´æ˜**: å½“å‰ä»»åŠ¡å·²åˆ‡æ¢ä¸º"DeepBase æ ‡å‡†åŒ–æ•´ï¿½?ã€‚ç›®æ ‡æ˜¯ï¼šç¨‹åºåªä¿ç•™ `root.txt` ä½œä¸ºå‚æ•°æ–‡ä»¶ï¼Œæ‰€æœ‰é…ç½®ã€è¯­è¨€ã€æ•°æ®åº“è·¯å¾„ä¸æ•°æ®åº“è®¿é—®ç»Ÿä¸€ï¿½?DeepBaseï¿½?
-## å½“å‰çŠ¶ï¿½?
-- æœ¬è½® DeepBase æ”¶å£å·²å®Œæˆçš„æ ¸å¿ƒé¡¹å·²å½’æ¡£ï¿½?`hiDeepDeepDeepDeepDeepStory.md` / `bugfix.md`ï¼ŒåŒ…æ‹¬ï¼š
-  - è¿è¡Œï¿½?i18n è‡ªåŠ¨å¯¼å…¥é€€å‡ºå‘å¸ƒæ€å¯åŠ¨é“¾ï¿½?  - `local_task_runtime.json` è¿ç§»ï¿½?DB2 `sync_tasks.auto_resume`
-  - Syncthing é…ç½®è·¯å¾„ / è¯ä¹¦è·¯å¾„ / å¥åº·æ£€æŸ¥ç»Ÿä¸€æ”¹èµ° DeepBase è·¯å¾„è§„åˆ™
-  - `sync_tasks` / `cloud_tasks` ä¸»è¦ CRUD å·²åˆ‡ï¿½?`DeepBase.DB.DoQry`
-  - `TestTaskManager` / `TestTaskManagerSmoke` ç¨³å®šæ€§é—®é¢˜å·²ä¿®å¤
-  - å®æ—¶å±€åŸŸç½‘åŒæ­¥çš„å¢é‡å®Œæˆç°åœ¨ä¼šåˆ·æ–° `LastSync`ï¼ŒUI ç©ºé—²ç›‘å¬æ€æ–‡æ¡ˆä¹Ÿå·²æ”¹ï¿½?  - æœ€å°åŒ–/å…³é—­å·²ç»Ÿä¸€èµ°æ‰˜ç›˜å›æ”¶ï¼›å®æ—¶ä»»åŠ¡åˆ—è¡¨ä¼šè¡¥æ˜¾ç¤ºå½“å‰å¿«ç…§åˆ·æ–°æ—¶é—´
-  - realtime watcher å·²è¡¥ç›®å½•æ ‘å‰ªæã€Windows ä¿ç•™è®¾å¤‡è·¯å¾„è¿‡æ»¤ã€åŸç”Ÿç›‘å¬å¼‚å¸¸è‡ªåŠ¨é‡ï¿½?å›é€€è½®è¯¢
-- å½“å‰ä¸»çº¿ï¿½?  - 5ä½ä¸“å®¶ä»£ç å®¡é˜…å·²å®Œæˆï¼Œä¿®å¤äº† 16 ä¸ªå…³ï¿½?é«˜ä¼˜å…ˆçº§é—®é¢˜ï¼ˆçº¿ç¨‹å®‰å…¨ã€use-after-freeã€é™é»˜å¼‚å¸¸åå™¬ã€æµ‹è¯•è´¨é‡ï¼‰
-  - Watcher å¥åº· i18n key å·²å¯¹é½ï¼Œè¿è¡Œï¿½?JSON çŠ¶æ€æ–‡ä»¶å·²å®¡è®¡å®Œæ¯•
-  - **å¾…åš**ï¼šæœ¬ï¿½?GUI smoke + åŒæœº Syncthing smoke
+**°æ±¾**: `v1.1.1`
+**¸üĞÂÈÕÆÚ**: `2026-05-04`
+**ËµÃ÷**: µ±Ç°ÈÎÎñÒÑÇĞ»»Îª"DeepBase ±ê×¼»¯Õû??¡£Ä¿±êÊÇ£º³ÌĞòÖ»±£Áô `root.txt` ×÷Îª²ÎÊıÎÄ¼ş£¬ËùÓĞÅäÖÃ¡¢ÓïÑÔ¡¢Êı¾İ¿âÂ·¾¶ÓëÊı¾İ¿â·ÃÎÊÍ³Ò»??DeepBase??
+## µ±Ç°×´??
+- ±¾ÂÖ DeepBase ÊÕ¿ÚÒÑÍê³ÉµÄºËĞÄÏîÒÑ¹éµµ??`hiDeepDeepDeepDeepDeepStory.md` / `bugfix.md`£¬°üÀ¨£º
+  - ÔËĞĞ??i18n ×Ô¶¯µ¼ÈëÍË³ö·¢²¼Ì¬Æô¶¯Á´??  - `local_task_runtime.json` Ç¨ÒÆ??DB2 `sync_tasks.auto_resume`
+  - Syncthing ÅäÖÃÂ·¾¶ / Ö¤ÊéÂ·¾¶ / ½¡¿µ¼ì²éÍ³Ò»¸Ä×ß DeepBase Â·¾¶¹æÔò
+  - `sync_tasks` / `cloud_tasks` Ö÷Òª CRUD ÒÑÇĞ??`DeepBase.DB.DoQry`
+  - `TestTaskManager` / `TestTaskManagerSmoke` ÎÈ¶¨ĞÔÎÊÌâÒÑĞŞ¸´
+  - ÊµÊ±¾ÖÓòÍøÍ¬²½µÄÔöÁ¿Íê³ÉÏÖÔÚ»áË¢ĞÂ `LastSync`£¬UI ¿ÕÏĞ¼àÌıÌ¬ÎÄ°¸Ò²ÒÑ¸Ä??  - ×îĞ¡»¯/¹Ø±ÕÒÑÍ³Ò»×ßÍĞÅÌ»ØÊÕ£»ÊµÊ±ÈÎÎñÁĞ±í»á²¹ÏÔÊ¾µ±Ç°¿ìÕÕË¢ĞÂÊ±¼ä
+  - realtime watcher ÒÑ²¹Ä¿Â¼Ê÷¼ôÖ¦¡¢Windows ±£ÁôÉè±¸Â·¾¶¹ıÂË¡¢Ô­Éú¼àÌıÒì³£×Ô¶¯ÖØ??»ØÍËÂÖÑ¯
+- µ±Ç°Ö÷Ïß??  - 5Î»×¨¼Ò´úÂëÉóÔÄÒÑÍê³É£¬ĞŞ¸´ÁË 16 ¸ö¹Ø??¸ßÓÅÏÈ¼¶ÎÊÌâ£¨Ïß³Ì°²È«¡¢use-after-free¡¢¾²Ä¬Òì³£ÍÌÊÉ¡¢²âÊÔÖÊÁ¿£©
+  - Watcher ½¡¿µ i18n key ÒÑ¶ÔÆë£¬ÔËĞĞ??JSON ×´Ì¬ÎÄ¼şÒÑÉó¼ÆÍê±Ï
+  - **´ı×ö**£º±¾??GUI smoke + Ë«»ú Syncthing smoke
 
-## P0 å½“å‰è¿­ä»£
+## P0 µ±Ç°µü´ú
 
-### 1. Root / Config æ ‡å‡†ï¿½?
-- [x] å®¡è®¡æ‰€ï¿½?`data\` è·¯å¾„æ´¾ç”Ÿç‚¹ï¼Œç»Ÿä¸€ï¿½?`DeepBase.RootPath` / `DB2.Path` è®¡ç®—
-- [x] uHealthCheck è·¯å¾„å·²æ”¹ï¿½?DeepBaseï¼ˆQuickShare æ–‡ä»¶ï¿½?+ ç£ç›˜ç©ºé—´æ£€æŸ¥ï¼‰
-- [x] uAtomicWrite.CleanupAppTempFiles å·²æ”¹ï¿½?DeepBase æ•°æ®ç›®å½•
-- [x] uTCPTransfer é»˜è®¤ä¿å­˜ç›®å½•å·²æ”¹ï¿½?DeepBase æ•°æ®ç›®å½•
-- [x] uTaskManager `'data'` å­—é¢é‡å·²æå–ï¿½?`DATA_SUBDIR` å¸¸é‡
-- [x] uPlatformUtils è·¯å¾„æ–¹æ³•å·²æ ‡ï¿½?deprecatedï¼ˆä»… OpenURL/OpenFile æœ‰å¤–éƒ¨è°ƒç”¨ï¼‰
-- [ ] æ¸…ç†æºç ã€æ–‡æ¡£å’Œæµ‹è¯•ä¸­å¯¹"è‡ªå®šï¿½?root.txt è§„èŒƒï¿½?/ è‡ªåŠ¨é‡å†™"çš„æ—§æè¿°
+### 1. Root / Config ±ê×¼??
+- [x] Éó¼ÆËù??`data\` Â·¾¶ÅÉÉúµã£¬Í³Ò»??`DeepBase.RootPath` / `DB2.Path` ¼ÆËã
+- [x] uHealthCheck Â·¾¶ÒÑ¸Ä??DeepBase£¨QuickShare ÎÄ¼ş??+ ´ÅÅÌ¿Õ¼ä¼ì²é£©
+- [x] uAtomicWrite.CleanupAppTempFiles ÒÑ¸Ä??DeepBase Êı¾İÄ¿Â¼
+- [x] uTCPTransfer Ä¬ÈÏ±£´æÄ¿Â¼ÒÑ¸Ä??DeepBase Êı¾İÄ¿Â¼
+- [x] uTaskManager `'data'` ×ÖÃæÁ¿ÒÑÌáÈ¡??`DATA_SUBDIR` ³£Á¿
+- [x] uPlatformUtils Â·¾¶·½·¨ÒÑ±ê??deprecated£¨½ö OpenURL/OpenFile ÓĞÍâ²¿µ÷ÓÃ£©
+- [ ] ÇåÀíÔ´Âë¡¢ÎÄµµºÍ²âÊÔÖĞ¶Ô"×Ô¶¨??root.txt ¹æ·¶??/ ×Ô¶¯ÖØĞ´"µÄ¾ÉÃèÊö
 
-### 2. DB2 / æ•°æ®è®¿é—®æ ‡å‡†ï¿½?
-- [x] ç»§ç»­ï¿½?`TSyncDatabase` ä¸­å‰©ï¿½?`sync_presets` / `sync_hiDeepDeepDeepDeepDeepStory` / `file_states` ç­‰è·¯å¾„è¿ç§»åˆ° `DeepBase.DB.DoQry`
-- [x] ï¿½?`uDelayedDelete` / `uAgentSnapshotStore` ä»åŸï¿½?FireDAC è¿ç§»ï¿½?`DeepBase.DB.DoQry`
-- [x] ï¿½?`uFailedFileRetry` ä»åŸï¿½?FireDAC è¿ç§»ï¿½?`DeepBase.DB.DoQry`
-- [x] è¿æ¥æ± è¯„ä¼°å®Œæˆï¼š`DeepBase.DB.ConnectionPool` / `DeepBase.DB.Pool` ä¸é€‚ç”¨ï¿½?DeepSync SQLite å•å†™æ¨¡å‹ï¼ŒN/A
-- [ ] uAntiTamperPackage æš‚ä¸è¿ç§»ï¼ˆBLOB / TFDTable / UI ç»‘å®šå¤æ‚åº¦ï¼‰
-- [ ] uSyncDatabase å†…éƒ¨ PRAGMA / GetLastInsertedRowID ä¿ç•™åŸç”Ÿï¼ˆSQLite è¿æ¥å†…çœï¿½?
-### 3. è¿è¡Œæ—¶çŠ¶æ€æ”¶ï¿½?
-- [x] å®¡è®¡å¹¶æ¸…ç†è¿è¡Œæ—¶ JSON çŠ¶æ€æ–‡ä»¶ï¼šWebDAV ä¼ è¾“çŠ¶æ€ï¼ˆtemp + è‡ªåŠ¨æ¸…ç†ï¼‰ã€QuickShare å†…å®¹æ–‡ä»¶ï¼ˆç”¨æˆ·æ•°æ®ï¼‰ã€Agent å¿«ç…§ï¼ˆå·²ï¿½?SQLiteï¼‰ã€local_task_runtime.jsonï¼ˆå·²è¿ç§»å¹¶åˆ é™¤ï¼‰
-- [x] ï¿½?state/cache æ–‡ä»¶è¡¥å‘½åå’Œç”Ÿå‘½å‘¨æœŸè¯´æ˜ï¼ˆè§ä¸‹è¡¨ï¿½?- [x] ä¸ºå®æ—¶å±€åŸŸç½‘åŒæ­¥è¡¥åº•ï¿½?watcher å¥åº·ä¿¡å·ã€è‡ªæ„ˆé‡å¯ä¸è½®è¯¢å›é€€
-- [x] Watcher å¥åº·çŠ¶æ€å·²é€å‡ºåˆ°ä¸» UIï¼ŒåŒºï¿½?ç©ºé—²ç›‘å¬ / ç›‘å¬å·²å¤±ï¿½?/ å·²å›é€€è½®è¯¢"ï¼Œi18n key å·²å¯¹é½åˆ° `Main.UI.Watcher*`
+### 2. DB2 / Êı¾İ·ÃÎÊ±ê×¼??
+- [x] ¼ÌĞø??`TSyncDatabase` ÖĞÊ£??`sync_presets` / `sync_hiDeepDeepDeepDeepDeepStory` / `file_states` µÈÂ·¾¶Ç¨ÒÆµ½ `DeepBase.DB.DoQry`
+- [x] ??`uDelayedDelete` / `uAgentSnapshotStore` ´ÓÔ­??FireDAC Ç¨ÒÆ??`DeepBase.DB.DoQry`
+- [x] ??`uFailedFileRetry` ´ÓÔ­??FireDAC Ç¨ÒÆ??`DeepBase.DB.DoQry`
+- [x] Á¬½Ó³ØÆÀ¹ÀÍê³É£º`DeepBase.DB.ConnectionPool` / `DeepBase.DB.Pool` ²»ÊÊÓÃ??DeepSync SQLite µ¥Ğ´Ä£ĞÍ£¬N/A
+- [ ] uAntiTamperPackage Ôİ²»Ç¨ÒÆ£¨BLOB / TFDTable / UI °ó¶¨¸´ÔÓ¶È£©
+- [ ] uSyncDatabase ÄÚ²¿ PRAGMA / GetLastInsertedRowID ±£ÁôÔ­Éú£¨SQLite Á¬½ÓÄÚÊ¡??
+### 3. ÔËĞĞÊ±×´Ì¬ÊÕ??
+- [x] Éó¼Æ²¢ÇåÀíÔËĞĞÊ± JSON ×´Ì¬ÎÄ¼ş£ºWebDAV ´«Êä×´Ì¬£¨temp + ×Ô¶¯ÇåÀí£©¡¢QuickShare ÄÚÈİÎÄ¼ş£¨ÓÃ»§Êı¾İ£©¡¢Agent ¿ìÕÕ£¨ÒÑ??SQLite£©¡¢local_task_runtime.json£¨ÒÑÇ¨ÒÆ²¢É¾³ı£©
+- [x] ??state/cache ÎÄ¼ş²¹ÃüÃûºÍÉúÃüÖÜÆÚËµÃ÷£¨¼ûÏÂ±í??- [x] ÎªÊµÊ±¾ÖÓòÍøÍ¬²½²¹µ×??watcher ½¡¿µĞÅºÅ¡¢×ÔÓúÖØÆôÓëÂÖÑ¯»ØÍË
+- [x] Watcher ½¡¿µ×´Ì¬ÒÑÍ¸³öµ½Ö÷ UI£¬Çø??¿ÕÏĞ¼àÌı / ¼àÌıÒÑÊ§??/ ÒÑ»ØÍËÂÖÑ¯"£¬i18n key ÒÑ¶ÔÆëµ½ `Main.UI.Watcher*`
 
-**è¿è¡Œæ—¶çŠ¶æ€æ–‡ä»¶æ¸…ï¿½?*ï¿½?
-| æ–‡ä»¶ | ç±»å‹ | ç”Ÿå‘½å‘¨æœŸ |
+**ÔËĞĞÊ±×´Ì¬ÎÄ¼şÇå??*??
+| ÎÄ¼ş | ÀàĞÍ | ÉúÃüÖÜÆÚ |
 |------|------|----------|
-| `%TEMP%\syncLocal_webdav_transfer\*.json` | cacheï¼ˆæ–­ç‚¹ç»­ä¼ ï¼‰ | è‡ªåŠ¨ï¿½?MaxResumeAge æ¸…ç† |
-| `<QuickSharePath>\*.quicktext` | ç”¨æˆ·æ•°æ® | ï¿½?QuickShare ç”Ÿå‘½å‘¨æœŸ |
-| `<LocalFile>.osresum` | cacheï¼ˆå¹¶è¡Œç»­ä¼ ä½å›¾ï¼‰ | ä¼ è¾“å®Œæˆååˆ ï¿½?|
-| `agent_snapshots.db` | stateï¼ˆAgent IPCï¿½?| æŒä¹…ï¿½?SQLite |
+| `%TEMP%\syncLocal_webdav_transfer\*.json` | cache£¨¶ÏµãĞø´«£© | ×Ô¶¯??MaxResumeAge ÇåÀí |
+| `<QuickSharePath>\*.quicktext` | ÓÃ»§Êı¾İ | ??QuickShare ÉúÃüÖÜÆÚ |
+| `<LocalFile>.osresum` | cache£¨²¢ĞĞĞø´«Î»Í¼£© | ´«ÊäÍê³ÉºóÉ¾??|
+| `agent_snapshots.db` | state£¨Agent IPC??| ³Ö¾Ã??SQLite |
 
-### 4. i18n æ ‡å‡†ï¿½?
-- [x] `I18nTexts` å·²æˆä¸ºå‘å¸ƒæ€å”¯ä¸€è¯­è¨€çœŸæºï¼›è¿è¡ŒæœŸ 100% ï¿½?`DeepBase.i18n.T()` / `TFmt()` ï¿½?ConfigDB
-- [x] `uLanguageImporter` ä»…åœ¨ç‰ˆæœ¬å˜æ›´æ—¶å¯¼ï¿½?`.ini` ï¿½?ConfigDBï¼Œè¿è¡ŒæœŸä¸è¯» `.ini`
-- [x] Watcher å¥åº· i18n key å·²ä» `[MachineWizard]` ä¿®æ­£ï¿½?`[Main.UI]`
-- [ ] å¯¹å¼€ï¿½?/ ç»´æŠ¤ç”¨è¯­è¨€å¯¼å…¥å·¥å…·è¡¥å•ç‹¬è¯´æ˜ä¸ smoke éªŒè¯
+### 4. i18n ±ê×¼??
+- [x] `I18nTexts` ÒÑ³ÉÎª·¢²¼Ì¬Î¨Ò»ÓïÑÔÕæÔ´£»ÔËĞĞÆÚ 100% ??`DeepBase.i18n.T()` / `TFmt()` ??ConfigDB
+- [x] `uLanguageImporter` ½öÔÚ°æ±¾±ä¸üÊ±µ¼??`.ini` ??ConfigDB£¬ÔËĞĞÆÚ²»¶Á `.ini`
+- [x] Watcher ½¡¿µ i18n key ÒÑ´Ó `[MachineWizard]` ĞŞÕı??`[Main.UI]`
+- [ ] ¶Ô¿ª??/ Î¬»¤ÓÃÓïÑÔµ¼Èë¹¤¾ß²¹µ¥¶ÀËµÃ÷Óë smoke ÑéÖ¤
 
-### 5. Syncthing é…ç½®æ”¶å£
+### 5. Syncthing ÅäÖÃÊÕ¿Ú
 
-- [ ] ï¿½?å¤–éƒ¨å·²è¿ï¿½?Syncthing"åšä¸€æ¬¡åŒï¿½?smokeï¼šå¯åŠ¨ã€è¯»å–æœºï¿½?IDã€åˆ·æ–°æœºå™¨åˆ—è¡¨ã€åˆ›ï¿½?åˆ é™¤å±€åŸŸç½‘ä»»åŠ¡
-- [ ] éªŒè¯è¿œç¨‹ä»»åŠ¡åˆ é™¤ / å¯åœçŠ¶æ€åœ¨ç¬¬äºŒæ¬¡è¿›å…¥åçš„ä¿æŒè¡Œï¿½?
-### 6. é—ç•™å…¼å®¹è·¯å¾„æ¸…ç†
+- [ ] ??Íâ²¿ÒÑÔË??Syncthing"×öÒ»´ÎË«??smoke£ºÆô¶¯¡¢¶ÁÈ¡»ú??ID¡¢Ë¢ĞÂ»úÆ÷ÁĞ±í¡¢´´??É¾³ı¾ÖÓòÍøÈÎÎñ
+- [ ] ÑéÖ¤Ô¶³ÌÈÎÎñÉ¾³ı / ÆôÍ£×´Ì¬ÔÚµÚ¶ş´Î½øÈëºóµÄ±£³ÖĞĞ??
+### 6. ÒÅÁô¼æÈİÂ·¾¶ÇåÀí
 
-- [x] å®¡è®¡å¹¶åˆ é™¤å‰©ï¿½?Registry å…¼å®¹è¯»å–ï¼ˆä»…ï¿½?OS çº§ä¸»é¢˜æ£€æµ‹å’Œè‡ªå¯åŠ¨ç®¡ç†ï¼‰
-- [x] æ¸…ç†å†å²é—ç•™ `SyncLocal.db` / æ ¹ç›®ï¿½?DB / æ—§è·¯å¾„è¿ç§»ä»£ï¿½?
-## P1 éªŒè¯ä¸å‘ï¿½?
-- [x] é‡æ–°ç¼–è¯‘ `DeepSync.dproj`ï¼ˆRelease Win64ï¿½?- [x] é‡æ–°ç¼–è¯‘ `tests\DeepSyncTests.dpr`ï¼ˆDebug Win64ï¿½?- [x] å®šå‘å›å½’ `TestTaskManager = 30/30`
-- [x] å®šå‘å›å½’ `TestTaskManagerSmoke = 5/5`
-- [x] æ ¸å¿ƒæµ‹è¯•å¥—ä»¶å›å½’ï¿½?94 passed / 4 ignored / 0 failed / 0 errored
-- [x] ä¿®å¤ 3 ä¸ªå·²çŸ¥æµ‹è¯•å¤±è´¥ï¼ˆQueueStress æ¡ä»¶ / è¿œç¨‹ä»»åŠ¡çŠ¶ï¿½?/ ShareForm BaseURL å…‹éš†ï¿½?- [x] 5 ä½ä¸“å®¶ä»£ç å®¡é˜…ï¼šä¿®å¤çº¿ç¨‹å®‰å…¨ / use-after-free / é™é»˜å¼‚å¸¸ / æµ‹è¯•è´¨é‡ï¿½?16 ï¿½?- [ ] åšä¸€æ¬¡æœ¬ï¿½?GUI smokeï¼šå¯åŠ¨ã€è®¾ç½®é¡µã€Syncthingã€å±€åŸŸç½‘ä»»åŠ¡ã€å…³é—­åˆ°æ‰˜ç›˜ã€ç¡®ï¿½?watcher å¼‚å¸¸æ—¶å¯è‡ªåŠ¨å›é€€
-- [ ] ç”Ÿæˆæ–°çš„å¤–æµ‹å‹ç¼©åŒ…ï¼Œå¹¶åœ¨è¯´æ˜ä¸­æ˜ï¿½?é…ç½®åªè®¤ `root.txt` + DeepBase ConfigDB"
+- [x] Éó¼Æ²¢É¾³ıÊ£??Registry ¼æÈİ¶ÁÈ¡£¨½ö??OS ¼¶Ö÷Ìâ¼ì²âºÍ×ÔÆô¶¯¹ÜÀí£©
+- [x] ÇåÀíÀúÊ·ÒÅÁô `SyncLocal.db` / ¸ùÄ¿??DB / ¾ÉÂ·¾¶Ç¨ÒÆ´ú??
+## P1 ÑéÖ¤Óë·¢??
+- [x] ÖØĞÂ±àÒë `DeepSync.dproj`£¨Release Win64??- [x] ÖØĞÂ±àÒë `tests\DeepSyncTests.dpr`£¨Debug Win64??- [x] ¶¨Ïò»Ø¹é `TestTaskManager = 30/30`
+- [x] ¶¨Ïò»Ø¹é `TestTaskManagerSmoke = 5/5`
+- [x] ºËĞÄ²âÊÔÌ×¼ş»Ø¹é??94 passed / 4 ignored / 0 failed / 0 errored
+- [x] ĞŞ¸´ 3 ¸öÒÑÖª²âÊÔÊ§°Ü£¨QueueStress Ìõ¼ş / Ô¶³ÌÈÎÎñ×´??/ ShareForm BaseURL ¿ËÂ¡??- [x] 5 Î»×¨¼Ò´úÂëÉóÔÄ£ºĞŞ¸´Ïß³Ì°²È« / use-after-free / ¾²Ä¬Òì³£ / ²âÊÔÖÊÁ¿??16 ??- [ ] ×öÒ»´Î±¾??GUI smoke£ºÆô¶¯¡¢ÉèÖÃÒ³¡¢Syncthing¡¢¾ÖÓòÍøÈÎÎñ¡¢¹Ø±Õµ½ÍĞÅÌ¡¢È·??watcher Òì³£Ê±¿É×Ô¶¯»ØÍË
+- [ ] Éú³ÉĞÂµÄÍâ²âÑ¹Ëõ°ü£¬²¢ÔÚËµÃ÷ÖĞÃ÷??ÅäÖÃÖ»ÈÏ `root.txt` + DeepBase ConfigDB"
 
-## æµ‹è¯•åˆ†ç±»è¯´æ˜
+## ²âÊÔ·ÖÀàËµÃ÷
 
-æµ‹è¯•å·²æŒ‰ Category åˆ†ç±»ï¼Œå¸¸ï¿½?`run_tests.bat` åªè·‘æ ¸å¿ƒ fixtureï¿½?- **Subprocess** ï¿½?TestAgentIPC å…¨éƒ¨ 13 ä¸ªæµ‹è¯•ï¼ˆéœ€è¦å¯ï¿½?DeepSync.Agent/ScreenAgent å­è¿›ç¨‹ï¼‰
-- **CrossProcess** ï¿½?TTestRelayBridgeIntegration ï¿½?17 ä¸ªè·¨è¿›ç¨‹å±å¹•å…±äº«æ¡¥æ¥æµ‹è¯•
-- **RelayIntegration** ï¿½?TTestRelayBridgeIntegration ï¿½?11 ä¸ªè¿›ç¨‹å†… Relay é›†æˆæµ‹è¯•
-- **FMX** ï¿½?TTestSyncScreenShare ï¿½?4 ï¿½?FMX ä¾èµ–æµ‹è¯•ï¼ˆæ§åˆ¶å°æ¨¡å¼ä¸‹å¯èƒ½å¡ä½ï¼‰
-- **SlowIntegration** ï¿½?TestScreenShare å…¶ä½™ fixture çš„å±å¹•å…±äº«ç›¸å…³æµ‹ï¿½?
-å•ç‹¬è¿è¡Œåˆ†ç±»æµ‹è¯•ï¿½?```bat
+²âÊÔÒÑ°´ Category ·ÖÀà£¬³£??`run_tests.bat` Ö»ÅÜºËĞÄ fixture??- **Subprocess** ??TestAgentIPC È«²¿ 13 ¸ö²âÊÔ£¨ĞèÒªÆô??DeepSync.Agent/ScreenAgent ×Ó½ø³Ì£©
+- **CrossProcess** ??TTestRelayBridgeIntegration ??17 ¸ö¿ç½ø³ÌÆÁÄ»¹²ÏíÇÅ½Ó²âÊÔ
+- **RelayIntegration** ??TTestRelayBridgeIntegration ??11 ¸ö½ø³ÌÄÚ Relay ¼¯³É²âÊÔ
+- **FMX** ??TTestSyncScreenShare ??4 ??FMX ÒÀÀµ²âÊÔ£¨¿ØÖÆÌ¨Ä£Ê½ÏÂ¿ÉÄÜ¿¨×¡£©
+- **SlowIntegration** ??TestScreenShare ÆäÓà fixture µÄÆÁÄ»¹²ÏíÏà¹Ø²â??
+µ¥¶ÀÔËĞĞ·ÖÀà²âÊÔ??```bat
 DeepSyncTests.exe -i:Subprocess -b -cm:quiet -exit:Continue
 DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 ```
 
-## æ„å»ºæ³¨æ„äº‹é¡¹
+## ¹¹½¨×¢ÒâÊÂÏî
 
-- `DeepBase.DB.DoQry.pas` ï¿½?`DeepBase\Core\` ï¿½?`DeepBase\Persistence\` å„æœ‰ä¸€ä»½ï¼›Core ç‰ˆæœ¬æœ‰ç±»å‹ä¸å…¼å®¹é”™è¯¯ï¼Œéœ€ï¿½?Persistence ç‰ˆæœ¬è¦†ç›–
-- `DeepBase.Unlock.pas` ï¿½?`DeepBase\Core\` ï¿½?`DeepBase\Features\` å‡æœ‰ï¼Œä¸¤ä»½ä¸€ï¿½?
+- `DeepBase.DB.DoQry.pas` ??`DeepBase\Core\` ??`DeepBase\Persistence\` ¸÷ÓĞÒ»·İ£»Core °æ±¾ÓĞÀàĞÍ²»¼æÈİ´íÎó£¬Ğè??Persistence °æ±¾¸²¸Ç
+- `DeepBase.Unlock.pas` ??`DeepBase\Core\` ??`DeepBase\Features\` ¾ùÓĞ£¬Á½·İÒ»??
