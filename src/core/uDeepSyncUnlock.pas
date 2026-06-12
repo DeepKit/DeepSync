@@ -3,9 +3,9 @@
 { ============================================================================
   DeepSync 解锁功能边界管理
   
-  基于 DeepBase.Unlock 模块实现功能边界接口�'
-  当前策略：默认全功能解锁，所有用户均享受完整功能�'
-  接口保留以备后续恢复分级需求�'
+  基于 DeepBase.Unlock 模块实现功能边界接口。
+  当前策略：默认全功能解锁，所有用户均享受完整功能。
+  接口保留以备后续恢复分级需求。
   ============================================================================ }
 
 interface
@@ -19,19 +19,19 @@ const
   DeepSync_PRODUCT_CODE = 'OS';
 
   // 快传限制
-  QUICKSHARE_FREE_HIDeepStory_LIMIT = 10;      // 免费版历史记录数�'
-  QUICKSHARE_UNLOCKED_HIDeepStory_LIMIT = 1000; // 解锁版历史记录数�'
-  QUICKSHARE_FREE_FILESIZE_LIMIT = 100 * 1024 * 1024;  // 免费�?100MB
+  QUICKSHARE_FREE_HIDeepStory_LIMIT = 10;      // 免费版历史记录数量
+  QUICKSHARE_UNLOCKED_HIDeepStory_LIMIT = 1000; // 解锁版历史记录数量
+  QUICKSHARE_FREE_FILESIZE_LIMIT = 100 * 1024 * 1024;  // 免费版 100MB
   QUICKSHARE_UNLOCKED_FILESIZE_LIMIT = 0;              // 解锁版无限制 (0 = 无限)
 
   // 屏幕共享限制
-  SCREENSHARE_FREE_CURSOR_LIMIT = 1;       // 免费版远程光标数�'
-  SCREENSHARE_UNLOCKED_CURSOR_LIMIT = 3;   // 解锁版远程光标数�'
+  SCREENSHARE_FREE_CURSOR_LIMIT = 1;       // 免费版远程光标数量
+  SCREENSHARE_UNLOCKED_CURSOR_LIMIT = 3;   // 解锁版远程光标数量
 
 type
   /// <summary>
-  /// DeepSync 解锁管理�'
-  /// 单例模式，封�?DeepBase.Unlock 并提�?DeepSync 特定功能边界
+  /// DeepSync 解锁管理器
+  /// 单例模式，封装 DeepBase.Unlock 并提供 DeepSync 特定功能边界
   /// </summary>
   TDeepSyncUnlock = class
   private
@@ -48,39 +48,39 @@ type
     /// <summary>当前解锁等级</summary>
     function GetUnlockLevel: TUnlockLevel;
     
-    /// <summary>是否已解锁（至少 ulFollow�?/summary>
+    /// <summary>是否已解锁（至少 ulFollow）</summary>
     function IsUnlocked: Boolean;
     
-    /// <summary>是否完全解锁（ulShare�?/summary>
+    /// <summary>是否完全解锁（ulShare）</summary>
     function IsFullyUnlocked: Boolean;
     
-    /// <summary>应用解锁�?/summary>
+    /// <summary>应用解锁码</summary>
     function ApplyUnlockCode(const Code: string; out ErrorMsg: string): Boolean;
     
     /// <summary>验证解锁码（不应用）</summary>
     function ValidateCode(const Code: string; out Info: TUnlockInfo): TUnlockValidationStatus;
     
-    // ========== 功能边界检�?==========
+    // ========== 功能边界检查 ==========
     
     /// <summary>获取历史记录数量限制</summary>
     function GetHistoryLimit: Integer;
     
-    /// <summary>获取文件大小限制（字节，0=无限�?/summary>
+    /// <summary>获取文件大小限制（字节，0=无限）</summary>
     function GetFileSizeLimit: Int64;
     
-    /// <summary>检查文件大小是否超�?/summary>
+    /// <summary>检查文件大小是否超限</summary>
     function IsFileSizeExceeded(FileSize: Int64): Boolean;
     
     /// <summary>获取远程光标数量限制</summary>
     function GetCursorLimit: Integer;
     
-    /// <summary>检查光标数量是否超�?/summary>
+    /// <summary>检查光标数量是否超限</summary>
     function IsCursorLimitExceeded(CurrentCount: Integer): Boolean;
     
-    /// <summary>获取解锁状态描述文�?/summary>
+    /// <summary>获取解锁状态描述文本</summary>
     function GetStatusText: string;
     
-    /// <summary>底层 Unlock 管理�?/summary>
+    /// <summary>底层 Unlock 管理器</summary>
     property Unlock: TDeepBaseUnlock read FUnlock;
   end;
 
@@ -130,13 +130,13 @@ end;
 
 function TDeepSyncUnlock.IsUnlocked: Boolean;
 begin
-  // 默认全功能解�'
+  // 默认全功能解锁
   Result := True;
 end;
 
 function TDeepSyncUnlock.IsFullyUnlocked: Boolean;
 begin
-  // 默认全功能解�'
+  // 默认全功能解锁
   Result := True;
 end;
 
@@ -158,14 +158,14 @@ end;
 
 function TDeepSyncUnlock.GetHistoryLimit: Integer;
 begin
-  // 默认全功能解�'
+  // 默认全功能解锁
   Result := QUICKSHARE_UNLOCKED_HIDeepStory_LIMIT;
 end;
 
 function TDeepSyncUnlock.GetFileSizeLimit: Int64;
 begin
-  // 默认无限�'
-  Result := QUICKSHARE_UNLOCKED_FILESIZE_LIMIT;  // 0 = 无限�'
+  // 默认无限制
+  Result := QUICKSHARE_UNLOCKED_FILESIZE_LIMIT;  // 0 = 无限制
 end;
 
 function TDeepSyncUnlock.IsFileSizeExceeded(FileSize: Int64): Boolean;
@@ -176,7 +176,7 @@ end;
 
 function TDeepSyncUnlock.GetCursorLimit: Integer;
 begin
-  // 默认全功能解�'
+  // 默认全功能解锁
   Result := SCREENSHARE_UNLOCKED_CURSOR_LIMIT;
 end;
 

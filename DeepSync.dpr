@@ -15,6 +15,7 @@ uses
   DeepBase.Manager,
   DeepBase.Config,
   DeepBase.Persistence.Manager.FireDAC,
+  DeepBase.AutoFix,
   {$IFDEF MSWINDOWS}
   Winapi.Windows,
   uSingleInstance in 'src\core\uSingleInstance.pas',
@@ -30,11 +31,11 @@ uses
   uFrameOverlayBase in 'src\frames\uFrameOverlayBase.pas' {FrameOverlayBase: TFrame},
   uFrameQuickTransmit in 'src\frames\uFrameQuickTransmit.pas' {FrameQuickTransmit: TFrame},
   uStatusPanelFrame in 'src\frames\uStatusPanelFrame.pas' {StatusPanelFrame: TFrame},
-  // Syncthing ģ��
+  // Syncthing 模块
   uSyncthingModels in 'src\core\uSyncthingModels.pas',
   uSyncthingAPI in 'src\core\uSyncthingAPI.pas',
   uSyncthingProcess in 'src\core\uSyncthingProcess.pas',
-  // �������
+  // 任务管理
   uTaskManager in 'src\core\uTaskManager.pas',
   uNewLocalTaskForm in 'src\forms\uNewLocalTaskForm.pas' {NewLocalTaskForm},
   uNewRemoteTaskForm in 'src\forms\uNewRemoteTaskForm.pas' {NewRemoteTaskForm},
@@ -43,19 +44,19 @@ uses
   uConflictResolveForm in 'src\forms\uConflictResolveForm.pas',
   uSyncHistoryForm in 'src\forms\uSyncHistoryForm.pas',
   uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
-  // ����ģ��
+  // 解锁模块
   uDeepSyncUnlock in 'src\core\uDeepSyncUnlock.pas',
-  // �촫ģ��
+  // 快传模块
   uQuickShareManager in 'src\core\uQuickShareManager.pas',
   uQuickShareForm in 'src\forms\uQuickShareForm.pas' {QuickShareForm},
-  // ��Ļ����ģ��
+  // 屏幕共享模块
   uScreenCapture in 'src\core\uScreenCapture.pas',
   uScreenShareServer in 'src\core\uScreenShareServer.pas',
   uScreenShareClient in 'src\core\uScreenShareClient.pas',
   uAudioCapture in 'src\core\uAudioCapture.pas',
   uScreenShareForm in 'src\forms\uScreenShareForm.pas' {ScreenShareForm},
   uScreenViewerForm in 'src\forms\uScreenViewerForm.pas' {ScreenViewerForm},
-  // Syncthing ��Ļ����
+  // Syncthing 屏幕共享
   uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
   uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
   uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
@@ -104,7 +105,7 @@ var
   Primary: Word;
 begin
   GlobalUseSkia := True;
-  // ʹ�� Windows �û�����������ΪĬ�Ͻ�������
+  // 使用 Windows 用户界面语言作为默认界面语言
   LangID := Winapi.Windows.GetUserDefaultUILanguage;
   Primary := LangID and $3FF;
   case Primary of
@@ -113,20 +114,20 @@ begin
     Winapi.Windows.LANG_ENGLISH:
       Result := 'en-US';
   else
-    // ����������ʱ���˵�Ӣ�ģ��ɰ�����չ���������Դ���??
+    // 其他语言暂时回退到英文（可按需扩展到更多语言代码）
     Result := 'en-US';
   end;
 end;
 {$ELSE}
 begin
-  // ??Windows ƽ̨��ʱͳһʹ��Ӣ��
+  // 非 Windows 平台暂时统一使用英文
   Result := 'en-US';
 end;
 {$ENDIF}
 
 /// <summary>
-/// ������ʼ���ԣ������û����ã����ϵͳ����
-/// ����??
+/// 解析初始语言：优先用户配置，其次系统语言
+/// 配置键：
 ///   UI.LanguageMode = 'auto' | 'fixed'
 ///   UI.Language = 'zh-CN' | 'en-US' | ...
 /// </summary>
@@ -135,51 +136,52 @@ var
   Mode: string;
   Lang: string;
 begin
-  // 1. ��ȡ����ģʽ��Ĭ??auto������ϵͳ��
+  // 1. 读取语言模式，默认 auto（跟随系统）
   Mode := GetConfig('UI.LanguageMode', 'auto');
 
-  // 2. ��ȡ�̶�����??
+  // 2. 读取固定语言配置
   Lang := GetConfig('UI.Language', '');
 
   if SameText(Mode, 'fixed') and (Lang <> '') then
   begin
-    // �û��Ѿ���ʽѡ��ĳ������
+    // 用户已经显式选过某个语言
     Result := Lang;
   end
   else
   begin
-    // 3. �����������ϵͳ�����Զ�����
+    // 3. 其余情况都按系统语言自动决定
     Result := DetectSystemLanguage;
 
-    // 4. ��һ������ʱ�����Զ�ѡ������һ�ݣ���ΪĬ��??
+    // 4. 第一次运行时，把自动选择结果存一份，作为默认值
     if Lang = '' then
     begin
       SetConfig('UI.Language', Result);
-      // ���� auto ģʽ�������û������������л�??fixed
+      // 保持 auto 模式，后续用户可在设置中切换为 fixed
       SetConfig('UI.LanguageMode', 'auto');
     end;
   end;
 
-  // 5. ͬ������ App.Language (DeepBase ʹ�ô˼�)
+  // 5. 同步更新 App.Language (DeepBase 使用此键)
   SetConfig('App.Language', Result);
 end;
 
 begin
   {$IFDEF MSWINDOWS}
-  // ��ʵ����??
+  // 单实例检测
   if not TSingleInstance.TryLock then
   begin
-    // ����ʵ�������У�֪ͨ����ʾ��??
+    // 已有实例在运行，通知它显示窗口
     TSingleInstance.BroadcastShowMessage;
     Exit;
   end;
   try
   {$ENDIF}
     Application.Initialize;
+    AutoFix.Install;  // FMX: L2 ExceptProc only, no VclHook
     FDManager.SilentMode := True;
     FDManager.WaitCursor := gcrNone;
 
-    // DeepBase ���� root.txt �� ConfigDB �ĳ�ʼ����Ӧ�ò಻���Թ� root.txt��
+    // DeepBase 负责 root.txt 与 ConfigDB 的初始化；应用侧不再自管 root.txt。
     UB := DeepBase.Manager.DeepBase;
     if not UB.Initialize then
     begin
@@ -188,24 +190,29 @@ begin
     end;
     EnsureDataDirectory(UB.RootPath);
 
-    // ʹ�� DeepBase ??i18n�������ʱ������??����ϵͳ����ѡ���������
-    // ���ȼ����û����� (fixed) > ϵͳ���� (auto)
+    // 使用 DeepBase 的 i18n，在启动时根据配置和操作系统语言选择界面语言
+    // 优先级：用户配置 (fixed) > 系统语言 (auto)
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
 
-    // ���� DeepBase �ӳٳ�ʼ����??
+    // 触发 DeepBase 延迟初始化回调
     UB.FireReadyCallbacks;
 
-    // ��ʼ??Sentry �������� (�������� DSN)
+    // 初始化 Sentry 崩溃报告 (如已配置 DSN)
     InitSentry(GetConfig('Sentry.DSN', ''), 'production');
     HookGlobalExceptionHandlers;
 
+    AutoFix.RegisterScenario('smoke',
+      procedure
+      begin
+        // smoke: verify AutoFix infrastructure is alive
+      end);
     Application.Run;
 
-    // Ӧ���˳�ǰ�ͷ� DeepBase
+    // 应用退出前释放 DeepBase
 
-    // �ر� Sentry
+    // 关闭 Sentry
     CloseSentry;
     FreeAndNil(GSentryExceptionBridge);
     UB.Finalize;

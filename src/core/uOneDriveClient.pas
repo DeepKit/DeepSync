@@ -1,8 +1,8 @@
-unit uOneDriveClient;
+﻿unit uOneDriveClient;
 
 {$REGION 'Documentation'}
 /// <summary>
-/// Microsoft OneDrive 客户端实�?
+/// Microsoft OneDrive 客户端实现
 /// 使用 Microsoft Graph API 进行文件操作
 /// 支持 OAuth 2.0 + PKCE 认证
 /// </summary>
@@ -21,7 +21,7 @@ const
   ONEDRIVE_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
   GRAPH_API_BASE = 'https://graph.microsoft.com/v1.0';
   
-  // 分片上传阈�?(4MB)
+  // 分片上传阈值 (4MB)
   ONEDRIVE_UPLOAD_THRESHOLD = 4 * 1024 * 1024;
   // 分片大小 (10MB，必须是 320KB 的倍数)
   ONEDRIVE_CHUNK_SIZE = 10 * 320 * 1024;
@@ -46,7 +46,7 @@ type
     property DriveId: string read FDriveId write FDriveId;
   end;
 
-  /// <summary>OneDrive 客户�?lt;/summary>
+  /// <summary>OneDrive 客户端</summary>
   TOneDriveClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
   private
     FConfig: TOneDriveConfig;
@@ -428,7 +428,7 @@ begin
       end;
     end;
   except
-    // 返回空数�?
+    // 返回空数组
   end;
 end;
 
@@ -460,7 +460,7 @@ begin
       end;
     end;
   except
-    // 返回空对�?
+    // 返回空对象
   end;
 end;
 
@@ -493,7 +493,7 @@ begin
             ResultList.Add(ParseDriveItem(Items.Items[I] as TJSONObject));
         end;
         
-        // 检查是否有更多�?
+        // 检查是否有更多页
         Url := Json.GetValue<string>('@odata.nextLink', '');
         if Url = '' then
         begin
@@ -550,12 +550,12 @@ begin
   Result.NextContinuationToken := '';
   Result.TotalCount := 0;
 
-  // ABucket �?OneDrive 中作�?ItemId 使用
+  // ABucket 在 OneDrive 中作为 ItemId 使用
   ItemId := ABucket;
   if ItemId = '' then
     ItemId := 'root';
 
-  // 如果有前缀，先获取该路径的�?
+  // 如果有前缀，先获取该路径的 ID
   if APrefix <> '' then
   begin
     Item := GetItemByPath(APrefix);
@@ -587,7 +587,7 @@ begin
       end;
     end;
   except
-    // 返回空对�?
+    // 返回空对象
   end;
 end;
 
@@ -600,7 +600,7 @@ begin
     Resp := GraphGet(GetDrivePath + '/items/' + AKey);
     Result := Assigned(Resp) and (Resp.StatusCode >= 200) and (Resp.StatusCode < 300);
   except
-    // 不存�?
+    // 不存在
   end;
 end;
 
@@ -700,12 +700,12 @@ begin
     
     if FileSize <= ONEDRIVE_UPLOAD_THRESHOLD then
     begin
-      // 小文件直接上�?
+      // 小文件直接上传
       Result := UploadFromStream(ABucket, AKey, FileStream);
     end
     else
     begin
-      // 大文件使用分片上�?
+      // 大文件使用分片上传
       Result := UploadLargeFile(ABucket, AKey, FileStream, FileSize);
     end;
   finally
@@ -801,7 +801,7 @@ begin
       Offset := Offset + BytesToRead;
       ReportProgress(Offset, AFileSize);
       
-      // 检查是否完�?
+      // 检查是否完成
       if (Resp.StatusCode >= 200) and (Resp.StatusCode < 300) and (Resp.StatusCode <> 202) then
       begin
         Json := TJSONObject.ParseJSONValue(Resp.ContentAsString) as TJSONObject;
@@ -848,7 +848,7 @@ begin
   begin
     R := DeleteObject(ABucket, Key);
     if not R.Success then
-      Result := R;  // 返回最后一个失�?
+      Result := R;  // 返回最后一个失败结果
   end;
 end;
 
@@ -858,7 +858,7 @@ var
   Body: string;
   ParentRef: string;
 begin
-  // 构建目标父目录引�?
+  // 构建目标父目录引用
   if (ADstBucket = '') or (ADstBucket = 'root') then
     ParentRef := '"parentReference":{"path":"' + GetDrivePath + '/root"}'
   else
@@ -926,7 +926,7 @@ begin
       end;
     end;
   except
-    // 返回空数�?
+    // 返回空数组
   end;
 end;
 
@@ -981,14 +981,14 @@ end;
 
 function TOneDriveClient.UploadPart(const ABucket, AKey, AUploadId: string; APartNumber: Integer; AStream: TStream): string;
 begin
-  // OneDrive 不使用传统的分片上传方式，使�?UploadLargeFile 方法
+  // OneDrive 不使用传统的分片上传方式，使用 UploadLargeFile 方法
   Result := '';
 end;
 
 function TOneDriveClient.CompleteMultipartUpload(const ABucket, AKey, AUploadId: string;
   const AParts: TArray<TPair<Integer, string>>): TCloudUploadResult;
 begin
-  // OneDrive 在最后一�?PUT 请求时自动完�?
+  // OneDrive 在最后一个 PUT 请求时自动完成
   Result := TCloudUploadResult.OK;
 end;
 
