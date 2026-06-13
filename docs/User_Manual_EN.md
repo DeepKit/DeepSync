@@ -1,8 +1,8 @@
-# OmniSync - User Manual
+﻿# DeepSync - User Manual
 
-**Version**: v1.1.0-rc.1  
-**Last Updated**: 2025-12-14  
-**Language**: English | [简体中文](./用户手册.md)
+**Version**: v1.1.0-rc.2  
+**Last Updated**: 2025-12-28  
+**Language**: English
 
 ---
 
@@ -22,14 +22,14 @@
 ### Installation & Launch
 
 1. **Download & Install**
-   - Download the latest version from [OmniSync Official Website](https://omnisync.example.com)
+   - Download the latest version from [DeepSync Official Website](https://DeepSync.example.com)
    - Extract to any directory
-   - Double-click `OmniSync.exe` to launch
+   - Double-click `DeepSync.exe` to launch
 
 2. **First Time Use**
    - The app will automatically extract the built-in Syncthing engine
    - Wait for initialization (typically 10-30 seconds)
-   - "✓ Syncthing Ready" message indicates successful initialization
+   - "�?Syncthing Ready" message indicates successful initialization
 
 3. **Basic Configuration**
    - Click "⚙️ Settings" in the left menu to enter configuration
@@ -42,7 +42,7 @@
 
 ### What is Quick Share?
 
-Quick Share is OmniSync's core feature, allowing fast transfers between devices:
+Quick Share is DeepSync's core feature, allowing fast transfers between devices:
 - 📝 **Text Content**: Paste or type text to send directly
 - 📷 **Image Files**: Screenshots, photos, and other visual content
 - 📦 **Regular Files**: Any file type (Free: <100MB)
@@ -53,7 +53,7 @@ Quick Share is OmniSync's core feature, allowing fast transfers between devices:
 
 **Method 1: Type and Send**
 ```
-1. Click "⚡ Quick Share" in the left menu
+1. Click "�?Quick Share" in the left menu
 2. Switch to "📝 Text" tab
 3. Type or paste text in the input box
 4. Click [Send] button
@@ -85,26 +85,22 @@ Quick Share is OmniSync's core feature, allowing fast transfers between devices:
 3. Click [Send] to complete transfer
 ```
 
-#### 3. View History
+#### 3. View HiDeepDeepDeepDeepDeepStory
 
 ```
-1. Click [📜 View History] button at the top
-2. History list pops up
-3. Click on history item:
+1. Click [📜 View HiDeepDeepDeepDeepDeepStory] button at the top
+2. HiDeepDeepDeepDeepDeepStory list pops up
+3. Click on hiDeepDeepDeepDeepDeepStory item:
    - [Yes] Copy/Open file
    - [No] Resend
    - [Cancel] Delete record
 ```
 
-### Quick Share Limits
+### Quick Share Notes
 
-| Feature | Free | Pro |
-|---------|------|-----|
-| History | Max 10 items | Max 1000 items |
-| File Size | <100MB | Unlimited |
-| Transfer Speed | LAN Priority | LAN Priority |
-
-**Upgrade Tip**: When limits are reached, an "Upgrade" prompt appears.
+- HiDeepDeepDeepDeepDeepStory items are persisted via DeepBase MRU
+- Large files (>100MB) use multipart transfer automatically
+- LAN transfers are prioritized for best speed
 
 ---
 
@@ -113,10 +109,10 @@ Quick Share is OmniSync's core feature, allowing fast transfers between devices:
 ### What is Screen Sharing?
 
 Screen Sharing displays your desktop on other devices with multi-viewer support:
-- 🖥️ **Remote Demo**: Show your screen to the team
+- 🖥�?**Remote Demo**: Show your screen to the team
 - 🤝 **Remote Assistance**: Let others see your problem
 - 👥 **Multi-viewer**: Multiple devices receive simultaneously
-- 🖱️ **Multi-cursor Display**: See other viewers' mouse positions
+- 🖱�?**Multi-cursor Display**: See other viewers' mouse positions
 
 ### Starting Screen Sharing
 
@@ -125,7 +121,7 @@ Screen Sharing displays your desktop on other devices with multi-viewer support:
 ```
 1. Click "🖥 Screen Share" in the left menu
 2. Select the monitor to share in "🖥 All Screens"
-3. (Optional) Check "✓ Include Audio" to share sound
+3. (Optional) Check "�?Include Audio" to share sound
 4. Click [Start Sharing] button
 5. Status shows "Sharing | 30 FPS | 256 kbps"
 ```
@@ -134,7 +130,7 @@ Screen Sharing displays your desktop on other devices with multi-viewer support:
 
 ```
 1. Ensure both devices are connected via Syncthing
-2. Open OmniSync on the receiving device
+2. Open DeepSync on the receiving device
 3. Devices sharing screens appear in the left menu
 4. Click [Connect] button next to the device name
 5. Wait for connection (typically 1-3 seconds)
@@ -144,19 +140,18 @@ Screen Sharing displays your desktop on other devices with multi-viewer support:
 ### Screen Sharing Controls
 
 **While Sharing**
-- 🖱️ **View Multi-cursors**: Check "Enable Multi-cursor" in the top toolbar
+- 🖱�?**View Multi-cursors**: Check "Enable Multi-cursor" in the top toolbar
 - 📊 **View Performance**: LblFPS shows frame rate and bandwidth
 - ⏹️ **Stop Sharing**: Click [Stop Sharing] button
 
 **While Viewing**
-- 🖼️ **Fullscreen Mode**: Click [Fullscreen] button
+- 🖼�?**Fullscreen Mode**: Click [Fullscreen] button
 - 🎬 **Picture-in-Picture**: Click [Pin] to keep window on top
-- ❌ **Disconnect**: Close viewing window to disconnect
+- �?**Disconnect**: Close viewing window to disconnect
 
 ### Multi-cursor Feature
 
-**Free Version**: Display up to 1 remote cursor (your own mouse)  
-**Pro Version**: Display up to 3 remote cursors (other viewers' mice)
+Display up to 3 remote cursors (other viewers' mice).
 
 **Cursor Color Meanings**
 - 🔴 **Red**: Device A
@@ -173,17 +168,17 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
 
 **A:**
 1. Both devices must be on the same LAN (WiFi or Ethernet)
-2. Both devices running OmniSync
+2. Both devices running DeepSync
 3. Auto-discovered devices appear in the device list
 4. Click [Add] button next to the device name
 
 ### Q2: Why can't I see other devices?
 
 **A:**
-- ❌ **Firewall Blocking**: Check Windows Firewall settings, allow OmniSync
-- ❌ **Network Isolation**: Ensure devices are on the same LAN
-- ❌ **Syncthing Not Started**: Check if "✓ Syncthing Ready" is shown
-- ✅ **Restart**: Close and restart OmniSync
+- �?**Firewall Blocking**: Check Windows Firewall settings, allow DeepSync
+- �?**Network Isolation**: Ensure devices are on the same LAN
+- �?**Syncthing Not Started**: Check if "�?Syncthing Ready" is shown
+- �?**Restart**: Close and restart DeepSync
 
 ### Q3: Quick Share file transfer failed?
 
@@ -202,21 +197,21 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
    - Cross-network uses Syncthing relay (higher latency)
 
 2. **Adjust Quality**
-   - Lower "Quality" in screen sharing panel (↓ CPU usage)
+   - Lower "Quality" in screen sharing panel (�?CPU usage)
    - Or reduce "Frame Rate" to decrease data
 
 3. **Close Other Apps**
    - End apps using CPU and network
-   - Free more resources for OmniSync
+   - Free more resources for DeepSync
 
-### Q5: How to uninstall OmniSync?
+### Q5: How to uninstall DeepSync?
 
 **A:**
-1. Close OmniSync application
-2. Open Windows "Control Panel" → "Programs and Features"
-3. Find OmniSync, click "Uninstall"
+1. Close DeepSync application
+2. Open Windows "Control Panel" �?"Programs and Features"
+3. Find DeepSync, click "Uninstall"
 4. Follow prompts to complete
-5. Optional: Delete `%APPDATA%/OmniSync/` folder for config cleanup
+5. Optional: Delete `%APPDATA%/DeepSync/` folder for config cleanup
 
 ---
 
@@ -229,16 +224,16 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
 
 **Solution:**
 ```
-1. Close OmniSync
-2. Open file explorer, navigate to OmniSync install directory
+1. Close DeepSync
+2. Open file explorer, navigate to DeepSync install directory
 3. Delete syncthing/ folder
-4. Restart OmniSync
+4. Restart DeepSync
 5. Wait for automatic re-download and initialization
 ```
 
 ### Issue 2: Cannot receive Quick Share files
 
-**Symptoms**: Files from other devices don't appear in history  
+**Symptoms**: Files from other devices don't appear in hiDeepDeepDeepDeepDeepStory  
 **Cause**: Quick Share directory permission issue or disk full
 
 **Solution:**
@@ -247,7 +242,7 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
 2. Ensure the directory has write permission
 3. Check remaining disk space
 4. If disk is full, delete some files
-5. Restart OmniSync
+5. Restart DeepSync
 ```
 
 ### Issue 3: Screen sharing connection timeout
@@ -261,13 +256,13 @@ Cursors fade out after 2 seconds of inactivity and reappear when moved.
    - 🟢 (Direct): Should be fast
    - 🔄 (Relay): May be slower
 2. If relay connection, may need 5-10 seconds
-3. Ensure firewall allows OmniSync (TCP port 22000)
+3. Ensure firewall allows DeepSync (TCP port 22000)
 4. If persistent failure, restart router
 ```
 
 ### Issue 4: High CPU usage
 
-**Symptoms**: Screen sharing shows OmniSync using 50%+ CPU in Task Manager  
+**Symptoms**: Screen sharing shows DeepSync using 50%+ CPU in Task Manager  
 **Cause**: JPEG encoding overhead, or resolution too high
 
 **Solution:**
@@ -290,8 +285,8 @@ What you can do now
 - List objects, download/upload (incl. multipart for large files), delete, copy
 
 How to try (developer preview)
-1. In your Delphi code, use `uCloudStorageFactory` and `TS3ConfigBuilder` to create a client.
-2. Use `uS3SyncProvider` to run sync tasks (local ↔ S3) programmatically.
+1. In your Delphi code, use `uCloudStorageFactory` and `TS3DeepConfiger` to create a client.
+2. Use `uS3SyncProvider` to run sync tasks (local �?S3) programmatically.
 3. See API_Reference (Cloud Storage) for examples.
 
 Limitations in v1.1.0-rc.1
@@ -307,7 +302,7 @@ Limitations in v1.1.0-rc.1
 
 **Quick Share Optimization**
 ```
-Settings → Sync Settings → File Copy
+Settings �?Sync Settings �?File Copy
 - "Buffer Size": Default 4MB, change to 1MB for poor network
 - "Parallel Threads": Default 4, can use 8 on powerful machines
 - "Retry Count": Default 3, change to 5 for unstable network
@@ -315,7 +310,7 @@ Settings → Sync Settings → File Copy
 
 **Screen Sharing Optimization**
 ```
-Screen Share Panel → Advanced Options
+Screen Share Panel �?Advanced Options
 - "Frame Rate": LAN 30FPS, remote 15FPS
 - "Quality": LAN 80%, remote 40%
 - "Include Audio": Disable to save 30% bandwidth
@@ -325,7 +320,7 @@ Screen Share Panel → Advanced Options
 
 **View Logs**
 ```
-Left Menu → 📝 Sync Log
+Left Menu �?📝 Sync Log
 - Real-time display of all operation logs
 - Click [Export Log] to save as text file
 - Click [Clear Log] to clean old logs
@@ -333,7 +328,7 @@ Left Menu → 📝 Sync Log
 
 **Log Levels**
 ```
-Settings → Log Settings
+Settings �?Log Settings
 - "Debug Output": Check to show detailed debug info
 - "File Logging": Check to also save to logs/ directory
 ```
@@ -342,16 +337,16 @@ Settings → Log Settings
 
 **Modify Syncthing Port**
 ```
-1. Close OmniSync
+1. Close DeepSync
 2. Edit config/syncthing-config.xml
 3. Find <address>tcp://*******:22000</address>
 4. Change to <address>tcp://*******:YOUR_PORT</address>
-5. Restart OmniSync
+5. Restart DeepSync
 ```
 
 **Enable IPv6**
 ```
-Settings → Remote Sync → Advanced
+Settings �?Remote Sync �?Advanced
 - "Enable IPv6": Check to support IPv6 networks
 ```
 
@@ -372,7 +367,7 @@ Settings → Remote Sync → Advanced
 
 ### System Requirements
 
-- **OS**: Windows 7/10/11 64-bit
+- **OS**: Windows 10/11 64-bit
 - **CPU**: Intel Core i3 or equivalent
 - **RAM**: 2GB minimum, 4GB recommended
 - **Network**: Any network connection (LAN optimal)
@@ -380,11 +375,11 @@ Settings → Remote Sync → Advanced
 
 ### Get Help
 
-- 📧 **Email**: support@omnisync.example.com
-- 💬 **Forum**: https://forum.omnisync.example.com
-- 🐛 **Report Bug**: https://github.com/omnisync/issues
-- 💡 **Feature Request**: https://github.com/omnisync/discussions
+- 📧 **Email**: support@DeepSync.example.com
+- 💬 **Forum**: https://forum.DeepSync.example.com
+- 🐛 **Report Bug**: https://github.com/DeepSync/issues
+- 💡 **Feature Request**: https://github.com/DeepSync/discussions
 
 ---
 
-**Thank you for using OmniSync!** Feedback is welcome.
+**Thank you for using DeepSync!** Feedback is welcome.

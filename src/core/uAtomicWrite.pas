@@ -1,4 +1,4 @@
-unit uAtomicWrite;
+﻿unit uAtomicWrite;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -12,6 +12,7 @@ type
   TAtomicWrite = class
   private
     class function GetTempFilePath(const OriginalPath: string): string;
+    class function ReplaceTempFile(const TempPath, FilePath: string): Boolean; static;
   public
     class function WriteAllText(const FilePath, Content: string; Encoding: TEncoding = nil): Boolean;
     class function WriteAllBytes(const FilePath: string; const Content: TBytes): Boolean;
@@ -22,9 +23,18 @@ type
 
 implementation
 
-{$IFDEF MSWINDOWS}
 uses
-  Winapi.Windows;
+  uStoragePaths;
+
+{$IFDEF MSWINDOWS}
+const
+  MOVEFILE_REPLACE_EXISTING = $00000001;
+
+function MoveFileExW(lpExistingFileName, lpNewFileName: PWideChar; dwFlags: LongWord): LongBool; stdcall;
+  external 'kernel32.dll' name 'MoveFileExW';
+
+function MoveFileW(lpExistingFileName, lpNewFileName: PWideChar): LongBool; stdcall;
+  external 'kernel32.dll' name 'MoveFileW';
 {$ENDIF}
 
 const
@@ -33,6 +43,23 @@ const
 class function TAtomicWrite.GetTempFilePath(const OriginalPath: string): string;
 begin
   Result := OriginalPath + TMP_EXTENSION;
+end;
+
+class function TAtomicWrite.ReplaceTempFile(const TempPath, FilePath: string): Boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  if TFile.Exists(FilePath) then
+    Result := MoveFileExW(PWideChar(TempPath), PWideChar(FilePath), MOVEFILE_REPLACE_EXISTING)
+  else
+    Result := MoveFileW(PWideChar(TempPath), PWideChar(FilePath));
+  {$ELSE}
+  Result := RenameFile(TempPath, FilePath);
+  if (not Result) and TFile.Exists(FilePath) then
+  begin
+    TFile.Delete(FilePath);
+    Result := RenameFile(TempPath, FilePath);
+  end;
+  {$ENDIF}
 end;
 
 class function TAtomicWrite.WriteAllText(const FilePath, Content: string; Encoding: TEncoding): Boolean;
@@ -59,30 +86,15 @@ begin
     TFile.WriteAllText(TempPath, Content, UsedEncoding);
     
     // 原子替换
-    {$IFDEF MSWINDOWS}
-    if TFile.Exists(FilePath) then
+    if not ReplaceTempFile(TempPath, FilePath) then
     begin
-      if not MoveFileExW(PChar(TempPath), PChar(FilePath), MOVEFILE_REPLACE_EXISTING) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
-    end
-    else
-    begin
-      if not MoveFileW(PChar(TempPath), PChar(FilePath)) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
+      TFile.Delete(TempPath);
+      Exit;
     end;
-    {$ELSE}
-    TFile.Move(TempPath, FilePath);
-    {$ENDIF}
     
     Result := True;
   except
-    on E: Exception do
+    on Exception do
     begin
       // 清理临时文件
       if TFile.Exists(TempPath) then
@@ -105,30 +117,15 @@ begin
       TDirectory.CreateDirectory(Dir);
     TFile.WriteAllBytes(TempPath, Content);
     
-    {$IFDEF MSWINDOWS}
-    if TFile.Exists(FilePath) then
+    if not ReplaceTempFile(TempPath, FilePath) then
     begin
-      if not MoveFileExW(PChar(TempPath), PChar(FilePath), MOVEFILE_REPLACE_EXISTING) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
-    end
-    else
-    begin
-      if not MoveFileW(PChar(TempPath), PChar(FilePath)) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
+      TFile.Delete(TempPath);
+      Exit;
     end;
-    {$ELSE}
-    TFile.Move(TempPath, FilePath);
-    {$ENDIF}
     
     Result := True;
   except
-    on E: Exception do
+    on Exception do
     begin
       if TFile.Exists(TempPath) then
         try TFile.Delete(TempPath); except end;
@@ -156,30 +153,15 @@ begin
       TDirectory.CreateDirectory(Dir);
     List.SaveToFile(TempPath, UsedEncoding);
     
-    {$IFDEF MSWINDOWS}
-    if TFile.Exists(FilePath) then
+    if not ReplaceTempFile(TempPath, FilePath) then
     begin
-      if not MoveFileExW(PChar(TempPath), PChar(FilePath), MOVEFILE_REPLACE_EXISTING) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
-    end
-    else
-    begin
-      if not MoveFileW(PChar(TempPath), PChar(FilePath)) then
-      begin
-        TFile.Delete(TempPath);
-        Exit;
-      end;
+      TFile.Delete(TempPath);
+      Exit;
     end;
-    {$ELSE}
-    TFile.Move(TempPath, FilePath);
-    {$ENDIF}
     
     Result := True;
   except
-    on E: Exception do
+    on Exception do
     begin
       if TFile.Exists(TempPath) then
         try TFile.Delete(TempPath); except end;
@@ -213,7 +195,7 @@ class procedure TAtomicWrite.CleanupAppTempFiles;
 var
   AppDataPath: string;
 begin
-  AppDataPath := TPath.Combine(TPath.GetDocumentsPath, 'OmniSync');
+  AppDataPath := GetDeepBaseDataPath;
   CleanupTempFiles(AppDataPath);
 end;
 

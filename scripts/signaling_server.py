@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """
-OmniSync P2P 信令服务器
-用于交换 WebRTC/P2P 连接的 SDP 和 ICE 候选信息
-
+DeepSync P2P 信令服务�?用于交换 WebRTC/P2P 连接�?SDP �?ICE 候选信�?
 部署方式:
 1. pip install flask flask-cors
 2. python signaling_server.py
@@ -34,8 +32,7 @@ messages_lock = Lock()
 users = {}
 users_lock = Lock()
 
-# 消息过期时间（秒）
-MESSAGE_EXPIRE_TIME = 60
+# 消息过期时间（秒�?MESSAGE_EXPIRE_TIME = 60
 USER_EXPIRE_TIME = 120
 
 
@@ -60,7 +57,7 @@ def cleanup_expired():
 
 @app.route('/register', methods=['POST'])
 def register():
-    """注册/更新用户在线状态"""
+    """注册/更新用户在线状�?""
     data = request.json
     user_id = data.get('id')
     user_info = data.get('info', {})
@@ -94,7 +91,7 @@ def list_users():
 
 @app.route('/signal', methods=['POST'])
 def signal():
-    """发送信令消息"""
+    """发送信令消�?""
     data = request.json
     from_id = data.get('from')
     to_id = data.get('to')
@@ -117,8 +114,7 @@ def poll():
     if not user_id:
         return jsonify({'error': 'Missing user id'}), 400
     
-    # 更新用户在线状态
-    with users_lock:
+    # 更新用户在线状�?    with users_lock:
         if user_id in users:
             users[user_id]['last_seen'] = time.time()
     
@@ -136,7 +132,7 @@ def poll():
 
 @app.route('/offer', methods=['POST'])
 def create_offer():
-    """创建 Offer（发起方调用）"""
+    """创建 Offer（发起方调用�?""
     data = request.json
     from_id = data.get('from')
     to_id = data.get('to')
@@ -154,7 +150,7 @@ def create_offer():
 
 @app.route('/answer', methods=['POST'])
 def create_answer():
-    """创建 Answer（接收方调用）"""
+    """创建 Answer（接收方调用�?""
     data = request.json
     from_id = data.get('from')
     to_id = data.get('to')
@@ -172,7 +168,7 @@ def create_answer():
 
 @app.route('/candidate', methods=['POST'])
 def add_candidate():
-    """添加 ICE 候选"""
+    """添加 ICE 候�?""
     data = request.json
     from_id = data.get('from')
     to_id = data.get('to')
@@ -189,7 +185,7 @@ def add_candidate():
 
 @app.route('/health', methods=['GET'])
 def health():
-    """健康检查"""
+    """健康检�?""
     return jsonify({
         'status': 'ok',
         'users_online': len(users),
@@ -202,20 +198,20 @@ def index():
     """首页"""
     return '''
     <html>
-    <head><title>OmniSync Signaling Server</title></head>
+    <head><title>DeepSync Signaling Server</title></head>
     <body>
-        <h1>OmniSync P2P Signaling Server</h1>
+        <h1>DeepSync P2P Signaling Server</h1>
         <p>Status: Running</p>
         <h2>API Endpoints:</h2>
         <ul>
             <li>POST /register - 注册用户</li>
             <li>GET /users - 获取在线用户</li>
-            <li>POST /signal - 发送信令消息</li>
+            <li>POST /signal - 发送信令消�?/li>
             <li>GET /poll?id=xxx - 轮询消息</li>
-            <li>POST /offer - 发送 Offer</li>
-            <li>POST /answer - 发送 Answer</li>
-            <li>POST /candidate - 发送 ICE 候选</li>
-            <li>GET /health - 健康检查</li>
+            <li>POST /offer - 发�?Offer</li>
+            <li>POST /answer - 发�?Answer</li>
+            <li>POST /candidate - 发�?ICE 候�?/li>
+            <li>GET /health - 健康检�?/li>
         </ul>
     </body>
     </html>
@@ -224,7 +220,7 @@ def index():
 
 if __name__ == '__main__':
     print("=" * 50)
-    print("OmniSync P2P Signaling Server")
+    print("DeepSync P2P Signaling Server")
     print("=" * 50)
     print("Listening on http://0.0.0.0:8080")
     print("Press Ctrl+C to stop")

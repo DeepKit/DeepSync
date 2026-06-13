@@ -103,19 +103,25 @@ type
     
     [Test]
     procedure Test_Factory_IsSupported_WebDAV;
+
+    [Test]
+    procedure Test_Factory_IsSupported_GoogleDrive;
     
     [Test]
     procedure Test_Factory_GetSupportedTypes;
     
     [Test]
     procedure Test_Factory_CreateFromJSON_S3;
+
+    [Test]
+    procedure Test_Factory_CreateFromJSON_GoogleDrive;
     
     [Test]
     procedure Test_Factory_CreateFromJSON_Invalid;
   end;
 
   [TestFixture]
-  TTestS3ConfigBuilder = class
+  TTestS3DeepConfiger = class
   public
     [Test]
     procedure Test_Builder_Chain;
@@ -433,6 +439,11 @@ begin
   Assert.IsFalse(TCloudStorageFactory.IsSupported(cstWebDAV));
 end;
 
+procedure TTestCloudStorageFactory.Test_Factory_IsSupported_GoogleDrive;
+begin
+  Assert.IsTrue(TCloudStorageFactory.IsSupported(cstGoogleDrive));
+end;
+
 procedure TTestCloudStorageFactory.Test_Factory_GetSupportedTypes;
 var
   Types: TArray<TCloudStorageType>;
@@ -452,6 +463,17 @@ begin
   Assert.AreEqual(cstS3, Storage.GetStorageType);
 end;
 
+procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_GoogleDrive;
+var
+  JsonConfig: string;
+  Storage: ICloudStorage;
+begin
+  JsonConfig := '{"type":"googledrive","clientId":"test-client","clientSecret":"test-secret","redirectUri":"http://localhost","accessToken":"token","refreshToken":"refresh","rootFolderId":"root"}';
+  Storage := TCloudStorageFactory.CreateFromJSON(JsonConfig);
+  Assert.IsNotNull(Storage);
+  Assert.AreEqual(cstGoogleDrive, Storage.GetStorageType);
+end;
+
 procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_Invalid;
 begin
   Assert.WillRaise(
@@ -462,14 +484,14 @@ begin
   );
 end;
 
-{ TTestS3ConfigBuilder }
+{ TTestS3DeepConfiger }
 
-procedure TTestS3ConfigBuilder.Test_Builder_Chain;
+procedure TTestS3DeepConfiger.Test_Builder_Chain;
 var
-  Builder: TS3ConfigBuilder;
+  Builder: TS3DeepConfiger;
   Config: TS3Config;
 begin
-  Builder := TS3ConfigBuilder.Create;
+  Builder := TS3DeepConfiger.Create;
   try
     Config := Builder
       .Provider(s3pAliyunOSS)
@@ -500,12 +522,12 @@ begin
   end;
 end;
 
-procedure TTestS3ConfigBuilder.Test_Builder_Build;
+procedure TTestS3DeepConfiger.Test_Builder_Build;
 var
-  Builder: TS3ConfigBuilder;
+  Builder: TS3DeepConfiger;
   Config1, Config2: TS3Config;
 begin
-  Builder := TS3ConfigBuilder.Create;
+  Builder := TS3DeepConfiger.Create;
   try
     Config1 := Builder.AccessKey('Key1').Build;
     Config2 := Builder.AccessKey('Key2').Build;
@@ -569,7 +591,7 @@ initialization
   TDUnitX.RegisterTestFixture(TTestS3Config);
   TDUnitX.RegisterTestFixture(TTestS3SyncConfig);
   TDUnitX.RegisterTestFixture(TTestCloudStorageFactory);
-  TDUnitX.RegisterTestFixture(TTestS3ConfigBuilder);
+  TDUnitX.RegisterTestFixture(TTestS3DeepConfiger);
   TDUnitX.RegisterTestFixture(TTestCloudStorageExceptions);
 
 end.

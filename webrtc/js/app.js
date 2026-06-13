@@ -1,5 +1,5 @@
 /**
- * OmniSync WebRTC 应用主逻辑
+ * DeepSync WebRTC 应用主逻辑
  */
 
 class App {
@@ -15,7 +15,7 @@ class App {
     }
     
     /**
-     * 初始化 UI
+     * 初始�?UI
      */
     initUI() {
         // 显示本地ID
@@ -44,11 +44,10 @@ class App {
     }
     
     /**
-     * 初始化 WebRTC
+     * 初始�?WebRTC
      */
     initWebRTC() {
-        // 远程流回调
-        this.webrtc.onRemoteStream = (peerId, stream) => {
+        // 远程流回�?        this.webrtc.onRemoteStream = (peerId, stream) => {
             console.log('[App] Remote stream from:', peerId);
             const video = document.getElementById('remote-video');
             video.srcObject = stream;
@@ -56,8 +55,7 @@ class App {
             this.updateStatus('已连接，正在接收画面...', 'success');
         };
         
-        // 连接状态回调
-        this.webrtc.onConnectionStateChange = (peerId, state) => {
+        // 连接状态回�?        this.webrtc.onConnectionStateChange = (peerId, state) => {
             this.updateConnectionState(state);
             
             if (state === 'connected') {
@@ -81,8 +79,7 @@ class App {
     }
     
     /**
-     * 连接信令服务器
-     */
+     * 连接信令服务�?     */
     connectSignaling() {
         const serverUrl = document.getElementById('signaling-server').value || 'ws://localhost:8080';
         
@@ -100,7 +97,7 @@ class App {
         
         this.signaling.onError = (error) => {
             console.error('[App] Signaling error:', error);
-            this.updateStatus('信令服务器连接失败', 'error');
+            this.updateStatus('信令服务器连接失�?, 'error');
         };
         
         this.signaling.onMessage = (data) => this.handleSignalingMessage(data);
@@ -133,8 +130,7 @@ class App {
                 break;
                 
             case 'candidate':
-                // 收到 ICE 候选
-                await this.webrtc.addIceCandidate(data.from, data.candidate);
+                // 收到 ICE 候�?                await this.webrtc.addIceCandidate(data.from, data.candidate);
                 break;
                 
             case 'bye':
@@ -170,8 +166,7 @@ class App {
     }
     
     /**
-     * 返回主界面
-     */
+     * 返回主界�?     */
     backToMain() {
         this.stopBroadcast();
         this.disconnect();
@@ -189,8 +184,7 @@ class App {
     }
     
     /**
-     * 开始捕获屏幕
-     */
+     * 开始捕获屏�?     */
     async startCapture() {
         try {
             const withAudio = document.getElementById('share-audio').checked;
@@ -202,7 +196,7 @@ class App {
             document.getElementById('btn-start-capture').classList.add('hidden');
             document.getElementById('btn-stop-broadcast').classList.remove('hidden');
             
-            this.updateStatus('屏幕广播已开始，等待观看者连接...', 'success');
+            this.updateStatus('屏幕广播已开始，等待观看者连�?..', 'success');
         } catch (e) {
             console.error('[App] Capture error:', e);
             this.updateStatus('无法捕获屏幕: ' + e.message, 'error');
@@ -216,7 +210,7 @@ class App {
         this.webrtc.closeAll();
         
         document.getElementById('local-video').srcObject = null;
-        document.getElementById('broadcast-status').textContent = '未开始';
+        document.getElementById('broadcast-status').textContent = '未开�?;
         document.getElementById('btn-start-capture').classList.remove('hidden');
         document.getElementById('btn-stop-broadcast').classList.add('hidden');
         document.getElementById('viewers').innerHTML = '';
@@ -224,8 +218,7 @@ class App {
     }
     
     /**
-     * 连接到广播者
-     */
+     * 连接到广播�?     */
     async connectToPeer() {
         const remoteId = document.getElementById('remote-id').value.trim();
         if (!remoteId) {
@@ -270,23 +263,21 @@ class App {
     }
     
     /**
-     * 添加观看者
-     */
+     * 添加观看�?     */
     addViewer(peerId) {
         const list = document.getElementById('viewers');
         const item = document.createElement('li');
         item.id = 'viewer-' + peerId;
         item.innerHTML = `
             <span>👤 ${peerId}</span>
-            <button class="btn-icon" onclick="app.kickViewer('${peerId}')">✕</button>
+            <button class="btn-icon" onclick="app.kickViewer('${peerId}')">�?/button>
         `;
         list.appendChild(item);
         this.updateViewerCount();
     }
     
     /**
-     * 移除观看者
-     */
+     * 移除观看�?     */
     removeViewer(peerId) {
         const item = document.getElementById('viewer-' + peerId);
         if (item) item.remove();
@@ -294,8 +285,7 @@ class App {
     }
     
     /**
-     * 踢出观看者
-     */
+     * 踢出观看�?     */
     kickViewer(peerId) {
         this.signaling.sendTo(peerId, { type: 'bye' });
         this.webrtc.closeConnection(peerId);
@@ -303,8 +293,7 @@ class App {
     }
     
     /**
-     * 更新观看者数量
-     */
+     * 更新观看者数�?     */
     updateViewerCount() {
         const count = document.getElementById('viewers').children.length;
         document.getElementById('viewer-count').textContent = count;
@@ -323,8 +312,7 @@ class App {
     }
     
     /**
-     * 画中画切换
-     */
+     * 画中画切�?     */
     async togglePiP() {
         const video = document.getElementById('remote-video');
         try {
@@ -339,8 +327,7 @@ class App {
     }
     
     /**
-     * 更新状态
-     */
+     * 更新状�?     */
     updateStatus(message, type = 'info') {
         const status = document.getElementById('view-status');
         status.textContent = message;
@@ -348,16 +335,15 @@ class App {
     }
     
     /**
-     * 更新连接状态
-     */
+     * 更新连接状�?     */
     updateConnectionState(state) {
         const el = document.getElementById('connection-state');
         el.className = state;
         
         const stateText = {
-            'connected': '已连接',
-            'connecting': '连接中...',
-            'disconnected': '未连接',
+            'connected': '已连�?,
+            'connecting': '连接�?..',
+            'disconnected': '未连�?,
             'failed': '连接失败',
             'checking': '检查中...',
             'new': '新建'
@@ -367,7 +353,7 @@ class App {
     }
     
     /**
-     * 与 Delphi 通信
+     * �?Delphi 通信
      */
     postToDelphi(action, data) {
         if (window.chrome && window.chrome.webview) {

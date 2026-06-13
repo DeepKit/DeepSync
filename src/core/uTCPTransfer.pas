@@ -1,7 +1,7 @@
-unit uTCPTransfer;
+﻿unit uTCPTransfer;
 
 {*******************************************************************************
-  OmniSync - TCP Chunked File Transfer
+  DeepSync - TCP Chunked File Transfer
   
   实现分块文件传输：
   - 64KB 分块传输
@@ -151,7 +151,7 @@ type
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n, uStoragePaths;
 
 { TTransferTask }
 
@@ -232,6 +232,12 @@ begin
   if not FClient.Connected then Exit;
   
   try
+    if Length(AData) > MAX_TRANSFER_PAYLOAD then
+    begin
+      DoError(5, 'Payload too large');
+      Exit;
+    end;
+    
     Header.Magic := TRANSFER_MAGIC;
     Header.Version := TRANSFER_PROTOCOL_VERSION;
     Header.PacketType := Ord(AType);
@@ -278,6 +284,13 @@ begin
     if Header.Magic <> TRANSFER_MAGIC then
     begin
       DoError(2, 'Invalid packet magic');
+      Exit;
+    end;
+    
+    // 校验 payload 大小
+    if Header.PayloadSize > MAX_TRANSFER_PAYLOAD then
+    begin
+      DoError(5, 'Payload too large');
       Exit;
     end;
     
@@ -611,7 +624,7 @@ begin
   FServer.OnExecute := ServerExecute;
   FTasks := TObjectDictionary<TGUID, TTransferTask>.Create([doOwnsValues]);
   FTasksLock := TCriticalSection.Create;
-  FSaveDirectory := TPath.GetDocumentsPath;
+  FSaveDirectory := GetDeepBaseDataPath;
 end;
 
 destructor TTCPFileReceiver.Destroy;
@@ -633,7 +646,7 @@ begin
     Result := True;
   except
     on E: Exception do
-      ; // 启动失败
+      DoError(nil, 11, 'Server start failed: ' + E.Message);
   end;
 end;
 
@@ -672,6 +685,13 @@ begin
     // 验证魔数
     if Header.Magic <> TRANSFER_MAGIC then Exit;
     
+    // 校验 payload 大小
+    if Header.PayloadSize > MAX_TRANSFER_PAYLOAD then
+    begin
+      AContext.Connection.Disconnect;
+      Exit;
+    end;
+    
     // 读取数据
     SetLength(Data, 0);
     if Header.PayloadSize > 0 then
@@ -700,7 +720,7 @@ begin
     
   except
     on E: Exception do
-      ; // 处理异常
+      DoError(nil, 12, 'Packet processing error: ' + E.Message);
   end;
 end;
 
@@ -727,6 +747,8 @@ begin
     AContext.Connection.IOHandler.Write(TIdBytes(Buffer), Length(Buffer));
     Result := True;
   except
+    on E: Exception do
+      Result := False;
   end;
 end;
 
@@ -761,32 +783,38 @@ var
 begin
   if Length(AData) < SizeOf(HeaderData) then Exit;
   Move(AData[0], HeaderData, SizeOf(HeaderData));
-  
+
   TransferID := TransferIDToGUID(HeaderData.TransferID);
-  
+
   // 创建传输任务
   Task := TTransferTask.Create;
-  Task.TransferID := TransferID;
-  Task.FileSize := HeaderData.FileSize;
-  Task.FileName := HeaderData.FileName;
-  Task.ChunkSize := HeaderData.ChunkSize;
-  Task.TotalChunks := HeaderData.TotalChunks;
-  Task.UseCompression := (HeaderData.Compression = Ord(ctZLib));
-  Task.State := tsTransferring;
-  Task.StartTime := Now;
-  
-  // 创建临时文件
-  Task.TempFilePath := TPath.Combine(FSaveDirectory, Task.FileName + '.tmp');
-  Task.FilePath := TPath.Combine(FSaveDirectory, Task.FileName);
-  Task.FileStream := TFileStream.Create(Task.TempFilePath, fmCreate);
-  
-  FTasksLock.Enter;
   try
-    FTasks.AddOrSetValue(TransferID, Task);
-  finally
-    FTasksLock.Leave;
+    Task.TransferID := TransferID;
+    Task.FileSize := HeaderData.FileSize;
+    Task.FileName := HeaderData.FileName;
+    Task.ChunkSize := HeaderData.ChunkSize;
+    Task.TotalChunks := HeaderData.TotalChunks;
+    Task.UseCompression := (HeaderData.Compression = Ord(ctZLib));
+    Task.State := tsTransferring;
+    Task.StartTime := Now;
+
+    // 创建临时文件
+    Task.TempFilePath := TPath.Combine(FSaveDirectory, Task.FileName + '.tmp');
+    Task.FilePath := TPath.Combine(FSaveDirectory, Task.FileName);
+    Task.FileStream := TFileStream.Create(Task.TempFilePath, fmCreate);
+
+    FTasksLock.Enter;
+    try
+      FTasks.AddOrSetValue(TransferID, Task);
+    finally
+      FTasksLock.Leave;
+    end;
+    Task := nil; // Ownership transferred to FTasks
+  except
+    Task.Free;
+    Exit;
   end;
-  
+
   // 发送确认
   AckData := 0; // 接受
   SetLength(SendData, 1);
@@ -936,38 +964,47 @@ var
 begin
   if Length(AData) < SizeOf(CompleteData) then Exit;
   Move(AData[0], CompleteData, SizeOf(CompleteData));
-  
+
   TransferID := TransferIDToGUID(CompleteData.TransferID);
-  
+
   FTasksLock.Enter;
   try
     if not FTasks.TryGetValue(TransferID, Task) then Exit;
   finally
     FTasksLock.Leave;
   end;
-  
-  // 关闭文件流
+
+  // 关闭文件流并完成传输
   Task.Lock.Enter;
   try
-    if Assigned(Task.FileStream) then
-    begin
-      FreeAndNil(Task.FileStream);
-      // 重命名临时文件
-      if TFile.Exists(Task.FilePath) then
-        TFile.Delete(Task.FilePath);
-      TFile.Move(Task.TempFilePath, Task.FilePath);
+    try
+      if Assigned(Task.FileStream) then
+      begin
+        FreeAndNil(Task.FileStream);
+        // 重命名临时文件
+        if TFile.Exists(Task.FilePath) then
+          TFile.Delete(Task.FilePath);
+        TFile.Move(Task.TempFilePath, Task.FilePath);
+      end;
+      Task.State := tsCompleted;
+    except
+      on E: Exception do
+      begin
+        FreeAndNil(Task.FileStream);
+        Task.State := tsError;
+        Task.ErrorMessage := E.Message;
+      end;
     end;
-    Task.State := tsCompleted;
   finally
     Task.Lock.Leave;
   end;
-  
+
   // 发送完成确认
   AckData := 0;
   SetLength(SendData, 1);
   SendData[0] := AckData;
   SendPacket(AContext, tptFileCompleteAck, SendData);
-  
+
   if Assigned(FOnFileReceived) then
     FOnFileReceived(Self);
 end;

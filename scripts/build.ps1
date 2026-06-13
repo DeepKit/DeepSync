@@ -1,4 +1,4 @@
-# OmniSync Build Script
+# DeepSync Build Script
 # Usage: .\scripts\build.ps1 [-Release] [-Package] [-Clean]
 
 param(
@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 
 # Configuration
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$ProjectFile = Join-Path $ProjectRoot "OmniSync.dpr"
+$ProjectFile = Join-Path $ProjectRoot "DeepSync.dpr"
 $BinDir = Join-Path $ProjectRoot "bin"
 $DistDir = Join-Path $ProjectRoot "dist"
 $SyncLocalRoot = Split-Path -Parent $ProjectRoot
@@ -21,11 +21,11 @@ $DelphiPath = "d:\Program Files (x86)\Embarcadero\Studio\23.0"
 $DCC64 = Join-Path $DelphiPath "bin\dcc64.exe"
 
 # Version info
-$Version = "1.0.0"
+$Version = "1.1.0"
 $BuildDate = Get-Date -Format "yyyy-MM-dd"
 
 Write-Host "======================================" -ForegroundColor Cyan
-Write-Host "  OmniSync Build Script v$Version" -ForegroundColor Cyan
+Write-Host "  DeepSync Build Script v$Version" -ForegroundColor Cyan
 Write-Host "  Build Date: $BuildDate" -ForegroundColor Cyan
 Write-Host "======================================" -ForegroundColor Cyan
 
@@ -62,11 +62,11 @@ $CompilerArgs = @(
     "-B",
     "-NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;FMX",
     "-U$SyncLocalRoot",
-    "-U$SyncLocalRoot\OmniSync\src\core",
-    "-U$SyncLocalRoot\OmniSync\src\frames",
-    "-U$SyncLocalRoot\OmniSync\src\forms",
-    "-U$SyncLocalRoot\UniBase\Core",
-    "-U$SyncLocalRoot\UniBase\FMX",
+    "-U$SyncLocalRoot\DeepSync\src\core",
+    "-U$SyncLocalRoot\DeepSync\src\frames",
+    "-U$SyncLocalRoot\DeepSync\src\forms",
+    "-U$SyncLocalRoot\DeepBase\Core",
+    "-U$SyncLocalRoot\DeepBase\FMX",
     $ProjectFile
 )
 
@@ -83,9 +83,9 @@ if ($process.ExitCode -ne 0) {
 Write-Host "  [OK] Compile success" -ForegroundColor Green
 
 # Check output
-$ExePath = Join-Path $BinDir "OmniSync.exe"
+$ExePath = Join-Path $BinDir "DeepSync.exe"
 if (-not (Test-Path $ExePath)) {
-    $ExePath = Join-Path $ProjectRoot "OmniSync.exe"
+    $ExePath = Join-Path $ProjectRoot "DeepSync.exe"
 }
 
 if (-not (Test-Path $ExePath)) {
@@ -102,7 +102,7 @@ if ($Package) {
     Write-Host "[3/4] Packaging..." -ForegroundColor Yellow
     
     # Create dist directory
-    $PackageName = "OmniSync-$Version-win64"
+    $PackageName = "DeepSync-$Version-win64"
     $PackageDir = Join-Path $DistDir $PackageName
     New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null
     

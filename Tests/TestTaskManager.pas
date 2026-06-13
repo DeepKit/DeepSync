@@ -1,4 +1,4 @@
-ï»¿unit TestTaskManager;
+unit TestTaskManager;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -6,8 +6,9 @@
 interface
 
 uses
-  DUnitX.TestFramework, System.SysUtils, System.IOUtils,
-  uTaskManager, uNewLocalTaskForm, uNewRemoteTaskForm;
+  DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils, System.NetEncoding,
+  uTaskManager, uNewLocalTaskForm, uNewRemoteTaskForm, uRemoteSyncCommand, uMainForm,
+  uLogger;
 
 type
   [TestFixture]
@@ -29,67 +30,99 @@ type
     procedure TearDown;
     
     [Test]
-    [Ignore('Depends on clean database state - skipped in CI')]
     procedure Test_CreateTaskManager;
     
     [Test]
     procedure Test_AddLocalTask;
+
+    [Test]
+    procedure Test_AddLocalTask_DuplicateBusinessKey_ReturnsExistingTask;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_GetLocalTasks;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_UpdateLocalTask;
+
+    [Test]
+    procedure Test_UpdateLocalTask_DuplicateBusinessKey_Fails;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_DeleteLocalTask;
     
     [Test]
     procedure Test_AddRemoteTask;
-    
+
+    [Test]
+    procedure Test_AddRemoteTask_DuplicateFolderID_ReturnsExistingTask;
+
+    [Test]
+    procedure Test_RemoteSyncCommand_RoundTrip;
+
+    [Test]
+    procedure Test_RemoteSyncCommand_InvalidInputs;
+
+    [Test]
+    procedure Test_RemoteCommand_ImportCreateFlow_AddsTask;
+
+    [Test]
+    procedure Test_RemoteCommand_ImportUpdateFlow_UpdatesTask;
+
+    [Test]
+    procedure Test_RemoteCommand_GeneratedPayload_BuildsAllCommands;
+
     [Test]
     procedure Test_TaskEvents;
     
     [Test]
-    [Ignore('Has access violation due to UniBase global state')]
     procedure Test_GenerateUniqueIDs;
     
     [Test]
     procedure Test_GetTaskByID;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_TaskCounts;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_UpdateRemoteTask;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_DeleteRemoteTask;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_RemoteTaskStatusTransitions;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_MixedTaskTypes;
     
     [Test]
-    [Ignore('Depends on isolated database - skipped in CI')]
     procedure Test_TaskPersistence;
+
+    [Test]
+    procedure Test_LocalTaskResumeState_PersistsAcrossRestart;
+
+    [Test]
+    procedure Test_RealtimeTask_IncrementalChange_UpdatesLastSync;
   end;
 
 implementation
 
+procedure ConfigureQuietLogger;
+var
+  L: TLogger;
+begin
+  L := Logger;
+  L.CloseLogFile;
+  L.Targets := [ltNone];
+  L.AsyncEnabled := False;
+  L.ClearMemoryLog;
+end;
+
 procedure TTestTaskManager.Setup;
 begin
-  FTestDataPath := TPath.Combine(TPath.GetTempPath, 'OmniSyncTest_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
+  ConfigureQuietLogger;
+  FTestDataPath := TPath.Combine(TPath.GetTempPath,
+    'DeepSyncTest_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTestDataPath);
   FTaskManager := TTaskManager.Create(FTestDataPath);
   FTaskAddedCalled := False;
@@ -101,6 +134,7 @@ end;
 procedure TTestTaskManager.TearDown;
 begin
   FreeAndNil(FTaskManager);
+  ConfigureQuietLogger;
   if TDirectory.Exists(FTestDataPath) then
     TDirectory.Delete(FTestDataPath, True);
 end;
@@ -132,45 +166,81 @@ var
   Data: TLocalTaskData;
   Task: TOmniTask;
 begin
-  Data.TaskName := 'æµ‹è¯•ä»»åŠ¡1';
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := '²âÊÔÈÎÎñ1';
   Data.SourcePath := 'C:\Source';
   Data.TargetPath := 'D:\Target';
   Data.SyncMode := 0;
+  Data.SyncDirection := 0;
   Data.FileCategory := 0;
-  Data.Enabled := True;
+  Data.Enabled := False;
   
   Task := FTaskManager.AddLocalTask(Data);
   
   Assert.IsNotNull(Task, 'AddLocalTask should return a task');
-  Assert.AreEqual('æµ‹è¯•ä»»åŠ¡1', Task.Name, 'Task name should match');
+  Assert.AreEqual('²âÊÔÈÎÎñ1', Task.Name, 'Task name should match');
   Assert.AreEqual('C:\Source', Task.SourcePath, 'Source path should match');
   Assert.AreEqual('D:\Target', Task.TargetPath, 'Target path should match');
   Assert.AreEqual(ottLocal, Task.TaskType, 'Task type should be local');
   Assert.IsTrue(Length(Task.ID) > 0, 'Task should have an ID');
 end;
 
+procedure TTestTaskManager.Test_AddLocalTask_DuplicateBusinessKey_ReturnsExistingTask;
+var
+  Data: TLocalTaskData;
+  TaskA, TaskB: TOmniTask;
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'ÖØ¸´ÈÎÎñ';
+  Data.SourcePath := 'C:\Source\';
+  Data.TargetPath := 'D:\Target';
+  Data.SyncMode := 0;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := False;
+
+  TaskA := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(TaskA, 'First task should be created');
+
+  Data.TaskName := 'ÖØ¸´ÈÎÎñ-±ğÃû';
+  Data.SourcePath := 'C:/Source';
+  TaskB := FTaskManager.AddLocalTask(Data);
+
+  Assert.IsNotNull(TaskB, 'Duplicate add should return existing task');
+  Assert.AreEqual(TaskA.ID, TaskB.ID, 'Duplicate add should reuse existing task');
+  Assert.AreEqual(1, Integer(Length(FTaskManager.GetLocalTasks)), 'Duplicate add should not create a second row');
+end;
+
 procedure TTestTaskManager.Test_GetLocalTasks;
 var
   Data: TLocalTaskData;
+  TaskA, TaskB: TOmniTask;
   Tasks: TArray<TOmniTask>;
 begin
-  // æ·»åŠ ä¸¤ä¸ªä»»åŠ¡
-  Data.TaskName := 'ä»»åŠ¡A';
+  FillChar(Data, SizeOf(Data), 0);
+
+  // Ìí¼ÓÁ½¸öÈÎÎñ
+  Data.TaskName := 'ÈÎÎñA';
   Data.SourcePath := 'C:\A';
   Data.TargetPath := 'D:\A';
-  Data.Enabled := True;
-  FTaskManager.AddLocalTask(Data);
+  Data.SyncMode := 0;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := False; // avoid async auto-start side effects
+  TaskA := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(TaskA, 'Task A should be created');
   
-  Data.TaskName := 'ä»»åŠ¡B';
+  Data.TaskName := 'ÈÎÎñB';
   Data.SourcePath := 'C:\B';
   Data.TargetPath := 'D:\B';
-  FTaskManager.AddLocalTask(Data);
+  TaskB := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(TaskB, 'Task B should be created');
   
   Tasks := FTaskManager.GetLocalTasks;
   
   Assert.AreEqual(2, Integer(Length(Tasks)), 'Should have 2 local tasks');
-  Assert.AreEqual('ä»»åŠ¡A', Tasks[0].Name, 'First task name should match');
-  Assert.AreEqual('ä»»åŠ¡B', Tasks[1].Name, 'Second task name should match');
+  Assert.AreEqual('ÈÎÎñA', Tasks[0].Name, 'First task name should match');
+  Assert.AreEqual('ÈÎÎñB', Tasks[1].Name, 'Second task name should match');
 end;
 
 procedure TTestTaskManager.Test_UpdateLocalTask;
@@ -179,13 +249,14 @@ var
   Task: TOmniTask;
   UpdateResult: Boolean;
 begin
-  Data.TaskName := 'åŸå§‹åç§°';
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'Ô­Ê¼Ãû³Æ';
   Data.SourcePath := 'C:\Original';
   Data.TargetPath := 'D:\Original';
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task := FTaskManager.AddLocalTask(Data);
   
-  Data.TaskName := 'æ›´æ–°ååç§°';
+  Data.TaskName := '¸üĞÂºóÃû³Æ';
   Data.SourcePath := 'C:\Updated';
   Data.TargetPath := 'D:\Updated';
   
@@ -194,8 +265,42 @@ begin
   Assert.IsTrue(UpdateResult, 'Update should succeed');
   
   Task := FTaskManager.GetTaskByID(Task.ID);
-  Assert.AreEqual('æ›´æ–°ååç§°', Task.Name, 'Task name should be updated');
+  Assert.AreEqual('¸üĞÂºóÃû³Æ', Task.Name, 'Task name should be updated');
   Assert.AreEqual('C:\Updated', Task.SourcePath, 'Source path should be updated');
+end;
+
+procedure TTestTaskManager.Test_UpdateLocalTask_DuplicateBusinessKey_Fails;
+var
+  Data: TLocalTaskData;
+  TaskA, TaskB: TOmniTask;
+  UpdateResult: Boolean;
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'ÈÎÎñA';
+  Data.SourcePath := 'C:\A';
+  Data.TargetPath := 'D:\A';
+  Data.SyncMode := 0;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := False;
+  TaskA := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(TaskA, 'Task A should be created');
+
+  Data.TaskName := 'ÈÎÎñB';
+  Data.SourcePath := 'C:\B';
+  Data.TargetPath := 'D:\B';
+  TaskB := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(TaskB, 'Task B should be created');
+
+  Data.TaskName := 'ÈÎÎñB-¸Ä³ÉÖØ¸´';
+  Data.SourcePath := 'C:\A\';
+  Data.TargetPath := 'D:/A';
+  UpdateResult := FTaskManager.UpdateLocalTask(TaskB.ID, Data);
+
+  Assert.IsFalse(UpdateResult, 'Updating to duplicate business key should fail');
+  TaskB := FTaskManager.GetTaskByID(TaskB.ID);
+  Assert.AreEqual('ÈÎÎñB', TaskB.Name, 'Task should keep original name after duplicate update rejection');
+  Assert.AreEqual('C:\B', TaskB.SourcePath, 'Task should keep original source after duplicate update rejection');
 end;
 
 procedure TTestTaskManager.Test_DeleteLocalTask;
@@ -205,10 +310,11 @@ var
   TaskID: string;
   DeleteResult: Boolean;
 begin
-  Data.TaskName := 'å¾…åˆ é™¤ä»»åŠ¡';
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := '´ıÉ¾³ıÈÎÎñ';
   Data.SourcePath := 'C:\ToDelete';
   Data.TargetPath := 'D:\ToDelete';
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task := FTaskManager.AddLocalTask(Data);
   TaskID := Task.ID;
   
@@ -227,7 +333,7 @@ var
   Task: TOmniTask;
 begin
   Data.FolderID := 'test-folder-id';
-  Data.FolderLabel := 'è¿œç¨‹æ–‡ä»¶å¤¹';
+  Data.FolderLabel := 'Ô¶³ÌÎÄ¼ş¼Ğ';
   Data.LocalPath := 'D:\Syncthing\Test';
   Data.Enabled := True;
   SetLength(Data.DeviceIDs, 1);
@@ -236,8 +342,250 @@ begin
   Task := FTaskManager.AddRemoteTask(Data);
   
   Assert.IsNotNull(Task, 'AddRemoteTask should return a task');
-  Assert.AreEqual('è¿œç¨‹æ–‡ä»¶å¤¹', Task.Name, 'Task name should match');
+  Assert.AreEqual('Ô¶³ÌÎÄ¼ş¼Ğ', Task.Name, 'Task name should match');
   Assert.AreEqual(ottRemote, Task.TaskType, 'Task type should be remote');
+end;
+
+procedure TTestTaskManager.Test_AddRemoteTask_DuplicateFolderID_ReturnsExistingTask;
+var
+  Data: TRemoteTaskData;
+  TaskA, TaskB: TOmniTask;
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  Data.FolderID := 'duplicate-folder-id';
+  Data.FolderLabel := 'Ô¶³ÌÈÎÎñA';
+  Data.LocalPath := 'D:\Sync\A';
+  Data.SyncType := 0;
+  Data.VersioningMode := 1;
+  Data.Enabled := True;
+  SetLength(Data.DeviceIDs, 1);
+  Data.DeviceIDs[0] := 'device-a';
+
+  TaskA := FTaskManager.AddRemoteTask(Data);
+  Assert.IsNotNull(TaskA, 'First remote task should be created');
+
+  Data.FolderLabel := 'Ô¶³ÌÈÎÎñB';
+  Data.LocalPath := 'D:\Sync\B';
+  SetLength(Data.DeviceIDs, 2);
+  Data.DeviceIDs[0] := 'device-a';
+  Data.DeviceIDs[1] := 'device-b';
+
+  TaskB := FTaskManager.AddRemoteTask(Data);
+
+  Assert.IsNotNull(TaskB, 'Duplicate add should return existing task');
+  Assert.AreEqual(TaskA.ID, TaskB.ID, 'Duplicate add should reuse existing task');
+  Assert.AreEqual(1, Integer(Length(FTaskManager.GetRemoteTasks)), 'Duplicate add should not create a second remote task');
+end;
+
+procedure TTestTaskManager.Test_RemoteSyncCommand_RoundTrip;
+var
+  Cmd, Parsed: TRemoteSyncCommand;
+  CommandText: string;
+begin
+  Cmd.Version := 1;
+  Cmd.FolderID := 'folder-rt-001';
+  Cmd.FolderLabel := 'RoundTrip';
+  Cmd.LocalPath := 'D:\Sync\RoundTrip';
+  Cmd.OwnerDeviceID := 'OWNER1234567890';
+  Cmd.TargetDeviceID := 'TARGET123456789';
+  Cmd.OwnerSyncType := 2;
+  Cmd.VersioningMode := 1;
+  Cmd.CreatedAtUtc := Now;
+
+  CommandText := Cmd.ToCommandString;
+  Assert.IsTrue(CommandText.StartsWith(REMOTE_SYNC_COMMAND_PREFIX), 'Command should keep expected prefix');
+  Assert.IsTrue(TRemoteSyncCommand.TryParse(CommandText, Parsed), 'Serialized command should parse');
+  Assert.AreEqual(Cmd.FolderID, Parsed.FolderID);
+  Assert.AreEqual(Cmd.FolderLabel, Parsed.FolderLabel);
+  Assert.AreEqual(Cmd.LocalPath, Parsed.LocalPath);
+  Assert.AreEqual(Cmd.OwnerDeviceID, Parsed.OwnerDeviceID);
+  Assert.AreEqual(Cmd.TargetDeviceID, Parsed.TargetDeviceID);
+  Assert.AreEqual(Cmd.OwnerSyncType, Parsed.OwnerSyncType);
+  Assert.AreEqual(Cmd.VersioningMode, Parsed.VersioningMode);
+  Assert.IsTrue(TRemoteSyncCommand.TryParseFromText('prefix ' + CommandText + ' suffix', Parsed),
+    'Parser should extract command from larger text');
+end;
+
+procedure TTestTaskManager.Test_RemoteSyncCommand_InvalidInputs;
+var
+  Cmd: TRemoteSyncCommand;
+  CommandText: string;
+begin
+  Assert.IsFalse(TRemoteSyncCommand.TryParse('', Cmd), 'Empty command should fail');
+  Assert.IsFalse(TRemoteSyncCommand.TryParse('DeepSync://OTHER/abc', Cmd), 'Wrong prefix should fail');
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(REMOTE_SYNC_COMMAND_PREFIX, Cmd), 'Missing payload should fail');
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(REMOTE_SYNC_COMMAND_PREFIX + '%%%invalid%%%', Cmd), 'Invalid base64 should fail');
+  Assert.IsFalse(TRemoteSyncCommand.TryParseFromText('no command here', Cmd), 'Text without command should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('not-json'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Invalid JSON should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('{"ver":2,"folderId":"folder","path":"D:\\Sync","owner":"owner","target":"target"}'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Unsupported version should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('{"ver":1,"folderId":"folder","owner":"owner","target":"target"}'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Missing path should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('{"ver":1,"folderId":"folder","path":"D:\\Sync","owner":"owner"}'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Missing target should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('{"ver":1,"path":"D:\\Sync","owner":"owner","target":"target"}'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Missing folder ID should fail');
+
+  CommandText := REMOTE_SYNC_COMMAND_PREFIX +
+    TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes('{"ver":1,"folderId":"folder","path":"D:\\Sync","target":"target"}'));
+  Assert.IsFalse(TRemoteSyncCommand.TryParse(CommandText, Cmd), 'Missing owner should fail');
+end;
+
+procedure TTestTaskManager.Test_RemoteCommand_ImportCreateFlow_AddsTask;
+var
+  Cmd: TRemoteSyncCommand;
+  Data: TRemoteTaskData;
+  Form: TNewRemoteTaskForm;
+  Task: TOmniTask;
+begin
+  Cmd := Default(TRemoteSyncCommand);
+  Cmd.Version := 1;
+  Cmd.FolderID := 'folder-import-create';
+  Cmd.FolderLabel := 'Imported Remote Task';
+  Cmd.LocalPath := 'D:\Import\Create';
+  Cmd.OwnerDeviceID := 'owner-device';
+  Cmd.TargetDeviceID := 'target-device';
+  Cmd.OwnerSyncType := 1;
+  Cmd.VersioningMode := 2;
+
+  Data := TMainForm.BuildImportedRemoteTaskDataForCommand(Cmd, 0, nil);
+  Assert.AreEqual(Cmd.FolderID, Data.FolderID);
+  Assert.AreEqual(Cmd.FolderLabel, Data.FolderLabel);
+  Assert.AreEqual(Cmd.LocalPath, Data.LocalPath);
+  Assert.AreEqual(0, Data.SyncType);
+  Assert.AreEqual(Cmd.VersioningMode, Data.VersioningMode);
+  Assert.IsTrue(Data.Enabled, 'New import should default to enabled');
+  Assert.AreEqual(1, Integer(Length(Data.DeviceIDs)), 'Imported task should keep owner as the only device');
+  Assert.AreEqual(Cmd.OwnerDeviceID, Data.DeviceIDs[0]);
+
+  Form := TNewRemoteTaskForm.Create(nil);
+  try
+    Form.PrefillTaskData(Data, True);
+    Assert.IsFalse(Form.IsEdit, 'Imported new task should stay in create mode');
+    Task := FTaskManager.AddRemoteTask(Form.TaskData);
+  finally
+    Form.Free;
+  end;
+
+  Assert.IsNotNull(Task, 'Imported create flow should add a task');
+  Assert.AreEqual(Data.FolderID, Task.ID);
+  Assert.AreEqual(Data.FolderLabel, Task.Name);
+  Assert.AreEqual(Data.LocalPath, Task.SourcePath);
+  Assert.AreEqual(0, Task.RemoteTaskData.SyncType);
+  Assert.AreEqual(2, Task.RemoteTaskData.VersioningMode);
+  Assert.AreEqual(1, Integer(Length(Task.RemoteTaskData.DeviceIDs)));
+  Assert.AreEqual(Cmd.OwnerDeviceID, Task.RemoteTaskData.DeviceIDs[0]);
+end;
+
+procedure TTestTaskManager.Test_RemoteCommand_ImportUpdateFlow_UpdatesTask;
+var
+  ExistingData: TRemoteTaskData;
+  ImportedData: TRemoteTaskData;
+  Cmd: TRemoteSyncCommand;
+  Form: TNewRemoteTaskForm;
+  Task: TOmniTask;
+  UpdateResult: Boolean;
+begin
+  ExistingData := Default(TRemoteTaskData);
+  ExistingData.FolderID := 'folder-import-update';
+  ExistingData.FolderLabel := 'Existing Remote Task';
+  ExistingData.LocalPath := 'D:\Existing\Path';
+  ExistingData.SyncType := 1;
+  ExistingData.VersioningMode := 0;
+  ExistingData.Enabled := False;
+  SetLength(ExistingData.DeviceIDs, 1);
+  ExistingData.DeviceIDs[0] := 'old-device';
+  Task := FTaskManager.AddRemoteTask(ExistingData);
+  Assert.IsNotNull(Task, 'Existing remote task should be created');
+
+  Cmd := Default(TRemoteSyncCommand);
+  Cmd.Version := 1;
+  Cmd.FolderID := ExistingData.FolderID;
+  Cmd.FolderLabel := 'Imported Existing Task';
+  Cmd.LocalPath := 'D:\Imported\Updated';
+  Cmd.OwnerDeviceID := 'owner-device';
+  Cmd.TargetDeviceID := 'target-device';
+  Cmd.OwnerSyncType := 0;
+  Cmd.VersioningMode := 2;
+
+  ImportedData := TMainForm.BuildImportedRemoteTaskDataForCommand(Cmd, 2, Task);
+  Assert.AreEqual(Task.ID, ImportedData.FolderID);
+  Assert.AreEqual(Cmd.FolderLabel, ImportedData.FolderLabel);
+  Assert.AreEqual(Cmd.LocalPath, ImportedData.LocalPath);
+  Assert.AreEqual(2, ImportedData.SyncType);
+  Assert.AreEqual(Cmd.VersioningMode, ImportedData.VersioningMode);
+  Assert.IsFalse(ImportedData.Enabled, 'Existing task enabled state should be preserved');
+  Assert.AreEqual(1, Integer(Length(ImportedData.DeviceIDs)));
+  Assert.AreEqual(Cmd.OwnerDeviceID, ImportedData.DeviceIDs[0]);
+
+  Form := TNewRemoteTaskForm.Create(nil);
+  try
+    Form.LoadTaskData(ImportedData);
+    Assert.IsTrue(Form.IsEdit, 'Imported existing task should enter edit mode');
+    UpdateResult := FTaskManager.UpdateRemoteTask(Task.ID, Form.TaskData);
+  finally
+    Form.Free;
+  end;
+
+  Assert.IsTrue(UpdateResult, 'Imported update flow should update the task');
+  Task := FTaskManager.GetTaskByID(Task.ID);
+  Assert.IsNotNull(Task, 'Updated task should still exist');
+  Assert.AreEqual('folder-import-update', Task.ID);
+  Assert.AreEqual(Cmd.FolderLabel, Task.Name);
+  Assert.AreEqual(Cmd.LocalPath, Task.SourcePath);
+  Assert.AreEqual(2, Task.RemoteTaskData.SyncType);
+  Assert.AreEqual(2, Task.RemoteTaskData.VersioningMode);
+  Assert.IsFalse(Task.RemoteTaskData.Enabled, 'Update should preserve existing enabled state');
+  Assert.AreEqual(1, Integer(Length(Task.RemoteTaskData.DeviceIDs)));
+  Assert.AreEqual(Cmd.OwnerDeviceID, Task.RemoteTaskData.DeviceIDs[0]);
+end;
+
+procedure TTestTaskManager.Test_RemoteCommand_GeneratedPayload_BuildsAllCommands;
+var
+  Data: TRemoteTaskData;
+  CommandsText: string;
+  HintText: string;
+  Lines: TArray<string>;
+  Parsed: TRemoteSyncCommand;
+begin
+  Data := Default(TRemoteTaskData);
+  Data.FolderID := 'folder-generate';
+  Data.FolderLabel := 'Generated Remote Task';
+  Data.LocalPath := 'D:\Generated\Remote';
+  Data.SyncType := 2;
+  Data.VersioningMode := 1;
+  Data.Enabled := True;
+  SetLength(Data.DeviceIDs, 2);
+  Data.DeviceIDs[0] := 'device-a';
+  Data.DeviceIDs[1] := 'device-b';
+
+  TMainForm.BuildGeneratedRemoteCommandPayload(Data, 'owner-device', CommandsText, HintText);
+
+  Assert.IsNotEmpty(CommandsText, 'Generated command text should not be empty');
+  Assert.IsTrue(HintText.Contains('2'), 'Hint should include generated command count');
+  Lines := CommandsText.Split([sLineBreak], TStringSplitOptions.ExcludeEmpty);
+  Assert.AreEqual(2, Integer(Length(Lines)), 'Should generate one command per target device');
+
+  Assert.IsTrue(TRemoteSyncCommand.TryParse(Lines[0], Parsed), 'First generated command should parse');
+  Assert.AreEqual(Data.FolderID, Parsed.FolderID);
+  Assert.AreEqual('owner-device', Parsed.OwnerDeviceID);
+  Assert.AreEqual('device-a', Parsed.TargetDeviceID);
+  Assert.AreEqual(Data.SyncType, Parsed.OwnerSyncType);
+  Assert.AreEqual(Data.VersioningMode, Parsed.VersioningMode);
+
+  Assert.IsTrue(TRemoteSyncCommand.TryParse(Lines[1], Parsed), 'Second generated command should parse');
+  Assert.AreEqual('device-b', Parsed.TargetDeviceID);
 end;
 
 procedure TTestTaskManager.Test_TaskEvents;
@@ -245,22 +593,23 @@ var
   Data: TLocalTaskData;
   Task: TOmniTask;
 begin
+  FillChar(Data, SizeOf(Data), 0);
   FTaskManager.OnTaskAdded := OnTaskAdded;
   FTaskManager.OnTaskRemoved := OnTaskRemoved;
   FTaskManager.OnTaskUpdated := OnTaskUpdated;
   
   // Test OnTaskAdded
-  Data.TaskName := 'äº‹ä»¶æµ‹è¯•ä»»åŠ¡';
+  Data.TaskName := 'ÊÂ¼ş²âÊÔÈÎÎñ';
   Data.SourcePath := 'C:\Event';
   Data.TargetPath := 'D:\Event';
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task := FTaskManager.AddLocalTask(Data);
   
   Assert.IsTrue(FTaskAddedCalled, 'OnTaskAdded should be called');
   Assert.AreEqual(Task.ID, FAddedTaskID, 'Added task ID should match');
   
   // Test OnTaskUpdated
-  Data.TaskName := 'äº‹ä»¶æµ‹è¯•ä»»åŠ¡-å·²æ›´æ–°';
+  Data.TaskName := 'ÊÂ¼ş²âÊÔÈÎÎñ-ÒÑ¸üĞÂ';
   FTaskManager.UpdateLocalTask(Task.ID, Data);
   Assert.IsTrue(FTaskUpdatedCalled, 'OnTaskUpdated should be called');
   
@@ -274,16 +623,21 @@ var
   Data: TLocalTaskData;
   Task1, Task2, Task3: TOmniTask;
 begin
-  Data.TaskName := 'ä»»åŠ¡1';
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'ÈÎÎñ1';
   Data.SourcePath := 'C:\1';
   Data.TargetPath := 'D:\1';
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task1 := FTaskManager.AddLocalTask(Data);
   
-  Data.TaskName := 'ä»»åŠ¡2';
+  Data.TaskName := 'ÈÎÎñ2';
+  Data.SourcePath := 'C:\2';
+  Data.TargetPath := 'D:\2';
   Task2 := FTaskManager.AddLocalTask(Data);
   
-  Data.TaskName := 'ä»»åŠ¡3';
+  Data.TaskName := 'ÈÎÎñ3';
+  Data.SourcePath := 'C:\3';
+  Data.TargetPath := 'D:\3';
   Task3 := FTaskManager.AddLocalTask(Data);
   
   Assert.AreNotEqual(Task1.ID, Task2.ID, 'Task1 and Task2 should have different IDs');
@@ -296,10 +650,11 @@ var
   Data: TLocalTaskData;
   Task, FoundTask: TOmniTask;
 begin
-  Data.TaskName := 'æŸ¥æ‰¾æµ‹è¯•';
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := '²éÕÒ²âÊÔ';
   Data.SourcePath := 'C:\Find';
   Data.TargetPath := 'D:\Find';
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task := FTaskManager.AddLocalTask(Data);
   
   FoundTask := FTaskManager.GetTaskByID(Task.ID);
@@ -315,19 +670,23 @@ var
   LocalData: TLocalTaskData;
   RemoteData: TRemoteTaskData;
 begin
+  FillChar(LocalData, SizeOf(LocalData), 0);
+  FillChar(RemoteData, SizeOf(RemoteData), 0);
   Assert.AreEqual(0, FTaskManager.GetTotalTaskCount, 'Initial count should be 0');
   
-  LocalData.TaskName := 'æœ¬åœ°1';
+  LocalData.TaskName := '±¾µØ1';
   LocalData.SourcePath := 'C:\L1';
   LocalData.TargetPath := 'D:\L1';
-  LocalData.Enabled := True;
+  LocalData.Enabled := False;
   FTaskManager.AddLocalTask(LocalData);
   
-  LocalData.TaskName := 'æœ¬åœ°2';
+  LocalData.TaskName := '±¾µØ2';
+  LocalData.SourcePath := 'C:\L2';
+  LocalData.TargetPath := 'D:\L2';
   FTaskManager.AddLocalTask(LocalData);
   
   RemoteData.FolderID := 'remote-1';
-  RemoteData.FolderLabel := 'è¿œç¨‹1';
+  RemoteData.FolderLabel := 'Ô¶³Ì1';
   RemoteData.LocalPath := 'D:\R1';
   RemoteData.Enabled := True;
   FTaskManager.AddRemoteTask(RemoteData);
@@ -343,9 +702,9 @@ var
   Task: TOmniTask;
   UpdateResult: Boolean;
 begin
-  // åˆ›å»ºè¿œç¨‹ä»»åŠ¡
+  // ´´½¨Ô¶³ÌÈÎÎñ
   Data.FolderID := 'update-test-id';
-  Data.FolderLabel := 'åŸå§‹åç§°';
+  Data.FolderLabel := 'Ô­Ê¼Ãû³Æ';
   Data.LocalPath := 'D:\Syncthing\Original';
   Data.SyncType := 0;
   Data.VersioningMode := 0;
@@ -354,8 +713,8 @@ begin
   Data.DeviceIDs[0] := 'device-original';
   Task := FTaskManager.AddRemoteTask(Data);
   
-  // æ›´æ–°ä»»åŠ¡
-  Data.FolderLabel := 'æ›´æ–°ååç§°';
+  // ¸üĞÂÈÎÎñ
+  Data.FolderLabel := '¸üĞÂºóÃû³Æ';
   Data.LocalPath := 'D:\Syncthing\Updated';
   Data.SyncType := 1;
   SetLength(Data.DeviceIDs, 2);
@@ -363,11 +722,15 @@ begin
   Data.DeviceIDs[1] := 'device-2';
   
   UpdateResult := FTaskManager.UpdateRemoteTask(Task.ID, Data);
-  
+
   Assert.IsTrue(UpdateResult, 'Update should succeed');
   Task := FTaskManager.GetTaskByID(Task.ID);
-  Assert.AreEqual('æ›´æ–°ååç§°', Task.Name, 'Task name should be updated');
+  Assert.AreEqual('update-test-id', Task.ID, 'Task ID should remain bound to FolderID');
+  Assert.AreEqual('¸üĞÂºóÃû³Æ', Task.Name, 'Task name should be updated');
   Assert.AreEqual('D:\Syncthing\Updated', Task.SourcePath, 'LocalPath should be updated');
+  Assert.AreEqual('update-test-id', Task.RemoteTaskData.FolderID, 'FolderID should remain unchanged');
+  Assert.AreEqual(1, Task.RemoteTaskData.SyncType, 'SyncType should be updated');
+  Assert.AreEqual(0, Task.RemoteTaskData.VersioningMode, 'VersioningMode should be preserved');
   Assert.AreEqual(2, Integer(Length(Task.RemoteTaskData.DeviceIDs)), 'Should have 2 devices');
 end;
 
@@ -379,7 +742,7 @@ var
   DeleteResult: Boolean;
 begin
   Data.FolderID := 'delete-test-id';
-  Data.FolderLabel := 'å¾…åˆ é™¤è¿œç¨‹ä»»åŠ¡';
+  Data.FolderLabel := '´ıÉ¾³ıÔ¶³ÌÈÎÎñ';
   Data.LocalPath := 'D:\Syncthing\ToDelete';
   Data.Enabled := True;
   Task := FTaskManager.AddRemoteTask(Data);
@@ -400,15 +763,15 @@ var
   Task: TOmniTask;
 begin
   Data.FolderID := 'status-test-id';
-  Data.FolderLabel := 'çŠ¶æ€æµ‹è¯•ä»»åŠ¡';
+  Data.FolderLabel := '×´Ì¬²âÊÔÈÎÎñ';
   Data.LocalPath := 'D:\Syncthing\Status';
   Data.Enabled := True;
   Task := FTaskManager.AddRemoteTask(Data);
   
-  // æ–°ä»»åŠ¡åº”ä¸º Idle çŠ¶æ€
+  // ĞÂÈÎÎñÓ¦Îª Idle ×´Ì¬
   Assert.AreEqual(Ord(otsIdle), Ord(Task.Status), 'New remote task should be Idle');
   
-  // æµ‹è¯•çŠ¶æ€è½¬æ¢é€»è¾‘
+  // ²âÊÔ×´Ì¬×ª»»Âß¼­
   Task.Status := otsRunning;
   Assert.AreEqual(Ord(otsRunning), Ord(Task.Status), 'Status should be Running');
   
@@ -429,34 +792,36 @@ var
   AllTasks: TArray<TOmniTask>;
   LocalCount, RemoteCount, I: Integer;
 begin
-  // æ·»åŠ æ··åˆä»»åŠ¡
-  LocalData.TaskName := 'æœ¬åœ°ä»»åŠ¡A';
+  FillChar(LocalData, SizeOf(LocalData), 0);
+  FillChar(RemoteData, SizeOf(RemoteData), 0);
+  // Ìí¼Ó»ìºÏÈÎÎñ
+  LocalData.TaskName := '±¾µØÈÎÎñA';
   LocalData.SourcePath := 'C:\LocalA';
   LocalData.TargetPath := 'D:\LocalA';
-  LocalData.Enabled := True;
+  LocalData.Enabled := False;
   FTaskManager.AddLocalTask(LocalData);
   
   RemoteData.FolderID := 'remote-a';
-  RemoteData.FolderLabel := 'è¿œç¨‹ä»»åŠ¡A';
+  RemoteData.FolderLabel := 'Ô¶³ÌÈÎÎñA';
   RemoteData.LocalPath := 'D:\RemoteA';
   RemoteData.Enabled := True;
   FTaskManager.AddRemoteTask(RemoteData);
   
-  LocalData.TaskName := 'æœ¬åœ°ä»»åŠ¡B';
+  LocalData.TaskName := '±¾µØÈÎÎñB';
   LocalData.SourcePath := 'C:\LocalB';
   LocalData.TargetPath := 'D:\LocalB';
   FTaskManager.AddLocalTask(LocalData);
   
   RemoteData.FolderID := 'remote-b';
-  RemoteData.FolderLabel := 'è¿œç¨‹ä»»åŠ¡B';
+  RemoteData.FolderLabel := 'Ô¶³ÌÈÎÎñB';
   RemoteData.LocalPath := 'D:\RemoteB';
   FTaskManager.AddRemoteTask(RemoteData);
   
-  // éªŒè¯ GetAllTasks è¿”å›æ‰€æœ‰ä»»åŠ¡
+  // ÑéÖ¤ GetAllTasks ·µ»ØËùÓĞÈÎÎñ
   AllTasks := FTaskManager.GetAllTasks;
   Assert.AreEqual(4, Integer(Length(AllTasks)), 'Should have 4 total tasks');
   
-  // ç»Ÿè®¡ä»»åŠ¡ç±»å‹
+  // Í³¼ÆÈÎÎñÀàĞÍ
   LocalCount := 0;
   RemoteCount := 0;
   for I := 0 to High(AllTasks) do
@@ -478,25 +843,27 @@ var
   Task: TOmniTask;
   NewTaskManager: TTaskManager;
 begin
-  // æ·»åŠ ä»»åŠ¡
-  Data.TaskName := 'æŒä¹…åŒ–æµ‹è¯•ä»»åŠ¡';
+  FillChar(Data, SizeOf(Data), 0);
+  // Ìí¼ÓÈÎÎñ
+  Data.TaskName := '³Ö¾Ã»¯²âÊÔÈÎÎñ';
   Data.SourcePath := 'C:\Persist';
   Data.TargetPath := 'D:\Persist';
   Data.SyncMode := 1;
+  Data.SyncDirection := 0;
   Data.FileCategory := 2;
-  Data.Enabled := True;
+  Data.Enabled := False;
   Task := FTaskManager.AddLocalTask(Data);
   TaskID := Task.ID;
   
-  // é‡Šæ”¾å½“å‰ TaskManager (ä¼šè§¦å‘ä¿å­˜)
+  // ÊÍ·Åµ±Ç° TaskManager (»á´¥·¢±£´æ)
   FreeAndNil(FTaskManager);
   
-  // åˆ›å»ºæ–°çš„ TaskManager (ä¼šåŠ è½½ä¿å­˜çš„ä»»åŠ¡)
+  // ´´½¨ĞÂµÄ TaskManager (»á¼ÓÔØ±£´æµÄÈÎÎñ)
   NewTaskManager := TTaskManager.Create(FTestDataPath);
   try
     Task := NewTaskManager.GetTaskByID(TaskID);
     Assert.IsNotNull(Task, 'Task should persist after reload');
-    Assert.AreEqual('æŒä¹…åŒ–æµ‹è¯•ä»»åŠ¡', Task.Name, 'Task name should persist');
+    Assert.AreEqual('³Ö¾Ã»¯²âÊÔÈÎÎñ', Task.Name, 'Task name should persist');
     Assert.AreEqual('C:\Persist', Task.SourcePath, 'Source path should persist');
     Assert.AreEqual('D:\Persist', Task.TargetPath, 'Target path should persist');
     Assert.AreEqual(1, Task.LocalTaskData.SyncMode, 'SyncMode should persist');
@@ -505,8 +872,153 @@ begin
     NewTaskManager.Free;
   end;
   
-  // é‡æ–°åˆ›å»ºç”¨äº TearDown
+  // ÖØĞÂ´´½¨ÓÃÓÚ TearDown
   FTaskManager := TTaskManager.Create(FTestDataPath);
+end;
+
+procedure TTestTaskManager.Test_LocalTaskResumeState_PersistsAcrossRestart;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  NewTaskManager: TTaskManager;
+  SourceDir: string;
+  TargetDir: string;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'resume-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'resume-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := '»Ö¸´²âÊÔÈÎÎñ';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FreeAndNil(FTaskManager);
+
+  NewTaskManager := TTaskManager.Create(FTestDataPath);
+  try
+    NewTaskManager.RestorePersistedLocalTasks;
+
+    Task := NewTaskManager.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'Task should still exist after restart');
+    Assert.AreEqual(otsRunning, Task.Status,
+      'Persisted realtime task should restore into running state after restart');
+
+    NewTaskManager.StopLocalTask(TaskID);
+    Sleep(120);
+
+    Task := NewTaskManager.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'Task should still exist after stop');
+    Assert.AreEqual(Ord(otsPaused), Ord(Task.Status),
+      'Stopped realtime task should become paused');
+    Assert.IsFalse(Task.AutoResume,
+      'Stopped realtime task should clear persisted auto-resume state');
+  finally
+    NewTaskManager.Free;
+  end;
+
+  FTaskManager := TTaskManager.Create(FTestDataPath);
+end;
+
+procedure TTestTaskManager.Test_RealtimeTask_IncrementalChange_UpdatesLastSync;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir: string;
+  TargetDir: string;
+  SourceFile: string;
+  TargetFile: string;
+  InitialSyncTime: TDateTime;
+  UpdatedContent: string;
+  Deadline: Cardinal;
+  Synced: Boolean;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'realtime-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'realtime-dst');
+  SourceFile := TPath.Combine(SourceDir, 'watched.txt');
+  TargetFile := TPath.Combine(TargetDir, 'watched.txt');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  TFile.WriteAllText(SourceFile, 'seed-1');
+
+  FTaskManager.DispatchLogOnMainThread := False;
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'RealtimeLastSync';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  Synced := False;
+  Deadline := TThread.GetTickCount + 10000;
+  repeat
+    CheckSynchronize(25);
+    Task := FTaskManager.GetTaskByID(TaskID);
+    if Assigned(Task) and TFile.Exists(TargetFile) and
+       (Task.LastSync > 0) and (Task.Progress >= 100) and
+       (Task.RuntimePhase = otrpNone) then
+    begin
+      Synced := True;
+      Break;
+    end;
+    Sleep(25);
+  until TThread.GetTickCount >= Deadline;
+
+  Assert.IsTrue(Synced, 'Initial realtime sync should complete for the seed file');
+
+  Task := FTaskManager.GetTaskByID(TaskID);
+  Assert.IsNotNull(Task, 'Task should still exist after initial sync');
+  InitialSyncTime := Task.LastSync;
+  Assert.IsTrue(InitialSyncTime > 0, 'Initial realtime sync should stamp LastSync');
+
+  Sleep(1200);
+  UpdatedContent := 'seed-2-' + IntToStr(Integer(TThread.GetTickCount));
+  TFile.WriteAllText(SourceFile, UpdatedContent);
+
+  Synced := False;
+  Deadline := TThread.GetTickCount + 10000;
+  repeat
+    CheckSynchronize(25);
+    Task := FTaskManager.GetTaskByID(TaskID);
+    if Assigned(Task) and TFile.Exists(TargetFile) then
+    begin
+      try
+        if (Task.LastSync > InitialSyncTime) and
+           (TFile.ReadAllText(TargetFile) = UpdatedContent) then
+        begin
+          Synced := True;
+          Break;
+        end;
+      except
+      end;
+    end;
+    Sleep(25);
+  until TThread.GetTickCount >= Deadline;
+
+  Assert.IsTrue(Synced,
+    'Realtime incremental sync should refresh LastSync after a file change');
+
+  FTaskManager.StopLocalTask(TaskID);
 end;
 
 initialization

@@ -1,11 +1,11 @@
-object NewRemoteTaskForm: TNewRemoteTaskForm
+﻿object NewRemoteTaskForm: TNewRemoteTaskForm
   Left = 0
   Top = 0
   BorderStyle = None
   Caption = ''
-  ClientHeight = 540
+  ClientHeight = 700
   ClientWidth = 600
-  Position = ScreenCenter
+  Position = OwnerFormCenter
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -14,18 +14,18 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
   object RectBackground: TRectangle
     Align = Client
     Size.Width = 600.000000000000000000
-    Size.Height = 540.000000000000000000
+    Size.Height = 700.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
     object LayoutContent: TLayout
       Align = Center
       Size.Width = 480.000000000000000000
-      Size.Height = 500.000000000000000000
+      Size.Height = 660.000000000000000000
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
         Size.Width = 480.000000000000000000
-        Size.Height = 500.000000000000000000
+        Size.Height = 660.000000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         object ShadowEffect: TShadowEffect
@@ -46,7 +46,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.PlatformDefault = False
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          Text = #127760' '#26032#24314#36828#31243#21516#27493#20219#21153
+          Text = 'New Remote Task'
         end
         object LblFolderLabel: TLabel
           Position.X = 24.000000000000000000
@@ -54,7 +54,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #25991#20214#22841#21517#31216
+          Text = 'Folder Name'
         end
         object EditFolderLabel: TEdit
           Touch.InteractiveGestures = [LongTap, DoubleTap]
@@ -71,7 +71,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #25991#20214#22841'ID'
+          Text = 'Folder ID'
         end
         object EditFolderID: TEdit
           Touch.InteractiveGestures = [LongTap, DoubleTap]
@@ -88,7 +88,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #26412#22320#36335#24452
+          Text = 'Local Path'
         end
         object LayoutPath: TLayout
           Position.X = 24.000000000000000000
@@ -119,7 +119,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
               Size.Height = 32.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #27983#35272'...'
+              Text = 'Browse...'
             end
           end
         end
@@ -129,7 +129,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #21516#27493#31867#22411
+          Text = 'Sync Type'
         end
         object ComboSyncType: TComboBox
           Position.X = 24.000000000000000000
@@ -145,7 +145,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #29256#26412#31649#29702
+          Text = 'Versioning'
         end
         object ComboVersioning: TComboBox
           Position.X = 244.000000000000000000
@@ -161,13 +161,13 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           Size.Width = 100.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
-          Text = #21516#27493#35774#22791
+          Text = 'Devices'
         end
         object ListDevices: TListBox
           Position.X = 24.000000000000000000
           Position.Y = 372.000000000000000000
           Size.Width = 432.000000000000000000
-          Size.Height = 76.000000000000000000
+          Size.Height = 120.000000000000000000
           Size.PlatformDefault = False
           TabOrder = 5
           DisableFocusEffect = True
@@ -176,12 +176,30 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
           DefaultItemStyles.GroupHeaderStyle = ''
           DefaultItemStyles.GroupFooterStyle = ''
         end
+        object BtnManageDevices: TRectangle
+          Cursor = crHandPoint
+          Position.X = 296.000000000000000000
+          Position.Y = 344.000000000000000000
+          Size.Width = 160.000000000000000000
+          Size.Height = 28.000000000000000000
+          Size.PlatformDefault = False
+          OnClick = BtnManageDevicesClick
+          object LblBtnManageDevices: TLabel
+            Align = Client
+            HitTest = False
+            Size.Width = 160.000000000000000000
+            Size.Height = 28.000000000000000000
+            Size.PlatformDefault = False
+            TextSettings.HorzAlign = Center
+            Text = 'Device Manager'
+          end
+        end
         object LayoutButtons: TLayout
           Align = Bottom
           Margins.Left = 24.000000000000000000
           Margins.Right = 24.000000000000000000
           Margins.Bottom = 24.000000000000000000
-          Position.Y = 436.000000000000000000
+          Position.Y = 596.000000000000000000
           Size.Width = 432.000000000000000000
           Size.Height = 40.000000000000000000
           Size.PlatformDefault = False
@@ -201,7 +219,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #21462#28040
+              Text = 'Cancel'
             end
           end
           object BtnCreate: TRectangle
@@ -219,7 +237,7 @@ object NewRemoteTaskForm: TNewRemoteTaskForm
               Size.Height = 40.000000000000000000
               Size.PlatformDefault = False
               TextSettings.HorzAlign = Center
-              Text = #21019#24314#20219#21153
+              Text = 'Create Task'
             end
           end
         end

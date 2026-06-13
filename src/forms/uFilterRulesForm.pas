@@ -1,4 +1,4 @@
-unit uFilterRulesForm;
+﻿unit uFilterRulesForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -57,7 +57,7 @@ function ShowFilterRulesDialog(var ARules: string): Boolean;
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
 
 function ShowFilterRulesDialog(var ARules: string): Boolean;
 var

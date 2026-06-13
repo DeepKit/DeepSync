@@ -1,4 +1,4 @@
-unit uScreenShareToolbarForm;
+﻿unit uScreenShareToolbarForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -27,12 +27,20 @@ uses
     FCursorEnabled: Boolean;
     FOnStopRequested: TOnToolbarStopRequested;
     FOnCursorEnabledChanged: TOnToolbarCursorEnabledChanged;
+    FDragging: Boolean;
+    FDragStart: TPointF;
     procedure ApplyTheme;
     procedure BtnStopClick(Sender: TObject);
     procedure CursorCheckChange(Sender: TObject);
     procedure SetCursorEnabled(const Value: Boolean);
+    procedure HandleDragMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure HandleDragMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Single);
+    procedure HandleDragMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
   public
     constructor Create(AOwner: TComponent); override;
+    procedure ClampToWorkArea;
     procedure UpdateStats(AFPS: Single; ABitrateKbps: Integer);
     procedure UpdateShareState(ASharing: Boolean);
     procedure UpdateUnlockInfo;
@@ -44,7 +52,8 @@ uses
 implementation
 
 uses
-  UniBase.i18n, uOmniSyncUnlock;
+  System.Math,
+  DeepBase.i18n, uDeepSyncUnlock;
 
 { TScreenShareToolbarForm }
 
@@ -66,12 +75,18 @@ begin
   FRootRect.XRadius := 12;
   FRootRect.YRadius := 12;
   FRootRect.Margins.Rect := TRectF.Create(0, 0, 0, 0);
+  FRootRect.OnMouseDown := HandleDragMouseDown;
+  FRootRect.OnMouseMove := HandleDragMouseMove;
+  FRootRect.OnMouseUp := HandleDragMouseUp;
 
   // 内部布局
   FMainLayout := TLayout.Create(Self);
   FMainLayout.Parent := FRootRect;
   FMainLayout.Align := TAlignLayout.Client;
   FMainLayout.Margins.Rect := TRectF.Create(12, 10, 12, 10);
+  FMainLayout.OnMouseDown := HandleDragMouseDown;
+  FMainLayout.OnMouseMove := HandleDragMouseMove;
+  FMainLayout.OnMouseUp := HandleDragMouseUp;
 
   // 标题
   FLblTitle := TLabel.Create(Self);
@@ -81,6 +96,11 @@ begin
   FLblTitle.StyledSettings := [];
   FLblTitle.TextSettings.Font.Size := 13;
   FLblTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
+  FLblTitle.HitTest := True;
+  FLblTitle.Cursor := crSizeAll;
+  FLblTitle.OnMouseDown := HandleDragMouseDown;
+  FLblTitle.OnMouseMove := HandleDragMouseMove;
+  FLblTitle.OnMouseUp := HandleDragMouseUp;
 
   // 统计信息
   FLblStats := TLabel.Create(Self);
@@ -138,6 +158,7 @@ begin
   // 默认位置：屏幕左上角附近，调用方可根据需要调整
   Left := 80;
   Top := 80;
+  FDragging := False;
 end;
 
 procedure TScreenShareToolbarForm.ApplyTheme;
@@ -147,7 +168,7 @@ begin
   FRootRect.Stroke.Color := TAppTheme.Border;
   FRootRect.Stroke.Kind := TBrushKind.Solid;
 
-  FLblTitle.Text := '🖥 ' + T('ScreenShare.Title');
+  FLblTitle.Text := T('ScreenShare.Title');
   FLblTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
 
   FLblStats.Text := '';
@@ -170,6 +191,84 @@ begin
     FOnStopRequested(Self);
 end;
 
+procedure TScreenShareToolbarForm.HandleDragMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if Button <> TMouseButton.mbLeft then
+    Exit;
+
+  FDragging := True;
+  Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+  if Assigned(TControl(Sender).Scene) then
+    Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+  FDragStart := Pt;
+end;
+
+procedure TScreenShareToolbarForm.HandleDragMouseMove(Sender: TObject;
+  Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if not FDragging then
+    Exit;
+
+  Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+  if Assigned(TControl(Sender).Scene) then
+    Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+
+  Left := Left + Round(Pt.X - FDragStart.X);
+  Top := Top + Round(Pt.Y - FDragStart.Y);
+  FDragStart := Pt;
+  ClampToWorkArea;
+end;
+
+procedure TScreenShareToolbarForm.HandleDragMouseUp(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  if Button = TMouseButton.mbLeft then
+    FDragging := False;
+end;
+
+procedure TScreenShareToolbarForm.ClampToWorkArea;
+var
+  Display: TDisplay;
+  Bounds: TRectF;
+  Center: TPointF;
+  MaxLeft: Single;
+  MaxTop: Single;
+  NewLeft: Single;
+  NewTop: Single;
+begin
+  Center := PointF(Left + (Width * 0.5), Top + (Height * 0.5));
+  Display := Screen.DisplayFromPoint(Center);
+  Bounds := Display.WorkArea;
+  if (Bounds.Width <= 0) or (Bounds.Height <= 0) then
+    Bounds := Display.Bounds;
+
+  MaxLeft := Bounds.Right - Width;
+  MaxTop := Bounds.Bottom - Height;
+  if MaxLeft < Bounds.Left then
+    MaxLeft := Bounds.Left;
+  if MaxTop < Bounds.Top then
+    MaxTop := Bounds.Top;
+
+  NewLeft := Left;
+  NewTop := Top;
+  if NewLeft < Bounds.Left then
+    NewLeft := Bounds.Left
+  else if NewLeft > MaxLeft then
+    NewLeft := MaxLeft;
+  if NewTop < Bounds.Top then
+    NewTop := Bounds.Top
+  else if NewTop > MaxTop then
+    NewTop := MaxTop;
+
+  Left := Round(NewLeft);
+  Top := Round(NewTop);
+end;
+
 procedure TScreenShareToolbarForm.CursorCheckChange(Sender: TObject);
 begin
   SetCursorEnabled(FChkCursor.IsChecked);
@@ -188,9 +287,9 @@ end;
 procedure TScreenShareToolbarForm.UpdateShareState(ASharing: Boolean);
 begin
   if ASharing then
-    FLblTitle.Text := '🖥 ' + T('ScreenShare.StatusSharing')
+    FLblTitle.Text := T('ScreenShare.StatusSharing')
   else
-    FLblTitle.Text := '🖥 ' + T('ScreenShare.StatusIdle');
+    FLblTitle.Text := T('ScreenShare.StatusIdle');
 end;
 
 procedure TScreenShareToolbarForm.UpdateStats(AFPS: Single; ABitrateKbps: Integer);
@@ -207,8 +306,8 @@ var
   CursorLimit: Integer;
   Prefix, CursorLine: string;
 begin
-  LevelText := OmniSyncUnlock.GetStatusText;
-  CursorLimit := OmniSyncUnlock.GetCursorLimit;
+  LevelText := DeepSyncUnlock.GetStatusText;
+  CursorLimit := DeepSyncUnlock.GetCursorLimit;
 
   Prefix := T('Unlock.StatusPrefix') + ' ' + LevelText;
   CursorLine := TFmt('Unlock.CursorLimit', [CursorLimit]);

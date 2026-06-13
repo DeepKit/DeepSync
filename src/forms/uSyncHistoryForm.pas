@@ -1,4 +1,4 @@
-unit uSyncHistoryForm;
+﻿unit uSyncHistoryForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -77,7 +77,7 @@ function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer = -1):
 implementation
 
 uses
-  System.DateUtils, FMX.DialogService, UniBase.i18n;
+  System.DateUtils, FMX.DialogService, DeepBase.i18n;
 
 function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer): Boolean;
 var

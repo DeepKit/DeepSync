@@ -1,18 +1,29 @@
-# OmniSync API Reference
+﻿# DeepSync API Reference
 
-**Version**: v1.1.0-rc.1  
-**Last Updated**: 2025-12-14
+**Version**: v1.1.1-dev  
+**Last Updated**: 2026-03-26
 
 ---
 
 ## Overview
 
-This document describes the public APIs provided by OmniSync core modules:
+This document describes the public APIs provided by DeepSync core modules:
 - **Quick Share Manager** - File and text quick transfer
 - **Screen Share Protocol** - Screen capture and streaming
 - **Transfer Protocol** - Low-level transfer protocol
 - **Connection Manager** - Device connection management
 - **Parallel Transfer** - Multi-threaded large file transfer
+
+### Implementation Status Notes
+
+- `TQuickShareTransferMode.qtmDirect` currently logs not implemented and falls back to local copy flow.
+- `uConnectionManager` now supports signaling-based WebRTC/P2P connect flow; `ctWebRTC` is only selectable when `LocalDeviceID + SignalingServerURL` are configured.
+- `uSyncScreenShare` / `uSyncthingRelay` now expose the same signaling-based P2P path to the screen-share flow when `WebRTC.SignalingServerURL` is configured; direct TCP remains first choice.
+- `uSyncthingRelay` currently does not implement Relay protocol tunneling (`relay://`), but screen-share Relay devices now surface explicit “signaling required�?/ “WebRTC/P2P fallback failed�?reasons instead of a generic connect failure.
+- `uScreenCapture` / `uAudioCapture` now expose `IsSupported`; non-Windows targets currently compile with explicit degraded stubs rather than full screen/audio capture support.
+- `uSyncthingRelay.TDirectConnection` now exposes `IsSupported`; non-Windows targets currently compile with explicit degraded direct-TCP behavior rather than full direct socket support.
+- `TAliyunDriveClient` includes resumable interface declarations, but multipart/range methods remain unimplemented.
+- `uGoogleDriveClient` is now wired into the main cloud-task creation/execution flow.
 
 ---
 
@@ -93,21 +104,21 @@ function GetReceivedItems: TArray<TQuickShareItem>;
 function GetSentItems: TArray<TQuickShareItem>;
 function GetQueuedItems: TArray<TQuickShareItem>;
 ```
-Retrieve history and queue items.
+Retrieve hiDeepDeepDeepDeepDeepStory and queue items.
 
-**DeleteHistoryItem / ResendHistoryItem**
+**DeleteHiDeepDeepDeepDeepDeepStoryItem / ResendHiDeepDeepDeepDeepDeepStoryItem**
 ```pascal
-function DeleteHistoryItem(const AID: string): Boolean;
-function ResendHistoryItem(const AID: string): Boolean;
+function DeleteHiDeepDeepDeepDeepDeepStoryItem(const AID: string): Boolean;
+function ResendHiDeepDeepDeepDeepDeepStoryItem(const AID: string): Boolean;
 ```
-Manage history items.
+Manage hiDeepDeepDeepDeepDeepStory items.
 
-**ClearHistory / ClearQueue**
+**ClearHiDeepDeepDeepDeepDeepStory / ClearQueue**
 ```pascal
-procedure ClearHistory;
+procedure ClearHiDeepDeepDeepDeepDeepStory;
 procedure ClearQueue;
 ```
-Clear all history or pending queue items.
+Clear all hiDeepDeepDeepDeepDeepStory or pending queue items.
 
 #### Properties
 
@@ -131,71 +142,96 @@ property OnLog: TOnQuickShareLog;            // Log message
 
 ### Unit: `uScreenShareProtocol`
 
-Defines the screen sharing communication protocol.
+Defines the screen sharing communication protocol (OSSP).
 
 ### Constants
 
 ```pascal
-SCREEN_SHARE_MAGIC = $53534850;  // 'SSHP'
-SCREEN_SHARE_VERSION = 1;
-MAX_FRAME_SIZE = 10 * 1024 * 1024;  // 10MB max frame
-DEFAULT_FPS = 30;
-DEFAULT_QUALITY = 75;
+PACKET_MAGIC = $4F53;              // 'OS' for DeepSync
+PACKET_VERSION = 1;
+MAX_PACKET_SIZE = 1024 * 1024;     // 1MB max packet
 ```
 
 ### Types
 
 ```pascal
-TScreenShareCommand = (
-  sscStartShare,      // Start sharing
-  sscStopShare,       // Stop sharing
-  sscFrame,           // Frame data
-  sscCursorUpdate,    // Cursor position
-  sscViewerJoin,      // Viewer joined
-  sscViewerLeave,     // Viewer left
-  sscRequestControl,  // Request control
-  sscGrantControl,    // Grant control
-  sscDenyControl      // Deny control
+TFrameType = (
+  ftKeyFrame,      // Full JPEG key frame
+  ftDeltaFrame,    // Delta frame (changed region only)
+  ftAudio,         // Audio data
+  ftCursor,        // Multi-cursor data (normalized coords + device/nickname)
+  ftControl,       // Control message
+  ftHeartbeat      // Heartbeat keepalive
 );
 
-TScreenShareHeader = packed record
-  Magic: UInt32;
-  Version: Byte;
-  Command: Byte;
-  Flags: UInt16;
-  Timestamp: UInt32;
-  PayloadSize: UInt32;
-end;
+TControlCommand = (
+  ccRequestKeyFrame,  // Request key frame
+  ccPause,            // Pause
+  ccResume,           // Resume
+  ccSetQuality,       // Set quality
+  ccSetFrameRate,     // Set frame rate
+  ccDisconnect        // Disconnect
+);
 
-TCursorInfo = packed record
-  X, Y: Int16;
-  CursorType: Byte;
-  Visible: Boolean;
-  DeviceID: array[0..31] of AnsiChar;
+TScreenSharePacket = record
+  FrameType: TFrameType;
+  Timestamp: UInt64;
+  SequenceNum: UInt32;
+  DataSize: UInt32;
+  Data: TBytes;
+  // Delta frame only:
+  RegionX, RegionY: UInt16;
+  RegionW, RegionH: UInt16;
+
+  function Serialize: TBytes;
+  class function Deserialize(const AData: TBytes;
+    out APacket: TScreenSharePacket): Boolean; static;
 end;
 ```
 
-### Helper Functions
+### TPacketBuilder
+
+Builds protocol packets for transmission.
 
 ```pascal
-function CreateFramePacket(const AFrameData: TBytes; 
-  AWidth, AHeight: Integer; AQuality: Byte): TBytes;
+function BuildKeyFrame(const AJpegData: TBytes): TBytes;
+function BuildDeltaFrame(const AJpegData: TBytes; X, Y, W, H: Integer): TBytes;
+function BuildAudioPacket(const AAudioData: TBytes): TBytes;
+function BuildCursorPacket(const ADeviceID, ANickname: string; AXNorm, AYNorm: Single): TBytes;
+function BuildControlPacket(ACommand: TControlCommand; AValue: Integer = 0): TBytes;
+function BuildHeartbeat: TBytes;
 ```
-Creates a frame packet for transmission.
+
+### TPacketParser
+
+Parses incoming protocol data.
 
 ```pascal
-function ParseFramePacket(const AData: TBytes; 
-  out AWidth, AHeight: Integer; out AQuality: Byte): TBytes;
+procedure AddData(const AData: TBytes);
+function TryParsePacket(out APacket: TScreenSharePacket): Boolean;
+procedure Clear;
 ```
-Parses received frame packet.
+
+### TDeltaEncoder
+
+Delta encoding �?only transmits changed screen regions.
+
+```pascal
+function DetectChangedRegions(const ACurrentFrame: TBytes;
+  AWidth, AHeight: Integer): TArray<TRect>;
+procedure UpdateLastFrame(const AFrame: TBytes; AWidth, AHeight: Integer);
+procedure Reset;
+property BlockSize: Integer;
+property ChangeThreshold: Integer;
+```
 
 ---
 
-## Cloud Storage (Experimental)
+## Cloud Storage
 
 ### Units: `uCloudStorageInterface`, `uS3Client`, `uS3SyncProvider`, `uCloudStorageFactory`
 
-S3-compatible cloud storage client and sync provider (experimental in v1.1.0-rc.1).
+S3-compatible cloud storage client and sync provider, plus OneDrive/BaiduPan/AliyunDrive clients.
 
 #### Quick Start (Code)
 ```pascal
@@ -207,7 +243,7 @@ var
   Sync: TS3SyncProvider;
   R: TCloudResult;
 begin
-  Config := TS3ConfigBuilder.Create
+  Config := TS3DeepConfiger.Create
     .Provider(s3pAWS)
     .AccessKey('AKID')
     .SecretKey('SECRET')
@@ -222,7 +258,7 @@ begin
 
   Sync := TS3SyncProvider.Create(Storage as TS3Client, 'my-bucket');
   try
-    // Local → S3 example
+    // Local �?S3 example
     var Result := Sync.Sync('D:\\data', 'backup/');
   finally
     Sync.Free;
@@ -231,10 +267,14 @@ end;
 ```
 
 #### Notes
-- Credentials are kept in-memory using DPAPI/AES (Windows) via UniBase.Security.
+- Credentials are kept in-memory using DPAPI/AES (Windows) via DeepBase.Security.
 - Multipart upload is automatically used for files over `MultipartThreshold` (default 100MB).
 - `TS3Client.DeleteObjects` uses S3 batch delete API (`?delete`) with Content-MD5.
 - Cancellation is thread-safe; multipart uploads are aborted on errors.
+- Current flow status:
+  - S3 / OneDrive / BaiduPan: integrated in cloud task execution path.
+  - AliyunDrive: basic operations available; resumable/range methods pending.
+  - GoogleDrive: integrated in cloud task UI / factory / execution path.
 
 ---
 
@@ -320,13 +360,15 @@ Utility functions.
 
 Manages device connections with automatic fallback.
 
+> Note: `ctWebRTC` now uses a signaling-based P2P backend. It requires `LocalDeviceID` and `SignalingServerURL`; otherwise `FindBestConnection` will skip WebRTC.
+
 ### Types
 
 ```pascal
 TConnectionType = (
   ctNone,        // No connection
   ctTCPDirect,   // TCP direct connection
-  ctWebRTC,      // WebRTC relay
+  ctWebRTC,      // WebRTC / P2P direct connection
   ctSyncthing    // Syncthing relay
 );
 
@@ -369,6 +411,7 @@ function Connect(const ADeviceID: string): TConnectionResult;
 function GetConnectionType(const ADeviceID: string): TConnectionType;
 procedure Disconnect(const ADeviceID: string);
 procedure DisconnectAll;
+function HasWebRTCSignaling: Boolean;
 ```
 
 **Connection Testing**
@@ -382,6 +425,9 @@ function FindBestConnection(const ADeviceID: string): TConnectionType;
 ```pascal
 property TCPTimeout: Integer;     // TCP connection timeout (ms)
 property WebRTCTimeout: Integer;  // WebRTC connection timeout (ms)
+property SignalPollInterval: Integer;   // signaling poll interval (ms)
+property LocalDeviceID: string;         // local signaling identity
+property SignalingServerURL: string;    // signaling server base URL
 ```
 
 #### Events
@@ -632,6 +678,159 @@ Common error codes used across modules:
 
 ---
 
+## Cloud Storage Clients
+
+DeepSync supports multiple cloud storage providers through a unified interface.
+
+### Common Interface: `ICloudStorage`
+
+All cloud storage clients implement this interface:
+
+```pascal
+ICloudStorage = interface
+  function GetStorageType: TCloudStorageType;
+  function TestConnection: TCloudResult;
+  function ListObjects(const ABucket, APrefix: string; const AOptions: TCloudListOptions): TCloudListResult;
+  function GetObjectInfo(const ABucket, AKey: string): TCloudObject;
+  function ObjectExists(const ABucket, AKey: string): Boolean;
+  function DownloadToFile(const ABucket, AKey, ALocalPath: string): TCloudResult;
+  function DownloadToStream(const ABucket, AKey: string; AStream: TStream): TCloudResult;
+  function UploadFromFile(const ABucket, AKey, ALocalPath: string): TCloudUploadResult;
+  function UploadFromStream(const ABucket, AKey: string; AStream: TStream): TCloudUploadResult;
+  function DeleteObject(const ABucket, AKey: string): TCloudResult;
+  function CopyObject(const ASrcBucket, ASrcKey, ADstBucket, ADstKey: string): TCloudResult;
+  function CreateDirectory(const ABucket, APath: string): TCloudResult;
+  function ListBuckets: TArray<string>;
+  procedure SetOnProgress(AEvent: TCloudProgressEvent);
+  procedure Cancel;
+  procedure Reset;
+end;
+```
+
+### Unit: `uOneDriveClient`
+
+Microsoft OneDrive client using Microsoft Graph API.
+
+```pascal
+TOneDriveConfig = class(TCloudStorageConfig)
+  property ClientId: string;
+  property RedirectUri: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+  property DriveId: string;
+end;
+
+TOneDriveClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TOneDriveConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth2 helpers
+  class function BuildAuthorizeUrl(const AClientId, ARedirectUri, ACodeChallenge, AState: string;
+    const AScopes: string = 'Files.ReadWrite.All offline_access'): string;
+  function ExchangeCodeForToken(const ACode, ACodeVerifier: string): TCloudResult;
+  function RefreshAccessToken: TCloudResult;
+  
+  // OneDrive specific
+  function ListChildren(const AItemId: string): TArray<TCloudObject>;
+  function GetItemByPath(const APath: string): TCloudObject;
+  function GetDelta(var ADeltaLink: string): TArray<TCloudObject>;
+  function CreateFolder(const AParentId, AFolderName: string): TCloudResult;
+end;
+```
+
+### Unit: `uBaiduPanClient`
+
+Baidu Pan (百度网盘) client using Baidu Open API.
+
+```pascal
+TBaiduPanConfig = class(TCloudStorageConfig)
+  property AppKey: string;
+  property SecretKey: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+  property RemotePath: string;  // Default: /apps/DeepSync
+end;
+
+TBaiduPanClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TBaiduPanConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth2 helpers
+  class function BuildAuthorizeUrl(const AAppKey, ARedirectUri: string;
+    const AScope: string = 'basic,netdisk'): string;
+  function ExchangeCodeForToken(const ACode: string): TCloudResult;
+  function RefreshAccessToken: TCloudResult;
+  
+  // BaiduPan specific
+  function GetUserInfo: TJSONObject;
+  function GetQuota: TJSONObject;
+  function ListFiles(const APath: string; AStart: Integer = 0; ALimit: Integer = 1000): TArray<TCloudObject>;
+  function GetFileMetaByPath(const APath: string): TCloudObject;
+  function CreateRemoteFolder(const APath: string): TCloudResult;
+end;
+```
+
+### Unit: `uAliyunDriveClient`
+
+Aliyun Drive (阿里云盘) client using PDS API.
+
+```pascal
+TAliyunDriveConfig = class(TCloudStorageConfig)
+  property DomainId: string;
+  property DriveId: string;
+  property AccessToken: string;
+  property RefreshToken: string;
+  property TokenExpiresAt: TDateTime;
+end;
+
+TAliyunDriveClient = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TAliyunDriveConfig; AOwnsConfig: Boolean = True);
+  
+  // OAuth helpers
+  class function BuildAuthorizeUrl(const ADomainId, AClientId, ARedirectURI,
+    ACodeChallenge, AState: string): string;
+  function ExchangeCodeForToken(const ACode, ACodeVerifier, AClientId, ARedirectURI: string): TCloudResult;
+  function RefreshAccessToken(const ARefreshToken, AClientId: string): TCloudResult;
+  
+  // AliyunDrive specific
+  function ListChildren(const ADriveId, AParentFileId: string): TArray<TCloudObject>;
+  function GetDownloadUrl(const ADriveId, AFileId: string): string;
+  function DownloadFileById(const ADriveId, AFileId, ALocalPath: string): TCloudResult;
+  function UploadFile(const ADriveId, AParentFileId, AFileName, ALocalPath: string): TCloudUploadResult;
+  function CreateFolder(const ADriveId, AParentFileId, AFolderName: string): TCloudResult;
+end;
+```
+
+### Unit: `uS3Client`
+
+S3-compatible storage client (AWS S3, Aliyun OSS, Tencent COS, MinIO, Huawei OBS).
+
+```pascal
+TS3Provider = (s3pAWS, s3pAliyunOSS, s3pTencentCOS, s3pMinIO, s3pHuaweiOBS, s3pCustom);
+
+TS3Config = class(TCloudStorageConfig)
+  property Provider: TS3Provider;
+  property AccessKeyId: string;
+  property SecretAccessKey: string;
+  property Endpoint: string;
+  property Region: string;
+  property UseSSL: Boolean;
+  property UsePathStyle: Boolean;
+  property SignatureVersion: Integer;  // 2 or 4
+  
+  class function CreateForProvider(AProvider: TS3Provider; const ARegion: string = ''): TS3Config;
+end;
+
+TS3Client = class(TInterfacedObject, ICloudStorage, ICloudStorageResumable)
+  constructor Create(AConfig: TS3Config; AOwnsConfig: Boolean = False);
+  
+  // Implements ICloudStorage and ICloudStorageResumable
+  // Uses AWS Signature V4 for authentication
+end;
+```
+
+---
+
 ## Thread Safety
 
 - `TQuickShareManager`: Thread-safe with internal locking
@@ -639,12 +838,17 @@ Common error codes used across modules:
 - `TParallelDownloader`: Thread-safe, uses worker threads
 - `TChunkBitmap`: Thread-safe with internal locking
 - `TThumbnailGenerator`: Thread-safe, uses worker thread
+- `TOneDriveClient`: Thread-safe with Cancel support
+- `TBaiduPanClient`: Thread-safe with Cancel support
+- `TAliyunDriveClient`: Thread-safe with Cancel support
+- `TS3Client`: Thread-safe with Cancel support
 - Global instances: Thread-safe singleton pattern
 
 ---
 
-## Version History
+## Version HiDeepDeepDeepDeepDeepStory
 
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | 2025-12-13 | Initial release |
+| 1.1.0 | 2025-12-28 | Added cloud storage client APIs (OneDrive, BaiduPan, AliyunDrive, S3) |

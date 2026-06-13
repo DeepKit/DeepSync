@@ -1,7 +1,7 @@
-unit uTransferProtocol;
+﻿unit uTransferProtocol;
 
 {*******************************************************************************
-  OmniSync - Transfer Protocol Definitions
+  DeepSync - Transfer Protocol Definitions
   
   定义 TCP 分块传输协议，支持：
   - 64KB 分块传输
@@ -28,12 +28,15 @@ const
   MAX_FILENAME_LENGTH = 512;
   
   // 魔数用于协议识别
-  TRANSFER_MAGIC: UInt32 = $4F534654; // 'OSFT' - OmniSync File Transfer
+  TRANSFER_MAGIC: UInt32 = $4F534654; // 'OSFT' - DeepSync File Transfer
   
   // 超时设置(毫秒)
   CONNECT_TIMEOUT_MS = 5000;
   READ_TIMEOUT_MS = 30000;
   WRITE_TIMEOUT_MS = 30000;
+  
+  // 最大单包负载大小(防止异常包导致内存暴涨)
+  MAX_TRANSFER_PAYLOAD = 16 * 1024 * 1024; // 16MB
 
 type
   // 传输包类型

@@ -57,4 +57,32 @@ Thumbs.db
 # langs/
 
 # Test results
-dunitx-results.xml
+tests/dunitx-results.xml
+tests/dunitx-results-ci.xml
+tests/dunitx-results-targeted.xml
+tests/dunitx-results.txt
+tests/_*.xml
+tests/_*.log
+tests/_*.bat
+tests/*.out.log
+tests/*.err.log
+tests/*.out.log.err
+
+# Local tool state
+.sisyphus/
+
+# Local syncthing runtime data
+data/syncthing-config/
+
+# Local release helper with personal token
+scripts/create_release.ps1
+
+# Release packages and build scripts
+OmniSync_v*.zip
+build_*.bat
+_build_output.txt
+package_*.ps1
+
+# Development machine-specific root.txt (points to project root path)
+root.txt
+**/root.txt

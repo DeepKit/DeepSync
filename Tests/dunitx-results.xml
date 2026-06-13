@@ -1,8 +1,577 @@
-﻿<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<test-results name="D:\_Progs\02Business\OmniSync\Tests\OmniSyncTests.exe" total="0" errors="0" failures="0" ignored="0" inconclusive="0" not-run="0" skipped="0" invalid="0" date="2025-12-13" time="0.000">
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<test-results name="D:\_Progs\02Business\DeepSync\Tests\DeepSyncTests.exe" total="255" errors="0" failures="0" ignored="14" inconclusive="0" not-run="14" skipped="0" invalid="0" date="2026-02-12" time="76.802">
   <culture-info current-culture="en" current-uiculture="en" />
-  <test-suite type="Assembly" name="OmniSyncTests.exe" executed="true" result="Success" success="True" time="0.000" asserts="0">
+  <test-suite type="Assembly" name="DeepSyncTests.exe" executed="true" result="Success" success="True" time="76.802" asserts="0">
     <results>
+        <test-suite type="Namespace" name="TestAsyncLogger" executed="true" result="Success" success="True" time="1.604" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestAsyncLogger" executed="True" result="Success" success="True" time="1.604" >
+                <results>
+                  <test-case name="Test_Logger_Singleton" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogInfo_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogError_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogWarning_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogDebug_WritesToFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_MultipleLogEntries" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConcurrentLogging" executed="True" result="Success" success="True" time="0.513" asserts="0" />
+                  <test-case name="Test_LogFormat_ContainsTimestamp" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogFormat_ContainsLevel" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LogFormat_ContainsCategory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestAtomicWrite" executed="true" result="Success" success="True" time="0.030" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestAtomicWrite" executed="True" result="Success" success="True" time="0.030" >
+                <results>
+                  <test-case name="Test_WriteAllText_CreatesFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_WriteAllText_OverwritesExisting" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_WriteAllText_NoTmpFileLeft" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_WriteAllBytes_CreatesFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_SaveStringList_CreatesFile" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_CleanupTempFiles_RemovesTmpFiles" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_CleanupTempFiles_KeepsNormalFiles" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_WriteAllText_HandlesUnicode" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_WriteAllText_LargeFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestCloudStorage" executed="true" result="Success" success="True" time="0.006" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestCloudStorageExceptions" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_ECloudStorageException_Create" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ECloudAuthException" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ECloudObjectNotFound" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestCloudStorageFactory" executed="True" result="Success" success="True" time="0.004" >
+                <results>
+                  <test-case name="Test_Factory_IsSupported_S3" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Factory_IsSupported_WebDAV" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Factory_GetSupportedTypes" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Factory_CreateFromJSON_S3" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_Factory_CreateFromJSON_Invalid" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestCloudStorageInterface" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_CloudStorageTypeName" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ParseCloudStorageType_S3" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ParseCloudStorageType_WebDAV" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ParseCloudStorageType_Invalid" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_NormalizeCloudPath" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CloudPathParent" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CloudPathFileName" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CloudPathCombine" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudResult_OK" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudResult_Fail" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudUploadResult_OK" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudListOptions_Default" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudObject_IsDirectory" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TCloudObject_GetFileName" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestS3Config" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_S3Config_Create" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3Config_CreateForProvider_AWS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3Config_CreateForProvider_AliyunOSS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3Config_CreateForProvider_TencentCOS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3Config_CreateForProvider_MinIO" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3Config_CreateForProvider_HuaweiOBS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3ProviderName" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3ProviderEndpoint_AWS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3ProviderEndpoint_AliyunOSS" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestS3DeepConfiger" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_Builder_Chain" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Builder_Build" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestS3SyncConfig" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_S3SyncConfig_Default" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_S3SyncConfig_ExcludePatterns" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestCompatibility" executed="true" result="Success" success="True" time="0.066" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestCrossplatformPath" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_PathSeparator_Normalization" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_UNC_Path" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RelativePath_Resolution" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DriveLetter_Handling" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RootPath_Handling" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestDataFormatCompatibility" executed="True" result="Success" success="True" time="0.018" >
+                <results>
+                  <test-case name="Test_UTF8_Encoding" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_UTF16_Encoding" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_ANSI_Encoding" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_BOM_Handling" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LineEnding_CRLF" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_LineEnding_LF" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_Binary_Data" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_NullBytes_In_Data" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Base64_Encoding" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestFileSystemCompatibility" executed="True" result="Success" success="True" time="0.030" >
+                <results>
+                  <test-case name="Test_LongPath_Support" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_Unicode_Filename" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Chinese_Filename" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Japanese_Filename" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Emoji_Filename" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Special_Characters_Filename" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Space_In_Path" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Dot_Prefix_File" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Extension_Handling" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Case_Sensitivity" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestNetworkCompatibility" executed="True" result="Success" success="True" time="0.016" >
+                <results>
+                  <test-case name="Test_IPv4_Address_Detection" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                  <test-case name="Test_IPv6_Address_Detection" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PrivateIP_Detection" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_NetworkType_Detection" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConnectionType_Mapping" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_HighLatency_Timeout_Settings" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestProtocolCompatibility" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_PacketHeader_Endianness" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketType_AllValues" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TransferState_AllValues" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CRC32_Stability" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GUID_Format" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ChunkSize_Boundaries" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_FileSize_Boundaries" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestTimeCompatibility" executed="True" result="Success" success="True" time="0.002" >
+                <results>
+                  <test-case name="Test_UTC_Conversion" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ISO8601_Format" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_FileTime_Precision" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="Test_Timezone_Handling" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestParallelTransfer" executed="true" result="Success" success="True" time="0.029" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestChunkBitmap" executed="True" result="Success" success="True" time="0.012" >
+                <results>
+                  <test-case name="TestCreate" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestSetCompleted" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestIsCompleted" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestAllCompleted" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestGetNextIncompleteChunk" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestSaveAndLoad" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="TestClear" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestLargeBitmap" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestChunkRange" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="TestTotalSize" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestRemainingSize" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestProgress" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestIsComplete" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestMemoryMappedFile" executed="True" result="Success" success="True" time="0.011" >
+                <results>
+                  <test-case name="TestCreate" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestOpenClose" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                  <test-case name="TestWriteRead" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestLargeFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="TestMultipleWrites" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestBoundaryConditions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestParallelDownloader" executed="True" result="Success" success="True" time="0.006" >
+                <results>
+                  <test-case name="TestCreate" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestInitialState" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestThreadCount" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestProgressCalculation" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestCancelBeforeStart" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="TestChunkRangeCalculation" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestQuickShareManager" executed="true" result="Success" success="True" time="0.008" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestQuickShareManager" executed="True" result="Success" success="True" time="0.008" >
+                <results>
+                  <test-case name="Test_SendFile_CopiesToQuickShare" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_SendText_CreatesQuickTextFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_QueuePriorityOrdering" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestScreenCapture" executed="true" result="Success" success="True" time="2.339" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestAdaptiveEncoder" executed="True" result="Success" success="True" time="0.220" >
+                <results>
+                  <test-case name="Test_DefaultQuality" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_QualityRange" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_IncreaseQuality" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DecreaseQuality" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_QualityDoesNotExceedMax" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_QualityDoesNotGoBelowMin" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RecordFrame_UpdatesStats" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RecordDroppedFrame" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Reset_ClearsStats" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_FixedStrategy_NoAutoAdjust" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Stats_FrameRate" executed="True" result="Success" success="True" time="0.220" asserts="0" />
+                  <test-case name="Test_Stats_Bandwidth" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestFrameData" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_TotalSize_EmptyFrame" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TotalSize_WithFullData" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DirtyRectCount_Empty" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DirtyRectCount_WithRects" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestScreenCapture" executed="True" result="Success" success="True" time="2.118" >
+                <results>
+                  <test-case name="Test_CaptureScreen_ReturnsValidBitmap" executed="True" result="Success" success="True" time="0.150" asserts="0" />
+                  <test-case name="Test_CaptureToJPEG_ReturnsValidStream" executed="True" result="Success" success="True" time="0.296" asserts="0" />
+                  <test-case name="Test_CaptureFrame_KeyFrame_FirstCapture" executed="True" result="Success" success="True" time="0.273" asserts="0" />
+                  <test-case name="Test_CaptureFrame_DeltaFrame_NoDifference" executed="True" result="Success" success="True" time="0.675" asserts="0" />
+                  <test-case name="Test_ForceKeyFrame_ResetsCounter" executed="True" result="Success" success="True" time="0.695" asserts="0" />
+                  <test-case name="Test_EnableDelta_CanBeToggled" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_BlockSize_DefaultValue" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_KeyFrameInterval_DefaultValue" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestScreenShare" executed="true" result="Success" success="True" time="0.699" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestScreenCapture" executed="True" result="Success" success="True" time="0.694" >
+                <results>
+                  <test-case name="Test_CaptureFullScreen" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetMonitors" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetWindows" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_CaptureToJPEG" executed="True" result="Success" success="True" time="0.234" asserts="0" />
+                  <test-case name="Test_JPEGQuality" executed="True" result="Success" success="True" time="0.457" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestScreenShareProtocol" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_PacketBuilder_BuildKeyFrame" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketBuilder_BuildAudioPacket" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketBuilder_BuildCursorPacket" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketBuilder_BuildControlPacket" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketBuilder_BuildHeartbeat" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_ParseKeyFrame" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_ParseMultiplePackets" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_HandleIncompleteData" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_ParseGarbage" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_ParseInvalidVersion" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketParser_ParsePacketTooLarge" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_Packet_SerializeDeserialize" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestSyncScreenShare" executed="True" result="Success" success="True" time="0.004" >
+                <results>
+                  <test-case name="Test_CreateBroadcaster" executed="True" result="Success" success="True" time="0.003" asserts="0" />
+                  <test-case name="Test_CreateViewer" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_BroadcasterProperties" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ViewerProperties" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestSyncthingRelay" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_ExtractIPPort_TCP" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ExtractIPPort_IPv6" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ExtractIPPort_Relay" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DirectConnection_Create" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestViewerPermissions" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_DefaultPermissions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ClientCreate_HasDefaultPermissions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ClientHasPermission" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ClientGrantPermission" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ClientRevokePermission" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PermissionConstants" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestStress" executed="true" result="Success" success="True" time="3.713" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestConcurrentConnections" executed="True" result="Success" success="True" time="0.112" >
+                <results>
+                  <test-case name="Test_ConnectionManager_ManyDevices" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_MultipleDownloaders_Create" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CriticalSection_Contention" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_ThreadPool_Stress" executed="True" result="Success" success="True" time="0.105" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestFileOperationStress" executed="True" result="Success" success="True" time="0.128" >
+                <results>
+                  <test-case name="Test_BatchFileOperations" executed="True" result="Success" success="True" time="0.072" asserts="0" />
+                  <test-case name="Test_DirectoryWalk" executed="True" result="Success" success="True" time="0.012" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestLargeFileTransfer" executed="True" result="Success" success="True" time="0.310" >
+                <results>
+                  <test-case name="Test_Create10MBFile" executed="True" result="Success" success="True" time="0.034" asserts="0" />
+                  <test-case name="Test_Create50MBFile" executed="True" result="Success" success="True" time="0.169" asserts="0" />
+                  <test-case name="Test_Create100MBFile" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Long running test - run manually ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_Create500MBFile" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Very long running test - run manually ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_MemoryMappedFile_Performance" executed="True" result="Success" success="True" time="0.090" asserts="0" />
+                  <test-case name="Test_ChunkBitmap_LargeFile" executed="True" result="Success" success="True" time="0.002" asserts="0" />
+                  <test-case name="Test_ParallelChunkCalculation" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestMassFileSync" executed="True" result="Success" success="True" time="2.852" >
+                <results>
+                  <test-case name="Test_Create100SmallFiles" executed="True" result="Success" success="True" time="0.051" asserts="0" />
+                  <test-case name="Test_Create500SmallFiles" executed="True" result="Success" success="True" time="0.230" asserts="0" />
+                  <test-case name="Test_Create1000SmallFiles" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Long running test - run manually ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_FileEnumeration_Performance" executed="True" result="Success" success="True" time="0.123" asserts="0" />
+                  <test-case name="Test_CRC32_BatchPerformance" executed="True" result="Success" success="True" time="2.159" asserts="0" />
+                  <test-case name="Test_TransferID_Generation_Stress" executed="True" result="Success" success="True" time="0.001" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestMemoryPressure" executed="True" result="Success" success="True" time="0.234" >
+                <results>
+                  <test-case name="Test_ChunkBitmap_MemoryUsage" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TransferTask_CreateDestroy_Loop" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_LargeByteArray_Allocation" executed="True" result="Success" success="True" time="0.222" asserts="0" />
+                  <test-case name="Test_StringList_Stress" executed="True" result="Success" success="True" time="0.007" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestQuickShareStress" executed="True" result="Success" success="True" time="0.077" >
+                <results>
+                  <test-case name="Test_SendMultipleTexts" executed="True" result="Success" success="True" time="0.021" asserts="0" />
+                  <test-case name="Test_QueueStress" executed="True" result="Success" success="True" time="0.042" asserts="0" />
+                  <test-case name="Test_HiDeepStoryCleanup" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestTCPTransfer" executed="true" result="Success" success="True" time="0.002" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestChunking" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_ChunkSize_Default" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ChunkCount_SmallFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ChunkCount_ExactChunk" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ChunkCount_LargeFile" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketHeader_Size" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_FileChunkHeader_Size" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestConnectionManager" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_CreateManager" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RegisterDevice" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetDevice_NotFound" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_UpdateDeviceAddress" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_RemoveDevice" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetAllDevices" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConnectionTypeToString" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_IsPrivateIP" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestTransferProtocol" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_CRC32_EmptyData" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CRC32_SimpleData" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CRC32_Consistency" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GenerateTransferID" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TransferIDConversion" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_IsCompressibleFile_Text" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_IsCompressibleFile_Image" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_IsCompressibleFile_Archive" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TransferStateToString" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_PacketTypeToString" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestTransferTask" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_CreateTask" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TaskDefaults" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TaskProperties" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestTaskManager" executed="true" result="Success" success="True" time="0.135" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestTaskManager" executed="True" result="Success" success="True" time="0.135" >
+                <results>
+                  <test-case name="Test_CreateTaskManager" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on clean database state - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_AddLocalTask" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                  <test-case name="Test_GetLocalTasks" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_UpdateLocalTask" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_DeleteLocalTask" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_AddRemoteTask" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_TaskEvents" executed="True" result="Success" success="True" time="0.040" asserts="0" />
+                  <test-case name="Test_GenerateUniqueIDs" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Has access violation due to DeepBase global state ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_GetTaskByID" executed="True" result="Success" success="True" time="0.009" asserts="0" />
+                  <test-case name="Test_TaskCounts" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_UpdateRemoteTask" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_DeleteRemoteTask" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_RemoteTaskStatusTransitions" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_MixedTaskTypes" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                  <test-case name="Test_TaskPersistence" executed="False" result="Ignored"  time="0.000" asserts="0" >
+                    <reason>
+                      <message>
+                        <![CDATA[ Depends on isolated database - skipped in CI ]]>
+                      </message>
+                    </reason>
+                  </test-case>
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestThumbnailGenerator" executed="true" result="Success" success="True" time="68.171" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestFileCategory" executed="True" result="Success" success="True" time="0.000" >
+                <results>
+                  <test-case name="Test_ImageExtensions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_VideoExtensions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CodeExtensions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ArchiveExtensions" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+              <test-suite type="Fixture" name="TTestThumbnailGenerator" executed="True" result="Success" success="True" time="68.171" >
+                <results>
+                  <test-case name="Test_CreateGenerator" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Image" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Video" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Audio" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Document" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Archive" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Code" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Executable" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileCategory_Unknown" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CanGenerateThumbnail_Image" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CanGenerateThumbnail_NonImage" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_GetFileExtIcon" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_DefaultSize" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_CacheDir" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
+        <test-suite type="Namespace" name="TestUIForms" executed="true" result="Success" success="True" time="0.001" asserts="0" >
+          <results>
+              <test-suite type="Fixture" name="TTestUIForms" executed="True" result="Success" success="True" time="0.001" >
+                <results>
+                  <test-case name="Test_ConflictInfo_Record" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_ConflictResolution_Enum" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_FilterRules_ParseRules" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_AppTheme_Colors" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_AppTheme_StatusColors" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                  <test-case name="Test_AppTheme_GetStatusText" executed="True" result="Success" success="True" time="0.000" asserts="0" />
+                </results>
+              </test-suite>
+          </results>
+        </test-suite>
     </results>
   </test-suite>
 </test-results>

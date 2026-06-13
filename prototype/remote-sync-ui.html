@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepSync - 远程同步原型</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, 'Segoe UI', sans-serif;
+    background: #f0f2f5;
+    color: #1a1a2e;
+    min-height: 100vh;
+  }
+
+  /* ── App Shell ── */
+  .app {
+    width: 900px;
+    margin: 40px auto;
+    background: #fff;
+    border-radius: 12px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.10);
+    overflow: hidden;
+  }
+
+  /* ── Title Bar ── */
+  .titlebar {
+    background: #1a1a2e;
+    color: #fff;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .titlebar .logo {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .titlebar .logo span { color: #4f8ef7; }
+
+  /* ── Status Bar ── */
+  .statusbar {
+    background: #f8f9fb;
+    border-bottom: 1px solid #e8eaed;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-size: 13px;
+  }
+  .status-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: #555;
+  }
+  .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot.green  { background: #22c55e; box-shadow: 0 0 0 2px #dcfce7; }
+  .dot.yellow { background: #f59e0b; box-shadow: 0 0 0 2px #fef3c7; }
+  .dot.red    { background: #ef4444; box-shadow: 0 0 0 2px #fee2e2; }
+  .dot.pulse  { animation: pulse 1.5s infinite; }
+  @keyframes pulse {
+    0%,100% { opacity: 1; }
+    50%      { opacity: 0.4; }
+  }
+  .status-label { font-weight: 500; color: #1a1a2e; }
+
+  /* ── Main Layout ── */
+  .main { display: flex; min-height: 480px; }
+
+  .sidebar {
+    width: 200px;
+    background: #f8f9fb;
+    border-right: 1px solid #e8eaed;
+    padding: 16px 0;
+  }
+  .nav-item {
+    padding: 10px 20px;
+    font-size: 13px;
+    color: #666;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-left: 3px solid transparent;
+    transition: all 0.15s;
+  }
+  .nav-item:hover { background: #eef0f4; color: #1a1a2e; }
+  .nav-item.active {
+    background: #eef4ff;
+    color: #4f8ef7;
+    border-left-color: #4f8ef7;
+    font-weight: 500;
+  }
+  .nav-icon { font-size: 15px; }
+
+  .content { flex: 1; padding: 24px; }
+
+  .section-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: #1a1a2e;
+  }
+  .section-sub {
+    font-size: 13px;
+    color: #888;
+    margin-bottom: 20px;
+  }
+
+  /* ── Task List ── */
+  .task-list { display: flex; flex-direction: column; gap: 10px; }
+  .task-card {
+    border: 1px solid #e8eaed;
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: #fff;
+    transition: box-shadow 0.15s;
+  }
+  .task-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.07); }
+  .task-icon { font-size: 22px; }
+  .task-info { flex: 1; }
+  .task-name { font-size: 14px; font-weight: 500; margin-bottom: 3px; }
+  .task-path { font-size: 12px; color: #999; font-family: monospace; }
+  .task-badge {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 20px;
+    font-weight: 500;
+  }
+  .badge-sync  { background: #dcfce7; color: #16a34a; }
+  .badge-idle  { background: #f1f5f9; color: #64748b; }
+  .badge-error { background: #fee2e2; color: #dc2626; }
+
+  .btn {
+    padding: 8px 16px;
+    border-radius: 7px;
+    border: none;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn-primary { background: #4f8ef7; color: #fff; }
+  .btn-primary:hover { background: #3b7de8; }
+  .btn-ghost { background: transparent; color: #4f8ef7; border: 1px solid #4f8ef7; }
+  .btn-ghost:hover { background: #eef4ff; }
+  .btn-sm { padding: 5px 12px; font-size: 12px; }
+
+  .add-bar {
+    margin-top: 16px;
+    display: flex;
+    gap: 10px;
+  }
+
+  /* ── Overlay ── */
+  .overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.45);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+  }
+  .overlay.show { display: flex; }
+
+  /* ── Dialog ── */
+  .dialog {
+    background: #fff;
+    border-radius: 12px;
+    width: 480px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+    overflow: hidden;
+    animation: slideUp 0.2s ease;
+  }
+  @keyframes slideUp {
+    from { transform: translateY(16px); opacity: 0; }
+    to   { transform: translateY(0);    opacity: 1; }
+  }
+  .dialog-header {
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid #f0f0f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dialog-title { font-size: 16px; font-weight: 600; }
+  .dialog-close {
+    width: 28px; height: 28px;
+    border-radius: 6px;
+    border: none;
+    background: #f5f5f5;
+    cursor: pointer;
+    font-size: 16px;
+    color: #888;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .dialog-close:hover { background: #eee; color: #333; }
+  .dialog-body { padding: 20px 24px; }
+  .dialog-footer {
+    padding: 14px 24px;
+    border-top: 1px solid #f0f0f0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  /* ── Form ── */
+  .form-group { margin-bottom: 18px; }
+  .form-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: #444;
+    margin-bottom: 7px;
+    display: block;
+  }
+  .form-hint { font-size: 12px; color: #aaa; margin-top: 4px; }
+
+  .folder-input {
+    display: flex;
+    gap: 8px;
+  }
+  .folder-input input {
+    flex: 1;
+    padding: 9px 12px;
+    border: 1px solid #ddd;
+    border-radius: 7px;
+    font-size: 13px;
+    color: #333;
+    background: #fafafa;
+    outline: none;
+  }
+  .folder-input input:focus { border-color: #4f8ef7; background: #fff; }
+
+  /* ── Sync Mode ── */
+  .mode-group {
+    display: flex;
+    gap: 10px;
+  }
+  .mode-card {
+    flex: 1;
+    border: 2px solid #e8eaed;
+    border-radius: 8px;
+    padding: 12px 10px;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.15s;
+    user-select: none;
+  }
+  .mode-card:hover { border-color: #b3d0ff; background: #f5f9ff; }
+  .mode-card.selected { border-color: #4f8ef7; background: #eef4ff; }
+  .mode-card .mode-icon { font-size: 22px; margin-bottom: 6px; }
+  .mode-card .mode-name { font-size: 13px; font-weight: 500; color: #333; }
+  .mode-card .mode-desc { font-size: 11px; color: #999; margin-top: 3px; }
+  .mode-card.selected .mode-name { color: #4f8ef7; }
+
+  /* ── Pairing Code ── */
+  .code-box {
+    background: #f0f6ff;
+    border: 1.5px dashed #93c5fd;
+    border-radius: 10px;
+    padding: 18px;
+    text-align: center;
+    margin-bottom: 6px;
+  }
+  .code-label { font-size: 12px; color: #888; margin-bottom: 8px; }
+  .code-value {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    color: #1a1a2e;
+    font-family: 'Courier New', monospace;
+  }
+  .code-value span { color: #4f8ef7; }
+  .code-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .code-hint {
+    font-size: 12px;
+    color: #aaa;
+    text-align: center;
+    line-height: 1.6;
+  }
+
+  /* ── Steps ── */
+  .steps {
+    display: flex;
+    align-items: center;
+    margin-bottom: 20px;
+    gap: 0;
+  }
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    color: #bbb;
+  }
+  .step.active { color: #4f8ef7; font-weight: 500; }
+  .step.done   { color: #22c55e; }
+  .step-num {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: #e8eaed;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600;
+    flex-shrink: 0;
+  }
+  .step.active .step-num { background: #4f8ef7; color: #fff; }
+  .step.done   .step-num { background: #22c55e; color: #fff; }
+  .step-line { flex: 1; height: 1px; background: #e8eaed; margin: 0 8px; }
+
+  /* ── Join Code Input ── */
+  .code-input-wrap {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .code-input {
+    flex: 1;
+    padding: 12px 16px;
+    border: 2px solid #e8eaed;
+    border-radius: 8px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    text-align: center;
+    font-family: 'Courier New', monospace;
+    color: #1a1a2e;
+    outline: none;
+    text-transform: uppercase;
+    transition: border-color 0.15s;
+  }
+  .code-input:focus { border-color: #4f8ef7; }
+  .code-input::placeholder { font-size: 14px; letter-spacing: 1px; color: #ccc; font-weight: 400; }
+
+  /* ── Tabs ── */
+  .tabs {
+    display: flex;
+    gap: 0;
+    border-bottom: 1px solid #e8eaed;
+    margin-bottom: 20px;
+  }
+  .tab {
+    padding: 10px 18px;
+    font-size: 13px;
+    color: #888;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    transition: all 0.15s;
+  }
+  .tab:hover { color: #4f8ef7; }
+  .tab.active { color: #4f8ef7; border-bottom-color: #4f8ef7; font-weight: 500; }
+
+  /* ── Demo Controls ── */
+  .demo-bar {
+    background: #1a1a2e;
+    padding: 10px 20px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .demo-bar span { color: #888; font-size: 12px; margin-right: 4px; }
+  .demo-btn {
+    padding: 5px 12px;
+    border-radius: 5px;
+    border: 1px solid #333;
+    background: transparent;
+    color: #ccc;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .demo-btn:hover { background: #333; color: #fff; border-color: #555; }
+  .demo-btn.active-demo { background: #4f8ef7; border-color: #4f8ef7; color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- Demo Controls -->
+<div class="demo-bar">
+  <span>原型演示：</span>
+  <button class="demo-btn active-demo" onclick="showView('main')">主界面</button>
+  <button class="demo-btn" onclick="showView('create')">创建远程同步</button>
+  <button class="demo-btn" onclick="showView('join')">加入远程同步</button>
+  <button class="demo-btn" onclick="showView('status-offline')">状态：离线</button>
+  <button class="demo-btn" onclick="showView('status-syncing')">状态：同步中</button>
+</div>
+
+<!-- App -->
+<div class="app">
+
+  <!-- Title Bar -->
+  <div class="titlebar">
+    <div class="logo">Omni<span>Sync</span></div>
+    <div style="font-size:12px;color:#666;">v1.1.1</div>
+  </div>
+
+  <!-- Status Bar -->
+  <div class="statusbar" id="statusbar">
+    <div class="status-item">
+      <div class="dot green" id="remote-dot"></div>
+      <span id="remote-status-text">远程同步 <span class="status-label">已连接</span></span>
+    </div>
+    <div class="status-item">
+      <div class="dot green"></div>
+      <span>本地同步 <span class="status-label">运行中</span></span>
+    </div>
+    <div class="status-item" id="sync-activity" style="display:none;">
+      <div class="dot yellow pulse"></div>
+      <span>正在同步 <span class="status-label" id="sync-count">3 个文件</span></span>
+    </div>
+  </div>
+
+  <!-- Main -->
+  <div class="main">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <div class="nav-item active"><span class="nav-icon">🔄</span> 同步任务</div>
+      <div class="nav-item"><span class="nav-icon">📁</span> 文件浏览</div>
+      <div class="nav-item"><span class="nav-icon">📋</span> 同步日志</div>
+      <div class="nav-item"><span class="nav-icon">⚙️</span> 设置</div>
+    </div>
+
+    <!-- Content -->
+    <div class="content">
+      <div class="section-title">同步任务</div>
+      <div class="section-sub">管理你的本地和远程同步文件夹</div>
+
+      <div class="task-list">
+        <div class="task-card">
+          <div class="task-icon">💻</div>
+          <div class="task-info">
+            <div class="task-name">工作文档</div>
+            <div class="task-path">C:\Users\User\Documents\Work  ↔  D:\Backup\Work</div>
+          </div>
+          <span class="task-badge badge-idle">空闲</span>
+        </div>
+        <div class="task-card">
+          <div class="task-icon">🌐</div>
+          <div class="task-info">
+            <div class="task-name">项目文件（远程）</div>
+            <div class="task-path">C:\Projects  ↔  MacBook Pro · /Users/me/Projects</div>
+          </div>
+          <span class="task-badge badge-sync">同步中</span>
+        </div>
+        <div class="task-card">
+          <div class="task-icon">🌐</div>
+          <div class="task-info">
+            <div class="task-name">照片备份（远程）</div>
+            <div class="task-path">C:\Photos  →  NAS · /volume1/Photos（仅发送）</div>
+          </div>
+          <span class="task-badge badge-idle">空闲</span>
+        </div>
+      </div>
+
+      <div class="add-bar">
+        <button class="btn btn-primary" onclick="openDialog('create-dialog')">＋ 创建远程同步</button>
+        <button class="btn btn-ghost" onclick="openDialog('join-dialog')">输入配对码加入</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════
+     Dialog 1: 创建远程同步
+══════════════════════════════════════ -->
+<div class="overlay" id="create-overlay">
+  <div class="dialog">
+    <div class="dialog-header">
+      <div class="dialog-title">创建远程同步</div>
+      <button class="dialog-close" onclick="closeDialog('create-overlay')">✕</button>
+    </div>
+    <div class="dialog-body">
+
+      <!-- Step 1: 本地文件夹 -->
+      <div class="form-group">
+        <label class="form-label">① 本地同步文件夹</label>
+        <div class="folder-input">
+          <input type="text" value="C:\Users\User\Documents\Projects" readonly>
+          <button class="btn btn-ghost btn-sm">浏览</button>
+        </div>
+        <div class="form-hint">选择你想要同步的文件夹</div>
+      </div>
+
+      <!-- Step 2: 同步方式 -->
+      <div class="form-group">
+        <label class="form-label">② 同步方式</label>
+        <div class="mode-group">
+          <div class="mode-card selected" onclick="selectMode(this)">
+            <div class="mode-icon">⇄</div>
+            <div class="mode-name">双向同步</div>
+            <div class="mode-desc">两端保持一致</div>
+          </div>
+          <div class="mode-card" onclick="selectMode(this)">
+            <div class="mode-icon">→</div>
+            <div class="mode-name">仅发送</div>
+            <div class="mode-desc">本机推送到对方</div>
+          </div>
+          <div class="mode-card" onclick="selectMode(this)">
+            <div class="mode-icon">←</div>
+            <div class="mode-name">仅接收</div>
+            <div class="mode-desc">从对方拉取文件</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 3: 配对码 -->
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label">③ 配对码</label>
+        <div class="code-box">
+          <div class="code-label">把这个码发给对方</div>
+          <div class="code-value"><span>SYNC</span>-A3F7-XK92</div>
+          <div class="code-actions">
+            <button class="btn btn-primary btn-sm" onclick="copyCode()">📋 复制</button>
+            <button class="btn btn-ghost btn-sm" onclick="refreshCode()">🔄 刷新</button>
+          </div>
+        </div>
+        <div class="code-hint">
+          对方在 DeepSync 中点击「输入配对码加入」，输入此码并选择本地文件夹即可完成配对
+        </div>
+      </div>
+
+    </div>
+    <div class="dialog-footer">
+      <button class="btn btn-ghost" onclick="closeDialog('create-overlay')">取消</button>
+      <button class="btn btn-primary">等待对方连接…</button>
+    </div>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════
+     Dialog 2: 加入远程同步
+══════════════════════════════════════ -->
+<div class="overlay" id="join-overlay">
+  <div class="dialog">
+    <div class="dialog-header">
+      <div class="dialog-title">加入远程同步</div>
+      <button class="dialog-close" onclick="closeDialog('join-overlay')">✕</button>
+    </div>
+    <div class="dialog-body">
+
+      <!-- Step 1: 输入配对码 -->
+      <div class="form-group">
+        <label class="form-label">① 输入对方的配对码</label>
+        <input class="code-input" type="text" placeholder="SYNC-XXXX-XXXX" maxlength="14"
+               oninput="formatCode(this)" id="join-code-input">
+        <div class="form-hint">配对码由对方在「创建远程同步」时生成</div>
+      </div>
+
+      <!-- Step 2: 本地文件夹 -->
+      <div class="form-group">
+        <label class="form-label">② 本地同步文件夹</label>
+        <div class="folder-input">
+          <input type="text" placeholder="选择本地文件夹…" id="join-folder">
+          <button class="btn btn-ghost btn-sm">浏览</button>
+        </div>
+        <div class="form-hint">文件将同步到这个文件夹</div>
+      </div>
+
+      <!-- Preview -->
+      <div id="join-preview" style="display:none;">
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px 16px;font-size:13px;">
+          <div style="font-weight:500;color:#16a34a;margin-bottom:8px;">✓ 配对码有效</div>
+          <div style="color:#555;line-height:1.8;">
+            来自：<strong>MacBook Pro</strong><br>
+            同步方式：<strong>双向同步</strong><br>
+            对方文件夹：<strong>/Users/me/Projects</strong>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <div class="dialog-footer">
+      <button class="btn btn-ghost" onclick="closeDialog('join-overlay')">取消</button>
+      <button class="btn btn-primary" onclick="showJoinPreview()">确认连接</button>
+    </div>
+  </div>
+</div>
+
+
+<script>
+  function openDialog(id) {
+    document.getElementById(id).classList.add('show');
+  }
+  function closeDialog(id) {
+    document.getElementById(id).classList.remove('show');
+  }
+
+  function selectMode(el) {
+    el.closest('.mode-group').querySelectorAll('.mode-card').forEach(c => c.classList.remove('selected'));
+    el.classList.add('selected');
+  }
+
+  function copyCode() {
+    const btn = event.target;
+    btn.textContent = '✓ 已复制';
+    btn.style.background = '#22c55e';
+    setTimeout(() => { btn.textContent = '📋 复制'; btn.style.background = ''; }, 1500);
+  }
+
+  function refreshCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const rand = n => Array.from({length:n}, () => chars[Math.floor(Math.random()*chars.length)]).join('');
+    document.querySelector('.code-value').innerHTML = `<span>SYNC</span>-${rand(4)}-${rand(4)}`;
+  }
+
+  function formatCode(input) {
+    let v = input.value.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+    if (v.startsWith('SYNC')) v = v.slice(4);
+    let parts = [];
+    if (v.length > 0) parts.push(v.slice(0,4));
+    if (v.length > 4) parts.push(v.slice(4,8));
+    input.value = parts.length ? 'SYNC-' + parts.join('-') : '';
+  }
+
+  function showJoinPreview() {
+    const code = document.getElementById('join-code-input').value;
+    if (code.length >= 12) {
+      document.getElementById('join-preview').style.display = 'block';
+    }
+  }
+
+  // Demo view switcher
+  function showView(view) {
+    document.querySelectorAll('.demo-btn').forEach(b => b.classList.remove('active-demo'));
+    event.target.classList.add('active-demo');
+
+    const remoteDot = document.getElementById('remote-dot');
+    const remoteText = document.getElementById('remote-status-text');
+    const syncActivity = document.getElementById('sync-activity');
+
+    // Reset
+    remoteDot.className = 'dot green';
+    remoteText.innerHTML = '远程同步 <span class="status-label">已连接</span>';
+    syncActivity.style.display = 'none';
+    closeDialog('create-overlay');
+    closeDialog('join-overlay');
+
+    if (view === 'create') {
+      openDialog('create-overlay');
+    } else if (view === 'join') {
+      openDialog('join-overlay');
+    } else if (view === 'status-offline') {
+      remoteDot.className = 'dot red';
+      remoteText.innerHTML = '远程同步 <span class="status-label" style="color:#ef4444">未连接</span>';
+    } else if (view === 'status-syncing') {
+      remoteDot.className = 'dot yellow pulse';
+      remoteText.innerHTML = '远程同步 <span class="status-label">已连接</span>';
+      syncActivity.style.display = 'flex';
+    }
+  }
+</script>
+</body>
+</html>

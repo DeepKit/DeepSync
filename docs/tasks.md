@@ -1,136 +1,85 @@
-# OmniSync å…¨èƒ½åŒæ­¥ - ä»»åŠ¡è§„åˆ’
+# DeepSync µ±Ç°ÈÎÎñ
 
-**åˆ›å»ºæ—¥æœŸ**: 2025-12-05
-**æ›´æ–°æ—¥æœŸ**: 2025-12-13
-**çŠ¶æ€**: v1.0.0 å·²å‘å¸ƒï¼Œå¼€å§‹ Phase 11 äº‘å­˜å‚¨é›†æˆ
+**°æ±¾**: `v1.1.1`
+**¸üĞÂÈÕÆÚ**: `2026-05-04`
+**ËµÃ÷**: µ±Ç°ÈÎÎñÒÑÇĞ»»Îª"DeepBase ±ê×¼»¯Õû??¡£Ä¿±êÊÇ£º³ÌĞòÖ»±£Áô `root.txt` ×÷Îª²ÎÊıÎÄ¼ş£¬ËùÓĞÅäÖÃ¡¢ÓïÑÔ¡¢Êı¾İ¿âÂ·¾¶ÓëÊı¾İ¿â·ÃÎÊÍ³Ò»??DeepBase??
+## µ±Ç°×´??
+- ±¾ÂÖ DeepBase ÊÕ¿ÚÒÑÍê³ÉµÄºËĞÄÏîÒÑ¹éµµ??`hiDeepDeepDeepDeepDeepStory.md` / `bugfix.md`£¬°üÀ¨£º
+  - ÔËĞĞ??i18n ×Ô¶¯µ¼ÈëÍË³ö·¢²¼Ì¬Æô¶¯Á´??  - `local_task_runtime.json` Ç¨ÒÆ??DB2 `sync_tasks.auto_resume`
+  - Syncthing ÅäÖÃÂ·¾¶ / Ö¤ÊéÂ·¾¶ / ½¡¿µ¼ì²éÍ³Ò»¸Ä×ß DeepBase Â·¾¶¹æÔò
+  - `sync_tasks` / `cloud_tasks` Ö÷Òª CRUD ÒÑÇĞ??`DeepBase.DB.DoQry`
+  - `TestTaskManager` / `TestTaskManagerSmoke` ÎÈ¶¨ĞÔÎÊÌâÒÑĞŞ¸´
+  - ÊµÊ±¾ÖÓòÍøÍ¬²½µÄÔöÁ¿Íê³ÉÏÖÔÚ»áË¢ĞÂ `LastSync`£¬UI ¿ÕÏĞ¼àÌıÌ¬ÎÄ°¸Ò²ÒÑ¸Ä??  - ×îĞ¡»¯/¹Ø±ÕÒÑÍ³Ò»×ßÍĞÅÌ»ØÊÕ£»ÊµÊ±ÈÎÎñÁĞ±í»á²¹ÏÔÊ¾µ±Ç°¿ìÕÕË¢ĞÂÊ±¼ä
+  - realtime watcher ÒÑ²¹Ä¿Â¼Ê÷¼ôÖ¦¡¢Windows ±£ÁôÉè±¸Â·¾¶¹ıÂË¡¢Ô­Éú¼àÌıÒì³£×Ô¶¯ÖØ??»ØÍËÂÖÑ¯
+- µ±Ç°Ö÷Ïß??  - 5Î»×¨¼Ò´úÂëÉóÔÄÒÑÍê³É£¬ĞŞ¸´ÁË 16 ¸ö¹Ø??¸ßÓÅÏÈ¼¶ÎÊÌâ£¨Ïß³Ì°²È«¡¢use-after-free¡¢¾²Ä¬Òì³£ÍÌÊÉ¡¢²âÊÔÖÊÁ¿£©
+  - Watcher ½¡¿µ i18n key ÒÑ¶ÔÆë£¬ÔËĞĞ??JSON ×´Ì¬ÎÄ¼şÒÑÉó¼ÆÍê±Ï
+  - **´ı×ö**£º±¾??GUI smoke + Ë«»ú Syncthing smoke
 
-### é¡¹ç›®ä¿¡æ¯
-- **è‹±æ–‡å**: OmniSync
-- **ä¸­æ–‡å**: å…¨èƒ½åŒæ­¥
-- **é¡¹ç›®ç›®å½•**: `OmniSync/`
-- **å½“å‰ç‰ˆæœ¬**: v1.0.0 (master) / v1.1.0-dev (dev)
+## P0 µ±Ç°µü´ú
 
-### åˆ†æ”¯ç­–ç•¥
-- **master**: ç¨³å®šå‘å¸ƒç‰ˆæœ¬ï¼Œä»…åˆå¹¶å·²éªŒè¯çš„åŠŸèƒ½
-- **dev**: æ–°åŠŸèƒ½å¼€å‘åˆ†æ”¯ï¼ˆå½“å‰ï¼‰
-- **ç‰ˆæœ¬æ ‡ç­¾**: v1.0.0 å·²æ‰“åœ¨ master
+### 1. Root / Config ±ê×¼??
+- [x] Éó¼ÆËù??`data\` Â·¾¶ÅÉÉúµã£¬Í³Ò»??`DeepBase.RootPath` / `DB2.Path` ¼ÆËã
+- [x] uHealthCheck Â·¾¶ÒÑ¸Ä??DeepBase£¨QuickShare ÎÄ¼ş??+ ´ÅÅÌ¿Õ¼ä¼ì²é£©
+- [x] uAtomicWrite.CleanupAppTempFiles ÒÑ¸Ä??DeepBase Êı¾İÄ¿Â¼
+- [x] uTCPTransfer Ä¬ÈÏ±£´æÄ¿Â¼ÒÑ¸Ä??DeepBase Êı¾İÄ¿Â¼
+- [x] uTaskManager `'data'` ×ÖÃæÁ¿ÒÑÌáÈ¡??`DATA_SUBDIR` ³£Á¿
+- [x] uPlatformUtils Â·¾¶·½·¨ÒÑ±ê??deprecated£¨½ö OpenURL/OpenFile ÓĞÍâ²¿µ÷ÓÃ£©
+- [ ] ÇåÀíÔ´Âë¡¢ÎÄµµºÍ²âÊÔÖĞ¶Ô"×Ô¶¨??root.txt ¹æ·¶??/ ×Ô¶¯ÖØĞ´"µÄ¾ÉÃèÊö
 
----
+### 2. DB2 / Êı¾İ·ÃÎÊ±ê×¼??
+- [x] ¼ÌĞø??`TSyncDatabase` ÖĞÊ£??`sync_presets` / `sync_hiDeepDeepDeepDeepDeepStory` / `file_states` µÈÂ·¾¶Ç¨ÒÆµ½ `DeepBase.DB.DoQry`
+- [x] ??`uDelayedDelete` / `uAgentSnapshotStore` ´ÓÔ­??FireDAC Ç¨ÒÆ??`DeepBase.DB.DoQry`
+- [x] ??`uFailedFileRetry` ´ÓÔ­??FireDAC Ç¨ÒÆ??`DeepBase.DB.DoQry`
+- [x] Á¬½Ó³ØÆÀ¹ÀÍê³É£º`DeepBase.DB.ConnectionPool` / `DeepBase.DB.Pool` ²»ÊÊÓÃ??DeepSync SQLite µ¥Ğ´Ä£ĞÍ£¬N/A
+- [ ] uAntiTamperPackage Ôİ²»Ç¨ÒÆ£¨BLOB / TFDTable / UI °ó¶¨¸´ÔÓ¶È£©
+- [ ] uSyncDatabase ÄÚ²¿ PRAGMA / GetLastInsertedRowID ±£ÁôÔ­Éú£¨SQLite Á¬½ÓÄÚÊ¡??
+### 3. ÔËĞĞÊ±×´Ì¬ÊÕ??
+- [x] Éó¼Æ²¢ÇåÀíÔËĞĞÊ± JSON ×´Ì¬ÎÄ¼ş£ºWebDAV ´«Êä×´Ì¬£¨temp + ×Ô¶¯ÇåÀí£©¡¢QuickShare ÄÚÈİÎÄ¼ş£¨ÓÃ»§Êı¾İ£©¡¢Agent ¿ìÕÕ£¨ÒÑ??SQLite£©¡¢local_task_runtime.json£¨ÒÑÇ¨ÒÆ²¢É¾³ı£©
+- [x] ??state/cache ÎÄ¼ş²¹ÃüÃûºÍÉúÃüÖÜÆÚËµÃ÷£¨¼ûÏÂ±í??- [x] ÎªÊµÊ±¾ÖÓòÍøÍ¬²½²¹µ×??watcher ½¡¿µĞÅºÅ¡¢×ÔÓúÖØÆôÓëÂÖÑ¯»ØÍË
+- [x] Watcher ½¡¿µ×´Ì¬ÒÑÍ¸³öµ½Ö÷ UI£¬Çø??¿ÕÏĞ¼àÌı / ¼àÌıÒÑÊ§??/ ÒÑ»ØÍËÂÖÑ¯"£¬i18n key ÒÑ¶ÔÆëµ½ `Main.UI.Watcher*`
 
-## å·²å®Œæˆé˜¶æ®µ (è¯¦è§ history.md)
-
-| é˜¶æ®µ | ä»»åŠ¡ | å®Œæˆæ—¥æœŸ |
+**ÔËĞĞÊ±×´Ì¬ÎÄ¼şÇå??*??
+| ÎÄ¼ş | ÀàĞÍ | ÉúÃüÖÜÆÚ |
 |------|------|----------|
-| Phase 1-6 | åŸºç¡€åŠŸèƒ½ (UI/Syncthing/è´¨é‡) | 2025-12-06 |
-| Phase 7-8 | åŠŸèƒ½æ‰©å±• + ä¼˜åŒ–æ”¹è¿› | 2025-12-07 |
-| Phase 9 | å¿«ä¼ ä¸å±å¹•å…±äº«æ ¸å¿ƒä»£ç  | 2025-12-10 |
-| Phase 10.0 | i18n å®Œæ•´æ€§è¡¥é½ | 2025-12-12 |
-| Phase 10.1 | TCP ä¼˜åŒ–/ç¼©ç•¥å›¾/æƒé™æ§åˆ¶ | 2025-12-13 |
-| Phase 10.2.1 | å±å¹•å…±äº«ç¼–ç ä¼˜åŒ– | 2025-12-13 |
-| Phase 10.2.2 | å¤§æ–‡ä»¶åŒæ­¥åŠ é€Ÿ | 2025-12-13 |
-| Phase 10.3 | è´¨é‡ä¿è¯ (æµ‹è¯•) | 2025-12-13 |
-| Phase 10.4 | æ–‡æ¡£å®Œå–„ | 2025-12-13 |
+| `%TEMP%\syncLocal_webdav_transfer\*.json` | cache£¨¶ÏµãĞø´«£© | ×Ô¶¯??MaxResumeAge ÇåÀí |
+| `<QuickSharePath>\*.quicktext` | ÓÃ»§Êı¾İ | ??QuickShare ÉúÃüÖÜÆÚ |
+| `<LocalFile>.osresum` | cache£¨²¢ĞĞĞø´«Î»Í¼£© | ´«ÊäÍê³ÉºóÉ¾??|
+| `agent_snapshots.db` | state£¨Agent IPC??| ³Ö¾Ã??SQLite |
 
----
+### 4. i18n ±ê×¼??
+- [x] `I18nTexts` ÒÑ³ÉÎª·¢²¼Ì¬Î¨Ò»ÓïÑÔÕæÔ´£»ÔËĞĞÆÚ 100% ??`DeepBase.i18n.T()` / `TFmt()` ??ConfigDB
+- [x] `uLanguageImporter` ½öÔÚ°æ±¾±ä¸üÊ±µ¼??`.ini` ??ConfigDB£¬ÔËĞĞÆÚ²»¶Á `.ini`
+- [x] Watcher ½¡¿µ i18n key ÒÑ´Ó `[MachineWizard]` ĞŞÕı??`[Main.UI]`
+- [ ] ¶Ô¿ª??/ Î¬»¤ÓÃÓïÑÔµ¼Èë¹¤¾ß²¹µ¥¶ÀËµÃ÷Óë smoke ÑéÖ¤
 
-## Phase 10: å®Œå–„ä¸ä¼˜åŒ–ï¼ˆå·²å®Œæˆï¼‰
+### 5. Syncthing ÅäÖÃÊÕ¿Ú
 
-### 10.3 è´¨é‡ä¿è¯ - æµ‹è¯•ä¸ç¨³å®šæ€§ï¼ˆP2ï¼‰âœ“
-- â˜‘ **10.3.1 å•å…ƒæµ‹è¯•è¡¥å……** - å·²å®Œæˆ 2025-12-13
-  - ç›®æ ‡ï¼šå¿«ä¼ ã€å±å¹•å…±äº«æ ¸å¿ƒæ¨¡å—çš„å•å…ƒæµ‹è¯•è¦†ç›–
-  - è¦†ç›–æ¨¡å—ï¼šTQuickShareManager, TScreenShareProtocol, TScreenCapture, TSyncScreenShare, TViewerPermissions, TParallelTransfer
-  - æµ‹è¯•ç»“æœï¼š164 ä¸ªæµ‹è¯•ï¼Œ153 é€šè¿‡ï¼Œ11 å¿½ç•¥ï¼Œ0 å¤±è´¥
-- â˜‘ **10.3.2 å‹åŠ›æµ‹è¯•** - å·²å®Œæˆ 2025-12-13
-  - TestStress.pas å‹åŠ›æµ‹è¯•æ¡†æ¶
-  - åœºæ™¯ï¼šå¤§è§„æ¨¡æ–‡ä»¶åŒæ­¥ (100/500/1000 æ–‡ä»¶)ã€å¤§æ–‡ä»¶ä¼ è¾“ (10-500MB)ã€å¹¶å‘è¿æ¥ (100 è®¾å¤‡)ã€å†…å­˜å‹åŠ›
-- â˜‘ **10.3.3 å…¼å®¹æ€§æµ‹è¯•** - å·²å®Œæˆ 2025-12-13
-  - TestCompatibility.pas å…¼å®¹æ€§æµ‹è¯•æ¡†æ¶
-  - åœºæ™¯ï¼šç½‘ç»œåè®®ã€æ–‡ä»¶ç³»ç»Ÿã€æ•°æ®æ ¼å¼ã€è·¨å¹³å°è·¯å¾„ã€æ—¶åŒºå¤„ç†
+- [ ] ??Íâ²¿ÒÑÔË??Syncthing"×öÒ»´ÎË«??smoke£ºÆô¶¯¡¢¶ÁÈ¡»ú??ID¡¢Ë¢ĞÂ»úÆ÷ÁĞ±í¡¢´´??É¾³ı¾ÖÓòÍøÈÎÎñ
+- [ ] ÑéÖ¤Ô¶³ÌÈÎÎñÉ¾³ı / ÆôÍ£×´Ì¬ÔÚµÚ¶ş´Î½øÈëºóµÄ±£³ÖĞĞ??
+### 6. ÒÅÁô¼æÈİÂ·¾¶ÇåÀí
 
-### 10.4 æ–‡æ¡£å®Œå–„ - ç”¨æˆ·ä¸å¼€å‘æ–‡æ¡£ï¼ˆP3ï¼‰âœ“
-- â˜‘ **10.4.1 ç”¨æˆ·æ‰‹å†Œç¼–å†™** - å·²å®Œæˆ 2025-12-13
-  - docs/User_Manual_EN.md (370 è¡Œ)
-  - å†…å®¹ï¼šå¿«é€Ÿå¼€å§‹ã€åŠŸèƒ½è¯¦è§£ã€FAQã€è®¾ç½®è¯´æ˜
-- â˜‘ **10.4.2 API æ–‡æ¡£** - å·²å®Œæˆ 2025-12-13
-  - docs/API_Reference.md (603 è¡Œ)
-  - æ¨¡å—ï¼šQuickShareManager, ScreenShareProtocol, TransferProtocol, ConnectionManager, ParallelTransfer, ThumbnailGenerator, AdaptiveEncoder
-- â˜‘ **10.4.3 æ¶æ„è®¾è®¡æ–‡æ¡£** - å·²å®Œæˆ 2025-12-13
-  - docs/Architecture.md (568 è¡Œ)
-  - å†…å®¹ï¼šç³»ç»Ÿæ¶æ„å›¾ã€æ ¸å¿ƒç»„ä»¶ã€é€šä¿¡åè®®ã€æ•°æ®æµã€çº¿ç¨‹æ¨¡å‹ã€æ‰©å±•ç‚¹
+- [x] Éó¼Æ²¢É¾³ıÊ£??Registry ¼æÈİ¶ÁÈ¡£¨½ö??OS ¼¶Ö÷Ìâ¼ì²âºÍ×ÔÆô¶¯¹ÜÀí£©
+- [x] ÇåÀíÀúÊ·ÒÅÁô `SyncLocal.db` / ¸ùÄ¿??DB / ¾ÉÂ·¾¶Ç¨ÒÆ´ú??
+## P1 ÑéÖ¤Óë·¢??
+- [x] ÖØĞÂ±àÒë `DeepSync.dproj`£¨Release Win64??- [x] ÖØĞÂ±àÒë `tests\DeepSyncTests.dpr`£¨Debug Win64??- [x] ¶¨Ïò»Ø¹é `TestTaskManager = 30/30`
+- [x] ¶¨Ïò»Ø¹é `TestTaskManagerSmoke = 5/5`
+- [x] ºËĞÄ²âÊÔÌ×¼ş»Ø¹é??94 passed / 4 ignored / 0 failed / 0 errored
+- [x] ĞŞ¸´ 3 ¸öÒÑÖª²âÊÔÊ§°Ü£¨QueueStress Ìõ¼ş / Ô¶³ÌÈÎÎñ×´??/ ShareForm BaseURL ¿ËÂ¡??- [x] 5 Î»×¨¼Ò´úÂëÉóÔÄ£ºĞŞ¸´Ïß³Ì°²È« / use-after-free / ¾²Ä¬Òì³£ / ²âÊÔÖÊÁ¿??16 ??- [ ] ×öÒ»´Î±¾??GUI smoke£ºÆô¶¯¡¢ÉèÖÃÒ³¡¢Syncthing¡¢¾ÖÓòÍøÈÎÎñ¡¢¹Ø±Õµ½ÍĞÅÌ¡¢È·??watcher Òì³£Ê±¿É×Ô¶¯»ØÍË
+- [ ] Éú³ÉĞÂµÄÍâ²âÑ¹Ëõ°ü£¬²¢ÔÚËµÃ÷ÖĞÃ÷??ÅäÖÃÖ»ÈÏ `root.txt` + DeepBase ConfigDB"
 
----
+## ²âÊÔ·ÖÀàËµÃ÷
 
-## Phase 11: äº‘å­˜å‚¨é›†æˆï¼ˆè§„åˆ’ä¸­ï¼‰
+²âÊÔÒÑ°´ Category ·ÖÀà£¬³£??`run_tests.bat` Ö»ÅÜºËĞÄ fixture??- **Subprocess** ??TestAgentIPC È«²¿ 13 ¸ö²âÊÔ£¨ĞèÒªÆô??DeepSync.Agent/ScreenAgent ×Ó½ø³Ì£©
+- **CrossProcess** ??TTestRelayBridgeIntegration ??17 ¸ö¿ç½ø³ÌÆÁÄ»¹²ÏíÇÅ½Ó²âÊÔ
+- **RelayIntegration** ??TTestRelayBridgeIntegration ??11 ¸ö½ø³ÌÄÚ Relay ¼¯³É²âÊÔ
+- **FMX** ??TTestSyncScreenShare ??4 ??FMX ÒÀÀµ²âÊÔ£¨¿ØÖÆÌ¨Ä£Ê½ÏÂ¿ÉÄÜ¿¨×¡£©
+- **SlowIntegration** ??TestScreenShare ÆäÓà fixture µÄÆÁÄ»¹²ÏíÏà¹Ø²â??
+µ¥¶ÀÔËĞĞ·ÖÀà²âÊÔ??```bat
+DeepSyncTests.exe -i:Subprocess -b -cm:quiet -exit:Continue
+DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
+```
 
-### 11.1 S3 å…¼å®¹å­˜å‚¨æ”¯æŒ (P1) âœ“
-- â˜‘ **11.1.1 S3 å®¢æˆ·ç«¯æ ¸å¿ƒ** - å·²å®Œæˆ 2025-12-13
-  - uS3Client.pas (1200 è¡Œ) - AWS Signature V4 ç­¾åè®¤è¯
-  - æ”¯æŒ: AWS S3ã€é˜¿é‡Œäº‘ OSSã€è…¾è®¯ COSã€MinIOã€åä¸º OBS
-  - åŠŸèƒ½: ListObjects, GetObject, PutObject, DeleteObject, CopyObject, Multipart Upload
-- â˜‘ **11.1.2 S3 åŒæ­¥æä¾›è€…** - å·²å®Œæˆ 2025-12-13
-  - uS3SyncProvider.pas (810 è¡Œ) - æœ¬åœ°ä¸ S3 åŒæ­¥
-  - å•å‘/åŒå‘åŒæ­¥ã€å¢é‡åŒæ­¥ (ETag/LastModified)
-  - åˆ†ç‰‡ä¸Šä¼ æ”¯æŒ (>100MB æ–‡ä»¶)
-- â˜‘ **11.1.3 äº‘å­˜å‚¨å·¥å‚** - å·²å®Œæˆ 2025-12-13
-  - uCloudStorageFactory.pas - ä»é…ç½®åˆ›å»ºå®¢æˆ·ç«¯
-  - TS3ConfigBuilder æµå¼ API
+## ¹¹½¨×¢ÒâÊÂÏî
 
-### 11.2 å›½å†…äº‘ç›˜æ”¯æŒ (P2)
-- â–¢ **11.2.1 ç™¾åº¦ç½‘ç›˜ API**
-  - uBaiduPanClient.pas - OAuth2 + REST API
-  - æ–‡ä»¶ä¸Šä¼ /ä¸‹è½½/åˆ—è¡¨
-  - åˆ†ç‰‡ä¸Šä¼ æ”¯æŒ
-- â–¢ **11.2.2 é˜¿é‡Œäº‘ç›˜ API**
-  - uAliyunDriveClient.pas - OAuth2 + REST API
-  - æ–‡ä»¶æ“ä½œæ¥å£
-
-### 11.3 å›½é™…äº‘ç›˜æ”¯æŒ (P3)
-- â–¢ **11.3.1 OneDrive API**
-  - uOneDriveClient.pas - Microsoft Graph API
-  - OAuth2 æˆæƒæµç¨‹
-  - Delta å¢é‡åŒæ­¥ API
-- â–¢ **11.3.2 Google Drive API** (å¯é€‰)
-  - uGoogleDriveClient.pas
-  - éœ€è€ƒè™‘ç½‘ç»œè®¿é—®æ€§
-
-### 11.4 ç»Ÿä¸€äº‘å­˜å‚¨æŠ½è±¡å±‚ (P1) âœ“
-- â˜‘ **11.4.1 äº‘å­˜å‚¨æ¥å£** - å·²å®Œæˆ 2025-12-13
-  - uCloudStorageInterface.pas (462 è¡Œ) - ICloudStorage/ICloudStorageResumable æ¥å£
-  - TCloudObject, TCloudResult, TCloudListOptions ç­‰ç±»å‹
-  - ECloudStorageException å¼‚å¸¸ä½“ç³»
-- â˜‘ **11.4.2 äº‘å­˜å‚¨å·¥å‚** - å·²å®Œæˆ 2025-12-13
-  - uCloudStorageFactory.pas (277 è¡Œ) - åˆ›å»º S3/OSS/COS/MinIO å®¢æˆ·ç«¯
-- â–¢ **11.4.3 äº‘åŒæ­¥ä»»åŠ¡ UI**
-  - uNewCloudTaskForm.pas - æ–°å»ºäº‘åŒæ­¥ä»»åŠ¡è¡¨å•
-  - äº‘å­˜å‚¨ç±»å‹é€‰æ‹©/æ¡¶é€‰æ‹©/è·¯å¾„é…ç½®
-
-### å·²æ”¯æŒçš„äº‘/NAS è¿æ¥æ–¹å¼
-- âœ… **WebDAV** - å·²åœ¨ v1.0.0 å®ç°
-  - æ”¯æŒ: ç¾¤æ™–/å¨è”é€š NASã€åšæœäº‘ã€NextCloudã€ownCloud
-  - æ–­ç‚¹ç»­ä¼ ã€åˆ†å—ä¸Šä¼ 
-- âœ… **SMB/CIFS** - å·²åœ¨ v1.0.0 å®ç°
-  - ç½‘ç»œå…±äº«æ–‡ä»¶å¤¹åŒæ­¥
-  - å‡­æ®ç®¡ç†å™¨é›†æˆ
-- âœ… **Syncthing P2P** - å·²åœ¨ v1.0.0 å®ç°
-  - è®¾å¤‡é—´ç›´è¿åŒæ­¥
-  - NAT ç©¿é€/ä¸­ç»§
-
----
-
-## å‚è€ƒèµ„æº
-
-### æŠ€æœ¯æ–‡æ¡£
-- **WARP.md** - AIå¼€å‘æ–‡æ¡£ï¼ˆé¡¹ç›®æ ¹ç›®å½•ï¼‰
-- **docs/å±å¹•å¿«ä¼ åŠŸèƒ½è®¾è®¡.md** - éœ€æ±‚åˆ†ææ–‡æ¡£
-- **docs/ui/*.svg** - UI è®¾è®¡åŸå‹
-
-### UniBase æ¡†æ¶
-- **é›†æˆæŒ‡å—**: D:\_Progs\02Business\UniBase\docs\01.01.uniBase-4AI-é›†æˆæŒ‡å—-v1.0.md
-- **æ–‡æ¡£ç´¢å¼•**: D:\_Progs\02Business\UniBase\docs\00.00.uniBase-æ–‡æ¡£ç´¢å¼•-v1.0.md
-
-### å¼€å‘è§„èŒƒ
-- **Delphi ç¨‹åºå¼€å‘çº¦å®šæŒ‡å—**: D:\_Progs\05docs\delphiç¨‹åºå¼€å‘çº¦å®šæŒ‡å—.md
-
-### å¤–éƒ¨ä¾èµ–
-- **Syncthing**: https://syncthing.net/ | dist/syncthing-windows-amd64-v2.0.12.zip
-- **WebRTC æ¼”ç¤º**: webrtc/index.html | scripts/signaling_server.py
+- `DeepBase.DB.DoQry.pas` ??`DeepBase\Core\` ??`DeepBase\Persistence\` ¸÷ÓĞÒ»·İ£»Core °æ±¾ÓĞÀàĞÍ²»¼æÈİ´íÎó£¬Ğè??Persistence °æ±¾¸²¸Ç
+- `DeepBase.Unlock.pas` ??`DeepBase\Core\` ??`DeepBase\Features\` ¾ùÓĞ£¬Á½·İÒ»??

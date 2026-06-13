@@ -1,9 +1,9 @@
-object SettingsForm: TSettingsForm
+﻿object SettingsForm: TSettingsForm
   Left = 0
   Top = 0
   Caption = 'Settings'
-  ClientHeight = 600
-  ClientWidth = 500
+  ClientHeight = 750
+  ClientWidth = 540
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -12,20 +12,20 @@ object SettingsForm: TSettingsForm
   object RectBackground: TRectangle
     Align = Client
     Fill.Color = x80000000
-    Size.Width = 500.000000000000000000
-    Size.Height = 600.000000000000000000
+    Size.Width = 540.000000000000000000
+    Size.Height = 750.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
     object LayoutContent: TLayout
       Align = Center
-      Size.Width = 460.000000000000000000
-      Size.Height = 560.000000000000000000
+      Size.Width = 500.000000000000000000
+      Size.Height = 710.000000000000000000
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
         Fill.Color = claWhite
-        Size.Width = 460.000000000000000000
-        Size.Height = 560.000000000000000000
+        Size.Width = 500.000000000000000000
+        Size.Height = 710.000000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         XRadius = 12.000000000000000000
@@ -50,7 +50,7 @@ object SettingsForm: TSettingsForm
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
           TextSettings.FontColor = xFF1A1A1A
-          Text = #9881#65039' '#24212#29992#35774#32622
+          Text = 'Settings'
         end
         object ScrollContent: TVertScrollBox
           Align = Client
@@ -78,7 +78,7 @@ object SettingsForm: TSettingsForm
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
               TextSettings.FontColor = xFF2196F3
-              Text = #128260' '#21516#27493#35774#32622
+              Text = #55357#56580' Sync Settings'
             end
             object LblParallelCopy: TLabel
               Position.X = 8.000000000000000000
@@ -88,7 +88,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #21551#29992#24182#34892#22797#21046
+              Text = 'Enable Parallel Copy'
             end
             object SwitchParallelCopy: TSwitch
               Position.X = 300.000000000000000000
@@ -106,7 +106,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF666666
-              Text = #24182#34892#32447#31243#25968
+              Text = 'Parallel Threads'
             end
             object SpinParallelThreads: TSpinBox
               Position.X = 300.000000000000000000
@@ -126,7 +126,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #21551#29992#21704#24076#27604#36739
+              Text = 'Enable Hash Compare'
             end
             object SwitchHashCompare: TSwitch
               Position.X = 300.000000000000000000
@@ -151,7 +151,7 @@ object SettingsForm: TSettingsForm
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
               TextSettings.FontColor = xFF2196F3
-              Text = #128193' '#25991#20214#22797#21046
+              Text = #55357#56513' File Copy'
             end
             object LblBufferSize: TLabel
               Position.X = 8.000000000000000000
@@ -161,7 +161,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #32531#20914#21306#22823#23567' (MB)'
+              Text = 'Buffer Size (MB)'
             end
             object SpinBufferSize: TSpinBox
               Position.X = 300.000000000000000000
@@ -181,7 +181,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #22833#36133#37325#35797#27425#25968
+              Text = 'Retry Count'
             end
             object SpinRetryCount: TSpinBox
               Position.X = 300.000000000000000000
@@ -208,7 +208,7 @@ object SettingsForm: TSettingsForm
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
               TextSettings.FontColor = xFF2196F3
-              Text = #128465#65039' '#22238#25910#31449
+              Text = #55357#56785#65039' Recycle Bin'
             end
             object LblRetentionDays: TLabel
               Position.X = 8.000000000000000000
@@ -218,7 +218,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #20445#30041#22825#25968
+              Text = 'Retention Days'
             end
             object SpinRetentionDays: TSpinBox
               Position.X = 300.000000000000000000
@@ -238,7 +238,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #28165#29702#38388#38548' ('#23567#26102')'
+              Text = 'Cleanup Interval (Hours)'
             end
             object SpinCleanupInterval: TSpinBox
               Position.X = 300.000000000000000000
@@ -255,7 +255,7 @@ object SettingsForm: TSettingsForm
             Align = Top
             Position.Y = 280.000000000000000000
             Size.Width = 420.000000000000000000
-            Size.Height = 85.000000000000000000
+            Size.Height = 115.000000000000000000
             Size.PlatformDefault = False
             object LblLogTitle: TLabel
               Align = Top
@@ -266,7 +266,7 @@ object SettingsForm: TSettingsForm
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
               TextSettings.FontColor = xFF2196F3
-              Text = #128221' '#26085#24535
+              Text = #55357#56541' Log'
             end
             object LblDebugOutput: TLabel
               Position.X = 8.000000000000000000
@@ -276,7 +276,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #35843#35797#36755#20986
+              Text = 'Debug Output'
             end
             object SwitchDebugOutput: TSwitch
               Position.X = 300.000000000000000000
@@ -294,7 +294,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               StyledSettings = []
               TextSettings.FontColor = xFF1A1A1A
-              Text = #25991#20214#26085#24535
+              Text = 'File Logging'
             end
             object SwitchFileLogging: TSwitch
               Position.X = 300.000000000000000000
@@ -303,6 +303,26 @@ object SettingsForm: TSettingsForm
               Size.Height = 26.000000000000000000
               Size.PlatformDefault = False
               IsChecked = True
+            end
+            object LblLogInterval: TLabel
+              Position.X = 8.000000000000000000
+              Position.Y = 82.000000000000000000
+              Size.Width = 200.000000000000000000
+              Size.Height = 22.000000000000000000
+              Size.PlatformDefault = False
+              StyledSettings = []
+              TextSettings.FontColor = xFF1A1A1A
+              Text = 'Log Interval (Files)'
+            end
+            object SpinLogInterval: TSpinBox
+              Position.X = 300.000000000000000000
+              Position.Y = 80.000000000000000000
+              Size.Width = 80.000000000000000000
+              Size.Height = 26.000000000000000000
+              Size.PlatformDefault = False
+              Value = 20.000000000000000000
+              Min = 1.000000000000000000
+              Max = 1000.000000000000000000
             end
           end
         end
@@ -332,7 +352,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               TextSettings.FontColor = claWhite
               TextSettings.HorzAlign = Center
-              Text = #128190' '#20445#23384
+              Text = #55357#56510' Save'
             end
           end
           object BtnReset: TRectangle
@@ -355,7 +375,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               TextSettings.FontColor = claWhite
               TextSettings.HorzAlign = Center
-              Text = #128260' '#37325#32622#40664#35748
+              Text = #55357#56580' Reset Defaults'
             end
           end
           object BtnCancel: TRectangle
@@ -378,7 +398,7 @@ object SettingsForm: TSettingsForm
               Size.PlatformDefault = False
               TextSettings.FontColor = xFF666666
               TextSettings.HorzAlign = Center
-              Text = #21462#28040
+              Text = 'Cancel'
             end
           end
         end

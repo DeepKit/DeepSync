@@ -28,7 +28,7 @@ implementation
 
 const
   REGISTRY_RUN_KEY = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  APP_NAME = 'OmniSync';
+  APP_NAME = 'DeepSync';
 
 class function TAutoStart.GetAppPath: string;
 begin

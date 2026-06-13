@@ -1,0 +1,117 @@
+name: CI/CD Build
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Build configuration'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Debug
+          - Release
+      platform:
+        description: 'Target platform'
+        required: true
+        default: 'Win64'
+        type: choice
+        options:
+          - Win32
+          - Win64
+
+env:
+  # Delphi/RAD Studio version (adjust as needed)
+  DELPHI_VERSION: '12 Athens'
+  BDS_VERSION: '12.0'
+
+jobs:
+  build:
+    name: Build (${{ inputs.configuration || 'Release' }} ${{ inputs.platform || 'Win64' }})
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup RAD Studio
+        uses: delphi-github-actions/setup-rad-studio@v1
+        with:
+          version: ${{ env.DELPHI_VERSION }}
+          # Note: Requires self-hosted runner with RAD Studio installed
+          # or configured license server
+
+      - name: Build project
+        shell: cmd
+        run: |
+          call "%BDS%\bin\rsvars.bat"
+          msbuild DeepSync.dproj /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=${{ inputs.platform || 'Win64' }} /t:Build /v:minimal
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepSync-${{ inputs.platform || 'Win64' }}-${{ inputs.configuration || 'Release' }}
+          path: bin/${{ inputs.platform || 'Win64' }}/${{ inputs.configuration || 'Release' }}/DeepSync.exe
+          retention-days: 30
+
+  test:
+    name: Run tests
+    runs-on: windows-latest
+    needs: build
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup RAD Studio
+        uses: delphi-github-actions/setup-rad-studio@v1
+        with:
+          version: ${{ env.DELPHI_VERSION }}
+
+      - name: Build DUnit tests
+        shell: cmd
+        run: |
+          call "%BDS%\bin\rsvars.bat"
+          set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\DeepBase\Core;%CD%\..\DeepBase\FMX"
+          dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\DeepSyncTests.dpr
+
+      - name: Run DUnit tests
+        shell: cmd
+        run: |
+          if not exist bin\Win64\Debug\DeepSyncTests.exe (
+            echo ERROR: Test runner not found at bin\Win64\Debug\DeepSyncTests.exe
+            exit /b 1
+          )
+          bin\Win64\Debug\DeepSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dunitx-results
+          path: tests/dunitx-results-ci.xml
+          retention-days: 30
+
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: artifacts/**/*.exe
+          draft: true
+          prerelease: ${{ contains(github.ref, 'beta') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

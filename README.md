@@ -1,63 +1,149 @@
-# OmniSync 全能同步
+﻿# DeepSync 全能同步
 
-跨平台多功能同步与协作工具，基于 Delphi FMX 框架开发。
+<p align="center">
+  <img src="resources/icon.png" alt="DeepSync Logo" width="128" height="128">
+</p>
 
-## 🎯 产品定位
+<p align="center">
+  跨平台多功能同步与协作工具，集文件同�?+ 快传 + 屏幕协作于一�?
+</p>
 
-OmniSync 是一款集 **文件同步 + 快传 + 屏幕协作** 于一体的跨平台工具，让多设备之间的数据流转和协作变得简单高效。
+<p align="center">
+  <a href="#-快速开�?>快速开�?/a> �?
+  <a href="#-核心功能">核心功能</a> �?
+  <a href="#-路线�?>路线�?/a> �?
+  <a href="#-faq">常见问题</a> �?
+  <a href="docs/User_Manual_EN.md">English</a>
+</p>
 
-## ✨ 核心亮点
+---
 
-### 1. 多层级同步能力
-- 📁 **本地同步**：同一设备内不同目录间的文件同步
-- 🏠 **局域网同步**：家庭/办公室内多设备快速同步，无需互联网
-- 🌐 **WebDAV 同步**：支持标准 WebDAV 协议，对接各类云存储/NAS
-- 🔄 **远程同步**：集成 Syncthing，实现跨网络的端到端加密同步
+## 🚀 快速开�?
 
-### 2. 快传功能
-- 📝 **文字快传**：一键发送文本/剪贴板内容到其他设备
-- 🖼️ **图片快传**：快速传输截图、照片等图片文件
-- 📦 **大文件快传**：高效传输大文件，支持断点续传
+1. **下载安装**: �?[Releases](../../releases) 页面下载最新版�?
+2. **运行程序**: 双击 `DeepSync.exe` 启动
+3. **创建任务**: 点击�? 新建任务”按钮，选择同步源和目标目录
+4. **开始同�?*: 点击同步按钮，享受无缝的文件同步体验
 
-### 3. 屏幕协作（特色功能）
-- 🖱️ **多鼠标共享屏幕**：多台设备的鼠标可同时操作同一屏幕
-- 适用场景：远程协助、教学演示、多人协作
+## �?核心功能
 
-## 🖥️ 支持平台
+| 功能 | 说明 |
+|------|------|
+| 📁 **多层级同�?* | 本地 / 局域网 / WebDAV / Syncthing P2P |
+| ☁️ **云存�?* | S3 / OneDrive / 百度网盘 / 阿里云盘 |
+| �?**快传** | 文字/图片/文件一键发送，支持 E2E 加密 |
+| 🖥�?**屏幕共享** | 多鼠标共享屏幕，远程协助/教学演示 |
+| 🌐 **多语言** | 支持 20+ 种语言，自动跟随系统语言 |
+| 🎨 **主题** | 浅色 / 深色 / 跟随系统 |
 
-- Windows (主力平台)
-- macOS
-- Android
+> 📖 详细功能说明请查�?[docs/User_Manual_EN.md](docs/User_Manual_EN.md)
 
-## 🏗️ 项目结构
+## 🖥�?支持平台
 
+- �?Windows 10/11 (x64)
+- 🚧 macOS (Planned)
+- 🚧 Android (Planned)
+
+## 📌 路线�?
+
+### �?已完�?
+- [x] Phase 1-13: 核心同步引擎、Syncthing 集成、云存储、快传、屏幕共�?
+- [x] Phase 14: 设备预览、E2E 加密、QR 码配对、全局快捷�?
+- [x] Phase 15.1: 文档完善 (README/CHANGELOG/CONTRIBUTING)
+- [x] Phase 16-17: DeepBase 集成、主题系统、弹性容错、健康检查、同步任务历�?MRU
+- [x] CI/CD 工作流接入（GitHub Actions�?
+- [x] 异常报告模块接入（Sentry + DSN 配置�?
+
+### 💡 规划�?
+- [ ] Google Drive 主流程接入（已实现客户端单元，待接入任务�?工厂/UI�?
+- [ ] Linux/macOS 平台落地（已完成抽象层，待平台特定实现）
+
+> 📝 完整任务详情请查�?[docs/tasks.md](docs/tasks.md)
+
+## �?FAQ
+
+<details>
+<summary><b>问：如何添加新设备进行同步？</b></summary>
+
+1. 在两台设备上都安�?DeepSync
+2. 打开“设备”页面，点击“显�?QR 码�?
+3. 另一台设备扫码或手动输入设备 ID
+4. 两台设备互相确认，即可开始同�?
+</details>
+
+<details>
+<summary><b>问：快传功能如何使用�?/b></summary>
+
+1. 确保两台设备在同一局域网且已连接 Syncthing
+2. 在“快传”页面选择目标设备
+3. 拖放文件或输入文字，点击“发送�?
+4. 接收方自动收到并播放提示�?
+</details>
+
+<details>
+<summary><b>问：支持哪些云存储？</b></summary>
+
+- **S3 兼容**: AWS S3、阿里云 OSS、腾�?COS、MinIO、华�?OBS
+- **国内云盘**: 百度网盘、阿里云�?
+- **国际云盘**: OneDrive (Google Drive 规划�?
+</details>
+
+<details>
+<summary><b>问：如何切换语言�?/b></summary>
+
+1. 打开“设置”页�?
+2. 在“语言”分组中选择目标语言
+3. 或开启“跟随系统”自动匹配系统语言
+</details>
+
+> 💬 更多问题请查�?[docs/User_Manual_EN.md#troubleshooting](docs/User_Manual_EN.md#troubleshooting) 或提�?[Issue](../../issues)
+
+## 🛠�?开�?
+
+### 技术栈
+- **框架**: Delphi FMX (RAD Studio 12 Athens)
+- **同步**: Syncthing P2P + WebDAV
+- **数据�?*: SQLite + DeepBase
+- **加密**: AES-256 / DPAPI
+
+### 测试基线
+- 最新全�?DUnitX 基线已于 `2026-03-11` 验证：`322 found / 319 passed / 3 ignored / 0 failed / 0 errored`
+- 详细测试说明与结果文件约定见 [docs/Testing.md](docs/Testing.md)
+
+### 构建
+```bash
+# 使用 RAD Studio 打开 DeepSync.dproj
+# 或使用命令行编译
+msbuild DeepSync.dproj /p:Configuration=Release /p:Platform=Win64
 ```
-OmniSync/
-├── OmniSync.dproj          # 主项目文件
-├── OmniSync.dpr            # 项目源文件
+
+### 目录结构
+```
+DeepSync/
+├── data/          # 运行时数据库、云任务 JSON、QuickShare 数据目录
 ├── src/
-│   ├── core/               # 核心业务逻辑
-│   │   └── uAppTheme.pas   # 主题/颜色定义
-│   ├── frames/             # 可复用界面帧
-│   │   ├── uTaskCardFrame.pas
-│   │   └── uSidePanelFrame.pas
-│   └── forms/              # 窗体
-│       └── uMainForm.pas
-├── resources/              # 资源文件 (图标/图片)
-└── bin/                    # 编译输出
+�?  ├── core/      # 核心业务逻辑
+�?  ├── forms/     # 窗体
+�?  └── frames/    # 可复用组�?
+├── langs/         # 多语言文件
+├── docs/          # 文档
+└── resources/     # 资源文件
 ```
 
-## 🔧 技术依赖
+> 运行时会保证所�?SQLite 数据库都落在 `data/`；若首次启动时缺�?`root.txt`，程序会自动�?EXE 目录生成它�?
 
-- Delphi FMX 框架
-- Syncthing（集成，用于远程同步）
-- WebDAV 协议支持
+> 📚 架构详情请查�?[docs/Architecture.md](docs/Architecture.md)
 
-## 📚 相关项目
+## 🤝 贡献
 
-- `syncLocal` - VCL 版本 (本地同步)
+欢迎贡献代码、文档或翻译！请查看 [CONTRIBUTING.md](CONTRIBUTING.md) 了解贡献流程�?
 
-## 🎨 设计参考
+## 📄 许可�?
 
-- 界面设计稿: `../docs/ui/design-light-fresh.svg`
-- 任务规划: `../docs/tasks.md`
+本项目采�?MIT 许可证�?
+
+---
+
+<p align="center">
+  Made with ❤️ by DeepSync Team
+</p>

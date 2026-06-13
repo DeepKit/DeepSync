@@ -1,4 +1,4 @@
-unit uQuickShareForm;
+﻿unit uQuickShareForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -13,7 +13,7 @@ uses
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Memo, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects, System.Actions, FMX.ActnList, FMX.Menus, FMX.Platform, FMX.DialogService,
   FMX.TabControl,
-  uAppTheme, uQuickShareManager, UniBase.i18n, uOmniSyncUnlock;
+  uAppTheme, uQuickShareManager, DeepBase.i18n, uDeepSyncUnlock;
 
 type
   TQuickShareDockMode = (qsdDocked, qsdFloating);
@@ -25,6 +25,7 @@ type
     TabControl: TTabControl;
     TabFile: TTabItem;
     TabText: TTabItem;
+    TabImage: TTabItem;
     LayoutFileTab: TLayout;
     RectDropZone: TRectangle;
     DropShadow: TShadowEffect;
@@ -52,6 +53,14 @@ type
     BtnPasteText: TRectangle;
     LblBtnPasteText: TLabel;
     LblTextHint: TLabel;
+    LayoutImageTab: TLayout;
+    RectImagePreview: TRectangle;
+    ImgPreview: TImage;
+    LayoutImageButtons: TLayout;
+    BtnSendImage: TRectangle;
+    LblBtnSendImage: TLabel;
+    BtnSelectImage: TRectangle;
+    LblBtnSelectImage: TLabel;
     LayoutHistory: TLayout;
     LblHistoryTitle: TLabel;
     ListHistory: TListBox;
@@ -67,6 +76,9 @@ type
     procedure BtnClearTextClick(Sender: TObject);
     procedure BtnPasteTextClick(Sender: TObject);
     procedure BtnClearHistoryClick(Sender: TObject);
+    procedure BtnSelectImageClick(Sender: TObject);
+    procedure BtnSendImageClick(Sender: TObject);
+    procedure BtnClearImageClick(Sender: TObject);
     procedure RectDropZoneDragOver(Sender: TObject; const Data: TDragObject;
       const Point: TPointF; var Operation: TDragOperation);
     procedure RectDropZoneDragDrop(Sender: TObject; const Data: TDragObject;
@@ -87,6 +99,10 @@ type
     FLblProgress: TLabel;
     FDockMode: TQuickShareDockMode;
     FOnDockModeChanged: TOnQuickShareDockModeChanged;
+    // 右键菜单
+    FHistoryPopup: TPopupMenu;
+    FSelectedHistoryID: string;
+    FSelectedImagePath: string;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure CreateHistoryToggleButton;
@@ -101,14 +117,25 @@ type
     procedure HandleError(Sender: TObject; const Msg: string);
     function FormatFileSize(Size: Int64): string;
     procedure DoHistoryCopyOrOpen(const AID: string);
-    function IsImageFile(const FilePath: string): Boolean;
+    procedure DoHistoryResend(const AID: string);
+    procedure DoHistoryDelete(const AID: string);
+    procedure DoHistoryOpenFolder(const AID: string);
     procedure HandleProgress(Sender: TObject; const FileName: string; Progress: Integer);
+    procedure CreateHistoryContextMenu;
+    procedure HandleHistoryMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure HandleMenuCopy(Sender: TObject);
+    procedure HandleMenuOpen(Sender: TObject);
+    procedure HandleMenuOpenFolder(Sender: TObject);
+    procedure HandleMenuResend(Sender: TObject);
+    procedure HandleMenuDelete(Sender: TObject);
   public
     procedure SetManager(AManager: TQuickShareManager);
     property DockMode: TQuickShareDockMode read FDockMode write SetDockMode;
     property OnDockModeChanged: TOnQuickShareDockModeChanged read FOnDockModeChanged write FOnDockModeChanged;
     procedure ShowFileTab;
     procedure ShowTextTab;
+    procedure ShowImageTab;
     procedure ShowHistory;
     procedure HideHistory;
     property OnLog: TOnQuickShareLog read FOnLog write FOnLog;
@@ -141,9 +168,15 @@ begin
   FProgressBar := nil;
   FLblProgress := nil;
   FDockMode := qsdDocked;
+  FHistoryPopup := nil;
+  FSelectedHistoryID := '';
   CreateHistoryToggleButton;
+  CreateHistoryContextMenu;
   ApplyTheme;
   InitializeUI;
+  
+  // 为历史列表添加右键事件
+  ListHistory.OnMouseUp := HandleHistoryMouseUp;
 end;
 
 procedure TQuickShareForm.CreateHistoryToggleButton;
@@ -179,7 +212,7 @@ begin
   FLblBtnToggleHistory.TextSettings.FontColor := TAppTheme.TextSecondary;
   FLblBtnToggleHistory.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnToggleHistory.HitTest := False;
-  FLblBtnToggleHistory.Text := '📜 ' + T('QuickShare.ViewHistory');
+  FLblBtnToggleHistory.Text := T('QuickShare.ViewHistory');
 
   // Dock/浮动模式切换按钮
   FBtnDockToggle := TRectangle.Create(Self);
@@ -234,9 +267,9 @@ begin
     Exit;
 
   if FDockMode = qsdDocked then
-    FLblBtnDockToggle.Text := '🔳 ' + T('QuickShare.FloatWindow')
+    FLblBtnDockToggle.Text := T('QuickShare.FloatWindow')
   else
-    FLblBtnDockToggle.Text := '📌 ' + T('QuickShare.DockToMain');
+    FLblBtnDockToggle.Text := T('QuickShare.DockToMain');
 end;
 
 procedure TQuickShareForm.SetDockMode(Value: TQuickShareDockMode);
@@ -252,7 +285,7 @@ procedure TQuickShareForm.ShowHistory;
 begin
   FHistoryVisible := True;
   LayoutHistory.Visible := True;
-  FLblBtnToggleHistory.Text := '⬅ ' + T('QuickShare.HideHistory');
+  FLblBtnToggleHistory.Text := T('QuickShare.HideHistory');
   RefreshHistoryList;
 end;
 
@@ -260,11 +293,18 @@ procedure TQuickShareForm.HideHistory;
 begin
   FHistoryVisible := False;
   LayoutHistory.Visible := False;
-  FLblBtnToggleHistory.Text := '📜 ' + T('QuickShare.ViewHistory');
+  FLblBtnToggleHistory.Text := T('QuickShare.ViewHistory');
 end;
 
 procedure TQuickShareForm.FormDestroy(Sender: TObject);
 begin
+  if FManager <> nil then
+  begin
+    FManager.OnReceived := nil;
+    FManager.OnLog := nil;
+    FManager.OnError := nil;
+    FManager.OnProgress := nil;
+  end;
   FreeAndNil(FPendingFiles);
 end;
 
@@ -359,14 +399,78 @@ begin
   BtnClearHistory.YRadius := 6;
   LblBtnClearHistory.TextSettings.FontColor := TAppTheme.TextSecondary;
   LblBtnClearHistory.TextSettings.Font.Size := 12;
+
+  if Assigned(RectImagePreview) then
+  begin
+    RectImagePreview.Fill.Color := TAppTheme.BgCard;
+    RectImagePreview.Stroke.Color := TAppTheme.Border;
+    RectImagePreview.XRadius := 12;
+    RectImagePreview.YRadius := 12;
+  end;
+
+  if Assigned(BtnSendImage) then
+  begin
+    BtnSendImage.Fill.Color := TAppTheme.Primary;
+    BtnSendImage.XRadius := 8;
+    BtnSendImage.YRadius := 8;
+  end;
+  if Assigned(LblBtnSendImage) then
+    LblBtnSendImage.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+
+  if Assigned(BtnSelectImage) then
+  begin
+    BtnSelectImage.Fill.Color := TAppTheme.BgInput;
+    BtnSelectImage.XRadius := 8;
+    BtnSelectImage.YRadius := 8;
+  end;
+  if Assigned(LblBtnSelectImage) then
+    LblBtnSelectImage.TextSettings.FontColor := TAppTheme.TextSecondary;
 end;
 
 procedure TQuickShareForm.InitializeUI;
 begin
+  Caption := T('Nav.QuickShare');
   TabControl.ActiveTab := TabFile;
+  if Assigned(TabFile) then
+    TabFile.Text := T('QuickShare.FileTab');
+  if Assigned(TabText) then
+    TabText.Text := T('QuickShare.TextTab');
+  if Assigned(TabImage) then
+    TabImage.Text := T('QuickShare.ImageTab');
+
   ListFiles.Clear;
   ListHistory.Clear;
   MemoText.Lines.Clear;
+
+  LblDropIcon.Text := T('QuickShare.DropZoneTitle');
+  if (LblDropIcon.Text = '') or SameText(LblDropIcon.Text, 'QuickShare.DropZoneTitle') then
+    LblDropIcon.Text := 'FILES';
+  LblDropHint.Text := T('QuickShare.DropHint');
+  if (LblDropHint.Text = '') or SameText(LblDropHint.Text, 'QuickShare.DropHint') then
+    LblDropHint.Text := 'Drag files here or click the button below';
+  LblBtnSelectFiles.Text := T('Buttons.SelectFiles');
+  LblBtnSendFiles.Text := T('Buttons.SendFiles');
+  LblBtnClearFiles.Text := T('Buttons.ClearFiles');
+  LblTextHint.Text := T('QuickShare.TextHint');
+  if (LblTextHint.Text = '') or SameText(LblTextHint.Text, 'QuickShare.TextHint') then
+    LblTextHint.Text := 'Enter text and send it to the remote device';
+  LblBtnSendText.Text := T('Buttons.SendText');
+  LblBtnClearText.Text := T('Buttons.ClearText');
+  LblBtnPasteText.Text := T('Buttons.PasteText');
+  LblHistoryTitle.Text := T('QuickShare.HistoryTitle');
+  if (LblHistoryTitle.Text = '') or SameText(LblHistoryTitle.Text, 'QuickShare.HistoryTitle') then
+    LblHistoryTitle.Text := 'History';
+  LblBtnClearHistory.Text := T('Buttons.ClearHistory');
+  if Assigned(LblBtnSendImage) then
+    LblBtnSendImage.Text := T('QuickShare.SendImage');
+  if Assigned(LblBtnSelectImage) then
+    LblBtnSelectImage.Text := T('QuickShare.SelectImage');
+
+  UpdateDockButtonText;
+  if FHistoryVisible then
+    ShowHistory
+  else
+    HideHistory;
   
   OpenDialog.Filter := T('Common.AllFiles') + ' (*.*)|*.*';
   OpenDialog.Options := [TOpenOption.ofAllowMultiSelect, TOpenOption.ofFileMustExist];
@@ -414,6 +518,16 @@ procedure TQuickShareForm.ShowTextTab;
 begin
   TabControl.ActiveTab := TabText;
 end;
+
+procedure TQuickShareForm.ShowImageTab;
+begin
+  if Assigned(TabImage) then
+    TabControl.ActiveTab := TabImage
+  else
+    TabControl.ActiveTab := TabFile;
+end;
+
+
 
 procedure TQuickShareForm.AddFileToList(const FilePath: string);
 var
@@ -596,14 +710,6 @@ begin
     Result := Format('%.2f GB', [Size / (1024 * 1024 * 1024)]);
 end;
 
-function TQuickShareForm.IsImageFile(const FilePath: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(FilePath));
-  Result := (Ext = '.png') or (Ext = '.jpg') or (Ext = '.jpeg') or (Ext = '.bmp') or (Ext = '.gif') or (Ext = '.webp');
-end;
-
 procedure TQuickShareForm.DoHistoryCopyOrOpen(const AID: string);
 var
   Items: TArray<TQuickShareItem>;
@@ -707,9 +813,6 @@ begin
   if Item = nil then
     Exit;
   ItemID := Item.TagString;
-  
-  // Note: FMX MessageDialog with async callback is complex; using ShowMessage instead
-  TDialogService.ShowMessage('Item: ' + ItemID);
   DoHistoryCopyOrOpen(ItemID);
 end;
 
@@ -755,6 +858,42 @@ begin
   end;
 end;
 
+procedure TQuickShareForm.BtnSelectImageClick(Sender: TObject);
+var
+  SelectedFile: string;
+begin
+  OpenDialog.Filter := T('QuickShare.ImageDialogFilter');
+  if (OpenDialog.Filter = '') or SameText(OpenDialog.Filter, 'QuickShare.ImageDialogFilter') then
+    OpenDialog.Filter := 'Image files|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp|JPEG|*.jpg;*.jpeg|PNG|*.png|BMP|*.bmp|GIF|*.gif|WebP|*.webp';
+  OpenDialog.Title := T('QuickShare.ImageDialogTitle');
+  if (OpenDialog.Title = '') or SameText(OpenDialog.Title, 'QuickShare.ImageDialogTitle') then
+    OpenDialog.Title := 'Select Image';
+  if OpenDialog.Execute then
+  begin
+    for SelectedFile in OpenDialog.Files do
+    begin
+      AddFileToList(SelectedFile);
+    end;
+    // 切换到文件Tab进行发送
+    ShowFileTab;
+  end;
+end;
+
+procedure TQuickShareForm.BtnSendImageClick(Sender: TObject);
+begin
+  // 复用文件发送逻辑
+  if FPendingFiles.Count > 0 then
+    BtnSendFilesClick(Sender)
+  else
+    TDialogService.ShowMessage(T('QuickShare.SelectImageFirst'));
+end;
+
+procedure TQuickShareForm.BtnClearImageClick(Sender: TObject);
+begin
+  FPendingFiles.Clear;
+  ListFiles.Clear;
+end;
+
 procedure TQuickShareForm.BtnClearHistoryClick(Sender: TObject);
 begin
   if FManager <> nil then
@@ -777,10 +916,220 @@ procedure TQuickShareForm.RectDropZoneDragDrop(Sender: TObject;
   const Data: TDragObject; const Point: TPointF);
 var
   FilePath: string;
+  FilePaths: TArray<string>;
+  I, FileCount: Integer;
 begin
-  for FilePath in Data.Files do
-    AddFileToList(FilePath);
+  FileCount := Length(Data.Files);
+  if FileCount = 0 then Exit;
+  
+  // 自动发送拖放的文件
+  if Assigned(FManager) then
+  begin
+    // 复制文件列表
+    SetLength(FilePaths, FileCount);
+    for I := 0 to FileCount - 1 do
+      FilePaths[I] := Data.Files[I];
+    
+    // 尝试直接发送
+    if FManager.SendFiles(FilePaths) then
+    begin
+      if Assigned(FOnLog) then
+        FOnLog(Self, TFmt('QuickShare.DragDropSentFmt', [FileCount]));
+    end
+    else
+    begin
+      // 如果直接发送失败，回退到添加到待发列表
+      for FilePath in FilePaths do
+        AddFileToList(FilePath);
+      if Assigned(FOnLog) then
+        FOnLog(Self, TFmt('QuickShare.DragDropAddedFmt', [FileCount]));
+    end;
+  end
+  else
+  begin
+    // 无管理器，只添加到列表
+    for FilePath in Data.Files do
+      AddFileToList(FilePath);
+  end;
 end;
 
+procedure TQuickShareForm.CreateHistoryContextMenu;
+var
+  MenuItem: TMenuItem;
+begin
+  FHistoryPopup := TPopupMenu.Create(Self);
+  
+  // 复制/打开
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := T('QuickShare.MenuCopyOrOpen');
+  MenuItem.OnClick := HandleMenuCopy;
+  FHistoryPopup.AddObject(MenuItem);
+  
+  // 打开所在文件夹
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := T('QuickShare.MenuOpenFolder');
+  MenuItem.OnClick := HandleMenuOpenFolder;
+  FHistoryPopup.AddObject(MenuItem);
+  
+  // 分隔线
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := '-';
+  FHistoryPopup.AddObject(MenuItem);
+  
+  // 重新发送
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := T('QuickShare.MenuResend');
+  MenuItem.OnClick := HandleMenuResend;
+  FHistoryPopup.AddObject(MenuItem);
+  
+  // 分隔线
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := '-';
+  FHistoryPopup.AddObject(MenuItem);
+  
+  // 删除
+  MenuItem := TMenuItem.Create(FHistoryPopup);
+  MenuItem.Text := T('QuickShare.MenuDelete');
+  MenuItem.OnClick := HandleMenuDelete;
+  FHistoryPopup.AddObject(MenuItem);
+end;
+
+procedure TQuickShareForm.HandleHistoryMouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Single);
+var
+  Item: TListBoxItem;
+  ScreenPos: TPointF;
+begin
+  if Button <> TMouseButton.mbRight then Exit;
+  if FHistoryPopup = nil then Exit;
+  
+  // 找到点击位置的项
+  Item := ListHistory.ItemByPoint(X, Y);
+  if Item = nil then Exit;
+  
+  // 选中该项
+  ListHistory.ItemIndex := Item.Index;
+  FSelectedHistoryID := Item.TagString;
+  
+  // 显示右键菜单
+  ScreenPos := ListHistory.LocalToScreen(TPointF.Create(X, Y));
+  FHistoryPopup.Popup(ScreenPos.X, ScreenPos.Y);
+end;
+
+procedure TQuickShareForm.HandleMenuCopy(Sender: TObject);
+begin
+  if FSelectedHistoryID <> '' then
+    DoHistoryCopyOrOpen(FSelectedHistoryID);
+end;
+
+procedure TQuickShareForm.HandleMenuOpen(Sender: TObject);
+begin
+  if FSelectedHistoryID <> '' then
+    DoHistoryCopyOrOpen(FSelectedHistoryID);
+end;
+
+procedure TQuickShareForm.HandleMenuOpenFolder(Sender: TObject);
+begin
+  if FSelectedHistoryID <> '' then
+    DoHistoryOpenFolder(FSelectedHistoryID);
+end;
+
+procedure TQuickShareForm.HandleMenuResend(Sender: TObject);
+begin
+  if FSelectedHistoryID <> '' then
+    DoHistoryResend(FSelectedHistoryID);
+end;
+
+procedure TQuickShareForm.HandleMenuDelete(Sender: TObject);
+begin
+  if FSelectedHistoryID <> '' then
+    DoHistoryDelete(FSelectedHistoryID);
+end;
+
+procedure TQuickShareForm.DoHistoryResend(const AID: string);
+var
+  Items: TArray<TQuickShareItem>;
+  HItem: TQuickShareItem;
+begin
+  if (FManager = nil) or (AID = '') then Exit;
+  
+  Items := FManager.GetReceivedItems;
+  for HItem in Items do
+  begin
+    if SameText(HItem.ID, AID) then
+    begin
+      if HItem.ShareType = qstFile then
+      begin
+        // 重新发送文件
+        if TFile.Exists(HItem.FilePath) then
+        begin
+          if FManager.SendFile(HItem.FilePath) then
+          begin
+            if Assigned(FOnLog) then
+              FOnLog(Self, TFmt('QuickShare.HistoryResent', [HItem.FileName]));
+          end;
+        end
+        else
+        begin
+          TDialogService.ShowMessage(TFmt('QuickShare.FileNotExist', [HItem.FilePath]));
+        end;
+      end
+      else
+      begin
+        // 重新发送文字
+        if FManager.SendText(HItem.TextContent) then
+        begin
+          if Assigned(FOnLog) then
+            FOnLog(Self, T('QuickShare.HistoryResent'));
+        end;
+      end;
+      Break;
+    end;
+  end;
+end;
+
+procedure TQuickShareForm.DoHistoryDelete(const AID: string);
+begin
+  if (FManager = nil) or (AID = '') then Exit;
+  
+  // 删除历史记录
+  FManager.DeleteHistoryItem(AID);
+  RefreshHistoryList;
+  
+  if Assigned(FOnLog) then
+    FOnLog(Self, T('QuickShare.HistoryDeleted'));
+end;
+
+procedure TQuickShareForm.DoHistoryOpenFolder(const AID: string);
+var
+  Items: TArray<TQuickShareItem>;
+  HItem: TQuickShareItem;
+  FolderPath: string;
+begin
+  if (FManager = nil) or (AID = '') then Exit;
+  
+  Items := FManager.GetReceivedItems;
+  for HItem in Items do
+  begin
+    if SameText(HItem.ID, AID) then
+    begin
+      if HItem.ShareType = qstFile then
+      begin
+        FolderPath := ExtractFilePath(HItem.FilePath);
+        {$IFDEF MSWINDOWS}
+        // 在资源管理器中打开并选中文件
+        ShellExecute(0, 'open', 'explorer.exe', 
+          PChar('/select,"' + HItem.FilePath + '"'), nil, SW_SHOWNORMAL);
+        {$ENDIF}
+      end
+      else
+      begin
+        // 文字类型无文件夹可打开
+        TDialogService.ShowMessage(T('QuickShare.TextNoFolder'));
+      end;
+      Break;
+    end;
+  end;
+end;
 
 end.

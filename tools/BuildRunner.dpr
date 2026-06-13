@@ -4,14 +4,15 @@ program BuildRunner;
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
-  Winapi.Windows, Winapi.ShellAPI;
+  Winapi.Windows, Winapi.ShellAPI,
+  DeepBase.AIErrorHandler.Bootstrap;
 
 const
   TIMEOUT_SECONDS = 180;  // 3分钟超时
   
   DELPHI_BIN = 'D:\Program Files (x86)\Embarcadero\Studio\23.0\bin';
-  PROJECT_ROOT = 'D:\_Progs\02Business\OmniSync';
-  UNIBASE_ROOT = 'D:\_Progs\02Business\UniBase';
+  PROJECT_ROOT = 'D:\_Progs\02Business\DeepSync';
+  DeepBase_ROOT = 'D:\_Progs\02Business\DeepBase';
 
 type
   TBuildMode = (bmBuild, bmTest, bmBoth);
@@ -149,7 +150,7 @@ begin
     Config := 'Debug';
     
   UnitPaths := Format('%s;%s\src\core;%s\src\frames;%s\src\forms;%s\Core;%s\FMX',
-    [PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, UNIBASE_ROOT, UNIBASE_ROOT]);
+    [PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, DeepBase_ROOT, DeepBase_ROOT]);
   
   Writeln('Building: ', ExtractFileName(AProjectPath), ' (', Config, ')');
   Writeln('----------------------------------------');
@@ -221,7 +222,7 @@ end;
 
 procedure PrintUsage;
 begin
-  Writeln('OmniSync Build Runner');
+  Writeln('DeepSync Build Runner');
   Writeln('Usage: BuildRunner [options]');
   Writeln('');
   Writeln('Options:');
@@ -239,6 +240,7 @@ var
   Arg: string;
 begin
   try
+    InstallAIErrorHandler;
     // Parse arguments
     Mode := bmBoth;
     if ParamCount > 0 then
@@ -257,12 +259,12 @@ begin
       end;
     end;
     
-    MainProject := TPath.Combine(PROJECT_ROOT, 'OmniSync.dproj');
-    TestProject := TPath.Combine(PROJECT_ROOT, 'Tests\OmniSyncTests.dproj');
-    TestExe := TPath.Combine(PROJECT_ROOT, 'bin\Win64\Debug\OmniSyncTests.exe');
+    MainProject := TPath.Combine(PROJECT_ROOT, 'DeepSync.dproj');
+    TestProject := TPath.Combine(PROJECT_ROOT, 'Tests\DeepSyncTests.dproj');
+    TestExe := TPath.Combine(PROJECT_ROOT, 'bin\Win64\Debug\DeepSyncTests.exe');
     
     Writeln('========================================');
-    Writeln('OmniSync Build Runner');
+    Writeln('DeepSync Build Runner');
     Writeln('Timeout: ', TIMEOUT_SECONDS, ' seconds');
     Writeln('========================================');
     Writeln;
@@ -292,11 +294,11 @@ begin
       Writeln('----------------------------------------');
       
       var UnitPaths := Format('%s;%s\src\core;%s\src\frames;%s\src\forms;%s\Core;%s\FMX',
-        [PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, UNIBASE_ROOT, UNIBASE_ROOT]);
+        [PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT, DeepBase_ROOT, DeepBase_ROOT]);
       
       var Cmd := Format('cmd /c "call "%s\rsvars.bat" && dcc64.exe -Q -B -CC ' +
         '-NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;FMX;DUnitX;DUnitX.Loggers ' +
-        '-U"%s" -E"%s\bin\Win64\Debug" -N0"%s\bin\Win64\Debug" -DDEBUG "%s\Tests\OmniSyncTests.dpr""',
+        '-U"%s" -E"%s\bin\Win64\Debug" -N0"%s\bin\Win64\Debug" -DDEBUG "%s\Tests\DeepSyncTests.dpr""',
         [DELPHI_BIN, UnitPaths, PROJECT_ROOT, PROJECT_ROOT, PROJECT_ROOT]);
       
       var Output: string;

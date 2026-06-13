@@ -1,0 +1,45 @@
+﻿object FrameOverlayBase: TFrameOverlayBase
+  Align = Client
+  Size.Width = 900.000000000000000000
+  Size.Height = 600.000000000000000000
+  Size.PlatformDefault = False
+  object BgOverlay: TRectangle
+    Align = Client
+    Fill.Color = $66000000
+    Size.Width = 900.000000000000000000
+    Size.Height = 600.000000000000000000
+    Size.PlatformDefault = False
+    Stroke.Kind = None
+    OnClick = BgOverlayClick
+  end
+  object ContentContainer: TRectangle
+    Align = Center
+    Fill.Color = claWhite
+    Size.Width = 400.000000000000000000
+    Size.Height = 300.000000000000000000
+    Size.PlatformDefault = False
+    Stroke.Kind = None
+    XRadius = 16.000000000000000000
+    YRadius = 16.000000000000000000
+    object ShadowEffect: TShadowEffect
+      Distance = 8.000000000000000000
+      Direction = 90.000000000000000000
+      Softness = 0.400000000000000000
+      Opacity = 0.150000000000000000
+      ShadowColor = claBlack
+    end
+  end
+  object FadeInAnimation: TFloatAnimation
+    Duration = 0.200000000000000000
+    PropertyName = 'Opacity'
+    StartValue = 0.000000000000000000
+    StopValue = 1.000000000000000000
+  end
+  object SlideInAnimation: TFloatAnimation
+    Duration = 0.300000000000000000
+    Interpolation = Elastic
+    PropertyName = 'ContentContainer.Position.Y'
+    StartValue = 600.000000000000000000
+    StopValue = 150.000000000000000000
+  end
+end

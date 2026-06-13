@@ -1,4 +1,4 @@
-unit uConflictResolveForm;
+﻿unit uConflictResolveForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -84,7 +84,7 @@ function ShowConflictResolveDialog(const AInfo: TConflictInfo;
 implementation
 
 uses
-  System.IOUtils, UniBase.i18n;
+  System.IOUtils, DeepBase.i18n;
 
 function ShowConflictResolveDialog(const AInfo: TConflictInfo;
   out AResolution: TConflictResolution; out AApplyToAll: Boolean): Boolean;

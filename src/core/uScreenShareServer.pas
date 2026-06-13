@@ -1,4 +1,4 @@
-unit uScreenShareServer;
+﻿unit uScreenShareServer;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -8,9 +8,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.SyncObjs,
   System.Diagnostics,
-  Winapi.Windows,
   IdContext, IdTCPServer, IdGlobal, IdIOHandler,
-  uScreenCapture, uAudioCapture, uAdaptiveEncoder;
+  uScreenCapture, uAudioCapture, uAdaptiveEncoder, uScreenShareProtocol;
 
 type
   // 观众权限类型
@@ -85,6 +84,7 @@ type
     FAuthorizedDevices: TList<string>;
     FLock: TCriticalSection;
     FCaptureThread: TThread;
+    FPacketBuilder: TPacketBuilder;
     FRunning: Boolean;
     FPort: Word;
     FFrameRate: Integer;
@@ -144,7 +144,7 @@ type
     // 捕获源设置
     procedure SetCaptureFullScreen;
     procedure SetCaptureMonitor(MonitorIndex: Integer);
-    procedure SetCaptureWindow(WndHandle: HWND);
+    procedure SetCaptureWindow(WndHandle: TCaptureWindowHandle);
     function GetMonitors: TArray<TMonitorInfo>;
     function GetWindows: TArray<TWindowInfo>;
     
@@ -176,9 +176,7 @@ const
   SCREEN_SHARE_PORT = 9527;
   PROTOCOL_MAGIC = $53534852;  // 'SSHR' - Screen Share
   CMD_AUTH = 1;
-  CMD_FRAME = 2;
-  CMD_AUDIO = 3;
-  CMD_DELTA_FRAME = 4;  // 增量帧
+  // CMD_FRAME, CMD_AUDIO, CMD_DELTA_FRAME removed (use Protocol unit)
   CMD_AUTH_OK = 10;
   CMD_AUTH_FAIL = 11;
   
@@ -188,7 +186,13 @@ const
 implementation
 
 uses
-  UniBase.i18n;
+  DeepBase.i18n;
+
+function GetScreenShareServerTickCount: UInt64;
+begin
+  Result := TThread.GetTickCount;
+end;
+
 
 { TScreenShareClient }
 
@@ -227,6 +231,7 @@ begin
   FAudioCapture := TAudioCapture.Create;
   FAudioCapture.OnAudioData := HandleAudioData;
   FAdaptiveEncoder := TAdaptiveEncoder.Create;
+  FPacketBuilder := TPacketBuilder.Create;
   
   FTCPServer := TIdTCPServer.Create(nil);
   FTCPServer.OnConnect := TCPServerConnect;
@@ -256,6 +261,7 @@ begin
   FreeAndNil(FAudioCapture);
   FreeAndNil(FScreenCapture);
   FreeAndNil(FAdaptiveEncoder);
+  FreeAndNil(FPacketBuilder);
   FreeAndNil(FAuthorizedDevices);
   FreeAndNil(FClients);
   FreeAndNil(FLock);
@@ -298,6 +304,11 @@ function TScreenShareServer.Start: Boolean;
 begin
   Result := False;
   if FRunning then Exit(True);
+  if not TScreenCapture.IsSupported then
+  begin
+    DoLog(T('ScreenShare.ScreenCaptureUnsupported'));
+    Exit;
+  end;
   
   try
     FTCPServer.DefaultPort := FPort;
@@ -309,7 +320,9 @@ begin
     // 启动音频采集
     if FAudioEnabled then
     begin
-      if FAudioCapture.Start then
+      if not TAudioCapture.IsSupported then
+        DoLog(T('ScreenShare.AudioCaptureUnsupported'))
+      else if FAudioCapture.Start then
         DoLog(T('ScreenShare.AudioCaptureStarted'))
       else
         DoLog(T('ScreenShare.AudioCaptureStartFailed'));
@@ -361,7 +374,7 @@ end;
 procedure TScreenShareServer.StartCaptureThread;
 begin
   FAdaptiveEncoder.Reset;
-  FLastStatsUpdate := GetTickCount64;
+  FLastStatsUpdate := GetScreenShareServerTickCount;
   
   FCaptureThread := TThread.CreateAnonymousThread(
     procedure
@@ -383,7 +396,7 @@ begin
           if ShouldSkipFrame then
           begin
             FAdaptiveEncoder.RecordDroppedFrame;
-            Sleep(FrameInterval div 2);  // 省略一半时间
+            TThread.Sleep(FrameInterval div 2);  // 省略一半时间
             Continue;
           end;
           
@@ -396,13 +409,13 @@ begin
           FScreenCapture.JPEGQuality := CurrentQuality;
           FScreenCapture.EnableDelta := FEnableDeltaFrame;
           
-          StartTime := GetTickCount64;
+          StartTime := GetScreenShareServerTickCount;
           
           // 捕获帧（支持增量编码）
           if FEnableDeltaFrame then
           begin
             FrameData := FScreenCapture.CaptureFrame;
-            EncodeTime := GetTickCount64 - StartTime;
+            EncodeTime := GetScreenShareServerTickCount - StartTime;
             
             if FrameData.FullWidth > 0 then
             begin
@@ -418,7 +431,7 @@ begin
           begin
             // 传统全帧模式
             var Stream := FScreenCapture.CaptureToJPEG;
-            EncodeTime := GetTickCount64 - StartTime;
+            EncodeTime := GetScreenShareServerTickCount - StartTime;
             
             if Stream <> nil then
             begin
@@ -435,7 +448,7 @@ begin
           FAdaptiveEncoder.RecordQueueDepth(FCurrentQueueDepth);
           
           // 更新统计
-          Now := GetTickCount64;
+          Now := GetScreenShareServerTickCount;
           if Now - FLastStatsUpdate >= FStatsUpdateInterval then
           begin
             FLastStatsUpdate := Now;
@@ -446,7 +459,7 @@ begin
             DoLog(TFmt('ScreenShare.CaptureErrorFmt', [E.Message]));
         end;
         
-        Sleep(FrameInterval);
+        TThread.Sleep(FrameInterval);
       end;
     end);
   FCaptureThread.FreeOnTerminate := False;
@@ -466,11 +479,17 @@ end;
 procedure TScreenShareServer.BroadcastFrame(AStream: TMemoryStream);
 var
   Client: TScreenShareClient;
-  FrameSize: Cardinal;
-  Cmd: Byte;
+  Bytes: TBytes;
   SentCount: Integer;
 begin
   SentCount := 0;
+  
+  // 转换为 KeyFrame 包
+  SetLength(Bytes, AStream.Size);
+  AStream.Position := 0;
+  AStream.ReadBuffer(Bytes[0], AStream.Size);
+  Bytes := FPacketBuilder.BuildKeyFrame(Bytes);
+  
   FLock.Enter;
   try
     for Client in FClients.Values do
@@ -481,15 +500,10 @@ begin
       if not Client.Context.Connection.Connected then Continue;
       
       try
-        AStream.Position := 0;
-        FrameSize := AStream.Size;
-        Cmd := CMD_FRAME;
-        
+        // FrameSize/Cmd removed
         Inc(FCurrentQueueDepth);
         try
-          Client.Context.Connection.IOHandler.Write(Cmd);
-          Client.Context.Connection.IOHandler.Write(FrameSize);
-          Client.Context.Connection.IOHandler.Write(AStream, FrameSize);
+          Client.Context.Connection.IOHandler.Write(TIdBytes(Bytes));
           Inc(SentCount);
         finally
           Dec(FCurrentQueueDepth);
@@ -505,49 +519,37 @@ end;
 procedure TScreenShareServer.BroadcastFrameData(const AFrameData: TCaptureFrameData);
 var
   Client: TScreenShareClient;
-  Stream: TMemoryStream;
-  Cmd: Byte;
-  FrameSize: Cardinal;
-  RectCount: Word;
+  Packets: TList<TBytes>;
   I: Integer;
-  R: TRect;
-  DataLen: Cardinal;
+  Packet: TBytes;
 begin
-  // 构建帧数据流
-  Stream := TMemoryStream.Create;
+  Packets := TList<TBytes>.Create;
   try
+    // 构建数据包列表
     if AFrameData.FrameType = cftKeyFrame then
     begin
-      // 关键帧：简单格式
-      Cmd := CMD_FRAME;
-      FrameSize := Length(AFrameData.FullData);
-      Stream.WriteBuffer(Cmd, 1);
-      Stream.WriteBuffer(FrameSize, SizeOf(Cardinal));
-      if FrameSize > 0 then
-        Stream.WriteBuffer(AFrameData.FullData[0], FrameSize);
+      // 关键帧
+      Packets.Add(FPacketBuilder.BuildKeyFrame(AFrameData.FullData));
     end
     else
     begin
-      // 增量帧：带脏矩形列表
-      Cmd := CMD_DELTA_FRAME;
-      Stream.WriteBuffer(Cmd, 1);
-      Stream.WriteBuffer(AFrameData.Timestamp, SizeOf(Int64));
-      Stream.WriteBuffer(AFrameData.FullWidth, SizeOf(Integer));
-      Stream.WriteBuffer(AFrameData.FullHeight, SizeOf(Integer));
-      
-      RectCount := Length(AFrameData.DirtyRects);
-      Stream.WriteBuffer(RectCount, SizeOf(Word));
-      
-      for I := 0 to RectCount - 1 do
+      // 增量帧：拆分为多个矩形包
+      for I := 0 to Length(AFrameData.DirtyRects) - 1 do
       begin
-        R := AFrameData.DirtyRects[I].Rect;
-        Stream.WriteBuffer(R, SizeOf(TRect));
-        DataLen := Length(AFrameData.DirtyRects[I].Data);
-        Stream.WriteBuffer(DataLen, SizeOf(Cardinal));
-        if DataLen > 0 then
-          Stream.WriteBuffer(AFrameData.DirtyRects[I].Data[0], DataLen);
+        if Length(AFrameData.DirtyRects[I].Data) > 0 then
+        begin
+          Packets.Add(FPacketBuilder.BuildDeltaFrame(
+            AFrameData.DirtyRects[I].Data,
+            AFrameData.DirtyRects[I].Rect.Left,
+            AFrameData.DirtyRects[I].Rect.Top,
+            AFrameData.DirtyRects[I].Rect.Width,
+            AFrameData.DirtyRects[I].Rect.Height
+          ));
+        end;
       end;
     end;
+    
+    if Packets.Count = 0 then Exit;
     
     // 广播给所有客户端
     FLock.Enter;
@@ -560,10 +562,10 @@ begin
         if not Client.Context.Connection.Connected then Continue;
         
         try
-          Stream.Position := 0;
           Inc(FCurrentQueueDepth);
           try
-            Client.Context.Connection.IOHandler.Write(Stream, Stream.Size);
+            for Packet in Packets do
+              Client.Context.Connection.IOHandler.Write(TIdBytes(Packet));
           finally
             Dec(FCurrentQueueDepth);
           end;
@@ -574,7 +576,7 @@ begin
       FLock.Leave;
     end;
   finally
-    Stream.Free;
+    Packets.Free;
   end;
 end;
 
@@ -590,16 +592,16 @@ begin
   DeviceName := '';
   
   try
-    Magic := AContext.Connection.IOHandler.ReadLongWord;
+    Magic := AContext.Connection.IOHandler.ReadUInt32;
     if Magic <> PROTOCOL_MAGIC then Exit;
     
     Cmd := AContext.Connection.IOHandler.ReadByte;
     if Cmd <> CMD_AUTH then Exit;
     
-    IDLen := AContext.Connection.IOHandler.ReadWord;
+    IDLen := AContext.Connection.IOHandler.ReadUInt16;
     DeviceID := AContext.Connection.IOHandler.ReadString(IDLen, IndyTextEncoding_UTF8);
     
-    NameLen := AContext.Connection.IOHandler.ReadWord;
+    NameLen := AContext.Connection.IOHandler.ReadUInt16;
     DeviceName := AContext.Connection.IOHandler.ReadString(NameLen, IndyTextEncoding_UTF8);
     
     Result := DeviceID <> '';
@@ -697,7 +699,7 @@ end;
 procedure TScreenShareServer.TCPServerExecute(AContext: TIdContext);
 begin
   // 保持连接活跃，实际数据由 BroadcastFrame 发送
-  Sleep(100);
+  TThread.Sleep(100);
 end;
 
 procedure TScreenShareServer.AuthorizeDevice(const ADeviceID: string);
@@ -776,18 +778,15 @@ end;
 procedure TScreenShareServer.BroadcastAudio(Data: Pointer; Size: Integer);
 var
   Client: TScreenShareClient;
-  AudioData: TIdBytes;
+  AudioPacket: TBytes;
+  AudioData: TBytes;
 begin
   if (Data = nil) or (Size <= 0) then Exit;
   
   // 构建音频数据包
-  SetLength(AudioData, Size + 5);  // 1 byte cmd + 4 bytes size + data
-  AudioData[0] := CMD_AUDIO;
-  AudioData[1] := (Size shr 24) and $FF;
-  AudioData[2] := (Size shr 16) and $FF;
-  AudioData[3] := (Size shr 8) and $FF;
-  AudioData[4] := Size and $FF;
-  Move(Data^, AudioData[5], Size);
+  SetLength(AudioData, Size);
+  Move(Data^, AudioData[0], Size);
+  AudioPacket := FPacketBuilder.BuildAudioPacket(AudioData);
   
   FLock.Enter;
   try
@@ -799,7 +798,7 @@ begin
       if not Client.Context.Connection.Connected then Continue;
       
       try
-        Client.Context.Connection.IOHandler.Write(AudioData);
+        Client.Context.Connection.IOHandler.Write(TIdBytes(AudioPacket));
       except
         // 忽略单个客户端的发送错误
       end;
@@ -827,7 +826,7 @@ begin
     FScreenCapture.SetCaptureMonitor(MonitorIndex);
 end;
 
-procedure TScreenShareServer.SetCaptureWindow(WndHandle: HWND);
+procedure TScreenShareServer.SetCaptureWindow(WndHandle: TCaptureWindowHandle);
 begin
   if Assigned(FScreenCapture) then
     FScreenCapture.SetCaptureWindow(WndHandle);

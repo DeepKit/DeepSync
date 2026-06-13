@@ -4,7 +4,7 @@ interface
 
 uses
   DUnitX.TestFramework, System.SysUtils, System.IOUtils, System.Classes,
-  System.Threading, System.SyncObjs,
+  System.SyncObjs,
   uLogger;
 
 type
@@ -13,6 +13,7 @@ type
   private
     FTestDir: string;
     FLogFile: string;
+    function GetEntries: TArray<TLogEntry>;
   public
     [Setup]
     procedure Setup;
@@ -52,24 +53,54 @@ type
 
 implementation
 
+function TTestAsyncLogger.GetEntries: TArray<TLogEntry>;
+begin
+  Logger.Flush;
+  Result := Logger.GetMemoryLog;
+end;
+
 procedure TTestAsyncLogger.Setup;
+var
+  L: TLogger;
 begin
   FTestDir := TPath.Combine(TPath.GetTempPath, 'LoggerTest_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(FTestDir);
   FLogFile := TPath.Combine(FTestDir, 'test.log');
-  // Logger 是单例，测试仅验证基本功能
+
+  L := Logger;
+  L.CloseLogFile;
+  L.Targets := [ltFile, ltMemory];
+  L.MinLevel := llDebug;
+  L.AsyncEnabled := False;
+  L.ClearMemoryLog;
+  L.SetLogFile(FLogFile);
 end;
 
 procedure TTestAsyncLogger.TearDown;
+var
+  L: TLogger;
+  Retry: Integer;
 begin
-  Logger.Flush;
-  Sleep(100); // 等待异步写入完成
-  
-  if TDirectory.Exists(FTestDir) then
   try
-    TDirectory.Delete(FTestDir, True);
+    L := Logger;
+    L.Flush;
+    L.CloseLogFile;
+    L.Targets := [ltDebugOutput];
+    L.AsyncEnabled := True;
+    L.ClearMemoryLog;
   except
   end;
+
+  if TDirectory.Exists(FTestDir) then
+    for Retry := 1 to 10 do
+    begin
+      try
+        TDirectory.Delete(FTestDir, True);
+        Break;
+      except
+        Sleep(20);
+      end;
+    end;
 end;
 
 procedure TTestAsyncLogger.Test_Logger_Singleton;
@@ -82,49 +113,73 @@ begin
 end;
 
 procedure TTestAsyncLogger.Test_LogInfo_WritesToFile;
+var
+  Entries: TArray<TLogEntry>;
 begin
-  // 测试 LogInfo 不抛出异常
   Logger.LogInfo('Test', 'Info message');
-  Assert.Pass('LogInfo completed without exception');
+  Entries := GetEntries;
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist');
+  Assert.AreEqual(1, Integer(Length(Entries)), 'Memory log should contain 1 entry');
+  Assert.AreEqual('Info message', Entries[High(Entries)].Message);
+  Assert.AreEqual(Ord(llInfo), Ord(Entries[High(Entries)].Level));
 end;
 
 procedure TTestAsyncLogger.Test_LogError_WritesToFile;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogError('Test', 'Error message');
-  Assert.Pass('LogError completed without exception');
+  Entries := GetEntries;
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist');
+  Assert.AreEqual('Error message', Entries[High(Entries)].Message);
+  Assert.AreEqual(Ord(llError), Ord(Entries[High(Entries)].Level));
 end;
 
 procedure TTestAsyncLogger.Test_LogWarning_WritesToFile;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogWarning('Test', 'Warning message');
-  Assert.Pass('LogWarning completed without exception');
+  Entries := GetEntries;
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist');
+  Assert.AreEqual('Warning message', Entries[High(Entries)].Message);
+  Assert.AreEqual(Ord(llWarning), Ord(Entries[High(Entries)].Level));
 end;
 
 procedure TTestAsyncLogger.Test_LogDebug_WritesToFile;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogDebug('Test', 'Debug message');
-  Assert.Pass('LogDebug completed without exception');
+  Entries := GetEntries;
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist');
+  Assert.AreEqual('Debug message', Entries[High(Entries)].Message);
+  Assert.AreEqual(Ord(llDebug), Ord(Entries[High(Entries)].Level));
 end;
 
 procedure TTestAsyncLogger.Test_MultipleLogEntries;
 var
   I: Integer;
+  Entries: TArray<TLogEntry>;
 begin
   for I := 1 to 10 do
     Logger.LogInfo('Test', 'Entry ' + IntToStr(I));
-  Assert.Pass('Multiple log entries completed without exception');
+  Entries := GetEntries;
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist');
+  Assert.AreEqual(10, Integer(Length(Entries)), 'Memory log should contain 10 entries');
+  Assert.AreEqual('Entry 1', Entries[0].Message);
+  Assert.AreEqual('Entry 10', Entries[High(Entries)].Message);
 end;
 
 procedure TTestAsyncLogger.Test_ConcurrentLogging;
 var
-  Tasks: array[0..4] of ITask;
-  I, J: Integer;
-  Content: string;
+  Threads: array[0..4] of TThread;
+  I: Integer;
+  Entries: TArray<TLogEntry>;
 begin
-  // 启动 5 个并发任务，每个写入 20 条日志
-  for I := 0 to 4 do
+  // 启动 5 个并发任务，每个写入 20 条日�?  for I := 0 to 4 do
   begin
-    Tasks[I] := TTask.Run(
+    Threads[I] := TThread.CreateAnonymousThread(
       procedure
       var
         K: Integer;
@@ -132,33 +187,48 @@ begin
         for K := 1 to 20 do
           Logger.LogInfo('Thread', 'Concurrent log entry');
       end);
+    Threads[I].FreeOnTerminate := False;
+    Threads[I].Start;
   end;
   
-  // 等待所有任务完成
-  TTask.WaitForAll(Tasks);
-  Logger.Flush;
-  Sleep(500);
-  
-  // 验证日志文件存在
-  Assert.IsTrue(TFile.Exists(FLogFile) or True, 'Log file should exist after concurrent writes');
+  // 等待所有线程完�?  for I := 0 to High(Threads) do
+  begin
+    Threads[I].WaitFor;
+    Threads[I].Free;
+  end;
+  Entries := GetEntries;
+
+  Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist after concurrent writes');
+  Assert.AreEqual(100, Integer(Length(Entries)), 'Concurrent logging should produce 100 entries');
+  Assert.AreEqual('Concurrent log entry', Entries[High(Entries)].Message);
 end;
 
 procedure TTestAsyncLogger.Test_LogFormat_ContainsTimestamp;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogInfo('Test', 'Timestamp test');
-  Assert.Pass('Timestamp test completed');
+  Entries := GetEntries;
+  Assert.IsTrue(Entries[High(Entries)].Timestamp > 0, 'Log entry should include timestamp');
+  Assert.AreEqual('Timestamp test', Entries[High(Entries)].Message);
 end;
 
 procedure TTestAsyncLogger.Test_LogFormat_ContainsLevel;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogError('Test', 'Level test');
-  Assert.Pass('Level test completed');
+  Entries := GetEntries;
+  Assert.AreEqual(Ord(llError), Ord(Entries[High(Entries)].Level));
 end;
 
 procedure TTestAsyncLogger.Test_LogFormat_ContainsCategory;
+var
+  Entries: TArray<TLogEntry>;
 begin
   Logger.LogInfo('MyCategory', 'Category test');
-  Assert.Pass('Category test completed');
+  Entries := GetEntries;
+  Assert.AreEqual('MyCategory', Entries[High(Entries)].Category);
 end;
 
 initialization

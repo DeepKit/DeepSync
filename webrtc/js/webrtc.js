@@ -1,5 +1,5 @@
 /**
- * OmniSync WebRTC 封装
+ * DeepSync WebRTC 封装
  */
 
 class WebRTCManager {
@@ -8,8 +8,7 @@ class WebRTCManager {
         this.peerConnections = new Map(); // peerId -> RTCPeerConnection
         this.dataChannels = new Map();
         
-        // ICE 服务器配置
-        this.iceServers = [
+        // ICE 服务器配�?        this.iceServers = [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
             { urls: 'stun:stun.stunprotocol.org:3478' }
@@ -79,8 +78,7 @@ class WebRTCManager {
         const pc = new RTCPeerConnection(config);
         this.peerConnections.set(peerId, pc);
         
-        // ICE 候选
-        pc.onicecandidate = (event) => {
+        // ICE 候�?        pc.onicecandidate = (event) => {
             if (event.candidate) {
                 console.log('[WebRTC] ICE candidate:', event.candidate.type);
                 if (this.onNeedSignaling) {
@@ -92,28 +90,25 @@ class WebRTCManager {
             }
         };
         
-        // ICE 连接状态
-        pc.oniceconnectionstatechange = () => {
+        // ICE 连接状�?        pc.oniceconnectionstatechange = () => {
             console.log('[WebRTC] ICE state:', pc.iceConnectionState);
             if (this.onConnectionStateChange) {
                 this.onConnectionStateChange(peerId, pc.iceConnectionState);
             }
         };
         
-        // 连接状态
-        pc.onconnectionstatechange = () => {
+        // 连接状�?        pc.onconnectionstatechange = () => {
             console.log('[WebRTC] Connection state:', pc.connectionState);
         };
         
-        // 远程流
-        pc.ontrack = (event) => {
+        // 远程�?        pc.ontrack = (event) => {
             console.log('[WebRTC] Remote track received');
             if (this.onRemoteStream) {
                 this.onRemoteStream(peerId, event.streams[0]);
             }
         };
         
-        // 数据通道 (接收方)
+        // 数据通道 (接收�?
         pc.ondatachannel = (event) => {
             this.setupDataChannel(peerId, event.channel);
         };
@@ -173,7 +168,7 @@ class WebRTCManager {
     }
     
     /**
-     * 处理 Offer，创建 Answer
+     * 处理 Offer，创�?Answer
      */
     async handleOffer(peerId, offer) {
         let pc = this.peerConnections.get(peerId);
@@ -200,8 +195,7 @@ class WebRTCManager {
     }
     
     /**
-     * 添加 ICE 候选
-     */
+     * 添加 ICE 候�?     */
     async addIceCandidate(peerId, candidate) {
         const pc = this.peerConnections.get(peerId);
         if (pc) {
@@ -231,8 +225,7 @@ class WebRTCManager {
     }
     
     /**
-     * 关闭所有连接
-     */
+     * 关闭所有连�?     */
     closeAll() {
         this.stopCapture();
         this.stopStats();
@@ -247,8 +240,7 @@ class WebRTCManager {
     }
     
     /**
-     * 发送数据
-     */
+     * 发送数�?     */
     sendData(peerId, data) {
         const dc = this.dataChannels.get(peerId);
         if (dc && dc.readyState === 'open') {
@@ -257,8 +249,7 @@ class WebRTCManager {
     }
     
     /**
-     * 开始统计
-     */
+     * 开始统�?     */
     startStats(peerId, callback) {
         this.statsInterval = setInterval(async () => {
             const pc = this.peerConnections.get(peerId);
@@ -310,8 +301,7 @@ class WebRTCManager {
     }
     
     /**
-     * 检查是否支持屏幕共享
-     */
+     * 检查是否支持屏幕共�?     */
     static isScreenShareSupported() {
         return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
     }

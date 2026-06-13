@@ -1,4 +1,4 @@
-unit uSTUNClient;
+﻿unit uSTUNClient;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -7,8 +7,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.SyncObjs,
-  IdUDPClient, IdGlobal, IdSocketHandle,
-  Winapi.WinSock;
+  IdUDPClient, IdGlobal, IdSocketHandle;
 
 type
   TSTUNResult = record
@@ -71,7 +70,7 @@ const
 implementation
 
 uses
-  IdStack, UniBase.i18n;
+  IdStack, DeepBase.i18n;
 
 constructor TSTUNClient.Create;
 begin
@@ -287,21 +286,12 @@ begin
 end;
 
 class function TSTUNClient.GetLocalIP: string;
-var
-  HostName: array[0..255] of AnsiChar;
-  HostEnt: PHostEnt;
-  InAddr: TInAddr;
 begin
   Result := '127.0.0.1';
-  
-  if Winapi.WinSock.gethostname(HostName, SizeOf(HostName)) = 0 then
-  begin
-    HostEnt := Winapi.WinSock.gethostbyname(HostName);
-    if HostEnt <> nil then
-    begin
-      InAddr := PInAddr(HostEnt^.h_addr_list^)^;
-      Result := string(Winapi.WinSock.inet_ntoa(InAddr));
-    end;
+  try
+    if Assigned(GStack) and (Trim(GStack.LocalAddress) <> '') then
+      Result := GStack.LocalAddress;
+  except
   end;
 end;
 

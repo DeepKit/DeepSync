@@ -1,7 +1,7 @@
-object ScreenViewerForm: TScreenViewerForm
+﻿object ScreenViewerForm: TScreenViewerForm
   Left = 0
   Top = 0
-  Caption = #23631#24149#35266#30475
+  Caption = 'Share Screen Viewer'
   ClientHeight = 600
   ClientWidth = 800
   Position = ScreenCenter
@@ -49,7 +49,7 @@ object ScreenViewerForm: TScreenViewerForm
       Size.PlatformDefault = False
       StyledSettings = []
       TextSettings.VertAlign = Center
-      Text = #26410#36830#25509
+      Text = 'Not connected'
     end
     object LblFPS: TLabel
       Align = Right
@@ -80,7 +80,7 @@ object ScreenViewerForm: TScreenViewerForm
         Size.PlatformDefault = False
         TextSettings.HorzAlign = Center
         TextSettings.VertAlign = Center
-        Text = #26029#24320
+        Text = 'Disconnect'
       end
     end
     object BtnFullscreen: TRectangle
@@ -99,7 +99,7 @@ object ScreenViewerForm: TScreenViewerForm
         Size.PlatformDefault = False
         TextSettings.HorzAlign = Center
         TextSettings.VertAlign = Center
-        Text = #20840#23631
+        Text = 'Fullscreen'
       end
     end
     object BtnTopMost: TRectangle
@@ -118,7 +118,7 @@ object ScreenViewerForm: TScreenViewerForm
         Size.PlatformDefault = False
         TextSettings.HorzAlign = Center
         TextSettings.VertAlign = Center
-        Text = #32622#39030
+        Text = 'Top Most'
       end
     end
   end

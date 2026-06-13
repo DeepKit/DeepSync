@@ -63,11 +63,19 @@ type
   private
     FTaskData: TLocalTaskData;
     FIsEdit: Boolean;
+    FDragging: Boolean;
+    FDragStart: TPointF;
     procedure ApplyTheme;
     procedure InitializeUI;
     procedure CreateDynamicControls;
     procedure ComboSyncDirectionChange(Sender: TObject);
     function ValidateInput: Boolean;
+    procedure HandleTitleMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure HandleTitleMouseMove(Sender: TObject; Shift: TShiftState;
+      X, Y: Single);
+    procedure HandleTitleMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
   public
     property TaskData: TLocalTaskData read FTaskData write FTaskData;
     property IsEdit: Boolean read FIsEdit write FIsEdit;
@@ -85,16 +93,62 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, System.IOUtils, UniBase.i18n;
+  FMX.Platform, System.IOUtils, DeepBase.i18n;
 
 procedure TNewLocalTaskForm.FormCreate(Sender: TObject);
 begin
   FIsEdit := False;
+  FDragging := False;
   FTaskData.Enabled := True;
   FTaskData.SyncDirection := 0;
   CreateDynamicControls;
   ApplyTheme;
   InitializeUI;
+  
+  // 标题栏拖动支持
+  LblTitle.Cursor := crSizeAll;
+  LblTitle.HitTest := True;
+  LblTitle.OnMouseDown := HandleTitleMouseDown;
+  LblTitle.OnMouseMove := HandleTitleMouseMove;
+  LblTitle.OnMouseUp := HandleTitleMouseUp;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if Button = TMouseButton.mbLeft then
+  begin
+    FDragging := True;
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseMove(Sender: TObject;
+  Shift: TShiftState; X, Y: Single);
+var
+  Pt: TPointF;
+begin
+  if FDragging then
+  begin
+    Pt := TControl(Sender).LocalToAbsolute(TPointF.Create(X, Y));
+    if Assigned(TControl(Sender).Scene) then
+      Pt := TControl(Sender).Scene.LocalToScreen(Pt);
+    Left := Left + Round(Pt.X - FDragStart.X);
+    Top := Top + Round(Pt.Y - FDragStart.Y);
+    FDragStart := Pt;
+  end;
+end;
+
+procedure TNewLocalTaskForm.HandleTitleMouseUp(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  if Button = TMouseButton.mbLeft then
+    FDragging := False;
 end;
 
 procedure TNewLocalTaskForm.CreateDynamicControls;
@@ -155,6 +209,10 @@ begin
   // 调整面板高度
   RectPanel.Height := RectPanel.Height + 85;
   LayoutContent.Height := LayoutContent.Height + 85;
+
+  // 同步扩展内容后，宿主窗体也要跟着增高，否则底部边框会被裁掉。
+  if ClientHeight < Round(LayoutContent.Height + 56) then
+    ClientHeight := Round(LayoutContent.Height + 56);
 end;
 
 procedure TNewLocalTaskForm.ComboSyncDirectionChange(Sender: TObject);
@@ -182,6 +240,9 @@ begin
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
+  RectPanel.Stroke.Kind := TBrushKind.Solid;
+  RectPanel.Stroke.Color := TAppTheme.Border;
+  RectPanel.Stroke.Thickness := 1;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
   
@@ -245,7 +306,7 @@ end;
 
 procedure TNewLocalTaskForm.InitializeUI;
 begin
-  LblTitle.Text := '🏠 ' + T('LocalTask.TitleNew');
+  LblTitle.Text := T('LocalTask.TitleNew');
   LblTaskName.Text := T('NewTask.TaskName');
   LblSourcePath.Text := T('NewTask.SourcePath');
   LblTargetPath.Text := T('NewTask.TargetPath');
@@ -295,7 +356,7 @@ begin
   ComboFileCategory.ItemIndex := AData.FileCategory;
   ComboSyncDirectionChange(nil); // 更新说明
   
-  LblTitle.Text := '🏠 ' + T('LocalTask.TitleEdit');
+  LblTitle.Text := T('LocalTask.TitleEdit');
   LblBtnCreate.Text := T('LocalTask.SaveChanges');
 end;
 

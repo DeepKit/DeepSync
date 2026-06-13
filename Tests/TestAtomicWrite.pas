@@ -184,7 +184,7 @@ var
   FilePath, Content, ReadContent: string;
 begin
   FilePath := TPath.Combine(FTestDir, 'unicode.txt');
-  Content := '中文测试 日本語 한국어';
+  Content := '中文测试 日本�?한국�?;
   
   Assert.IsTrue(TAtomicWrite.WriteAllText(FilePath, Content));
   ReadContent := TFile.ReadAllText(FilePath, TEncoding.UTF8);

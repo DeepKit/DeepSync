@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  OmniSync i18n audit helper.
+  DeepSync i18n audit helper.
 
 .DESCRIPTION
   - Extracts i18n keys referenced via T('Section.Key') / TFmt('Section.Key', ...)
