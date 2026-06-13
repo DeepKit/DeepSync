@@ -1,4 +1,4 @@
-{ ============================================================================
+﻿{ ============================================================================
   uGlobalHotkeys - Global Hotkey Manager for DeepSync
   
   Description: Provides global hotkey registration using Windows API,

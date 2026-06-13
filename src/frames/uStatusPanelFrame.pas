@@ -1,4 +1,4 @@
-unit uStatusPanelFrame;
+﻿unit uStatusPanelFrame;
 
 interface
 

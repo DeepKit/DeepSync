@@ -1,4 +1,4 @@
-unit uNewLocalTaskForm;
+﻿unit uNewLocalTaskForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}

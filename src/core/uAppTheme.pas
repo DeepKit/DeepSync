@@ -1,4 +1,4 @@
-unit uAppTheme;
+﻿unit uAppTheme;
 
 {*******************************************************************************
   DeepSync - Application Theme Module

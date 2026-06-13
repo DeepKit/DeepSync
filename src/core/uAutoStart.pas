@@ -1,4 +1,4 @@
-unit uAutoStart;
+﻿unit uAutoStart;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}

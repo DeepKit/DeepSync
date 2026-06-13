@@ -1,4 +1,4 @@
-unit uScreenShareProtocol;
+﻿unit uScreenShareProtocol;
 
 interface
 

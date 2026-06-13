@@ -1,4 +1,4 @@
-unit uScreenCursorOverlay;
+﻿unit uScreenCursorOverlay;
 
 interface
 

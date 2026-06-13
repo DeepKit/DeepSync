@@ -1,4 +1,4 @@
-unit uQuickShareCrypto;
+﻿unit uQuickShareCrypto;
 
 {*******************************************************************************
   QuickShare End-to-End Encryption

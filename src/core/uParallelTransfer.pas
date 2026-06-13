@@ -1,4 +1,4 @@
-unit uParallelTransfer;
+﻿unit uParallelTransfer;
 
 {*******************************************************************************
   DeepSync - Parallel File Transfer

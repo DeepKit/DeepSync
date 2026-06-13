@@ -1,4 +1,4 @@
-unit uSyncScreenShare;
+﻿unit uSyncScreenShare;
 
 interface
 

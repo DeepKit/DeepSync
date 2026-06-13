@@ -1,4 +1,4 @@
-unit uAgentSupervisor;
+﻿unit uAgentSupervisor;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}

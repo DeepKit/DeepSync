@@ -1,4 +1,4 @@
-unit uStatusPanelForm;
+﻿unit uStatusPanelForm;
 
 interface
 

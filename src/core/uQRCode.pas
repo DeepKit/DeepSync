@@ -1,4 +1,4 @@
-{ ============================================================================
+﻿{ ============================================================================
   uQRCode - Simple QR Code Generator for DeepSync
   
   Description: Pure Delphi QR Code encoding implementation.

@@ -1,4 +1,4 @@
-unit uConnectionManager;
+﻿unit uConnectionManager;
 
 {*******************************************************************************
   DeepSync - Connection Manager

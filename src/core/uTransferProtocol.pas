@@ -1,4 +1,4 @@
-unit uTransferProtocol;
+﻿unit uTransferProtocol;
 
 {*******************************************************************************
   DeepSync - Transfer Protocol Definitions

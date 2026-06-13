@@ -1,4 +1,4 @@
-unit uS3SyncProvider;
+﻿unit uS3SyncProvider;
 
 {$WARN SYMBOL_PLATFORM OFF}
 

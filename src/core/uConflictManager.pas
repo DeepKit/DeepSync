@@ -1,4 +1,4 @@
-unit uConflictManager;
+﻿unit uConflictManager;
 
 {*******************************************************************************
   DeepSync - Conflict Manager

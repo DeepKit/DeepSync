@@ -1,4 +1,4 @@
-unit uDelayedDelete;
+﻿unit uDelayedDelete;
 
 interface
 

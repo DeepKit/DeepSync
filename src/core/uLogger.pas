@@ -1,4 +1,4 @@
-unit uLogger;
+﻿unit uLogger;
 
 interface
 
