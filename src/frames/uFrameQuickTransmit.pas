@@ -1,4 +1,4 @@
-unit uFrameQuickTransmit;
+﻿unit uFrameQuickTransmit;
 
 interface
 
@@ -152,7 +152,9 @@ var
 begin
   Dlg := TOpenDialog.Create(Self);
   try
-    Dlg.Title := 'Select files to send';
+    Dlg.Title := T('QuickShare.SelectFilesTitle');
+    if (Dlg.Title = '') or SameText(Dlg.Title, 'QuickShare.SelectFilesTitle') then
+      Dlg.Title := 'Select files to send';
     Dlg.Filter := 'All Files (*.*)|*.*';
     Dlg.Options := Dlg.Options + [TOpenOption.ofAllowMultiSelect];
 

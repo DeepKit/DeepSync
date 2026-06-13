@@ -1,4 +1,4 @@
-unit uFrameDeviceCard;
+﻿unit uFrameDeviceCard;
 
 interface
 
@@ -138,6 +138,7 @@ begin
 
   DeviceNameLabel.Text := ADeviceName;
   DeviceStatusLabel.Text := AStatus;
+  ApplyLocalizedText;  // Re-apply button texts for current i18n language
   UpdateUIState;
 end;
 

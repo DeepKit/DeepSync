@@ -1,14 +1,14 @@
 ﻿unit TestStress;
 
 {*******************************************************************************
-  DeepSync - Stress Tests
+  OmniSync - Stress Tests
   
-  压力测试覆盖�?
+  压力测试覆盖：
   - 大规模小文件同步 (1000+ 文件)
-  - 大文件传�?(500MB+)
-  - 长时间运行稳定�?
+  - 大文件传输 (500MB+)
+  - 长时间运行稳定性
   - 并发连接压力
-  - 内存泄漏检�?
+  - 内存泄漏检测
   
   Phase 10.3.2 实现
 *******************************************************************************}
@@ -24,7 +24,7 @@ uses
 
 type
   /// <summary>
-  /// 测试工具�?- 生成测试数据
+  /// 测试工具类 - 生成测试数据
   /// </summary>
   TStressTestHelper = class
   public
@@ -76,7 +76,7 @@ type
   end;
   
   /// <summary>
-  /// 大文件传输测�?- 500MB+
+  /// 大文件传输测试 - 500MB+
   /// </summary>
   [TestFixture]
   TTestLargeFileTransfer = class
@@ -221,7 +221,7 @@ uses
 class function TStressTestHelper.CreateTempDir(const APrefix: string): string;
 begin
   Result := TPath.Combine(TPath.GetTempPath, 
-    'DeepSync_Stress_' + APrefix + '_' + TGUID.NewGuid.ToString);
+    'OmniSync_Stress_' + APrefix + '_' + TGUID.NewGuid.ToString);
   ForceDirectories(Result);
 end;
 
@@ -353,7 +353,7 @@ var
 begin
   FStopwatch := TStopwatch.StartNew;
   
-  // 创建 100 �?1KB-10KB 的小文件
+  // 创建 100 个 1KB-10KB 的小文件
   TStressTestHelper.CreateRandomFiles(FSourceDir, 100, 1024, 10 * 1024);
   
   FStopwatch.Stop;
@@ -402,7 +402,7 @@ procedure TTestMassFileSync.Test_FileEnumeration_Performance;
 var
   Files: TStringDynArray;
 begin
-  // 先创建文�?
+  // 先创建文件
   TStressTestHelper.CreateRandomFiles(FSourceDir, 200, 100, 500);
   
   FStopwatch := TStopwatch.StartNew;
@@ -430,7 +430,7 @@ begin
   
   FStopwatch := TStopwatch.StartNew;
   
-  // 计算 1000 �?CRC32
+  // 计算 1000 次 CRC32
   for var I := 1 to 1000 do
   begin
     CRC := CalcCRC32(Data);
@@ -453,7 +453,7 @@ begin
   try
     FStopwatch := TStopwatch.StartNew;
     
-    // 生成 10000 �?Transfer ID
+    // 生成 10000 个 Transfer ID
     for var I := 1 to 10000 do
     begin
       ID := GenerateTransferID;
@@ -605,7 +605,7 @@ var
   TotalChunks: Integer;
   ResumeFile: string;
 begin
-  // 模拟 500MB 文件�?MB 分块 = 500 个分�?
+  // 模拟 500MB 文件，1MB 分块 = 500 个分块
   TotalChunks := 500;
   ResumeFile := TPath.Combine(FTempDir, 'test.osresum');
   
@@ -613,14 +613,14 @@ begin
   try
     FStopwatch := TStopwatch.StartNew;
     
-    // 设置一半分块完�?
+    // 设置一半分块完成
     for var I := 0 to TotalChunks div 2 - 1 do
       Bitmap.SetCompleted(I);
     
-    // 保存到文�?
+    // 保存到文件
     Bitmap.SaveToFile(ResumeFile);
     
-    // 清空并重新加�?
+    // 清空并重新加载
     Bitmap.Clear;
     Bitmap.LoadFromFile(ResumeFile);
     
@@ -643,7 +643,7 @@ var
   ThreadCount: Integer;
   RangeSize: Int64;
 begin
-  // 测试不同文件大小的分块计�?
+  // 测试不同文件大小的分块计算
   for var TestSize := 1 to 10 do
   begin
     FileSize := TestSize * 100 * 1024 * 1024; // 100MB - 1GB
@@ -680,7 +680,7 @@ var
 begin
   Manager := TConnectionManager.Create;
   try
-    // 注册 100 个设�?
+    // 注册 100 个设备
     for var I := 1 to 100 do
     begin
       DevInfo.DeviceID := Format('DEVICE-%03d', [I]);
@@ -763,7 +763,7 @@ begin
       Threads[I].Start;
     end;
     
-    // 等待所有线程完�?
+    // 等待所有线程完成
     for var I := 0 to 9 do
     begin
       Threads[I].WaitFor;
@@ -788,7 +788,7 @@ begin
   Lock := TCriticalSection.Create;
   Event := TEvent.Create(nil, True, False, '');
   try
-    // 启动 50 个任�?
+    // 启动 50 个任务
     for var I := 1 to 50 do
     begin
       Lock.Enter;
@@ -815,7 +815,7 @@ begin
       ).Start;
     end;
     
-    // 等待所有任务完�?
+    // 等待所有任务完成
     Event.WaitFor(10000);
     
     Assert.AreEqual(50, Counter, 'All 50 tasks should complete');
@@ -856,7 +856,7 @@ begin
   
   Bitmaps := TObjectList<TChunkBitmap>.Create(True);
   try
-    // 创建 100 个大位图（每�?10000 块）
+    // 创建 100 个大位图（每个 10000 块）
     for var I := 1 to 100 do
       Bitmaps.Add(TChunkBitmap.Create(10000));
     
@@ -878,7 +878,7 @@ var
 begin
   MemBefore := GetCurrentMemoryUsage;
   
-  // 创建和销�?1000 �?
+  // 创建和销毁 1000 次
   for var I := 1 to 1000 do
   begin
     Task := TTransferTask.Create;
@@ -889,7 +889,7 @@ begin
   
   MemAfter := GetCurrentMemoryUsage;
   
-  // 内存应该基本不增�?(允许 1MB 误差)
+  // 内存应该基本不增长 (允许 1MB 误差)
   Assert.IsTrue(Abs(MemAfter - MemBefore) < 1024 * 1024, 
     Format('Memory should not leak, diff: %.2fKB', 
       [(MemAfter - MemBefore) / 1024]));
@@ -902,7 +902,7 @@ var
 begin
   MemBefore := GetCurrentMemoryUsage;
   
-  // 分配和释放大数组 100 �?
+  // 分配和释放大数组 100 次
   for var I := 1 to 100 do
   begin
     SetLength(Data, 10 * 1024 * 1024); // 10MB
@@ -914,7 +914,7 @@ begin
   
   MemAfter := GetCurrentMemoryUsage;
   
-  // 内存应该被回�?
+  // 内存应该被回收
   Assert.IsTrue(Abs(MemAfter - MemBefore) < 20 * 1024 * 1024, 
     Format('Memory should be reclaimed, diff: %.2fMB', 
       [(MemAfter - MemBefore) / (1024 * 1024)]));
@@ -943,7 +943,7 @@ begin
     List.Free;
   end;
   
-  // 检查内存释�?
+  // 检查内存释放
   Assert.IsTrue(MemAfter <= MemBefore + 1024 * 1024,
     Format('StringList memory released (before=%d, after=%d)', [MemBefore, MemAfter]));
 end;
@@ -953,7 +953,7 @@ end;
 procedure TTestQuickShareStress.Setup;
 begin
   FTempDir := TStressTestHelper.CreateTempDir('QuickShare');
-  // 禁用后台线程以避免测试中的竞争条�?
+  // 禁用后台线程以避免测试中的竞争条件
   FManager := TQuickShareManager.Create(FTempDir, False);
   FManager.ClearHistory;
 end;
@@ -966,7 +966,7 @@ end;
 
 procedure TTestQuickShareStress.Test_SendMultipleTexts;
 begin
-  // 发�?50 条文�?
+  // 发送 50 条文本
   for var I := 1 to 50 do
   begin
     FManager.SendText(
@@ -975,7 +975,7 @@ begin
     );
   end;
   
-  // 检查发送队�?
+  // 检查发送队列
   Assert.IsTrue(FManager.GetQueueCount >= 0, 'Queue count should be valid');
 end;
 
@@ -983,7 +983,7 @@ procedure TTestQuickShareStress.Test_QueueStress;
 var
   Items: TArray<TQuickShareItem>;
 begin
-  // 快速添�?100 个文本到队列
+  // 快速添加 100 个文本到队列
   for var I := 1 to 100 do
   begin
     FManager.SendText(Format('Message %d', [I]));
@@ -995,7 +995,7 @@ end;
 
 procedure TTestQuickShareStress.Test_HistoryCleanup;
 begin
-  // 添加一些项�?
+  // 添加一些项目
   for var I := 1 to 20 do
     FManager.SendText(Format('Text %d', [I]));
   
@@ -1024,7 +1024,7 @@ var
   FileName: string;
   Content: string;
 begin
-  // 批量文件创建和读�?
+  // 批量文件创建和读取
   for I := 1 to 100 do
   begin
     FileName := TPath.Combine(FTempDir, Format('file_%03d.txt', [I]));

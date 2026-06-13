@@ -1,4 +1,4 @@
-unit uCloudPathBrowserForm;
+﻿unit uCloudPathBrowserForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -83,7 +83,9 @@ begin
   LblPath := TLabel.Create(Self);
   LblPath.Parent := RectPanel;
   LblPath.Position.X := 16; LblPath.Position.Y := 40;
-  LblPath.Text := '/';
+  LblPath.Text := T('CloudPathBrowser.RootPath');
+  if (LblPath.Text = '') or SameText(LblPath.Text, 'CloudPathBrowser.RootPath') then
+    LblPath.Text := '/';
 
   List := TListBox.Create(Self);
   List.Parent := RectPanel;

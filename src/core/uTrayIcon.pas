@@ -1,4 +1,4 @@
-unit uTrayIcon;
+﻿unit uTrayIcon;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -7,7 +7,7 @@ interface
 
 {$IFDEF MSWINDOWS}
 uses
-  System.SysUtils, System.Classes,
+  System.SysUtils, System.Classes, System.IOUtils,
   Winapi.Windows, Winapi.Messages, Winapi.ShellAPI,
   FMX.Forms, FMX.Platform.Win,
   DeepBase.i18n;
@@ -57,6 +57,7 @@ type
     procedure Hide;
     procedure UpdateTooltip(const AText: string);
     procedure ShowBalloon(const ATitle, AText: string; AInfoFlags: DWORD = NIIF_INFO);
+    procedure RefreshTrayMenu;
     
     property Visible: Boolean read FVisible;
     property OnClick: TNotifyEvent read FOnClick write FOnClick;
@@ -93,8 +94,8 @@ begin
         if Assigned(TrayIconInstance) then
           TrayIconInstance.RefreshTooltip;
       NIN_SELECT, NIN_KEYSELECT, WM_LBUTTONUP:
-        if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnClick) then
-          TrayIconInstance.FOnClick(TrayIconInstance);
+        if Assigned(TrayIconInstance) then
+          TrayIconInstance.ShowTrayMenu;
       WM_LBUTTONDBLCLK:
         if Assigned(TrayIconInstance) and Assigned(TrayIconInstance.FOnDblClick) then
           TrayIconInstance.FOnDblClick(TrayIconInstance);
@@ -185,17 +186,93 @@ begin
   inherited;
 end;
 
+procedure TTrayIcon.RefreshTrayMenu;
+begin
+  // Rebuild the menu so all string captions reflect the current i18n language.
+  DestroyTrayMenu;
+  CreateTrayMenu;
+end;
+
+function Tr(const AKey, ADefault: string): string;
+begin
+  Result := T(AKey);
+  if (Result = '') or SameText(Result, AKey) then
+    Result := ADefault;
+end;
+
+// Read the cached language code written by MainForm.ApplyLocalizedText.
+// This is a tiny INI file at <ExeDir>\lang.ini that is updated whenever
+// the UI language changes. The tray menu reads it instead of relying on
+// the DeepBase i18n callback (which may not be initialized yet when the
+// tray icon is first shown).
+function ReadTrayLanguageCode: string;
+var
+  Path: string;
+  Lines: TStringList;
+begin
+  Result := '';
+  try
+    Path := TPath.Combine(ExtractFilePath(ParamStr(0)), 'lang.ini');
+    if TFile.Exists(Path) then
+    begin
+      Lines := TStringList.Create;
+      try
+        Lines.LoadFromFile(Path, TEncoding.UTF8);
+        Result := Trim(Lines.Values['Lang']);
+      finally
+        Lines.Free;
+      end;
+    end;
+  except
+    Result := '';
+  end;
+end;
+
+// Fallback translations for tray menu when DeepBase T() is not yet available.
+function TrayMenuText(const AKey, AFallbackEn: string): string;
+var
+  Lang: string;
+  TResult: string;
+begin
+  // First, prefer lang.ini which is always up-to-date when ApplyLocalizedText ran.
+  Lang := ReadTrayLanguageCode;
+  if SameText(Lang, 'zh-CN') then
+  begin
+    if SameText(AKey, 'Tray.ShowMainWindow') then Exit('显示主窗口');
+    if SameText(AKey, 'Tray.StartAllTasks')  then Exit('启动所有任务');
+    if SameText(AKey, 'Tray.PauseAllTasks')  then Exit('暂停所有任务');
+    if SameText(AKey, 'Tray.Exit')           then Exit('退出');
+  end;
+
+  // Then try DeepBase T() — if it returns a real translation, use it.
+  TResult := T(AKey);
+  if (TResult <> '') and not SameText(TResult, AKey) then
+    Exit(TResult);
+
+  // Otherwise fallback to English.
+  Result := AFallbackEn;
+end;
+
 procedure TTrayIcon.CreateTrayMenu;
+var
+  ShowText: string;
+  StartText: string;
+  PauseText: string;
+  ExitText: string;
 begin
   FPopupMenu := Winapi.Windows.CreatePopupMenu;
   if FPopupMenu <> 0 then
   begin
-    AppendMenu(FPopupMenu, MF_STRING, IDM_SHOW, PChar(T('Tray.ShowMainWindow')));
+    ShowText  := TrayMenuText('Tray.ShowMainWindow', 'Show Main Window');
+    StartText := TrayMenuText('Tray.StartAllTasks', 'Start All Tasks');
+    PauseText := TrayMenuText('Tray.PauseAllTasks', 'Pause All Tasks');
+    ExitText  := TrayMenuText('Tray.Exit', 'Exit');
+    AppendMenu(FPopupMenu, MF_STRING, IDM_SHOW, PChar(ShowText));
     AppendMenu(FPopupMenu, MF_SEPARATOR, IDM_SEPARATOR, nil);
-    AppendMenu(FPopupMenu, MF_STRING, IDM_START_ALL, PChar(T('Tray.StartAllTasks')));
-    AppendMenu(FPopupMenu, MF_STRING, IDM_PAUSE_ALL, PChar(T('Tray.PauseAllTasks')));
+    AppendMenu(FPopupMenu, MF_STRING, IDM_START_ALL, PChar(StartText));
+    AppendMenu(FPopupMenu, MF_STRING, IDM_PAUSE_ALL, PChar(PauseText));
     AppendMenu(FPopupMenu, MF_SEPARATOR, IDM_SEPARATOR, nil);
-    AppendMenu(FPopupMenu, MF_STRING, IDM_EXIT, PChar(T('Tray.Exit')));
+    AppendMenu(FPopupMenu, MF_STRING, IDM_EXIT, PChar(ExitText));
   end;
 end;
 
@@ -245,14 +322,24 @@ end;
 procedure TTrayIcon.ShowTrayMenu;
 var
   Pt: TPoint;
+  Cmd: Integer;
 begin
+  DestroyTrayMenu;
+  CreateTrayMenu;
   if FPopupMenu = 0 then Exit;
-  
+
   GetCursorPos(Pt);
   SetForegroundWindow(FHandle);
-  TrackPopupMenu(FPopupMenu, TPM_RIGHTALIGN or TPM_BOTTOMALIGN,
-    Pt.X, Pt.Y, 0, FHandle, nil);
+  // TPM_RETURNCMD makes TrackPopupMenu return the command ID directly
+  // instead of posting WM_COMMAND.  We dispatch it ourselves because
+  // FMX's window proc can swallow the automatic WM_COMMAND.
+  Cmd := Integer(TrackPopupMenu(FPopupMenu,
+    TPM_RIGHTALIGN or TPM_BOTTOMALIGN or TPM_NONOTIFY or TPM_RETURNCMD,
+    Pt.X, Pt.Y, 0, FHandle, nil));
   PostMessage(FHandle, WM_NULL, 0, 0);
+
+  if Cmd <> 0 then
+    SendMessage(FHandle, WM_COMMAND, MakeWParam(Cmd, 0), 0);
 end;
 
 procedure TTrayIcon.Show;

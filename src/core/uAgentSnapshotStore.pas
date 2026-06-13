@@ -1,4 +1,4 @@
-unit uAgentSnapshotStore;
+﻿unit uAgentSnapshotStore;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -200,6 +200,12 @@ begin
   end
   else
     Result.ExecSQL('PRAGMA query_only = ON');
+
+  // DeepBase.DoQry prepared-statement pooling is a process-wide toggle.
+// uSyncDatabase.Connect previously disabled it globally, which broke
+// UniDbExec / UniDbSelect here.  Ensure pooling stays enabled for the
+// lifetime of this process — do NOT call UniDbClearPreparedStatements
+// here as it would race with other threads that hold valid pooled defs.
 end;
 
 procedure TAgentSnapshotStore.EnsureSchema(AConnection: TFDConnection);

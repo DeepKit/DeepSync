@@ -1,4 +1,4 @@
-unit uSyncthingAPI;
+﻿unit uSyncthingAPI;
 
 interface
 
@@ -1348,6 +1348,8 @@ var
   I: Integer;
   Device: TSTDevice;
   Doc: IXMLDocument;
+  ConnectionsJson: TJSONObject;
+  DevConn: TJSONObject;
 begin
   FLock.Enter;
   try
@@ -1371,6 +1373,32 @@ begin
       else
         raise;
     end;
+
+    // Update live connection state for each device from /rest/system/connections
+    try
+      Response := DoGet('/rest/system/connections');
+      ConnectionsJson := TJSONObject.ParseJSONValue(Response) as TJSONObject;
+      try
+        if Assigned(ConnectionsJson) then
+        begin
+          for Device in FDevices do
+          begin
+            DevConn := ConnectionsJson.GetValue<TJSONObject>('connections.' + Device.DeviceID);
+            if Assigned(DevConn) then
+            begin
+              Device.Connected := DevConn.GetValue<Boolean>('connected', False);
+              if Device.Connected then
+                Device.ConnectionState := csConnected;
+            end;
+          end;
+        end;
+      finally
+        ConnectionsJson.Free;
+      end;
+    except
+      // Non-fatal: connection state is best-effort, not critical
+    end;
+
     Result := FDevices;
   finally
     FLock.Leave;

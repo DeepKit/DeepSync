@@ -1,4 +1,4 @@
-unit uStoragePaths;
+﻿unit uStoragePaths;
 
 interface
 
@@ -94,10 +94,10 @@ begin
     BasePath := GetDeepBaseRootPath;
 
   var LastSegment := ExtractFileName(ExcludeTrailingPathDelimiter(BasePath));
-  Result := if SameText(LastSegment, 'data') then
-    BasePath
+  if SameText(LastSegment, 'data') then
+    Result := BasePath
   else
-    NormalizeDirectoryPath(TPath.Combine(BasePath, 'data'));
+    Result := NormalizeDirectoryPath(TPath.Combine(BasePath, 'data'));
 end;
 
 function EnsureDataDirectory(const ABasePath: string): string;
@@ -114,10 +114,10 @@ begin
   if Value = '' then
     Exit('');
 
-  Result := if TPath.IsPathRooted(Value) then
-    TPath.GetFullPath(Value)
+  if TPath.IsPathRooted(Value) then
+    Result := TPath.GetFullPath(Value)
   else
-    TPath.Combine(GetDeepBaseRootPath(AAutoInitialize), Value);
+    Result := TPath.Combine(GetDeepBaseRootPath(AAutoInitialize), Value);
 end;
 
 function GetManagedSyncthingConfigPath(

@@ -1,4 +1,4 @@
-unit uSyncDatabase;
+﻿unit uSyncDatabase;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -522,10 +522,14 @@ begin
       FConnection.Connected := True;
       
       // DeepSync creates short-lived SQLite connections in tests and worker flows.
-      // Disable global DoQry prepared pooling to avoid reusing stale pooled queries
-      // after a previous connection object has been destroyed.
-      UniDbSetPreparedStatementPooling(False);
-      UniDbClearPreparedStatements;
+      // When those connections are destroyed, DoQry's global prepared-statement
+      // cache may reference stale freed-connection handles.
+      // However, TSyncDatabase uses a SINGLE long-lived connection (FConnection),
+      // so stale handles are not a concern here.
+      // IMPORTANT: Do NOT call UniDbSetPreparedStatementPooling(False) or
+      // UniDbClearPreparedStatements here — both are process-wide global
+      // operations that would break uAgentSnapshotStore running in the same
+      // agent process.
 
       FQuery.Connection := FConnection;
       

@@ -1,4 +1,4 @@
-unit uAgentHost;
+﻿unit uAgentHost;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -871,7 +871,12 @@ begin
         DevicePayload := nil;
         StatusPayload := BuildSyncthingStatusPayload;
         StatusDetail := Trim(TOmniIPC.GetString(StatusPayload, 'detail', ''));
-        if StatusDetail <> '' then
+        // If the API is connected, we can query devices even when there is
+        // a diagnostic detail string (e.g. "syncthing.exe not found" while
+        // the user runs syncthing from a different path).
+        if (StatusDetail <> '') and
+           (not (Assigned(FTaskManager.SyncthingAPI) and
+                 FTaskManager.SyncthingAPI.Connected)) then
         begin
           DevicePayload := TJSONObject.Create;
           DevicePayload.AddPair('items', TJSONArray.Create);

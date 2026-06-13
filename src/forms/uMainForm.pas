@@ -1,4 +1,4 @@
-unit uMainForm;
+﻿unit uMainForm;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -23,7 +23,9 @@ uses
   FMX.Ani,
   uNewLocalTaskForm,
   uAgentSupervisor,
-  uAgentSnapshotStore
+  uAgentSnapshotStore,
+  DeepBase.AutoFix,
+  DeepBase.AutoFix.ScenarioRunner
   {$IFDEF MSWINDOWS}
   , uTrayIcon
   {$ENDIF};
@@ -67,8 +69,6 @@ type
     LblBtnExportLog: TLabel;
     LogRect: TRectangle;
     MemoLog: TMemo;
-    StatusBar: TLayout;
-    LblStatusInfo: TLabel;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure FormClose(Sender: TObject; var Action: TCloseAction);
@@ -179,6 +179,8 @@ type
     FDeviceCardMap: TDictionary<string, TFrameDeviceCard>;
     FDeviceListItemMap: TDictionary<string, TListBoxItem>;
     FOnlineDeviceCount: Integer;
+    StatusBar: TLayout;
+    LblStatusInfo: TLabel;
     {$IFDEF MSWINDOWS}
     FTrayIcon: TTrayIcon;
     {$ENDIF}
@@ -908,6 +910,13 @@ begin
   QueueStartupAutoInitialization;
   AppendStartupTrace('FormCreate end');
   QueueDeferredLanguageInitialization;
+
+  AutoFix.NotifyShellShown;
+  if AutoFix.Active then
+  begin
+    TAutoFixScenarioRunner.RegisterScenario('smoke', procedure begin end);
+    TAutoFixScenarioRunner.Run;
+  end;
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
@@ -1013,6 +1022,22 @@ begin
 
   SetConfig('UI.Language', Lang);
   SetConfig('App.Language', Lang);
+
+  // Write lang.ini for tray icon (which may not have DeepBase callback ready)
+  try
+    var LangIni := TStringList.Create;
+    try
+      LangIni.Values['Lang'] := Lang;
+      LangIni.SaveToFile(
+        System.IOUtils.TPath.Combine(ExtractFilePath(ParamStr(0)), 'lang.ini'),
+        TEncoding.UTF8);
+    finally
+      LangIni.Free;
+    end;
+  except
+    // Non-critical — ignore
+  end;
+
   RefreshRuntimeState := not SameText(Trim(UB.I18n.CurrentLanguage), Lang);
   if RefreshRuntimeState then
     UB.I18n.CurrentLanguage := Lang;
@@ -2354,6 +2379,10 @@ begin
     UpdateSelfStatus;
     UpdateStatusBar;
   end;
+  {$IFDEF MSWINDOWS}
+  if Assigned(FTrayIcon) then
+    FTrayIcon.RefreshTrayMenu;
+  {$ENDIF}
 end;
 
 procedure TMainForm.ConfigureTopBar;
@@ -4445,7 +4474,7 @@ begin
   StatusLabel.Parent := Bg;
   StatusLabel.Position.X := 206;
   StatusLabel.Position.Y := 6;
-  StatusLabel.Width := 190;
+  StatusLabel.Width := 250;
   StatusLabel.Height := 14;
   StatusLabel.StyledSettings := [];
   StatusLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
@@ -4465,6 +4494,8 @@ begin
   StatusLabel.Hint := StatusText;
   StatusLabel.ShowHint := True;
   StatusLabel.HitTest := False;
+  StatusLabel.AutoSize := False;
+  StatusLabel.TextSettings.Trimming := TTextTrimming.None;
 
   ButtonLayout := TLayout.Create(Item);
   ButtonLayout.Parent := Bg;
@@ -4808,7 +4839,7 @@ begin
   StatusLabel.Name := 'LblRemoteTaskStatus';
   StatusLabel.Position.X := 206;
   StatusLabel.Position.Y := 6;
-  StatusLabel.Width := 190;
+  StatusLabel.Width := 250;
   StatusLabel.Height := 14;
   StatusLabel.StyledSettings := [];
   StatusLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
@@ -4824,6 +4855,8 @@ begin
   StatusText := GetTaskStatusText(ATask) + ' | ' + GetTaskLastSyncText(ATask);
   StatusLabel.Text := StatusText;
   StatusLabel.HitTest := False;
+  StatusLabel.AutoSize := False;
+  StatusLabel.TextSettings.Trimming := TTextTrimming.None;
 
   ButtonLayout := TLayout.Create(Item);
   ButtonLayout.Parent := Bg;
