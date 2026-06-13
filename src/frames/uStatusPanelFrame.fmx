@@ -1,4 +1,4 @@
-object StatusPanelFrame: TStatusPanelFrame
+﻿object StatusPanelFrame: TStatusPanelFrame
   Size.Width = 200.000000000000000000
   Size.Height = 420.000000000000000000
   Size.PlatformDefault = False

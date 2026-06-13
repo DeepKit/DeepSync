@@ -1,4 +1,4 @@
-object FrameOverlayBase: TFrameOverlayBase
+﻿object FrameOverlayBase: TFrameOverlayBase
   Align = Client
   Size.Width = 900.000000000000000000
   Size.Height = 600.000000000000000000

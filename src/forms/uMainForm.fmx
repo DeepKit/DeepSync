@@ -13,54 +13,54 @@ object MainForm: TMainForm
   DesignerMasterStyle = 0
   object LayoutRoot: TLayout
     Align = Client
-    Size.Width = 900.000000000000000000
-    Size.Height = 600.000000000000000000
+    Size.Width = 900.00000000000000000
+    Size.Height = 600.00000000000000000
     Size.PlatformDefault = False
     TabOrder = 0
     object RectBackground: TRectangle
       Align = Client
       Fill.Color = x00F8FAFC
-      Size.Width = 900.000000000000000000
-      Size.Height = 355.000000000000000000
+      Size.Width = 900.00000000000000000
+      Size.Height = 355.00000000000000000
       Size.PlatformDefault = False
       Stroke.Kind = None
     end
     object LayoutTopBar: TLayout
       Align = Top
-      Size.Width = 900.000000000000000000
-      Size.Height = 60.000000000000000000
+      Size.Width = 900.00000000000000000
+      Size.Height = 60.00000000000000000
       Size.PlatformDefault = False
       object HeaderRect: TRectangle
         Align = Client
         Fill.Color = claWhite
-        Size.Width = 900.000000000000000000
-        Size.Height = 60.000000000000000000
+        Size.Width = 900.00000000000000000
+        Size.Height = 60.00000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
         object HeaderShadow: TShadowEffect
-          Distance = 2.000000000000000000
-          Direction = 90.000000000000000000
-          Softness = 0.300000011920929000
-          Opacity = 0.079999998211860660
+          Distance = 2.00000000000000000
+          Direction = 90.00000000000000000
+          Softness = 0.30000001192092900
+          Opacity = 0.07999999821186066
           ShadowColor = claBlack
         end
         object LblLogo: TLabel
           Align = Left
-          Margins.Left = 20.000000000000000000
-          Position.X = 20.000000000000000000
-          Size.Width = 150.000000000000000000
-          Size.Height = 60.000000000000000000
+          Margins.Left = 20.00000000000000000
+          Position.X = 20.00000000000000000
+          Size.Width = 150.00000000000000000
+          Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.Font.Size = 20.000000000000000000
+          TextSettings.Font.Size = 20.00000000000000000
           Text = 'DeepSync'
         end
         object LblSelfStatus: TLabel
           Align = Left
-          Margins.Left = 10.000000000000000000
-          Position.X = 180.000000000000000000
-          Size.Width = 200.000000000000000000
-          Size.Height = 60.000000000000000000
+          Margins.Left = 10.00000000000000000
+          Position.X = 180.00000000000000000
+          Size.Width = 200.00000000000000000
+          Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           TextSettings.Font.Family = 'Segoe UI'
           TextSettings.FontColor = claSlategray
@@ -68,51 +68,48 @@ object MainForm: TMainForm
         end
         object BtnAddDevice: TButton
           Align = Right
-          Margins.Right = 10.000000000000000000
-          Position.X = 740.000000000000000000
-          Size.Width = 40.000000000000000000
-          Size.Height = 60.000000000000000000
+          Margins.Right = 10.00000000000000000
+          Position.X = 740.00000000000000000
+          Size.Width = 40.00000000000000000
+          Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           Text = '+'
-          TextSettings.Trimming = None
         end
         object BtnWebDrop: TButton
           Align = Right
-          Margins.Right = 10.000000000000000000
-          Position.X = 790.000000000000000000
-          Size.Width = 40.000000000000000000
-          Size.Height = 60.000000000000000000
+          Margins.Right = 10.00000000000000000
+          Position.X = 790.00000000000000000
+          Size.Width = 40.00000000000000000
+          Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           Text = 'QR'
-          TextSettings.Trimming = None
         end
         object BtnSettings: TButton
           Align = Right
-          Margins.Right = 20.000000000000000000
-          Position.X = 840.000000000000000000
-          Size.Width = 40.000000000000000000
-          Size.Height = 60.000000000000000000
+          Margins.Right = 20.00000000000000000
+          Position.X = 840.00000000000000000
+          Size.Width = 40.00000000000000000
+          Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           Text = 'Cfg'
-          TextSettings.Trimming = None
         end
       end
     end
     object ScrollBoxDeviceFlow: TVertScrollBox
       Align = Client
-      Margins.Left = 20.000000000000000000
-      Margins.Top = 20.000000000000000000
-      Margins.Right = 20.000000000000000000
-      Margins.Bottom = 20.000000000000000000
-      Size.Width = 860.000000000000000000
-      Size.Height = 315.000000000000000000
+      Margins.Left = 20.00000000000000000
+      Margins.Top = 20.00000000000000000
+      Margins.Right = 20.00000000000000000
+      Margins.Bottom = 20.00000000000000000
+      Size.Width = 860.00000000000000000
+      Size.Height = 315.00000000000000000
       Size.PlatformDefault = False
-      Viewport.Width = 844.000000000000000000
-      Viewport.Height = 315.000000000000000000
+      Viewport.Width = 844.00000000000000000
+      Viewport.Height = 315.00000000000000000
       object FlowLayoutCards: TFlowLayout
         Align = Top
-        Size.Width = 844.000000000000000000
-        Size.Height = 1000.000000000000000000
+        Size.Width = 844.00000000000000000
+        Size.Height = 1000.00000000000000000
         Size.PlatformDefault = False
         TabOrder = 0
         Justify = Left
@@ -122,69 +119,69 @@ object MainForm: TMainForm
     end
     object OverlayRegion: TLayout
       Align = Client
-      Size.Width = 900.000000000000000000
-      Size.Height = 580.000000000000000000
+      Size.Width = 900.00000000000000000
+      Size.Height = 580.00000000000000000
       Size.PlatformDefault = False
       Visible = False
     end
     object LayoutLog: TLayout
       Align = Bottom
-      Margins.Left = 20.000000000000000000
-      Margins.Right = 20.000000000000000000
-      Margins.Bottom = 20.000000000000000000
-      Position.X = 20.000000000000000000
-      Position.Y = 415.000000000000000000
-      Size.Width = 860.000000000000000000
-      Size.Height = 165.000000000000000000
+      Margins.Left = 20.00000000000000000
+      Margins.Right = 20.00000000000000000
+      Margins.Bottom = 20.00000000000000000
+      Position.X = 20.00000000000000000
+      Position.Y = 415.00000000000000000
+      Size.Width = 860.00000000000000000
+      Size.Height = 165.00000000000000000
       Size.PlatformDefault = False
       object LogPanel: TRectangle
         Align = Client
         Fill.Color = claWhite
-        Size.Width = 860.000000000000000000
-        Size.Height = 165.000000000000000000
+        Size.Width = 860.00000000000000000
+        Size.Height = 165.00000000000000000
         Size.PlatformDefault = False
         Stroke.Kind = None
-        XRadius = 12.000000000000000000
-        YRadius = 12.000000000000000000
+        XRadius = 12.00000000000000000
+        YRadius = 12.00000000000000000
         object LogPanelShadow: TShadowEffect
-          Distance = 2.000000000000000000
-          Direction = 90.000000000000000000
-          Softness = 0.300000011920929000
-          Opacity = 0.079999998211860660
+          Distance = 2.00000000000000000
+          Direction = 90.00000000000000000
+          Softness = 0.30000001192092900
+          Opacity = 0.07999999821186066
           ShadowColor = claBlack
         end
         object LblLogTitle: TLabel
           StyledSettings = []
-          Position.X = 20.000000000000000000
-          Position.Y = 15.000000000000000000
-          Size.Width = 150.000000000000000000
-          Size.Height = 20.000000000000000000
+          Position.X = 20.00000000000000000
+          Position.Y = 15.00000000000000000
+          Size.Width = 150.00000000000000000
+          Size.Height = 20.00000000000000000
           Size.PlatformDefault = False
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.Font.Size = 15.000000000000000000
+          TextSettings.Font.Size = 15.00000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
           TextSettings.FontColor = xFF0F172A
           Text = 'Realtime Log'
         end
         object BtnClearLog: TRectangle
           Fill.Color = x00F1F5F9
-          Position.X = 510.000000000000000000
-          Position.Y = 12.000000000000000000
-          Size.Width = 50.000000000000000000
-          Size.Height = 24.000000000000000000
+          Position.X = 510.00000000000000000
+          Position.Y = 12.00000000000000000
+          Size.Width = 50.00000000000000000
+          Size.Height = 24.00000000000000000
           Size.PlatformDefault = False
           Stroke.Color = x00E2E8F0
-          XRadius = 5.000000000000000000
-          YRadius = 5.000000000000000000
+          XRadius = 5.00000000000000000
+          YRadius = 5.00000000000000000
           OnClick = BtnClearLogClick
           object LblBtnClearLog: TLabel
             Align = Client
             StyledSettings = []
-            Size.Width = 50.000000000000000000
-            Size.Height = 24.000000000000000000
+            Size.Width = 50.00000000000000000
+            Size.Height = 24.00000000000000000
             Size.PlatformDefault = False
             TextSettings.Font.Family = 'Segoe UI'
-            TextSettings.Font.Size = 10.000000000000000000
+            TextSettings.Font.Size = 10.00000000000000000
             TextSettings.FontColor = xFF64748B
             TextSettings.HorzAlign = Center
             Text = 'Clear'
@@ -192,23 +189,23 @@ object MainForm: TMainForm
         end
         object BtnExportLog: TRectangle
           Fill.Color = x00F1F5F9
-          Position.X = 570.000000000000000000
-          Position.Y = 12.000000000000000000
-          Size.Width = 50.000000000000000000
-          Size.Height = 24.000000000000000000
+          Position.X = 570.00000000000000000
+          Position.Y = 12.00000000000000000
+          Size.Width = 50.00000000000000000
+          Size.Height = 24.00000000000000000
           Size.PlatformDefault = False
           Stroke.Color = x00E2E8F0
-          XRadius = 5.000000000000000000
-          YRadius = 5.000000000000000000
+          XRadius = 5.00000000000000000
+          YRadius = 5.00000000000000000
           OnClick = BtnExportLogClick
           object LblBtnExportLog: TLabel
             Align = Client
             StyledSettings = []
-            Size.Width = 50.000000000000000000
-            Size.Height = 24.000000000000000000
+            Size.Width = 50.00000000000000000
+            Size.Height = 24.00000000000000000
             Size.PlatformDefault = False
             TextSettings.Font.Family = 'Segoe UI'
-            TextSettings.Font.Size = 10.000000000000000000
+            TextSettings.Font.Size = 10.00000000000000000
             TextSettings.FontColor = xFF64748B
             TextSettings.HorzAlign = Center
             Text = 'Export'
@@ -216,14 +213,14 @@ object MainForm: TMainForm
         end
         object LogRect: TRectangle
           Fill.Color = xFF0F172A
-          Position.X = 15.000000000000000000
-          Position.Y = 45.000000000000000000
-          Size.Width = 610.000000000000000000
-          Size.Height = 105.000000000000000000
+          Position.X = 15.00000000000000000
+          Position.Y = 45.00000000000000000
+          Size.Width = 610.00000000000000000
+          Size.Height = 105.00000000000000000
           Size.PlatformDefault = False
           Stroke.Kind = None
-          XRadius = 8.000000000000000000
-          YRadius = 8.000000000000000000
+          XRadius = 8.00000000000000000
+          YRadius = 8.00000000000000000
           object MemoLog: TMemo
             Touch.InteractiveGestures = [Pan, LongTap]
             DataDetectorTypes = []
@@ -232,15 +229,15 @@ object MainForm: TMainForm
             TextSettings.Font.Family = 'Consolas'
             TextSettings.FontColor = xFF22C55E
             Align = Client
-            Margins.Left = 10.000000000000000000
-            Margins.Top = 10.000000000000000000
-            Margins.Right = 10.000000000000000000
-            Margins.Bottom = 10.000000000000000000
-            Size.Width = 590.000000000000000000
-            Size.Height = 85.000000000000000000
+            Margins.Left = 10.00000000000000000
+            Margins.Top = 10.00000000000000000
+            Margins.Right = 10.00000000000000000
+            Margins.Bottom = 10.00000000000000000
+            Size.Width = 590.00000000000000000
+            Size.Height = 85.00000000000000000
             Size.PlatformDefault = False
-            Viewport.Width = 586.000000000000000000
-            Viewport.Height = 81.000000000000000000
+            Viewport.Width = 586.00000000000000000
+            Viewport.Height = 81.00000000000000000
           end
         end
       end
