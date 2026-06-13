@@ -5,6 +5,7 @@ program MockBehaviorRunner;
 uses
   System.SysUtils,
   FireDAC.ConsoleUI.Wait,
+  DeepBase.AIErrorHandler.Bootstrap,
   TestAgentIPC in 'TestAgentIPC.pas',
   TestSyncthingManagement in 'TestSyncthingManagement.pas',
   TestUIForms in 'TestUIForms.pas',
@@ -37,6 +38,7 @@ var
   AgentIPCFixture: TTestAgentIPC;
 begin
   ReportMemoryLeaksOnShutdown := False;
+  InstallAIErrorHandlerForTests;
   Failures := 0;
 
   UIFormsFixture := TTestUIForms.Create;

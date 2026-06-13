@@ -8,6 +8,9 @@ uses
   System.IOUtils,
   Winapi.Windows,
   DeepBase.Manager,
+  DeepBase.Persistence.Manager.FireDAC,
+  DeepBase.AIErrorHandler.Bootstrap,
+  DeepBase.AutoFix,
   uLogger in 'src\core\uLogger.pas',
   uAgentHost in 'src\agents\uAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
@@ -85,6 +88,13 @@ begin
 end;
 
 begin
+  InstallAIErrorHandler;
+  AutoFix.Install;
+  AutoFix.RegisterScenario('smoke',
+    procedure
+    begin
+      // smoke: verify AutoFix infrastructure is alive
+    end);
   try
     if not TryAcquireSingleInstance then
       Exit;
@@ -153,6 +163,10 @@ begin
     finally
       try
         TLogger.ReleaseInstance;
+      except
+      end;
+      try
+        UB.Finalize;
       except
       end;
       ReleaseSingleInstance;

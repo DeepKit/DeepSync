@@ -4,7 +4,8 @@ program BuildRunner;
 
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.DateUtils,
-  Winapi.Windows, Winapi.ShellAPI;
+  Winapi.Windows, Winapi.ShellAPI,
+  DeepBase.AIErrorHandler.Bootstrap;
 
 const
   TIMEOUT_SECONDS = 180;  // 3分钟超时
@@ -239,6 +240,7 @@ var
   Arg: string;
 begin
   try
+    InstallAIErrorHandler;
     // Parse arguments
     Mode := bmBoth;
     if ParamCount > 0 then

@@ -8,6 +8,7 @@ uses
   System.IOUtils,
   System.JSON,
   Winapi.Windows,
+  DeepBase.AIErrorHandler.Bootstrap,
   uOmniIPC in '..\src\core\uOmniIPC.pas',
   uNamedPipeJsonTransport in '..\src\core\uNamedPipeJsonTransport.pas';
 
@@ -461,6 +462,7 @@ end;
 
 begin
   try
+    InstallAIErrorHandlerForTests;
     Run;
   except
     on E: Exception do

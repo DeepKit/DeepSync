@@ -8,7 +8,10 @@ uses
   System.IOUtils,
   Winapi.Windows,
   DeepBase.Manager,
+  DeepBase.Persistence.Manager.FireDAC,
   DeepBase.Config,
+  DeepBase.AIErrorHandler.Bootstrap,
+  DeepBase.AutoFix,
   uScreenAgentHost in 'src\agents\uScreenAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
   uNamedPipeJsonTransport in 'src\core\uNamedPipeJsonTransport.pas',
@@ -71,6 +74,8 @@ begin
 end;
 
 begin
+  InstallAIErrorHandler;
+  AutoFix.Install;
   if not TryAcquireSingleInstance then
     Exit;
 
@@ -84,6 +89,11 @@ begin
     EnsureDataDirectory(UB.RootPath);
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
     Host := TScreenAgentHost.Create;
+    AutoFix.RegisterScenario('smoke',
+      procedure
+      begin
+        // smoke: verify AutoFix infrastructure is alive
+      end);
     try
       Host.Start;
       while not StopRequested and not Host.StopRequested do
@@ -94,7 +104,8 @@ begin
     finally
       Host.Free;
     end;
-  finally
-    ReleaseSingleInstance;
-  end;
+    finally
+      UB.Finalize;
+      ReleaseSingleInstance;
+    end;
 end.
