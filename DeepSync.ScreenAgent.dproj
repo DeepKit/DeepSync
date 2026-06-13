@@ -1,9 +1,10 @@
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{8D7C9B25-9A7E-4A0A-A7B4-0E19FBEC8402}</ProjectGuid>
         <ProjectVersion>20.4</ProjectVersion>
         <FrameworkType>None</FrameworkType>
         <MainSource>DeepSync.ScreenAgent.dpr</MainSource>
+        <Icon_MainIcon>DeepSyncScreen.ico</Icon_MainIcon>
         <Base>True</Base>
         <Config Condition="'$(Config)'==''">Debug</Config>
         <Platform Condition="'$(Platform)'==''">Win64</Platform>
@@ -39,7 +40,7 @@
         <DCC_DcuOutput>.\bin\$(Platform)\$(Config)</DCC_DcuOutput>
         <DCC_ExeOutput>.\bin\$(Platform)\$(Config)</DCC_ExeOutput>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\agents;D:\_Progs\02Business\DeepSync\src\forms;D:\_Progs\02Business\DeepSync\src\frames;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;D:\_Progs\02Business\DeepBase\Core;D:\_Progs\02Business\DeepBase\Persistence;D:\_Progs\02Business\DeepBase\Services;D:\_Progs\02Business\DeepBase\Features;D:\_Progs\02Business\DeepBase\FMX;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\agents;D:\_Progs\02Business\DeepSync\src\forms;D:\_Progs\02Business\DeepSync\src\frames;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;..\DeepBase\Core;..\DeepBase\Persistence;..\DeepBase\Services;..\DeepBase\Features;..\DeepBase\FMX;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>DeepSync_ScreenAgent</SanitizedProjectName>
         <VerInfo_IncludeVerInfo>false</VerInfo_IncludeVerInfo>
         <VerInfo_MajorVer>1</VerInfo_MajorVer>
@@ -100,6 +101,7 @@
                 <Platform value="Win64">True</Platform>
             </Platforms>
         </BorlandProject>
+    <ProjectFileVersion>12</ProjectFileVersion>
     </ProjectExtensions>
     <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
 </Project>
