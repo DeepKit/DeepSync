@@ -155,7 +155,7 @@ FROM products WHERE app_id = 'deepsync';
 2. 获取商品列表
    GET /dk/commerce/products?app_id=deepsync
    Auth: Bearer {token}
-   → [deep_sync_pro]
+   → [deepsync_pro]
 
 3. 创建订单
    POST /dk/commerce/orders

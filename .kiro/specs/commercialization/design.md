@@ -67,7 +67,7 @@
 **待改造**：
 - `DeepBase.Unlock`：当前全功能旁路，需恢复真实校验
 - `DeepBase.License`：当前离线自验证，需补在线刷新链路
-- 新增 `DeepBase.Licensing`：统一门面模块，三合一��排
+- 新增 `DeepBase.Licensing`：统一门面模块，三合一编排
 
 ## 4. PRO 购买流程
 
