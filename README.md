@@ -130,7 +130,7 @@ DeepSync/
 └── resources/     # 资源文件
 ```
 
-> 运行时会保证所�?SQLite 数据库都落在 `data/`；若首次启动时缺�?`root.txt`，程序会自动�?EXE 目录生成它�?
+> `root.txt` 由 `DeepBase.Manager` 统一管理，用于定位数据库文件和 assets 目录。发行阶段与 exe 同目录；开发阶段由人工填写（仅一行：项目根目录路径）。所有运行时数据统一落到 `<RootPath>\data\`。
 
 > 📚 架构详情请查�?[docs/Architecture.md](docs/Architecture.md)
 

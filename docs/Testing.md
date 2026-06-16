@@ -30,7 +30,7 @@ DeepSync 使用 DUnitX 测试框架进行单元测试、集成测试和用户行为模拟测试??
 | 文件 | 描述 | 测试??|
 |------|------|--------|
 | `DeepSyncTests.dpr` | 主测试项??| - |
-| `TestStoragePaths.pas` | root.txt / data 路径规范化测??| 3 |
+| `TestStoragePaths.pas` | DeepBase RootPath / data 路径规范化测??| 3 |
 | `TestTaskManager.pas` | 任务管理器测??| 17 |
 | `TestTaskManagerSmoke.pas` | 任务管理器冒烟测??| 3 |
 | `TestAtomicWrite.pas` | 原子写入测试 | 8 |

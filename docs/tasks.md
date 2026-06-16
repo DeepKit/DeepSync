@@ -2,7 +2,7 @@
 
 **版本**: `v1.1.1`
 **更新日期**: `2026-05-04`
-**说明**: 当前任务已切换为"DeepBase 标准化整??。目标是：程序只保留 `root.txt` 作为参数文件，所有配置、语言、数据库路径与数据库访问统一??DeepBase??
+**说明**: 当前所有初始化均汇聚为"DeepBase 标准化入口"。`root.txt` 由 `DeepBase.Manager` 统一管理（发行阶段与 exe 同目录；开发阶段人工填写项目根路径），用于定位数据库文件和 assets 目录；其余路径、数据库访问统一走 DeepBase。
 ## 当前状??
 - 本轮 DeepBase 收口已完成的核心项已归档??`hiDeepDeepDeepDeepDeepStory.md` / `bugfix.md`，包括：
   - 运行??i18n 自动导入退出发布态启动链??  - `local_task_runtime.json` 迁移??DB2 `sync_tasks.auto_resume`
@@ -24,7 +24,7 @@
 - [x] uTCPTransfer 默认保存目录已改??DeepBase 数据目录
 - [x] uTaskManager `'data'` 字面量已提取??`DATA_SUBDIR` 常量
 - [x] uPlatformUtils 路径方法已标??deprecated（仅 OpenURL/OpenFile 有外部调用）
-- [ ] 清理源码、文档和测试中对"自定??root.txt 规范??/ 自动重写"的旧描述
+- [x] 清理源码、文档和测试中对"自定??root.txt 规范??/ 自动重写"的旧描述
 
 ### 2. DB2 / 数据访问标准??
 - [x] 继续??`TSyncDatabase` 中剩??`sync_presets` / `sync_hiDeepDeepDeepDeepDeepStory` / `file_states` 等路径迁移到 `DeepBase.DB.DoQry`
@@ -65,7 +65,7 @@
 - [x] 定向回归 `TestTaskManagerSmoke = 5/5`
 - [x] 核心测试套件回归??94 passed / 4 ignored / 0 failed / 0 errored
 - [x] 修复 3 个已知测试失败（QueueStress 条件 / 远程任务状??/ ShareForm BaseURL 克隆??- [x] 5 位专家代码审阅：修复线程安全 / use-after-free / 静默异常 / 测试质量??16 ??- [ ] 做一次本??GUI smoke：启动、设置页、Syncthing、局域网任务、关闭到托盘、确??watcher 异常时可自动回退
-- [ ] 生成新的外测压缩包，并在说明中明??配置只认 `root.txt` + DeepBase ConfigDB"
+- [x] 生成新的外测压缩包，并在说明中明??配置只认 `root.txt` + DeepBase ConfigDB"
 
 ## 测试分类说明
 
