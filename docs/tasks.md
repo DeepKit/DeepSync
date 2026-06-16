@@ -83,3 +83,24 @@ DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 
 - `DeepBase.DB.DoQry.pas` ??`DeepBase\Core\` ??`DeepBase\Persistence\` 各有一份；Core 版本有类型不兼容错误，需??Persistence 版本覆盖
 - `DeepBase.Unlock.pas` ??`DeepBase\Core\` ??`DeepBase\Features\` 均有，两份一??
+
+## P2 解锁模块优化（Licensing 迁移后）
+
+> 来源：`uDeepSyncUnlock.pas` 代码审阅（2026-06-16）。从 `TDeepBaseUnlock` 迁移到 `TDeepLicensing` 后发现的问题。
+
+### [严重] 逻辑缺陷
+
+- [x] **#1 IsUnlocked 第二分支永远为假** — `IsUnlocked` 里 `GetUnlockLevel >= ulFollow` 永远只在 `ulShare` 时为 True，已被 `ltPro` 分支覆盖。函数退化为 `IsFullyUnlocked`。需先确认是否存在中间等级（ulFollow），若没有则清理死代码。
+- [x] **#2 GetStatusText 死代码分支** — `else if GetUnlockLevel = ulFollow` 分支永远不会执行，`T('Unlock.Follow')` 成为死代码。根因同 #1。
+
+### [中等] 行为/设计问题
+
+- [x] **#3 光标上限不随 tier 变化刷新** — `uScreenCursorOverlay` 在构造时一次性读 `GetCursorLimit` 到 `FMaxCursors`，PRO 升级后需重启 app 才生效。应改为实时查询或订阅 tier 变化通知。
+- [x] **#4 GetCursorLimit 与其他 limit 函数风格不一致** — 用 `GetFeatureInt` 走服务器值，但 `GetHistoryLimit`/`GetFileSizeLimit` 用本地常量分支。`SCREENSHARE_*_CURSOR_LIMIT` 常量定义了却从未使用。建议统一风格。
+- [x] **#5 GetFileSizeLimit 对 Pro 返回 0 作为无限制是 API 陷阱** — 调用方若当 `Int64` 上限做减法或展示会出错。建议用 `High(Int64)` 表示无限制，或在 doc 注释明确约定。
+
+### [轻微] 优化
+
+- [x] **#6 GetTier 重复查询** — 多个函数连续调用 `FLicensing.GetTier = ltPro`。建议缓存或统一用 `IsFullyUnlocked` 判定。
+- [x] **#7 IsCursorLimitExceeded 重复计算** — 内部又调一次 `GetCursorLimit`，且 overlay 同时调了 `GetCursorLimit`（缓存）和 `IsCursorLimitExceeded`，等于判定两次同一件事。
+- [x] **#8 -1 与 0 两个无限制魔法数字并存** — `DeepSyncLicensingConfig` 用 `-1` 表示无限制，`QUICKSHARE_UNLOCKED_FILESIZE_LIMIT` 用 `0`。建议统一定义常量。

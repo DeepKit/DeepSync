@@ -45,9 +45,11 @@ type
     FParent: TControl;
     FLayer: TLayout;
     FCursors: TObjectDictionary<string, TCursorVisual>;
-    FMaxCursors: Integer;
+    FMaxCursorsOverride: Integer; // 0 = 无覆盖，走 licensing；>0 = 手动覆盖值
     function GetNow: TDateTime;
     function GetCursorCount: Integer;
+    function GetMaxCursors: Integer;
+    procedure SetMaxCursors(const Value: Integer);
     procedure EnsureLayer;
     function GetOrCreateCursor(const Info: TScreenShareCursorInfo): TCursorVisual;
     function ComputeColorForDevice(const DeviceID: string): TAlphaColor;
@@ -66,8 +68,11 @@ type
     /// <summary>清空所有光标</summary>
     procedure Clear;
 
-    /// <summary>最大光标数量（会根据 DeepSyncUnlock.GetCursorLimit 进行设置）</summary>
-    property MaxCursors: Integer read FMaxCursors write FMaxCursors;
+    /// <summary>
+    /// 最大光标数量，实时查询 DeepSyncUnlock.GetCursorLimit。
+    /// setter 仅用于测试/mock 覆盖；正常流程始终从 licensing 获取最新值。
+    /// </summary>
+    property MaxCursors: Integer read GetMaxCursors write SetMaxCursors;
     property CursorCount: Integer read GetCursorCount;
   end;
 
@@ -83,7 +88,7 @@ begin
   inherited Create;
   FParent := AParent;
   FCursors := TObjectDictionary<string, TCursorVisual>.Create([doOwnsValues]);
-  FMaxCursors := DeepSyncUnlock.GetCursorLimit;
+  FMaxCursorsOverride := 0; // 无覆盖，实时走 licensing
   EnsureLayer;
 end;
 
@@ -92,6 +97,20 @@ begin
   Clear;
   FCursors.Free;
   inherited;
+end;
+
+function TScreenCursorOverlay.GetMaxCursors: Integer;
+begin
+  // 若手动覆盖值 >0 则用覆盖值（测试/mock 场景）；否则实时查询 licensing
+  if FMaxCursorsOverride > 0 then
+    Result := FMaxCursorsOverride
+  else
+    Result := DeepSyncUnlock.GetCursorLimit;
+end;
+
+procedure TScreenCursorOverlay.SetMaxCursors(const Value: Integer);
+begin
+  FMaxCursorsOverride := Value;
 end;
 
 procedure TScreenCursorOverlay.EnsureLayer;
@@ -160,8 +179,8 @@ begin
     Exit;
   end;
 
-  // 新光标：检查解锁上限
-  if (GetCursorCount >= FMaxCursors) or DeepSyncUnlock.IsCursorLimitExceeded(GetCursorCount) then
+  // 新光标：检查解锁上限（实时查询，PRO 升级后立即生效）
+  if GetCursorCount >= GetMaxCursors then
   begin
     // 超出限制，忽略新光标
     Exit(nil);
