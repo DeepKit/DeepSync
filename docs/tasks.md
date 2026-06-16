@@ -12,16 +12,7 @@
 
 ## P0 当前迭代
 
-### 1. DB2 / 数据访问标准化（收尾）
-
-- [ ] uAntiTamperPackage 暂不迁移（BLOB / TFDTable / UI 绑定复杂度高，待评估迁移成本）
-- [ ] uSyncDatabase 内部 PRAGMA / GetLastInsertedRowID 保留原生（SQLite 连接内省，不走 DeepBase.DB.DoQry）
-
-### 2. i18n 工具链
-
-- [ ] 对开发 / 维护用语言导入工具（uLanguageImporter）补单独说明文档与 smoke 验证
-
-### 3. Syncthing 集成验证
+### 1. Syncthing 集成验证
 
 - [ ] 对外部已运行 Syncthing 做一次双击 smoke：启动、读取机器 ID、刷新机器列表、创建 / 删除局域网任务
 - [ ] 验证远程任务删除 / 启停状态在第二次进入后的保持行为

@@ -996,3 +996,9 @@
 - `be17276` — refactor(unlock): 修复 Licensing 迁移后 8 项代码审阅问题
 - `66bcd28` — docs: 清理 root.txt 旧描述，统一为 DeepBase.Manager 管理
 
+
+### 已决策（不迁移 / 保留原生）
+
+- **uAntiTamperPackage 暂不迁移** — BLOB / TFDTable / UI 绑定复杂度高，迁移成本大于收益，保留现状
+- **uSyncDatabase PRAGMA / GetLastRawInsertedRowID 保留原生** — SQLite 连接内省操作，不走 DeepBase.DB.DoQry
+
