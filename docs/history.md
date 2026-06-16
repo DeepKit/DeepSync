@@ -963,3 +963,36 @@
   `bin\Win64\Debug\DeepSyncTests.exe --run:TestTaskManagerSmoke --consolemode:verbose`
   结果：主程序与测试工程均重新编译通过；`TestTaskManager = 30/30`、`TestTaskManagerSmoke = 5/5` 全部通过
 - 本阶段完成的是“把实时局域网同步从假排除、假运行、异常后静默失联，推进到真正能剪掉重目录并在 native watcher 异常时自动自�?回退”；下一步重点转到真实外机复测、UI 上显式展�?watcher 健康状态，以及继续收敛 agent 非法指针余项
+
+
+## Phase 112: Licensing 迁移审阅与 root.txt 描述清理（2026-06-16，已完成）
+
+### 背景
+
+`uDeepSyncUnlock.pas` 从 `TDeepBaseUnlock` 迁移到 `TDeepLicensing` 统一门面后，进行代码审阅发现 8 项优化点；同时发现 docs/README/langs 中多处 root.txt 描述与实际架构不符。
+
+### 解锁模块优化（8 项）
+
+- `src/core/uDeepSyncUnlock.pas`:
+  - **#1 IsUnlocked 逻辑冗余** — 移除永远为假的 `GetUnlockLevel >= ulFollow` 分支，简化为 `IsFullyUnlocked` 别名
+  - **#2 GetStatusText 死分支** — 移除不可达的 `ulFollow` 分支
+  - **#6 GetTier 重复查询** — 新增私有 `IsPro: Boolean; inline` 辅助，统一 7 处 `FLicensing.GetTier = ltPro` 查询
+  - **#4 GetCursorLimit 风格统一** — 从 `GetFeatureInt` 改为本地常量分支（与其他 limit 函数一致）
+  - **#5 GetFileSizeLimit API 陷阱** — `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT` 从 `0` 改为 `High(Int64)`
+  - **#8 魔法数字统一** — 新增 `LICENSING_UNLIMITED = -1` 常量，替代 FeatureDefs 字面量 `-1`
+- `src/core/uScreenCursorOverlay.pas`:
+  - **#3 光标上限实时化** — `MaxCursors` 改为计算属性（`GetMaxCursors`），每次查询走 `DeepSyncUnlock.GetCursorLimit`，PRO 升级后立即生效，不再需要重启
+  - **#7 重复判定消除** — overlay 中 `(GetCursorCount >= FMaxCursors) or IsCursorLimitExceeded(...)` 简化为 `GetCursorCount >= GetMaxCursors`
+
+### root.txt 描述清理（23 文件）
+
+- `README.md` — 更正描述："root.txt 由 DeepBase.Manager 统一管理，发行阶段与 exe 同目录；开发阶段人工填写项目根路径"
+- `docs/tasks.md` — 更新顶部说明
+- `docs/Testing.md` — TestStoragePaths 描述改为"DeepBase RootPath / data 路径规范化测试"
+- `langs/*.ini` × 20 — 移除 `[DatabaseConfig]` 节的死代码（`RootFileNotFoundFmt` / `RootFileEmptyFmt` / `RootDirNotFoundFmt` 无代码引用）
+
+### 提交记录
+
+- `be17276` — refactor(unlock): 修复 Licensing 迁移后 8 项代码审阅问题
+- `66bcd28` — docs: 清理 root.txt 旧描述，统一为 DeepBase.Manager 管理
+

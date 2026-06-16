@@ -2029,3 +2029,44 @@
 | # | 文件 | Bug | 修复 |
 |---|------|-----|------|
 | 23 | uFileScanner.pas / uFileSystemWatcher.pas / uNativeFileWatcher.pas / uSyncEngine.pas | 实时局域网同步虽然配置�?`.git/bin/obj/node_modules` 等排除项，但旧逻辑只按“文件名精确匹配”生效，实际上仍会递归扫描整个目录树，导致 `.git\\objects` 被大量扫入，出现 30 多万文件扫描、拒绝访问、`nul` 保留设备路径异常，以及原�?watcher 异常退出后任务仍显示为运行 | 将忽略规则升级为“路径段匹配 + 子树剪枝”，扫描阶段直接跳过被排除目录；新增 Windows 保留设备路径过滤；原�?watcher 补上通知解析保护、连续失败自动重启、失败阈值后自动回退轮询，并把状态变更回传到同步日志 |
+
+
+## v1.1.1-dev Licensing 迁移代码审阅修复（2026-06-16）
+
+### 严重（P0）2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 173 | `src/core/uDeepSyncUnlock.pas` | `IsUnlocked` 第二分支 `GetUnlockLevel >= ulFollow` 永远为假（`GetUnlockLevel` 只返回 `ulFree` 或 `ulShare`），函数退化为 `IsFullyUnlocked` 别名 | 已修复 |
+| 174 | `src/core/uScreenCursorOverlay.pas` | 构造时一次性读 `GetCursorLimit` 到 `FMaxCursors`，PRO 升级后光标上限不刷新，需重启 app 才生效 | 已修复 |
+
+### 中等（P1）3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 175 | `src/core/uDeepSyncUnlock.pas` | `GetStatusText` 包含不可达的 `ulFollow` 分支，`T('Unlock.Follow')` 成为死代码 | 已修复 |
+| 176 | `src/core/uDeepSyncUnlock.pas` | `GetCursorLimit` 用 `GetFeatureInt` 走服务器值，与其他 limit 函数的本地常量风格不一致；`SCREENSHARE_*_CURSOR_LIMIT` 常量定义却未使用 | 已修复 |
+| 177 | `src/core/uDeepSyncUnlock.pas` | `GetFileSizeLimit` 对 Pro 返回 `0` 表示"无限制"，调用方若当 `Int64` 上限做减法或展示会出错 | 已修复 |
+
+### 修复详情
+
+#### #173 IsUnlocked 逻辑冗余 (2026-06-16)
+- **问题**: `IsUnlocked` 实现为 `(FLicensing.GetTier = ltPro) or (GetUnlockLevel >= ulFollow)`，但 `GetUnlockLevel` 只返回 `ulShare`（PRO）或 `ulFree`，永远不会返回 `ulFollow`。因此第二分支只在 `ulShare` 时为 True，已被第一分支覆盖。
+- **修复**: `IsUnlocked` 简化为直接调用 `IsFullyUnlocked`，并在注释中标注"若后续引入中间等级需在此补充"。
+
+#### #174 光标上限不随 tier 刷新 (2026-06-16)
+- **问题**: `TScreenCursorOverlay.Create` 中 `FMaxCursors := DeepSyncUnlock.GetCursorLimit` 只在构造时读一次。用户付费升级为 PRO 后，必须重启 app 才能使用新的光标上限（5 个），违反"PRO 功能立即生效"的产品承诺。
+- **修复**: 将 `FMaxCursors` 字段改为 `FMaxCursorsOverride`（0=无覆盖），`MaxCursors` 改为计算属性，getter 每次实时查询 `DeepSyncUnlock.GetCursorLimit`。setter 保留用于测试/mock 覆盖。
+
+#### #175 GetStatusText 死分支 (2026-06-16)
+- **问题**: `GetStatusText` 中 `else if GetUnlockLevel = ulFollow` 分支永远不会执行（根因同 #173）。
+- **修复**: 移除 `ulFollow` 分支，仅保留 `ltPro → Unlock.Share` 和 `else → Unlock.Free`。
+
+#### #176 GetCursorLimit 风格不一致 (2026-06-16)
+- **问题**: `GetCursorLimit` 用 `FLicensing.GetFeatureInt('screen_share_cursors')` 走服务器下发值，但 `GetHistoryLimit`、`GetFileSizeLimit` 都用本地常量分支。`SCREENSHARE_FREE_CURSOR_LIMIT` / `SCREENSHARE_UNLOCKED_CURSOR_LIMIT` 常量定义了却从未使用。
+- **修复**: 统一改为本地常量分支，与其他 limit 函数风格一致。
+
+#### #177 GetFileSizeLimit API 陷阱 (2026-06-16)
+- **问题**: `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT = 0`，注释写"0 = 无限"。但调用方如果直接将返回值当 `Int64` 上限使用（做减法、比较、展示），`0` 会被误判为"不允许任何文件大小"。
+- **修复**: `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT` 改为 `High(Int64)`，doc 注释更新为"High(Int64) = 无限制"。
+
