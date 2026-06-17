@@ -1,7 +1,7 @@
 ﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{E3D5402D-8FE6-406B-A7A0-72C72B4F8352}</ProjectGuid>
-        <ProjectVersion>20.4</ProjectVersion>
+        <ProjectVersion>12.0</ProjectVersion>
         <FrameworkType>FMX</FrameworkType>
         <MainSource>DeepSync.dpr</MainSource>
         <Base>True</Base>

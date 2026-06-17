@@ -1,7 +1,7 @@
 ﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{0F7A3414-5E6C-4A32-8C8D-8B3D6A24D101}</ProjectGuid>
-        <ProjectVersion>20.4</ProjectVersion>
+        <ProjectVersion>12.0</ProjectVersion>
         <FrameworkType>None</FrameworkType>
         <MainSource>DeepSync.Agent.dpr</MainSource>
         <Icon_MainIcon>DeepSyncAgent.ico</Icon_MainIcon>
