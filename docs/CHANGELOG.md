@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search Path: added `../DeepBase/TestResults/dcu64/dcp64` and `../DeepBase/Features`; removed `Studio\23.0` hardcoded paths
 - FastReport BPL reference updated to version 370
 - Applied ternary operator + inline var refactoring to `uStoragePaths.pas`
-- Win64 Release Build: 90,535 lines / 5.33s °˙ `bin\Win64\Release\DeepSync.exe` (26 MB)
+- Win64 Release Build: 90,535 lines / 5.33s ‚Üô `bin\Win64\Release\DeepSync.exe` (26 MB)
 
 ### ?? Changed
 - Main UI machine flow now uses a dedicated two-step add-machine wizard instead of routing users back through the legacy device-manager window
@@ -94,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ?? Documentation
 - Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `bugfix.md`, and `CHANGELOG.md` for the add-machine wizard, log sub-tabs, and UI runtime-fix pass
-- Added `≤‚ ‘∞¸Õ‚≤‚«Â??md` for friend/external testers and linked it from `Testing.md`
+- Added `ËÅÜÂΩ∏Â©¶‰øãËÅÜÔûí??md` for friend/external testers and linked it from `Testing.md`
 - Reopened `tasks.md` / `hiDeepDeepDeepDeepDeepStory.md` / `CHANGELOG.md` for the new remote-proxy tunnel workstream and documented that this MVP is TCP tunnel forwarding, not a system VPN
 - Updated `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, and `CHANGELOG.md` to reflect code-development closure while leaving external/public-environment validation explicitly pending
 - Aligned `README.md`, `tasks.md`, `hiDeepDeepDeepDeepDeepStory.md`, `Testing.md`, and `API_Reference.md` with current implementation status

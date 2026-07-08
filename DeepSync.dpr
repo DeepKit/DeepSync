@@ -41,6 +41,7 @@ uses
   uNewRemoteTaskForm in 'src\forms\uNewRemoteTaskForm.pas' {NewRemoteTaskForm},
   uDeviceManagerForm in 'src\forms\uDeviceManagerForm.pas' {DeviceManagerForm},
   uSettingsForm in 'src\forms\uSettingsForm.pas' {SettingsForm},
+  uUpgradeForm in 'src\forms\uUpgradeForm.pas' {UpgradeForm},
   uConflictResolveForm in 'src\forms\uConflictResolveForm.pas',
   uSyncHistoryForm in 'src\forms\uSyncHistoryForm.pas',
   uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
@@ -104,7 +105,6 @@ var
   LangID: Winapi.Windows.LANGID;
   Primary: Word;
 begin
-  GlobalUseSkia := True;
   // 使用 Windows 用户界面语言作为默认界面语言
   LangID := Winapi.Windows.GetUserDefaultUILanguage;
   Primary := LangID and $3FF;
@@ -176,6 +176,7 @@ begin
   end;
   try
   {$ENDIF}
+    GlobalUseSkia := True;
     Application.Initialize;
     AutoFix.Install;  // FMX: L2 ExceptProc only, no VclHook
     FDManager.SilentMode := True;

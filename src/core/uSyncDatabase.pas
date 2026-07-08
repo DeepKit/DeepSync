@@ -126,8 +126,9 @@ type
     FDatabasePath: string;
     FPassword: string;
     FConnected: Boolean;
+    FReadOnly: Boolean;
     FDatabaseLock: TCriticalSection;
-    
+
     procedure InitializeDatabase;
     procedure CreateTables;
     procedure CreateDefaultPresets;
@@ -144,7 +145,8 @@ type
     function CreatePresetInternal(const APreset: TSyncPreset): Integer;
     
   public
-    constructor Create(const ADatabasePath: string; const APassword: string = '');
+    constructor Create(const ADatabasePath: string; const APassword: string = '';
+      const AReadOnly: Boolean = False);
     destructor Destroy; override;
     
     // 连接管理
@@ -468,11 +470,13 @@ end;
 
 { TSyncDatabase }
 
-constructor TSyncDatabase.Create(const ADatabasePath: string; const APassword: string = '');
+constructor TSyncDatabase.Create(const ADatabasePath: string; const APassword: string = '';
+  const AReadOnly: Boolean = False);
 begin
   inherited Create;
   FDatabasePath := ADatabasePath;
   FPassword := APassword;
+  FReadOnly := AReadOnly;
   FConnection := TFDConnection.Create(nil);
   FQuery := TFDQuery.Create(nil);
   FConnected := False;
@@ -503,6 +507,10 @@ end;
 function TSyncDatabase.Connect: Boolean;
 begin
   Result := False;
+  // DeepBase DoQry defaults to GDirectSQLAllowed=False, requiring all SQL
+  // to be whitelisted in a Queries table. DeepSync uses inline SQL throughout
+  // and does not maintain a Queries table, so enable direct SQL mode.
+  UniDbSetDirectSQLAllowed(True);
   FDatabaseLock.Enter;
   try
     try
@@ -514,8 +522,21 @@ begin
       
       FConnection.DriverName := 'SQLite';
       FConnection.Params.Values['Database'] := FDatabasePath;
-      
-      if FPassword <> '' then
+
+      // FireDAC SQLite defaults:
+      //   LockingMode = Exclusive  → blocks all other processes
+      //   JournalMode = Delete     → incompatible with multi-process WAL
+      //   Synchronous = Off        → unsafe for WAL
+      // Override ALL of these at the connection-param level so FireDAC's
+      // internal SetPragma() calls use our values instead of its defaults.
+      FConnection.Params.Values['LockingMode'] := 'Normal';
+      FConnection.Params.Values['JournalMode'] := 'WAL';
+      FConnection.Params.Values['Synchronous'] := 'Normal';
+      FConnection.Params.Values['BusyTimeout'] := '10000';
+
+      if FReadOnly then
+        FConnection.Params.Values['OpenMode'] := 'ReadOnly'
+      else if FPassword <> '' then
         FConnection.Params.Values['Password'] := FPassword;
       
       FConnection.LoginPrompt := False;
@@ -532,9 +553,12 @@ begin
       // agent process.
 
       FQuery.Connection := FConnection;
-      
-      InitializeDatabase;
-      EnsureSchemaReady;
+
+      if not FReadOnly then
+      begin
+        InitializeDatabase;
+        EnsureSchemaReady;
+      end;
       
       FConnected := True;
       Result := True;

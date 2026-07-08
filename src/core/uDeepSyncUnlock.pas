@@ -118,14 +118,14 @@ begin
   Result := Default(TDeepLicensingProductConfig);
   Result.AppID := 'deepsync';
   Result.ProductCode := DeepSync_PRODUCT_CODE;
-  Result.ServerBaseURL := ''; // Populated at runtime from app config
+  Result.ServerBaseURL := 'https://deepkit.top'; // DeepKit 后端服务
   Result.FeatureDefs := [
     TLicensingFeatureDef.IntVal ('sync_local_count',      3,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('sync_lan_count',        3,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('remote_devices',        4,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('parallel_transfer',     2,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('concurrent_tasks',      2,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.BoolVal('scheduled_sync',        False, True),
+    TLicensingFeatureDef.BoolVal('scheduled_sync',        True,  True),  // 免费版也提供定时同步
     TLicensingFeatureDef.IntVal ('screen_share_cursors',  1,    5),
     TLicensingFeatureDef.StrVal ('screen_share_quality',  'medium', 'high'),
     TLicensingFeatureDef.IntVal ('screen_share_fps',      15,   30),

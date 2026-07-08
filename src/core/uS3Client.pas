@@ -14,7 +14,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Net.HttpClient,
   System.Net.URLClient, System.NetEncoding, System.Generics.Collections,
   System.Hash, System.DateUtils, Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows,
-  DeepBase.Crypto, DeepBase.Config,
+  DeepBase.Crypto.AES, DeepBase.Crypto.Hash, DeepBase.Crypto.Encoding, DeepBase.Crypto.Random, DeepBase.Config,
   uCloudStorageInterface, uLogger;
 
 type

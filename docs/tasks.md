@@ -1,43 +1,43 @@
-# DeepSync µ±Ç°ÈÎÎñ
+# DeepSync å½“å‰å¾…åŠ
 
-**°æ±¾**: `v1.1.1-dev`
-**¸üĞÂÈÕÆÚ**: `2026-06-16`
-**ËµÃ÷**: µ±Ç°ËùÓĞ³õÊ¼»¯¾ù»ã¾ÛÎª"DeepBase ±ê×¼»¯Èë¿Ú"¡£`root.txt` ÓÉ `DeepBase.Manager` Í³Ò»¹ÜÀí£¨·¢ĞĞ½×¶ÎÓë exe Í¬Ä¿Â¼£»¿ª·¢½×¶ÎÈË¹¤ÌîĞ´ÏîÄ¿¸ùÂ·¾¶£©£¬ÓÃÓÚ¶¨Î»Êı¾İ¿âÎÄ¼şºÍ assets Ä¿Â¼£»ÆäÓàÂ·¾¶¡¢Êı¾İ¿â·ÃÎÊÍ³Ò»×ß DeepBase¡£
+**ç‰ˆæœ¬**: `v1.1.1-dev`
+**æ›´æ–°æ—¥æœŸ**: `2026-06-16`
+**è¯´æ˜**: å½“å‰å°†åˆå§‹é…ç½®ç§°ä¸º"DeepBase å®ˆæŠ¤è¿›ç¨‹"ã€‚`root.txt` ä¸ `DeepBase.Manager` ç»Ÿä¸€ç®¡ç†ï¼šè¿è¡Œé˜¶æ®µä¸ exe åŒç›®å½•ï¼›é…ç½®é˜¶æ®µäººå·¥å†™å…¥ç›®æ ‡è·¯å¾„ï¼Œç”¨äºå®šä½æ•°æ®åº“æ–‡ä»¶ä¸ assets ç›®å½•ï¼›è·¯å¾„ä¸æ•°æ®åº“ç»Ÿä¸€å½’ DeepBaseã€‚
 
-## µ±Ç°×´Ì¬
+## å½“å‰çŠ¶æ€
 
-- ±¾ÂÖ DeepBase ÊÕ¿Ú¡¢Licensing Ç¨ÒÆ¡¢root.txt ÃèÊöÇåÀíÒÑÍê³É£¬Ïê¼û `docs/history.md` Phase 112
-- ÒÑÍê³É£º5 Î»×¨¼Ò´úÂëÉóÔÄ£¨16 ¸ö¸ßÓÅÏÈ¼¶ÎÊÌâ£©+ Licensing ÉóÔÄ£¨8 ÏîÓÅ»¯£©
-- **´ı×ö**£ºGUI smoke + Ë«»ú Syncthing smoke + Íâ²â°ü·¢²¼
+- å®Œæˆ DeepBase æ”¶è´¹ã€Licensing è¿ç§»ã€root.txt é…ç½®ç®¡ç†ï¼ˆè¯¦è§ `docs/history.md` Phase 112ï¼‰
+- å·²å®Œæˆï¼š5 ä½ä¸“å®¶æµ‹è¯•ï¼ˆæ¨¡æ‹Ÿ 16 ä¸ªçœŸå®åœºæ™¯ï¼‰+ Licensing æ¨¡å—ï¼ˆ8 é¡¹ä¼˜åŒ–ï¼‰
+- **é˜»å¡**ï¼šGUI smoke + åŒç«¯ Syncthing smoke + å‘ç‰ˆéªŒè¯
 
-## P0 µ±Ç°µü´ú
+## P0 å½“å‰é˜»å¡
 
-### 1. Syncthing ¼¯³ÉÑéÖ¤
+### 1. Syncthing åŒç«¯éªŒè¯
 
-- [ ] ¶ÔÍâ²¿ÒÑÔËĞĞ Syncthing ×öÒ»´ÎË«»÷ smoke£ºÆô¶¯¡¢¶ÁÈ¡»úÆ÷ ID¡¢Ë¢ĞÂ»úÆ÷ÁĞ±í¡¢´´½¨ / É¾³ı¾ÖÓòÍøÈÎÎñ
-- [ ] ÑéÖ¤Ô¶³ÌÈÎÎñÉ¾³ı / ÆôÍ£×´Ì¬ÔÚµÚ¶ş´Î½øÈëºóµÄ±£³ÖĞĞÎª
+- [ ] å¯åŠ¨å¤–éƒ¨è¿›ç¨‹ Syncthing åšä¸€æ¬¡åŒç«¯ smokeï¼šè·å–è®¾å¤‡ IDã€åˆ·æ–°è®¾å¤‡åˆ—è¡¨ã€åˆ›å»º / åˆ é™¤å…±äº«æ–‡ä»¶å¤¹
+- [ ] éªŒè¯è¿œç¨‹å¯åŠ¨åˆ é™¤ / æš‚åœçŠ¶æ€åœ¨ç¬¬äºŒæ¬¡è¿›å…¥æ—¶çš„å˜æ›´è¡Œä¸º
 
-## P1 ÑéÖ¤Óë·¢²¼
+## P1 éªŒè¯ä¸å‘ç‰ˆ
 
-- [ ] ×öÒ»´Î±¾µØ GUI smoke£ºÆô¶¯¡¢ÉèÖÃÒ³¡¢Syncthing¡¢¾ÖÓòÍøÈÎÎñ¡¢¹Ø±Õµ½ÍĞÅÌ¡¢È·ÈÏ watcher Òì³£Ê±¿É×Ô¶¯»ØÍË
-- [ ] Éú³ÉĞÂµÄÍâ²âÑ¹Ëõ°ü£¬ËµÃ÷ÖĞÃ÷È·"ÅäÖÃÖ»ÈÏ `root.txt` + DeepBase ConfigDB"
+- [ ] åšä¸€æ¬¡å®Œæ•´ GUI smokeï¼šè®¾ç½®é¡µé¢ã€Syncthing è¿›ç¨‹ç®¡ç†ã€å¯åŠ¨/å…³é—­ç­‰è¿›ç¨‹ã€‚ç¡®è®¤ watcher å¼‚å¸¸æ—¶èƒ½è‡ªåŠ¨æ¢å¤
+- [ ] æ‰“åŒ…æœ€æ–°çš„æµ‹è¯•å‹ç¼©åŒ…ï¼Œç¡®è®¤"åªéœ€ `root.txt` + DeepBase ConfigDB"
 
-## ²âÊÔ·ÖÀàËµÃ÷
+## æµ‹è¯•åˆ†ç±»è¯´æ˜
 
-²âÊÔÒÑ°´ Category ·ÖÀà£¬³£Á¿ `run_tests.bat` Ö»ÅÜºËĞÄ fixture£º
-- **Subprocess** ¡ª TestAgentIPC È«²¿ 13 ¸ö²âÊÔ£¨ĞèÒªÆô¶¯ DeepSync.Agent/ScreenAgent ×Ó½ø³Ì£©
-- **CrossProcess** ¡ª TTestRelayBridgeIntegration µÄ 17 ¸ö¿ç½ø³ÌÆÁÄ»¹²ÏíÇÅ½Ó²âÊÔ
-- **RelayIntegration** ¡ª TTestRelayBridgeIntegration µÄ 11 ¸ö½ø³ÌÄÚ Relay ¼¯³É²âÊÔ
-- **FMX** ¡ª TTestSyncScreenShare µÄ 4 ¸ö FMX ÒÀÀµ²âÊÔ£¨¿ØÖÆÌ¨Ä£Ê½ÏÂ¿ÉÄÜ¿¨×¡£©
-- **SlowIntegration** ¡ª TestScreenShare ÆäÓà fixture µÄÆÁÄ»¹²ÏíÏà¹Ø²âÊÔ
+æµ‹è¯•æŒ‰ Category åˆ†ç»„ï¼Œå‚è€ƒ `run_tests.bat` åªèƒ½è·‘éƒ¨åˆ† fixtureï¼š
+- **Subprocess** â€” TestAgentIPC å…¨éƒ¨ 13 ä¸ªå•å…ƒæµ‹è¯•ï¼ˆéœ€è¦å¯åŠ¨ DeepSync.Agent/ScreenAgent å­è¿›ç¨‹ï¼‰
+- **CrossProcess** â€” TTestRelayBridgeIntegration çš„ 17 ä¸ªæµ‹è¯•ï¼ˆéœ€è¦ä¸¤å°æœºå™¨æˆ–ç¡¬ä»¶ï¼‰
+- **RelayIntegration** â€” TTestRelayBridgeIntegration çš„ 11 ä¸ªæµ‹è¯•ï¼ˆRelay å¯éƒ¨ç½²æµ‹è¯•ï¼‰
+- **FMX** â€” TTestSyncScreenShare çš„ 4 ä¸ª FMX è§†å›¾æµ‹è¯•ï¼ˆæ§åˆ¶å°æ¨¡å¼ä¸‹å¯èƒ½å¡ä½ï¼‰
+- **SlowIntegration** â€” TestScreenShare éœ€è¦ fixtureï¼ˆéœ€è¦ä¸¤å°æœºå™¨æˆ–ç¡¬ä»¶ï¼‰
 
-µ¥¶ÀÔËĞĞ·ÖÀà²âÊÔ£º
+æœ¬åœ°å¯è¿è¡Œæµ‹è¯•ï¼š
 ```bat
 DeepSyncTests.exe -i:Subprocess -b -cm:quiet -exit:Continue
 DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 ```
 
-## ¹¹½¨×¢ÒâÊÂÏî
+## é‡è¦æ³¨æ„äº‹é¡¹
 
-- `DeepBase.DB.DoQry.pas` ÔÚ `DeepBase\Core\` ºÍ `DeepBase\Persistence\` ¸÷ÓĞÒ»·İ£»Core °æ±¾ÓĞÀàĞÍ²»¼æÈİ´íÎó£¬ĞèÓÃ Persistence °æ±¾¸²¸Ç
-- `DeepBase.Unlock.pas` ÔÚ `DeepBase\Core\` ºÍ `DeepBase\Features\` ¾ùÓĞ£¬Á½·İÒ»ÖÂ
+- `DeepBase.DB.DoQry.pas` åœ¨ `DeepBase\Core\` ä¸ `DeepBase\Persistence\` å„ä¸€ä»½ï¼ŒCore ç‰ˆæœ¬ä»…åšç±»å‹ä¼ é€’ï¼Œæ•°æ®æ“ä½œåœ¨ Persistence ç‰ˆæœ¬ä¸­
+- `DeepBase.Unlock.pas` åœ¨ `DeepBase\Core\` ä¸ `DeepBase\Features\` ä¸­æœ‰é‡å¤ï¼Œéœ€ç»Ÿä¸€

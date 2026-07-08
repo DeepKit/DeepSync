@@ -1,4 +1,4 @@
-# DeepSync — Delphi 13.1 迁移记录
+﻿# DeepSync — Delphi 13.1 迁移记录
 
 > 项目：DeepSync（同步工具, FMX + Skia, Win32/Win64）
 > 分组：Group C — IDE 类 & 编辑器（优先级 4）

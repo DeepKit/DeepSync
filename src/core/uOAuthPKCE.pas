@@ -4,7 +4,7 @@ interface
 
 uses
   System.SysUtils, System.NetEncoding, System.Hash, System.Classes,
-  DeepBase.Crypto;
+  DeepBase.Crypto.Random;
 
 function GenerateCodeVerifier(ALength: Integer = 64): string;
 function CodeChallengeFromVerifier(const AVerifier: string): string;

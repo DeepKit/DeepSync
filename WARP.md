@@ -13,7 +13,7 @@ Key pieces:
 - **QuickShare & screen sharing (`src/core/uQuickShare*`, `src/core/uScreenShare*`, `src/forms/uQuickShareForm.pas`, `uScreenShareForm.pas`, `uScreenViewerForm.pas`)** ??Local quick-send flows and screen-sharing features that reuse the sync engine for data transfer and can also leverage a WebRTC path.
 - **WebRTC layer (`webrtc/js/*.js`, `scripts/signaling_server.py`)** ??Browser-based WebRTC frontend (embedded via WebView2) plus a small Python signaling server, used for P2P screen broadcasting and viewing.
 - **Tests (`tests/*.pas`, `tests/DeepSyncTests.dpr`)** ??DUnitX test runner plus focused unit tests around logging, atomic writes, TaskManager behavior, UI-related DTOs, and screen sharing. NUnit XML output is written to `tests/dunitx-results.xml`.
-- **FMX prototype under `DeepSync/`** ??Earlier cross-platform DeepSync project with its own `DeepSync.dpr` and `src/` tree. It mirrors the main app¡¯s structure and is useful as reference, but the primary shipping app and build script target the root-level `DeepSync.dpr`.
+- **FMX prototype under `DeepSync/`** ??Earlier cross-platform DeepSync project with its own `DeepSync.dpr` and `src/` tree. It mirrors the main appâ€™s structure and is useful as reference, but the primary shipping app and build script target the root-level `DeepSync.dpr`.
 - **Documentation (`docs/*.md`)** ??`docs/hiDeepDeepDeepDeepDeepStory.md` and `docs/tasks.md` describe the phased development, list major subsystems (sync engine, WebDAV, logging, exception framework, WebDAV resume, secure strings, i18n, performance monitor, etc.), and are the best entry point to understand past decisions and completed work.
 
 High-level architecture:
@@ -36,7 +36,7 @@ High-level architecture:
   - Forms such as `uNewLocalTaskForm`, `uNewRemoteTaskForm`, `uDeviceManagerForm`, `uSettingsForm`, `uConflictResolveForm`, `uSyncHiDeepDeepDeepDeepDeepStoryForm`, and `uFilterRulesForm` encapsulate discrete workflows and dialogs.
   - The FMX project is explicitly structured to be cross-platform, but many integrations (tray icon, auto-start, single-instance) are `{$IFDEF MSWINDOWS}` and only active on Windows.
 - **QuickShare and screen sharing**
-  - `uQuickShareManager` and `uQuickShareForm` provide a simplified ¡°send this quickly??flow on top of existing sync capabilities.
+  - `uQuickShareManager` and `uQuickShareForm` provide a simplified â€œsend this quickly??flow on top of existing sync capabilities.
   - Screen sharing is split across core units (`uScreenCapture`, `uScreenShareServer`, `uScreenShareClient`, `uAudioCapture`, `uScreenShareProtocol`, `uSyncScreenShare`, `uSyncthingRelay`) and forms (`uScreenShareForm`, `uScreenViewerForm`).
   - The browser-based WebRTC frontend in `webrtc/js` uses:
     - `WebRTCManager` for getting a display capture stream and managing `RTCPeerConnection` instances.
@@ -122,7 +122,7 @@ Local development workflow:
    - `/register`, `/users`, `/signal`, `/poll`, `/offer`, `/answer`, `/candidate`, `/health`, and a simple HTML status page at `/`.
 4. In the WebRTC web UI, set the signaling server URL to match (e.g. `ws://localhost:8080` or `http://localhost:8080` for HTTP polling).
 
-For production-like deployment, the script¡¯s header comments outline a minimal approach using `gunicorn` behind an HTTP(S) proxy; follow those notes if you need a hardened deployment.
+For production-like deployment, the scriptâ€™s header comments outline a minimal approach using `gunicorn` behind an HTTP(S) proxy; follow those notes if you need a hardened deployment.
 
 ### WebRTC browser client
 
@@ -133,7 +133,7 @@ Typical development steps:
 - Start the signaling server as described above.
 - Use the web UI to:
   - Start a broadcast session (screen capture via `WebRTCManager.captureScreen`) and share screen/audio.
-  - Connect from a viewer using the broadcaster¡¯s ID and observe remote video playback, stats, and optional full-screen/PiP controls.
+  - Connect from a viewer using the broadcasterâ€™s ID and observe remote video playback, stats, and optional full-screen/PiP controls.
 - The JS `App` object communicates with Delphi through `window.chrome.webview.postMessage` and a matching message listener to synchronize state and invoke app actions from the Delphi side.
 
 ## Quick transfer and screen sharing architecture (Phase 9)

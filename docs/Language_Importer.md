@@ -1,4 +1,4 @@
-# DeepSync 语言导入工具说明
+﻿# DeepSync 语言导入工具说明
 
 > `uLanguageImporter.pas` — 将 `langs/*.ini` 翻译文件导入到 `DeepBase.ConfigDB.I18nTexts` 表
 

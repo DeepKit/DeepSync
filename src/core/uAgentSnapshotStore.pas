@@ -185,16 +185,28 @@ end;
 
 function TAgentSnapshotStore.CreateConnection(AForWrite: Boolean): TFDConnection;
 begin
+  // DeepBase DoQry defaults to GDirectSQLAllowed=False, requiring all SQL
+  // to be whitelisted in a Queries table. The snapshot store uses inline SQL
+  // and does not maintain a Queries table, so enable direct SQL mode.
+  UniDbSetDirectSQLAllowed(True);
   Result := TFDConnection.Create(nil);
   Result.DriverName := 'SQLite';
   Result.Params.Values['Database'] := FDatabasePath;
+  // FireDAC defaults: LockingMode=Exclusive, JournalMode=Delete.
+  // Override at the connection-param level so FireDAC's internal SetPragma
+  // uses these values instead of its defaults.  Normal locking + WAL is
+  // required for multi-process coexistence (UI + Agent).
+  Result.Params.Values['LockingMode'] := 'Normal';
+  Result.Params.Values['JournalMode'] := 'WAL';
+  Result.Params.Values['Synchronous'] := 'Normal';
+  Result.Params.Values['BusyTimeout'] := '10000';
+  if not AForWrite then
+    Result.Params.Values['OpenMode'] := 'ReadOnly';
   Result.LoginPrompt := False;
   Result.Connected := True;
-  Result.ExecSQL('PRAGMA busy_timeout = 5000');
+
   if AForWrite then
   begin
-    Result.ExecSQL('PRAGMA journal_mode = WAL');
-    Result.ExecSQL('PRAGMA synchronous = NORMAL');
     Result.ExecSQL('PRAGMA temp_store = MEMORY');
     EnsureSchema(Result);
   end

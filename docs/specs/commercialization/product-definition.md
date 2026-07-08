@@ -1,4 +1,4 @@
-# DeepSync PRO 产品定义
+﻿# DeepSync PRO 产品定义
 
 > 配套 deepkit-db4 Commerce 后端，供王维端参考实现
 

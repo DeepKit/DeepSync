@@ -24,7 +24,11 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, System.IOUtils, DeepBase.Crypto;
+  System.SysUtils, System.Classes, System.IOUtils,
+  DeepBase.Crypto.AES,
+  DeepBase.Crypto.Hash,
+  DeepBase.Crypto.Encoding,
+  DeepBase.Crypto.Random;
 
 const
   // 加密文件扩展名

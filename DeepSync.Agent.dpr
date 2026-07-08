@@ -88,26 +88,52 @@ begin
 end;
 
 begin
+  // Debug: Write to console immediately
+  WriteLn('Agent: Program started');
+  WriteLn('Agent: Current dir = ' + GetCurrentDir);
+  WriteLn('Agent: Exe path = ' + ParamStr(0));
+
   InstallAIErrorHandler;
+  WriteLn('Agent: AIErrorHandler installed');
+
   AutoFix.Install;
+  WriteLn('Agent: AutoFix installed');
+
   AutoFix.RegisterScenario('smoke',
     procedure
     begin
       // smoke: verify AutoFix infrastructure is alive
     end);
   try
+    WriteLn('Agent: Checking single instance...');
     if not TryAcquireSingleInstance then
+    begin
+      WriteLn('Agent: Another instance already running, exiting');
       Exit;
+    end;
+    WriteLn('Agent: Single instance acquired');
 
     try
+      WriteLn('Agent: Initializing DeepBase...');
       UB := DeepBase.Manager.DeepBase;
       if not Assigned(UB) then
+      begin
+        WriteLn('Agent: DeepBase manager is unavailable');
         raise Exception.Create('DeepBase manager is unavailable');
+      end;
+      WriteLn('Agent: DeepBase manager obtained');
+
       if not UB.Initialize then
+      begin
+        WriteLn('Agent: DeepBase init failed: ' + UB.LastError);
         raise Exception.Create('DeepBase init failed: ' + UB.LastError);
+      end;
+      WriteLn('Agent: DeepBase initialized');
 
       RootPathDir := GetDeepBaseRootPath(False);
+      WriteLn('Agent: Root path = ' + RootPathDir);
       EnsureDataDirectory(RootPathDir);
+      WriteLn('Agent: Data directory ensured');
 
       try
         // Headless agent keeps logging simple and synchronous to avoid

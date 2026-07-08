@@ -14,7 +14,7 @@ uses
   uAppTheme, uFrameDeviceCard, uFrameQuickTransmit, uTaskManager,
   uAddMachineWizardForm,
   uImportRemoteSyncWizardForm,
-  uDeviceManagerForm, uSettingsForm,
+  uDeviceManagerForm, uSettingsForm, uUpgradeForm,
   uSyncthingModels,
   uSyncthingAPI,
   uQuickShareManager, uScreenShareForm, uStatusPanelForm, uStatusPanelFrame,
@@ -25,7 +25,8 @@ uses
   uAgentSupervisor,
   uAgentSnapshotStore,
   DeepBase.AutoFix,
-  DeepBase.AutoFix.ScenarioRunner
+  DeepBase.AutoFix.ScenarioRunner,
+  FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef
   {$IFDEF MSWINDOWS}
   , uTrayIcon
   {$ENDIF};
@@ -81,6 +82,7 @@ type
     FBtnLocalSync: TButton;
     FBtnLocalTaskRefresh: TButton;
     FBtnPasteRemoteCommand: TButton;
+    FBtnUpgrade: TButton;
     FSyncTabs: TTabControl;
     FTabLocalSync: TTabItem;
     FTabRemoteSync: TTabItem;
@@ -228,6 +230,7 @@ type
     procedure ConfigureTopBar;
     procedure CheckSyncthingStatus;
     procedure QueueStartupAutoInitialization;
+    procedure EnsureSyncthingRunningDirect;
     procedure QueueStartupDeviceRefresh;
     class function GetUITickCount: UInt64; static;
     function IsAgentCacheFresh(ALastTick: UInt64; AIntervalMs: Cardinal): Boolean;
@@ -356,6 +359,7 @@ type
     procedure ShowLocalSyncDialog;
     procedure ShowEditLocalTaskDialog(const ATaskID: string);
     procedure ShowSettingsInfo;
+    procedure ShowUpgradeDialog;
     procedure ShowDevicesInfo;
     procedure ShowDevicesInfoCore;
     procedure TestAddedMachineAsync(const ADeviceID, ADeviceName: string);
@@ -1832,9 +1836,8 @@ end;
 function TMainForm.TryLoadLocalTasksFromDatabaseSnapshot: Boolean;
 var
   DatabasePath: string;
-  SyncDatabase: TSyncDatabase;
-  DbTasks: TArray<TSyncTask>;
-  DbTask: TSyncTask;
+  Conn: TFDConnection;
+  Q: TFDQuery;
   Task: TOmniTask;
   LocalData: TLocalTaskData;
 begin
@@ -1843,48 +1846,71 @@ begin
   if not TFile.Exists(DatabasePath) then
     Exit(False);
 
-  SyncDatabase := TSyncDatabase.Create(DatabasePath);
+  Conn := TFDConnection.Create(nil);
+  Q := TFDQuery.Create(nil);
   try
-    if not SyncDatabase.Connect then
-      Exit(False);
+    try
+      Conn.DriverName := 'SQLite';
+      Conn.Params.Values['Database'] := DatabasePath;
+      // FireDAC defaults: Exclusive locking, Delete journal, no busy timeout.
+      // Override so this read-only snapshot coexists with the Agent's
+      // write connection (both must use Normal locking + WAL).
+      Conn.Params.Values['LockingMode'] := 'Normal';
+      Conn.Params.Values['JournalMode'] := 'WAL';
+      Conn.Params.Values['Synchronous'] := 'Normal';
+      Conn.Params.Values['BusyTimeout'] := '10000';
+      Conn.Params.Values['OpenMode'] := 'ReadOnly';
+      Conn.LoginPrompt := False;
+      Conn.Connected := True;
 
-    DbTasks := SyncDatabase.GetAllSyncTasks;
-    if not Assigned(FAgentLocalTasks) then
-      FAgentLocalTasks := TObjectList<TOmniTask>.Create(True)
-    else
-      FAgentLocalTasks.Clear;
+      Q.Connection := Conn;
+      Q.SQL.Text :=
+        'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
+        'file_type, use_hash_comparison, hash_option, created_at, updated_at ' +
+        'FROM sync_tasks ORDER BY name';
+      Q.Open;
 
-    for DbTask in DbTasks do
-    begin
-      Task := TOmniTask.Create;
-      Task.ID := IntToStr(DbTask.TaskID);
-      Task.TaskType := ottLocal;
-      Task.Name := DbTask.Name;
-      Task.SourcePath := DbTask.SourcePath;
-      Task.TargetPath := DbTask.TargetPath;
-      Task.Enabled := DbTask.IsEnabled;
-      Task.AutoResume := DbTask.AutoResume;
-      Task.Status := otsIdle;
-      LocalData := Default(TLocalTaskData);
-      LocalData.TaskName := Task.Name;
-      LocalData.SourcePath := Task.SourcePath;
-      LocalData.TargetPath := Task.TargetPath;
-      LocalData.SyncMode := Integer(DbTask.SyncMode);
-      LocalData.SyncDirection := Integer(DbTask.SyncDirection);
-      LocalData.FileCategory := Integer(DbTask.FileType);
-      LocalData.Enabled := Task.Enabled;
-      Task.LocalTaskData := LocalData;
-      FAgentLocalTasks.Add(Task);
+      if not Assigned(FAgentLocalTasks) then
+        FAgentLocalTasks := TObjectList<TOmniTask>.Create(True)
+      else
+        FAgentLocalTasks.Clear;
+
+      while not Q.Eof do
+      begin
+        Task := TOmniTask.Create;
+        Task.ID := IntToStr(Q.FieldByName('id').AsInteger);
+        Task.TaskType := ottLocal;
+        Task.Name := Q.FieldByName('name').AsString;
+        Task.SourcePath := Q.FieldByName('source_path').AsString;
+        Task.TargetPath := Q.FieldByName('target_path').AsString;
+        Task.Enabled := Q.FieldByName('is_enabled').AsInteger = 1;
+        Task.AutoResume := Q.FieldByName('auto_resume').AsInteger = 1;
+        Task.Status := otsIdle;
+        LocalData := Default(TLocalTaskData);
+        LocalData.TaskName := Task.Name;
+        LocalData.SourcePath := Task.SourcePath;
+        LocalData.TargetPath := Task.TargetPath;
+        LocalData.SyncMode := Q.FieldByName('sync_mode').AsInteger;
+        LocalData.SyncDirection := Q.FieldByName('sync_direction').AsInteger;
+        LocalData.FileCategory := Q.FieldByName('file_type').AsInteger;
+        LocalData.Enabled := Task.Enabled;
+        Task.LocalTaskData := LocalData;
+        FAgentLocalTasks.Add(Task);
+        Q.Next;
+      end;
+
+      FAgentLocalTasksTick := GetUITickCount;
+      FAgentLocalTasksUpdatedAt := 0;
+      Result := True;
+    except
+      on E: Exception do
+        AppendStartupTrace('Local DB fallback failed: ' + E.Message);
     end;
-
-    FAgentLocalTasksTick := GetUITickCount;
-    FAgentLocalTasksUpdatedAt := 0;
-    Result := True;
-  except
-    on E: Exception do
-      AppendStartupTrace('Local DB fallback failed: ' + E.Message);
+  finally
+    Q.Free;
+    Conn.Free;
   end;
-  SyncDatabase.Free;
 end;
 
 procedure TMainForm.ClearAgentSnapshots;
@@ -2728,6 +2754,119 @@ begin
     'Syncthing not ready; the device list may be empty.'), 1);
 end;
 
+procedure TMainForm.EnsureSyncthingRunningDirect;
+var
+  SyncthingExe: string;
+  ConfigPath: string;
+  WorkDir: string;
+  CmdLine: string;
+  StartupInfo: TStartupInfo;
+  ProcessInfo: TProcessInformation;
+  ExeDir: string;
+  SyncthingRunning: Boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  try
+    Log(Tr('Main.UI.DirectSyncthingCheck', 'Checking if Syncthing needs to be started...'), 0);
+
+    // Find Syncthing executable
+    ExeDir := System.IOUtils.TPath.GetDirectoryName(ParamStr(0));
+    SyncthingExe := System.IOUtils.TPath.Combine(System.IOUtils.TPath.Combine(ExeDir, 'syncthing'), 'syncthing.exe');
+
+    Log(Tr('Main.UI.DirectSyncthingPath', 'Looking for Syncthing at: %s') + SyncthingExe, 0);
+
+    if not System.IOUtils.TFile.Exists(SyncthingExe) then
+    begin
+      Log(Tr('Main.UI.SyncthingNotFound', 'Syncthing executable not found: %s') + SyncthingExe, 1);
+      Exit;
+    end;
+
+    Log(Tr('Main.UI.SyncthingFound', 'Syncthing executable found'), 0);
+
+    // Check if already running by trying to find the process
+    SyncthingRunning := False;
+    if FLocalSyncthingAPI <> nil then
+    begin
+      try
+        SyncthingRunning := FLocalSyncthingAPI.IsRunning;
+        if SyncthingRunning then
+        begin
+          Log(Tr('Main.UI.SyncthingAlreadyRunning', 'Syncthing is already running'), 0);
+          Exit;
+        end;
+      except
+        on E: Exception do
+          Log(Tr('Main.UI.SyncthingCheckError', 'Error checking Syncthing status: %s') + E.Message, 1);
+      end;
+    end;
+
+    // Prepare config path
+    ConfigPath := System.IOUtils.TPath.Combine(DeepBase.Manager.DeepBase.RootPath, 'data\syncthing-config');
+    Log(Tr('Main.UI.DirectSyncthingConfig', 'Using Syncthing config: %s') + ConfigPath, 0);
+
+    if not System.IOUtils.TDirectory.Exists(ConfigPath) then
+    begin
+      Log(Tr('Main.UI.DirectSyncthingCreateConfig', 'Creating Syncthing config directory'), 0);
+      System.IOUtils.TDirectory.CreateDirectory(ConfigPath);
+    end;
+
+    // Start Syncthing
+    Log(Tr('Main.UI.StartingSyncthing', 'Starting Syncthing...'), 0);
+
+    FillChar(StartupInfo, SizeOf(StartupInfo), 0);
+    StartupInfo.cb := SizeOf(StartupInfo);
+    StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
+    StartupInfo.wShowWindow := SW_HIDE;
+
+    FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
+
+    WorkDir := System.IOUtils.TPath.GetDirectoryName(SyncthingExe);
+    CmdLine := Format('"%s" serve --no-browser --no-restart --no-upgrade --gui-address=http://127.0.0.1:8384 --home="%s"',
+      [SyncthingExe, ConfigPath]);
+    UniqueString(CmdLine);
+
+    Log(Tr('Main.UI.DirectSyncthingCmd', 'Command: %s') + CmdLine, 0);
+
+    if CreateProcess(nil, PChar(CmdLine), nil, nil, False, CREATE_NO_WINDOW, nil,
+      PChar(WorkDir), StartupInfo, ProcessInfo) then
+    begin
+      CloseHandle(ProcessInfo.hProcess);
+      CloseHandle(ProcessInfo.hThread);
+      Log(Tr('Main.UI.SyncthingStarted', 'Syncthing started successfully'), 0);
+
+      // Wait for Syncthing to initialize
+      Log(Tr('Main.UI.DirectSyncthingWaiting', 'Waiting for Syncthing to initialize...'), 0);
+      Sleep(5000);
+
+      // Try to connect to API
+      if FLocalSyncthingAPI <> nil then
+      begin
+        try
+          FLocalSyncthingAPI.BaseURL := 'http://127.0.0.1:8384';
+          FLocalSyncthingAPI.ConfigPath := ConfigPath;
+          if FLocalSyncthingAPI.IsRunning then
+            Log(Tr('Main.UI.SyncthingAPIReady', 'Syncthing API is ready'), 0)
+          else
+            Log(Tr('Main.UI.SyncthingAPINotReady', 'Syncthing API not ready yet'), 1);
+        except
+          on E: Exception do
+            Log(Tr('Main.UI.SyncthingAPIError', 'Syncthing API error: %s') + E.Message, 1);
+        end;
+      end
+      else
+        Log(Tr('Main.UI.SyncthingAPINil', 'Syncthing API object is nil'), 1);
+    end
+    else
+    begin
+      Log(Tr('Main.UI.SyncthingStartFailed', 'Failed to start Syncthing: %s') + SysErrorMessage(GetLastError), 2);
+    end;
+  except
+    on E: Exception do
+      Log(Tr('Main.UI.SyncthingStartError', 'Error starting Syncthing: %s') + E.Message, 2);
+  end;
+  {$ENDIF}
+end;
+
 procedure TMainForm.QueueStartupAutoInitialization;
 var
   AsyncRef: IMainFormAsyncRef;
@@ -2736,6 +2875,15 @@ begin
     Exit;
 
   FStartupAutoInitQueued := True;
+
+  // Start Syncthing directly first (bypass Agent if needed)
+  try
+    EnsureSyncthingRunningDirect;
+  except
+    on E: Exception do
+      Log(Tr('Main.UI.DirectSyncthingStartError', 'Direct Syncthing start error: %s') + E.Message, 1);
+  end;
+
   InitializeAgentSupervisor;
   AsyncRef := GetAsyncRef;
   TThread.CreateAnonymousThread(
@@ -6680,6 +6828,27 @@ begin
       Log(Tr('Main.Logs.SettingsCancelled', 'Settings not saved'), 1);
   finally
     Dlg.Free;
+    FSuspendBackgroundRefresh := False;
+    if ResumeTimer and Assigned(FBackgroundRefreshTimer) and not FIsDestroying then
+      FBackgroundRefreshTimer.Enabled := True;
+    RequestBackgroundSnapshotRefresh;
+  end;
+end;
+
+procedure TMainForm.ShowUpgradeDialog;
+var
+  ResumeTimer: Boolean;
+begin
+  DismissTransientUI;
+  Log(Tr('Main.UI.OpeningUpgrade', 'Opening upgrade dialog...'), 0);
+  FSuspendBackgroundRefresh := True;
+  ResumeTimer := Assigned(FBackgroundRefreshTimer) and FBackgroundRefreshTimer.Enabled;
+  if ResumeTimer then
+    FBackgroundRefreshTimer.Enabled := False;
+
+  try
+    TUpgradeForm.ShowUpgradeDialog;
+  finally
     FSuspendBackgroundRefresh := False;
     if ResumeTimer and Assigned(FBackgroundRefreshTimer) and not FIsDestroying then
       FBackgroundRefreshTimer.Enabled := True;
