@@ -6210,7 +6210,10 @@ begin
               end;
 
               if IsMachineTabVisible then
+              begin
                 AMainForm.UpdateMachineStatusSummaryFromSnapshot;
+                AMainForm.RefreshDeviceCards;
+              end;
 
               AMainForm.UpdateSelfStatusFromSnapshot;
               AMainForm.UpdateStatusBarFromSnapshot;
@@ -7702,7 +7705,10 @@ begin
   begin
     if FMainTabs.ActiveTab = FTabMachineList then
     begin
-      InvalidateAgentDeviceSnapshot;
+      // Don't invalidate snapshot here — it clears FAgentSyncthingStatus
+      // which makes IsSyncthingServiceConnected return False, preventing
+      // device cards from rendering. Let background refresh update data.
+      // InvalidateAgentDeviceSnapshot;
       EnsureMachinePageCreated
     end
     else if FMainTabs.ActiveTab = FTabLogWindow then
