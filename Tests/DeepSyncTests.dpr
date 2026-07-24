@@ -43,7 +43,9 @@ uses
   TestCompatibility in 'TestCompatibility.pas',
   TestCloudStorage in 'TestCloudStorage.pas',
   TestSyncIntegration in 'TestSyncIntegration.pas',
-  TestUserBehavior in 'TestUserBehavior.pas';
+  TestUserBehavior in 'TestUserBehavior.pas',
+  uScanCli in 'uScanCli.pas',
+  TestScanCli in 'TestScanCli.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

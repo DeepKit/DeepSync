@@ -81,7 +81,19 @@ def main():
                 return fail("cf_utf8_source: %s 非 UTF-8: %s" % (os.path.basename(p), e))
         print("H3 ok: cf_utf8_source — %s UTF-8 无 BOM" % os.path.basename(p))
 
-    print("H3 PASS: build+tests+exitcodes+utf8 全部反事实通过")
+    # cf_no_modified_on_unchanged: 回归防护 BCW-TD20260724-001
+    # ScanOnly 的 mtime 比对必须用精度规约(DateTimeToUnix 到秒)而非严格 <>,
+    # 否则 NTFS 亚秒(100ns) mtime 与 DB 秒级存储往返后恒 <> → 未动文件恒报 modified.
+    eng = os.path.join(REPO, "src", "core", "uSyncEngine.pas")
+    with open(eng, "r", encoding="utf-8", errors="strict") as f:
+        src = f.read()
+    if "Cached.ModifiedTime <> CurTime" in src:
+        return fail("cf_no_modified_on_unchanged: 仍存在严格 mtime <> 比较 (会恒报 modified)")
+    if "DateTimeToUnix(Cached.ModifiedTime) <> DateTimeToUnix(CurTime)" not in src:
+        return fail("cf_no_modified_on_unchanged: 缺少精度规约的 mtime 比较 (DateTimeToUnix)")
+    print("H3 ok: cf_no_modified_on_unchanged — mtime 比对已精度规约, 无严格 <> 假阳性")
+
+    print("H3 PASS: build+tests+exitcodes+utf8+no-unchanged-modified 全部反事实通过")
     return 0
 
 if __name__ == "__main__":

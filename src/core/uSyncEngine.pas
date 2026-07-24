@@ -800,6 +800,7 @@ var
   HasCached: Boolean;
   State: TFileState;
   DoCont: Boolean;
+  CacheHits, CacheMisses, ModifiedCnt, AddedCnt: Integer;
 begin
   if Assigned(ABaselineMissing) then
     ABaselineMissing^ := False;
@@ -811,6 +812,7 @@ begin
   NewStates := TList<TFileState>.Create;
   SeenKeys := TDictionary<string, Boolean>.Create;
   Scanner := nil;
+  CacheHits := 0; CacheMisses := 0; ModifiedCnt := 0; AddedCnt := 0;
   try
     try
       if not AFullSnapshot then
@@ -882,8 +884,17 @@ begin
           if (not AFullSnapshot) and HasCached then
           begin
             SeenKeys.AddOrSetValue(Key, True);
-            if (Cached.FileSize <> CurSize) or (Cached.ModifiedTime <> CurTime) then
+            Inc(CacheHits);
+            // mtime 比对按基线存储精度(秒)进行: file_states.modified_time 以
+            // FormatDateTime('yyyy-mm-dd hh:nn:ss') 截断到秒存入 (见 uSyncDatabase),
+            // 读回为秒级 TDateTime; 而 CurTime 来自 TFile.GetLastWriteTime 带 NTFS
+            // 亚秒(100ns)精度。严格 <> 会因亚秒差异恒报 modified (BCW-TD20260724-001)。
+            // 用 DateTimeToUnix 把两侧都规约到 Unix 秒后比较, 消除亚秒假阳性;
+            // size 仍严格不等判定 (size 变 → 必 modified)。
+            if (Cached.FileSize <> CurSize) or
+               (DateTimeToUnix(Cached.ModifiedTime) <> DateTimeToUnix(CurTime)) then
             begin
+              Inc(ModifiedCnt);
               if Assigned(ACallback) then
                 ACallback('modified', AbsPath, CurSize, CurTime, HashVal, '');
             end;
@@ -892,6 +903,8 @@ begin
           else
           begin
             // 基线无此 key, 或全量模式 → added
+            Inc(CacheMisses);
+            Inc(AddedCnt);
             SeenKeys.AddOrSetValue(Key, True);
             if Assigned(ACallback) then
               ACallback('added', AbsPath, CurSize, CurTime, HashVal, '');
@@ -937,6 +950,20 @@ begin
         end;
       end;
       BatchSaveFileStates(NewStates);
+
+      // 命中率汇总: 诊断增量扫描基线对齐 (BCW-TD20260724-001)
+      // 全 miss = 基线读空或 key 不一致; hit>0 但 modified 偏高 = 比对字段问题
+      if not AFullSnapshot then
+      begin
+        if Assigned(Baseline) then
+          Logger.LogInfo('SyncTask', Format(
+            'ScanOnly incremental: baseline=%d scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d',
+            [Baseline.Count, NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt]))
+        else
+          Logger.LogInfo('SyncTask', Format(
+            'ScanOnly incremental: baseline=0(EMPTY) scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d',
+            [NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt]));
+      end;
     except
       on E: Exception do
         Logger.LogError('SyncTask', 'ScanOnly failed: ' + E.Message);

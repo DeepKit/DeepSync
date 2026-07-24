@@ -64,7 +64,9 @@ begin
   WriteLn('  DeepSync.Scan.exe status --task-id <name>');
   WriteLn('');
   WriteLn('Options:');
-  WriteLn('  --mode mtime|hash      comparison mode (default mtime)');
+  WriteLn('  --mode mtime|hash      mtime: size+mtime(秒级,快); hash: 内容hash(准)');
+  WriteLn('                         note: mtime mode may miss same-second same-size');
+  WriteLn('                         content changes; use hash for content-level truth');
   WriteLn('  --output <file>       write JSONL to file instead of stdout');
   WriteLn('  --include <glob>      include pattern (repeatable)');
   WriteLn('  --exclude <glob>      exclude pattern (repeatable)');

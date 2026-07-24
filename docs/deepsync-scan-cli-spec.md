@@ -155,6 +155,24 @@ DeepSync.Scan.exe scan-snapshot \
 6. 删除走 `DetectAndPropagateDeletes`。
 7. `--no-sync` 默认开：不调用任何 sync/复制路径。
 
+**`--mode` 精度与边界（下游须据此消费）**：
+
+- **mtime 模式（默认）**：判定 = `size 变` **或** `mtime（秒级）变`。mtime 按
+  **基线存储精度（秒）**比对（`DateTimeToUnix` 规约两侧到 Unix 秒），消除 NTFS
+  亚秒(100ns) 与 DB 秒级存储往返后的假阳性（修前恒报 modified，
+  BCW-TD20260724-001）。
+  - ✅ **能可靠检出**：size 变化、mtime 跨秒变化（正常编辑/覆盖写都满足）。
+  - ❌ **会漏报**：内容改了但 **size 不变** 且改动落在**同一秒**内（mttime 未跨秒）。
+    罕见但存在（原地短改、某些编辑器原地写）。**下游不要把 mtime 模式的"无变化"
+    当绝对证据**；要内容级可靠，用 hash 模式。
+- **hash 模式（`--mode hash`，需任务级 `use_hash_comparison`）**：内容 hash 比对，
+  内容变即报，不受 mtime 抖动/同秒改动影响。**代价**：每文件读全文算 hash，大目录慢。
+  对 mtime 易抖动的源（git 工作树、registry、robocopy 重置 mtime 的克隆）**应默认
+  hash**。
+- **下游消费建议**：把 mtime 模式视作"快速初筛"——扫出 `modified` 进二次确认队列；
+  把 hash 模式视作"定论"。两者可用 `--exit-code on-changes` 串脚本：先 mtime 快扫，
+  命中再 hash 复核，兼顾速度与可靠。
+
 ### 4.2 `full-snapshot`（首次/重置基线，可选）
 
 ```
