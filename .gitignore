@@ -82,7 +82,17 @@ OmniSync_v*.zip
 build_*.bat
 _build_output.txt
 package_*.ps1
+# Exception: test build scripts are part of the repo (cf. build_tests.bat)
+!Tests/build_*.bat
 
 # Development machine-specific root.txt (points to project root path)
 root.txt
 **/root.txt
+
+# Corrupted / backup / test artifacts (never track)
+*.corrupted
+*.corrupted_*
+*.backup
+autofix-output/
+test_payment_qr.png
+payment_test_qr.png

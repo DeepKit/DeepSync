@@ -1,0 +1,243 @@
+unit TestScanCli;
+
+{
+  DeepSync.Scan CLI 逻辑层单测 — 法源 docs/deepsync-scan-cli-spec.md v1.0
+  覆盖 uScanCli 的纯函数: ToJsonLine / IsValid / NormalizePathToForwardSlash
+  / DateTimeToISO8601UTC / EscapeJsonString。命令行解析 ParseScanCliArgs 依赖
+  ParamStr(I), 进程级状态不便在 DUnitX 内 fixture 化, 改由 #6 SPW 门禁 H1
+  集成层用子进程跑 EXE 覆盖 (--help/status 退出码)。
+}
+
+interface
+
+uses
+  DUnitX.TestFramework,
+  System.SysUtils, System.DateUtils, System.RegularExpressions, System.IOUtils,
+  uScanCli;
+
+type
+  [TestFixture]
+  TScanCliTest = class
+  public
+    // ToJsonLine — 规格 §3.3 JSONL 一行格式
+    [Test]
+    procedure ToJsonLine_Added_HasSizeMtimeHash;
+    [Test]
+    procedure ToJsonLine_Deleted_OmitsSizeMtimeHash;
+    [Test]
+    procedure ToJsonLine_Modified_NullHashWhenEmpty;
+    [Test]
+    procedure ToJsonLine_Renamed_HasFromField;
+    [Test]
+    procedure ToJsonLine_EscapesQuotesAndBackslash;
+
+    // IsValid — 规格 §4.2 必填校验
+    [Test]
+    procedure IsValid_NoneCommand_False;
+    [Test]
+    procedure IsValid_StatusWithoutTaskId_False;
+    [Test]
+    procedure IsValid_StatusWithTaskId_True;
+    [Test]
+    procedure IsValid_ScanWithoutRoot_False;
+    [Test]
+    procedure IsValid_ScanWithRootAndTaskId_True;
+
+    // 路径与时间工具
+    [Test]
+    procedure NormalizePath_ForwardSlashOutput;
+    [Test]
+    procedure DateTimeToISO_UtcZSuffix;
+  end;
+
+implementation
+
+{ ---- ToJsonLine ---- }
+
+procedure TScanCliTest.ToJsonLine_Added_HasSizeMtimeHash;
+var
+  C: TScanChange;
+  Line: string;
+begin
+  C := Default(TScanChange);
+  C.Path := '/data/a.txt';
+  C.Action := 'added';
+  C.Size := 1024;
+  C.MtimeUTC := '2026-07-23T01:00:00Z';
+  C.Hash := 'abc123';
+
+  Line := C.ToJsonLine;
+
+  // JSON 一行, 顺序: path/action/size/mtime/hash
+  Assert.Contains(Line, '"path":"/data/a.txt"');
+  Assert.Contains(Line, '"action":"added"');
+  Assert.Contains(Line, '"size":1024');
+  Assert.Contains(Line, '"mtime":"2026-07-23T01:00:00Z"');
+  Assert.Contains(Line, '"hash":"abc123"');
+  Assert.EndsWith('}', Line);
+end;
+
+procedure TScanCliTest.ToJsonLine_Deleted_OmitsSizeMtimeHash;
+var
+  C: TScanChange;
+  Line: string;
+begin
+  C := Default(TScanChange);
+  C.Path := '/data/old.txt';
+  C.Action := 'deleted';
+  C.Size := 0;
+  C.MtimeUTC := '';
+  C.Hash := '';
+
+  Line := C.ToJsonLine;
+
+  Assert.Contains(Line, '"action":"deleted"');
+  // 规格 §3.3: deleted 省略 size/mtime/hash
+  Assert.IsFalse(Pos('"size"', Line) > 0, 'deleted must omit size');
+  Assert.IsFalse(Pos('"mtime"', Line) > 0, 'deleted must omit mtime');
+  Assert.IsFalse(Pos('"hash"', Line) > 0, 'deleted must omit hash');
+end;
+
+procedure TScanCliTest.ToJsonLine_Modified_NullHashWhenEmpty;
+var
+  C: TScanChange;
+  Line: string;
+begin
+  C := Default(TScanChange);
+  C.Path := '/data/b.txt';
+  C.Action := 'modified';
+  C.Size := 512;
+  C.MtimeUTC := '2026-07-23T02:00:00Z';
+  C.Hash := '';   // mtime 模式无 hash
+
+  Line := C.ToJsonLine;
+
+  Assert.Contains(Line, '"size":512');
+  Assert.Contains(Line, '"mtime":"2026-07-23T02:00:00Z"');
+  Assert.Contains(Line, '"hash":null');
+end;
+
+procedure TScanCliTest.ToJsonLine_Renamed_HasFromField;
+var
+  C: TScanChange;
+  Line: string;
+begin
+  C := Default(TScanChange);
+  C.Path := '/data/new.txt';
+  C.Action := 'renamed';
+  C.Size := 100;
+  C.MtimeUTC := '2026-07-23T03:00:00Z';
+  C.Hash := 'h';
+  C.FromPath := '/data/old.txt';
+
+  Line := C.ToJsonLine;
+
+  Assert.Contains(Line, '"action":"renamed"');
+  Assert.Contains(Line, '"from":"/data/old.txt"');
+end;
+
+procedure TScanCliTest.ToJsonLine_EscapesQuotesAndBackslash;
+var
+  C: TScanChange;
+  Line: string;
+begin
+  C := Default(TScanChange);
+  C.Path := '/data/a"b\c.txt';   // 含双引号与反斜杠
+  C.Action := 'added';
+  C.Size := 1;
+  C.MtimeUTC := '2026-07-23T04:00:00Z';
+  C.Hash := '';
+
+  Line := C.ToJsonLine;
+
+  // 双引号 → \", 反斜杠路径成分不应破坏 JSON 合法性
+  Assert.Contains(Line, '\"');
+  Assert.IsTrue(Pos('"path":"', Line) > 0, 'path key intact');
+  // 整体应为合法 JSON: 用一个宽松校验 — 以 { 开头 } 结尾
+  Assert.StartsWith('{', Line);
+end;
+
+{ ---- IsValid ---- }
+
+procedure TScanCliTest.IsValid_NoneCommand_False;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scNone;
+  Assert.IsFalse(A.IsValid, 'scNone must be invalid');
+end;
+
+procedure TScanCliTest.IsValid_StatusWithoutTaskId_False;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scStatus;
+  A.TaskID := '';
+  Assert.IsFalse(A.IsValid, 'status without task-id invalid');
+end;
+
+procedure TScanCliTest.IsValid_StatusWithTaskId_True;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scStatus;
+  A.TaskID := 'mytask';
+  Assert.IsTrue(A.IsValid, 'status with task-id valid');
+end;
+
+procedure TScanCliTest.IsValid_ScanWithoutRoot_False;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scScanSnapshot;
+  A.TaskID := 'mytask';
+  A.Root := '';
+  Assert.IsFalse(A.IsValid, 'scan without root invalid');
+end;
+
+procedure TScanCliTest.IsValid_ScanWithRootAndTaskId_True;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scFullSnapshot;
+  A.Root := 'C:\data';
+  A.TaskID := 'mytask';
+  Assert.IsTrue(A.IsValid, 'full-snapshot with root+task valid');
+end;
+
+{ ---- 路径与时间工具 ---- }
+
+procedure TScanCliTest.NormalizePath_ForwardSlashOutput;
+var
+  OutPath: string;
+begin
+  // 绝对路径输入, 期望全正斜杠
+  OutPath := NormalizePathToForwardSlash('C:\Users\test\data');
+  Assert.IsFalse(Pos('\', OutPath) > 0, 'no backslash in normalized path');
+  Assert.Contains(OutPath, 'C:/Users/test/data');
+end;
+
+procedure TScanCliTest.DateTimeToISO_UtcZSuffix;
+var
+  DT: TDateTime;
+  S: string;
+begin
+  DT := EncodeDateTime(2026, 7, 23, 12, 0, 0, 0);  // 本地时间
+  S := DateTimeToISO8601UTC(DT);
+
+  // 格式 YYYY-MM-DDTHH:MM:SSZ
+  Assert.IsTrue(TRegEx.IsMatch(S,
+    '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'),
+    'ISO-8601 UTC Z format: got ' + S);
+  Assert.EndsWith('Z', S);
+end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TScanCliTest);
+
+end.

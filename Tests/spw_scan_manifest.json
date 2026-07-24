@@ -1,0 +1,96 @@
+{
+  "schema": "spw/run-manifest/v1",
+  "workspace": "D:/_Progs/02Business/DeepSync",
+  "project_profile": "generic",
+  "risk_lane": "standard",
+  "subject_files": [
+    "Tests/uScanCli.pas",
+    "Tests/DeepSync.Scan.dpr",
+    "Tests/TestScanCli.pas"
+  ],
+  "observer_files": [
+    "Tests/uScanCli.pas",
+    "Tests/DeepSync.Scan.dpr",
+    "Tests/TestScanCli.pas",
+    "docs/deepsync-scan-cli-spec.md"
+  ],
+  "flash_policy": {
+    "staging_only": true,
+    "allow_commit": false,
+    "allow_production_access": false,
+    "max_retry": 1
+  },
+  "gates": [
+    {
+      "gate_id": "H1.controlled-entry",
+      "required": true,
+      "claims": ["controlled_entry_only"],
+      "command": ["python", "-X", "utf8", "Tests/spw_gates/h1_controlled_entry.py"],
+      "timeout": 120
+    },
+    {
+      "gate_id": "H2.scan-constraints",
+      "required": true,
+      "claims": [
+        "active_detail_trigger",
+        "state_machine_check",
+        "required_fields_on_activation"
+      ],
+      "command": ["python", "-X", "utf8", "Tests/spw_gates/h2_scan_constraints.py"],
+      "timeout": 120
+    },
+    {
+      "gate_id": "H3.counterfactual-tests",
+      "required": true,
+      "claims": [
+        "counterfactual_1",
+        "counterfactual_2",
+        "counterfactual_3",
+        "counterfactual_4",
+        "counterfactual_5",
+        "counterfactual_6",
+        "counterfactual_7",
+        "counterfactual_8"
+      ],
+      "command": ["python", "-X", "utf8", "Tests/spw_gates/h3_counterfactual.py"],
+      "timeout": 300
+    }
+  ],
+  "claim_evidence": {
+    "controlled_entry_only": [
+      "Tests/spw_gates/h1_controlled_entry.py: --help=0 / status-noarg=3 / unknown=3 / missing-args nonzero"
+    ],
+    "active_detail_trigger": [
+      "Tests/spw_gates/h2_scan_constraints.py: NoSync:=True default enforces scan-only (no copy trigger fires)"
+    ],
+    "state_machine_check": [
+      "Tests/spw_gates/h2_scan_constraints.py: scan branch mutator regex asserts no INSERT/UPDATE/DELETE/CopyFile in scan path"
+    ],
+    "required_fields_on_activation": [
+      "Tests/spw_gates/h2_scan_constraints.py: TSyncTask.ScanOnly must be public in uSyncEngine; IsValid gates root+task-id"
+    ],
+    "counterfactual_1": ["Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan.bat produces EXE"],
+    "counterfactual_2": ["Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan_tests.bat produces Tests EXE"],
+    "counterfactual_3": ["Tests/spw_gates/h3_counterfactual.py: cf_tests_pass — DUnitX 12/12"],
+    "counterfactual_4": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — help=0"],
+    "counterfactual_5": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — status-noarg=TaskNotFound=3"],
+    "counterfactual_6": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — unknown=3"],
+    "counterfactual_7": ["Tests/spw_gates/h3_counterfactual.py: cf_iso8601_utc — DateTimeToISO8601UTC Z suffix (DUnitX covers)"],
+    "counterfactual_8": ["Tests/spw_gates/h3_counterfactual.py: cf_utf8_source — scan sources UTF-8 no BOM"]
+  },
+  "h4_patterns": [
+    {
+      "id": "H4.SCAN_DIRECT_DB_WRITE",
+      "pattern": "(TFile\\.Copy|CopyFile|INSERT\\s+INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM)"
+    },
+    {
+      "id": "H4.SCAN_DISABLE_NOSYNC",
+      "pattern": "NoSync\\s*:=\\s*(False|0)\\b"
+    }
+  ],
+  "observer_models": [
+    "claude-xunfei-glm-5-2",
+    "claude-stepfun-3-7-flash"
+  ],
+  "min_observer_families": 2
+}

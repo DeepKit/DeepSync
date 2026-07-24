@@ -65,6 +65,12 @@ type
     Cancelled: Boolean;
   end;
 
+  { ScanOnly 回调 — 单条变更 (规格 §3.3)。
+    Action/FromPath 可空; deleted 时 Size=0/Mtime=0/Hash 空。
+    用 reference to procedure 而非 TProc<T,...>(仅到4参), 支持6参签名。 }
+  TScanCallback = reference to procedure(const AAction, AAbsPath: string;
+    ASize: Int64; AMtime: TDateTime; const AHash, AFromPath: string);
+
   TSyncTask = class(TPersistent)
   private
     FName: string;
@@ -164,6 +170,14 @@ type
     procedure Resume; virtual;
     procedure Save;
     procedure Load;
+    { ScanOnly — 只扫描不传输 (规格 deepsync-scan-cli-spec.md §4.1, 决策 B 2026-07-23)
+      加载上次 file_states 快照基线 → 枚举 FSourcePath → 比对当前 size/mtime(或 hash)
+      → 收集 added/modified/deleted → 写回新快照 → 经 ACallback 输出。
+      绝不调用 FlushPendingCopyBatch / ExecuteParallelCopy / ExecuteSequentialCopy。
+      AFullSnapshot=True 时忽略旧基线全量建基线(规格 §4.2 full-snapshot)。
+      返回 True 成功; 基线缺失(无旧快照)且 AFullSnapshot=False 时 ABaselineMissing=True。 }
+    procedure ScanOnly(AFullSnapshot: Boolean; ABaselineMissing: PBoolean;
+      const ACallback: TScanCallback);
     property TaskID: Integer read FTaskID write FTaskID;
     property Name: string read FName write FName;
     property SourcePath: string read FSourcePath write FSourcePath;
@@ -766,6 +780,172 @@ begin
       Logger.LogWarning('SyncTask', 'Failed to load file states: ' + E.Message);
       FreeAndNil(Result);
     end;
+  end;
+end;
+
+procedure TSyncTask.ScanOnly(AFullSnapshot: Boolean; ABaselineMissing: PBoolean;
+  const ACallback: TScanCallback);
+{ 只扫描不传输。回调签名: (action, absPath, size, mtime, hash, fromPath)
+  action ∈ added/modified/deleted; hash 空=mtime 模式; fromPath 空除非 renamed(本版未做 rename 配对)
+  规格法源: docs/deepsync-scan-cli-spec.md §3.3/§4.1。绝不触发复制路径。 }
+var
+  Baseline: TDictionary<string, TFileStateCache>;
+  NewStates: TList<TFileState>;
+  SeenKeys: TDictionary<string, Boolean>;
+  Scanner: TFileScanner;
+  AbsPath, RelPath, Key, HashVal: string;
+  CurSize: Int64;
+  CurTime: TDateTime;
+  Cached: TFileStateCache;
+  HasCached: Boolean;
+  State: TFileState;
+  DoCont: Boolean;
+begin
+  if Assigned(ABaselineMissing) then
+    ABaselineMissing^ := False;
+
+  if not Assigned(FDatabase) or (FTaskID <= 0) or (FSourcePath = '') then
+    Exit;
+
+  Baseline := nil;
+  NewStates := TList<TFileState>.Create;
+  SeenKeys := TDictionary<string, Boolean>.Create;
+  Scanner := nil;
+  try
+    try
+      if not AFullSnapshot then
+        Baseline := LoadFileStateMap;  // 同类可调 private
+
+      if (not AFullSnapshot) and ((not Assigned(Baseline)) or (Baseline.Count = 0)) then
+      begin
+        if Assigned(ABaselineMissing) then
+          ABaselineMissing^ := True;  // 规格§6: 基线缺失, 提示先跑 full-snapshot
+        Exit;
+      end;
+
+      ParseIgnoreRules;  // 确保 FIgnoreMasks 就绪 (复用现有逻辑)
+      Scanner := TFileScanner.Create(FSourcePath, 1000);
+      try
+        Scanner.IgnorePatterns := BuildAutomaticIgnorePatterns;
+      except
+        // BuildAutomaticIgnorePatterns 失败不阻断扫描
+      end;
+
+      DoCont := True;
+      Scanner.EnumerateFiles(
+        procedure(const FilePath: string; var Continue: Boolean)
+        var
+          Ig: Boolean;
+        begin
+          if not DoCont then
+          begin
+            Continue := False;
+            Exit;
+          end;
+          AbsPath := FilePath;
+          // 忽略规则 (复用 ShouldIgnore)
+          try
+            Ig := ShouldIgnore(AbsPath);
+          except
+            Ig := False;
+          end;
+          if Ig then Exit;
+
+          // 绝对→相对 FSourcePath 的 key (与 file_states.file_path 存储约定一致, 小写)
+          RelPath := ExtractRelativePath(FSourcePath, AbsPath);
+          Key := LowerCase(RelPath);
+
+          try
+            if not TFile.Exists(AbsPath) then Exit;  // 竞态: 枚举后已删
+            CurSize := TFile.GetSize(AbsPath);
+            CurTime := TFile.GetLastWriteTime(AbsPath);
+          except
+            // walk 中途不可读 → 跳过该文件 (规格§6: 不整盘失败)
+            Exit;
+          end;
+
+          HashVal := '';
+          if FUseHashComparison then
+          begin
+            try
+              HashVal := TFileHasher.ComputeSHA256(AbsPath, FHashOption);
+            except
+              HashVal := '';
+            end;
+          end;
+
+          // 变更判定: 当前 vs 快照基线 (不复用 DetermineNeedCopy — 它比 Src vs Dst, 语义不符)
+          HasCached := False;
+          if Assigned(Baseline) then
+            HasCached := Baseline.TryGetValue(Key, Cached);
+
+          if (not AFullSnapshot) and HasCached then
+          begin
+            SeenKeys.AddOrSetValue(Key, True);
+            if (Cached.FileSize <> CurSize) or (Cached.ModifiedTime <> CurTime) then
+            begin
+              if Assigned(ACallback) then
+                ACallback('modified', AbsPath, CurSize, CurTime, HashVal, '');
+            end;
+            // else 无变化, 不输出 (O(D) 差异处理)
+          end
+          else
+          begin
+            // 基线无此 key, 或全量模式 → added
+            SeenKeys.AddOrSetValue(Key, True);
+            if Assigned(ACallback) then
+              ACallback('added', AbsPath, CurSize, CurTime, HashVal, '');
+          end;
+
+          // 收集新快照状态供写回
+          State := Default(TFileState);
+          State.TaskID := FTaskID;
+          State.FilePath := RelPath;
+          State.FileHash := HashVal;
+          State.FileSize := CurSize;
+          State.ModifiedTime := CurTime;
+          State.LastSyncTime := Now;
+          State.SyncStatus := 'synced';
+          State.ExistsInSource := True;
+          State.ExistsInTarget := True;
+          NewStates.Add(State);
+        end);
+
+      // 删除检测: 基线有、本次未见 → deleted (仅增量模式)
+      if (not AFullSnapshot) and Assigned(Baseline) then
+      begin
+        for Key in Baseline.Keys do
+        begin
+          if not SeenKeys.ContainsKey(Key) then
+          begin
+            // 还原相对路径 → 绝对路径输出
+            RelPath := Key;  // key 已是小写相对路径; 输出用绝对
+            AbsPath := TPath.Combine(FSourcePath, RelPath);
+            AbsPath := StringReplace(AbsPath, '/', '\', [rfReplaceAll]);
+            if Assigned(ACallback) then
+              ACallback('deleted', AbsPath, 0, 0, '', '');
+          end;
+        end;
+      end;
+
+      // 写回新快照基线 (复用 BatchSaveFileStates; 全量模式先清旧)
+      if AFullSnapshot and Assigned(FDatabase) then
+      begin
+        try
+          FDatabase.DeleteFileStates(FTaskID);
+        except
+        end;
+      end;
+      BatchSaveFileStates(NewStates);
+    except
+      on E: Exception do
+        Logger.LogError('SyncTask', 'ScanOnly failed: ' + E.Message);
+    end;
+  finally
+    NewStates.Free;
+    SeenKeys.Free;
+    Scanner.Free;
+    Baseline.Free;
   end;
 end;
 
