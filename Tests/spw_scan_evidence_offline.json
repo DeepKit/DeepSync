@@ -1,0 +1,182 @@
+{
+  "schema": "spw/evidence/v1",
+  "run_id": "SPW-20260725-223707",
+  "created_at": "2026-07-25T14:37:07.718399+00:00",
+  "manifest_path": "D:\\_Progs\\02Business\\DeepSync\\Tests\\spw_scan_manifest.json",
+  "manifest_sha256": "9c3daaf63f07969ded30f64700450edc8883681775bc89d9fdcff767dbb4069c",
+  "project_profile": "generic",
+  "risk_lane": "standard",
+  "runtime_contract": {},
+  "flash_policy": {
+    "staging_only": true,
+    "allow_commit": false,
+    "allow_production_access": false,
+    "max_retry": 1
+  },
+  "resource_locks": [],
+  "git_provenance": {
+    "available": true,
+    "head_sha": "caccc48828be4338bba4b71f4051565199dcfb9d",
+    "dirty": true,
+    "status_sha256": "fc6f1d5cab61d16dcdd955034681f71aaf8218a697191b58767282ce65f03575"
+  },
+  "subject": {
+    "workspace": "D:\\_Progs\\02Business\\DeepSync",
+    "sha256": "a78ca9d2361032dcd73635df6d4a37d31c82a5555f00e1366e010697645ad62d",
+    "files": [
+      {
+        "path": "Tests/DeepSync.Scan.dpr",
+        "sha256": "8f3a83924843b720799d024685dab01e73f4c74e7c1d1e653e74de47c9f0ed9c",
+        "size": 11091
+      },
+      {
+        "path": "Tests/TestScanCli.pas",
+        "sha256": "9a426e145862c67d448bd9dc4f4a0496b4666f33091415a96d790adf8edd0a0a",
+        "size": 6159
+      },
+      {
+        "path": "Tests/uScanCli.pas",
+        "sha256": "bb7ac8c252420452a9294b680792e6778e51219b2ec2079c37f017f74dcdc457",
+        "size": 8987
+      }
+    ],
+    "integrity_binding": "verified"
+  },
+  "policy": {
+    "id": "A0031",
+    "path": "D:\\_Progs\\.BetterCiv\\01_纲领型\\A0031-SPW工程执行纪律与防绕过机制.md",
+    "sha256": "e7d96e3fc36183f642c2f98e5d407d279e9f2953a90716c7b216579bad06a182"
+  },
+  "deterministic_gates": [
+    {
+      "gate_id": "H1.controlled-entry",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h1_controlled_entry.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H1 ok: --help 退出0 -> rc=0\nH1 ok: status 缺 task-id 必非零(规格§4.2) -> rc=3\nH1 ok: scan-snapshot 缺 --root 必非零(IsValid拦->ecTaskNotFound) -> rc=3\nH1 ok: scan-snapshot 缺 --task-id 必非零(IsValid拦->ecTaskNotFound) -> rc=3\nH1 ok: 不存在的命令 必非零(scNone->usage->ecTaskNotFound) -> rc=3\nH1 PASS: 受控入口完整, 非法/缺参均非零, --help=0\n",
+      "stderr": "",
+      "evidence_sha256": "87954f435dc12947133a767a5ccd409af888ff7e2e309f8869d251c3ea79bc60",
+      "duration_ms": 721
+    },
+    {
+      "gate_id": "H2.scan-constraints",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h2_scan_constraints.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H2 ok: NoSync:=True found in uScanCli.pas\nH2 ok: uScanCli.pas 无 mutator 调用\nH2 ok: DeepSync.Scan.dpr 无 mutator 调用\nH2 ok: TSyncTask.ScanOnly 已公开于 uSyncEngine\nH2 PASS: NoSync 恒 True, scan 分支无 mutator, 只读真相源\n",
+      "stderr": "",
+      "evidence_sha256": "4c29a1b83bf95bdc6f10bd3f9c35410a4dc2c9a5bcdfe3097dbd2b77557b0d5a",
+      "duration_ms": 65
+    },
+    {
+      "gate_id": "H3.counterfactual-tests",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h3_counterfactual.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H3 ok: cf_build_clean — scan exe + tests exe 均已构建\nH3 ok: cf_tests_pass — 12/0 通过, 0 失败\nH3 ok: cf_exit_codes — help=0 / status-noarg=3 / unknown=3 语义正确\nH3 ok: cf_utf8_source — uScanCli.pas UTF-8 无 BOM\nH3 ok: cf_utf8_source — DeepSync.Scan.dpr UTF-8 无 BOM\nH3 ok: cf_utf8_source — TestScanCli.pas UTF-8 无 BOM\nH3 ok: cf_no_modified_on_unchanged — mtime 比对已精度规约, 无严格 <> 假阳性\nH3 PASS: build+tests+exitcodes+utf8+no-unchanged-modified 全部反事实通过\n",
+      "stderr": "",
+      "evidence_sha256": "a3907c6f0e1bbc629c8c53a337d5f78a053282b3374316eea90ada646f31058c",
+      "duration_ms": 443
+    },
+    {
+      "gate_id": "H4.bypass-patterns",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "findings": [],
+      "evidence_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "gate_id": "H4.threat-model-coverage",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "findings": [],
+      "evidence_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "gate_id": "H6.bypass-debt-coverage",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "findings": [],
+      "h6_overdue_count": 0,
+      "h6_pending_count": 0,
+      "evidence_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  ],
+  "external_observations": [],
+  "valid_observer_families": [],
+  "required_observer_families": 2,
+  "h5_observation_verdict": null,
+  "pending_h5_findings": [],
+  "h5_dual_loop": {
+    "verdict": "certified",
+    "confirmed_violations": [],
+    "isolated_candidates": [],
+    "observation_notes_downgraded": [],
+    "families_reporting_findings": [],
+    "min_observer_families": 2,
+    "observer_coverage_degraded": false,
+    "missing_observer_families": [
+      "glm",
+      "stepfun"
+    ],
+    "missing_required_families": [
+      "glm",
+      "stepfun"
+    ],
+    "missing_optional_families": []
+  },
+  "h5_dispositions_applied": [],
+  "artifact_verdict": "PASS",
+  "artifact_integrity": "verified",
+  "execution_status": "degraded",
+  "h6_bypass_debt": {
+    "overdue_count": 0,
+    "pending_count": 0,
+    "debt_state": "clear"
+  },
+  "coverage_status": "COVERED",
+  "active_must_debt": 0,
+  "decision_basis_sha256": "8ff43bab0e6a58da5c62d0b19b6542bbd086f3f2cf2b1226deb78174381d01b3",
+  "release_ready": false,
+  "degradation_reasons": [
+    "H5_HETEROGENEOUS_OBSERVATION_UNAVAILABLE"
+  ],
+  "degradation_state": "offline",
+  "certification": {
+    "status": "withheld",
+    "subject_sha256": "a78ca9d2361032dcd73635df6d4a37d31c82a5555f00e1366e010697645ad62d",
+    "manifest_sha256": "9c3daaf63f07969ded30f64700450edc8883681775bc89d9fdcff767dbb4069c",
+    "git_head_sha": "caccc48828be4338bba4b71f4051565199dcfb9d",
+    "reason": "SPW_RELEASE_CONDITIONS_NOT_MET",
+    "observer_coverage_degraded": false,
+    "missing_observer_families": [
+      "glm",
+      "stepfun"
+    ]
+  },
+  "evidence_self_sha256": "03055afc21b0f54cb232ec4f45ae0d3d58632a6cae69999e7adb3f0005aa37a5"
+}

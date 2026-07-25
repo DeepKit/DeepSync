@@ -792,21 +792,36 @@ var
   Baseline: TDictionary<string, TFileStateCache>;
   NewStates: TList<TFileState>;
   SeenKeys: TDictionary<string, Boolean>;
+  DelList: TList<string>;           // 增量模式: deleted 文件的原 file_path (保��大小写), 写回后从 file_states 清除
   Scanner: TFileScanner;
   AbsPath, RelPath, Key, HashVal: string;
+  LocalBase: string;                // FSourcePath 规范为 OS 原生(反斜杠)绝对路径, 与 scanner AbsPath 分隔符一致
+  LocalDelPath: string;
   CurSize: Int64;
   CurTime: TDateTime;
   Cached: TFileStateCache;
   HasCached: Boolean;
   State: TFileState;
   DoCont: Boolean;
-  CacheHits, CacheMisses, ModifiedCnt, AddedCnt: Integer;
+  CacheHits, CacheMisses, ModifiedCnt, AddedCnt, DeletedCnt: Integer;
 begin
+  DeletedCnt := 0;
   if Assigned(ABaselineMissing) then
     ABaselineMissing^ := False;
 
   if not Assigned(FDatabase) or (FTaskID <= 0) or (FSourcePath = '') then
     Exit;
+
+  // FSourcePath 可能含正斜杠 (dpr 已 NormalizePathToForwardSlash), 而 scanner 给的
+  // AbsPath 是 OS 原生反斜杠; ExtractRelativePath 对 base/path 分隔符不一致会输出
+  // 去-盘符的残缺相对路径 (实测: 结果形如 '/_Progs/.../docs\\file')。统一用 GetFullPath
+  // 转 OS 原生绝对 (D:\\...\\docs), 使 RelPath 干净; 唯回调出口再由 dpr normalize 回正斜杠。
+  try
+    LocalBase := TPath.GetFullPath(FSourcePath);
+  except
+    LocalBase := FSourcePath;
+  end;
+  DelList := TList<string>.Create;
 
   Baseline := nil;
   NewStates := TList<TFileState>.Create;
@@ -853,8 +868,9 @@ begin
           end;
           if Ig then Exit;
 
-          // 绝对→相对 FSourcePath 的 key (与 file_states.file_path 存储约定一致, 小写)
-          RelPath := ExtractRelativePath(FSourcePath, AbsPath);
+          // 绝对→相对 base 的 key (与 file_states.file_path 存储约定一致, 小写)。
+          // 用 LocalBase (OS 原生反斜杠) 与 AbsPath 同分隔符, 避免残缺相对路径。
+          RelPath := ExtractRelativePath(LocalBase, AbsPath);
           Key := LowerCase(RelPath);
 
           try
@@ -931,12 +947,23 @@ begin
         begin
           if not SeenKeys.ContainsKey(Key) then
           begin
-            // 还原相对路径 → 绝对路径输出
-            RelPath := Key;  // key 已是小写相对路径; 输出用绝对
-            AbsPath := TPath.Combine(FSourcePath, RelPath);
-            AbsPath := StringReplace(AbsPath, '/', '\', [rfReplaceAll]);
+            // 还原绝对路径输出, 用 cache 保留的原大小写 RelPath (而非已小写的 Key),
+            // 使 deleted 与 added 输出大小写一致 (规格§3.3 路径一致性)。
+            // LocalBase 与 RelPath 同 OS 原生分隔符, Combine 后由 dpr normalize 转/。
+            if Baseline.TryGetValue(Key, Cached) and (Cached.FilePath <> '') then
+              RelPath := Cached.FilePath
+            else
+              RelPath := Key;  // 回退: 无 cache 原值时用小写 key, 不强求完美大小写
+            AbsPath := TPath.Combine(LocalBase, RelPath);
             if Assigned(ACallback) then
               ACallback('deleted', AbsPath, 0, 0, '', '');
+            Inc(DeletedCnt);
+            // 收集待删 file_path: 用 cache 原值(与 DB file_states.file_path 完全一致,
+            // 大小写敏感 SQL DELETE 才能 hit 命中行)。若回退用小写 Key, 旧基线行匹配不上。
+            if Cached.FilePath <> '' then
+              DelList.Add(Cached.FilePath)
+            else
+              DelList.Add(RelPath);
           end;
         end;
       end;
@@ -951,18 +978,38 @@ begin
       end;
       BatchSaveFileStates(NewStates);
 
+      // 增量模式: 物理已删文件须从 file_states 清除, 否则旧行永久残留致"幽灵 deleted"
+      // 每次扫描恒报 deleted 永不收敛 (语义违反规格§6 基线稳定)。便于幂等: 仅当 DelList
+      // 非空时逐条删, 失败仅留痕 (UI/会话级异常不影响本次扫描结果正确性)。
+      if (not AFullSnapshot) and Assigned(FDatabase) and (DelList.Count > 0) then
+      begin
+        try
+          for LocalDelPath in DelList do
+          try
+            FDatabase.DeleteFileState(FTaskID, LocalDelPath);
+          except
+            on E: Exception do
+              Logger.LogWarning('SyncTask',
+                'DeleteFileState failed (path=' + LocalDelPath + '): ' + E.Message);
+          end;
+        except
+          on E: Exception do
+            Logger.LogWarning('SyncTask', 'DeleteFileState loop failed: ' + E.Message);
+        end;
+      end;
+
       // 命中率汇总: 诊断增量扫描基线对齐 (BCW-TD20260724-001)
       // 全 miss = 基线读空或 key 不一致; hit>0 但 modified 偏高 = 比对字段问题
       if not AFullSnapshot then
       begin
         if Assigned(Baseline) then
           Logger.LogInfo('SyncTask', Format(
-            'ScanOnly incremental: baseline=%d scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d',
-            [Baseline.Count, NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt]))
+            'ScanOnly incremental: baseline=%d scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d deleted=%d',
+            [Baseline.Count, NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt, DeletedCnt]))
         else
           Logger.LogInfo('SyncTask', Format(
-            'ScanOnly incremental: baseline=0(EMPTY) scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d',
-            [NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt]));
+            'ScanOnly incremental: baseline=0(EMPTY) scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d deleted=%d',
+            [NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt, DeletedCnt]));
       end;
     except
       on E: Exception do
@@ -973,6 +1020,7 @@ begin
     SeenKeys.Free;
     Scanner.Free;
     Baseline.Free;
+    DelList.Free;
   end;
 end;
 

@@ -218,6 +218,14 @@ begin
         end;
       end;
 
+      { root 规范化: 相对路径→绝对+正斜杠, 再进 DB source_path 与安全校验/UNIQUE 一致
+        法源: docs/deepsync-scan-cli-spec.md §4.1
+        根因修复: 此前 Args.Root 原样进 DB, 相对路径被 TPathSecurity 拒绝
+        (SourcePathUnsafeFmt) 且与旧 task 撞 idx_sync_tasks_unique_local;
+        引擎扫描根(绝对)与 DB存SourcePath(相对)不一致又致删除事件路径双前缀. }
+      if (Args.Command <> scStatus) and (Args.Root <> '') then
+        Args.Root := NormalizePathToForwardSlash(Args.Root);
+
       { root 校验 }
       if (Args.Command <> scStatus) and (Args.Root <> '') and not TDirectory.Exists(Args.Root) then
       begin
