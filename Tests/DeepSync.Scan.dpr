@@ -136,28 +136,14 @@ begin
   OutWriter := nil;
   ExitCode := Ord(ecSuccess);
 
-  if not TryAcquireSingleInstance then
-  begin
-    WriteStderr(ERR_INTERNAL + ' another Scan instance running');
-    ExitCode := Ord(ecInternal);
-    Halt(ExitCode);
-  end;
+  { BCW-TD20260727-scope: 解析提前到锁之前, 让只读/无效命令走"不触锁"快通道
+    修复前 line 139 无条件上 mutex -> --help/status缺参/bogus-cmd 撞前次残留
+    僵尸实例持锁 -> rc=5 "another Scan instance running". 现只 RequiresInstanceLock
+    (有效写库命令) 才上锁, Halt 路径不再碰 mutex. }
 
   Args := ParseScanCliArgs;
 
-  // status 命令: 报告任务基线条目数
-  if Args.Command = scStatus then
-  begin
-    if Args.TaskID = '' then
-    begin
-      PrintUsage;
-      ExitCode := Ord(ecTaskNotFound);
-      Halt(ExitCode);
-    end;
-    // 初始化 DB 后再查 (下方统一初始化), 此处先标记走 status 分支
-  end;
-
-  // --help/-h/? : 打 usage 后干净退出 0 (CLI 惯例, 非错误)
+  // --help/-h/? : 打 usage 后干净退出 0 (CLI 惯例, 非错误) — 锁前, 不撞僵尸
   if Args.HelpRequested then
   begin
     PrintUsage;
@@ -165,10 +151,29 @@ begin
     Halt(ExitCode);
   end;
 
+  // status 命令缺 task-id: 锁前 Halt (status 有效仍需锁, 因 FindOrCreateScanTask
+  // 可能建任务行写 sync_tasks)
+  if (Args.Command = scStatus) and (Args.TaskID = '') then
+  begin
+    PrintUsage;
+    ExitCode := Ord(ecTaskNotFound);
+    Halt(ExitCode);
+  end;
+
+  // 未知命令(scNone) 或 写库命令缺必填参数(IsValid=False): 锁前 Halt usage
   if (Args.Command = scNone) or ((Args.Command <> scStatus) and not Args.IsValid) then
   begin
     PrintUsage;
     ExitCode := Ord(ecTaskNotFound);
+    Halt(ExitCode);
+  end;
+
+  { 到此只剩 RequiresInstanceLock=True 的有效写库命令 (scan-snapshot/full-snapshot/
+    status-with-taskid): 此时才上单实例锁串行化 DB 写. }
+  if not TryAcquireSingleInstance then
+  begin
+    WriteStderr(ERR_INTERNAL + ' another Scan instance running');
+    ExitCode := Ord(ecInternal);
     Halt(ExitCode);
   end;
 

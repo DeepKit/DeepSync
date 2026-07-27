@@ -25,6 +25,7 @@
     "Tests/TestScanCli.pas"
   ],
   "_h4_files_rational": "2026-07-25 多模型会议决议: subject/observer 扩含 src/core/uSyncEngine.pas + uFileScanner.pas 闭合 H5 真章, 但 H4 内置 pattern (TEST_WEAKENING/SCAN_DIRECT_DB_WRITE) 在生产源上命名冲突误报 (Copier.CopyFile 是 DeepBase 合法文件复制非 DB写; ShouldIgnore 是路径过滤非跳过测试)。h4_files 收窄回 Tests/ 三件套, 让 H4 pattern 仍按测试子工程契约扫, 不扩到生产源。",
+  "_lock_scope_rational": "2026-07-27 BCW-TD20260727-scope 单实例锁范围修复 (缺陷D): DeepSync.Scan.dpr 此前 line 139 无条件 TryAcquireSingleInstance 在 ParseScanCliArgs 之前上 mutex, 导致 --help/status缺参/bogus-cmd 撞前次 SPW full-snapshot 卡死残留僵尸实例持锁 -> rc=5 误报 'another Scan instance running', SPW 在线模式 H1/H3 曾因此伪 FAIL。本次修复: (1) uScanCli.pas 新增 TScanCliArgs.RequiresInstanceLock 纯函数 (Command in [scScanSnapshot,scFullSnapshot,scStatus] and IsValid 即仅有效写库命令); (2) DeepSync.Scan.dpr 把 ParseScanCliArgs 提前到锁之前, HelpRequested/scNone/IsValid=False 走'锁前 Halt'快通道不碰 mutex, 只剩 RequiresInstanceLock=True 的有效写库命令才上锁串行化 DB 写; (3) TestScanCli.pas 新增 7 个 RequiresInstanceLock DUnitX 取反/正向用例。退出码语义全保留 (--help=0/status-noarg=3/scan缺参=3/bogus=3, H1/H3 验证)。manifest subject 未改 (缺陷C 扩 subject 时已含 dpr+uScanCli+TestScanCli, scope 闭合)",
   "flash_policy": {
     "staging_only": true,
     "allow_commit": false,

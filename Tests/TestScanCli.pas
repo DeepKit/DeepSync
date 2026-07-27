@@ -43,6 +43,22 @@ type
     [Test]
     procedure IsValid_ScanWithRootAndTaskId_True;
 
+    // RequiresInstanceLock — 单实例锁范围 (BCW-TD20260727-scope)
+    [Test]
+    procedure Lock_HelpRequested_False;
+    [Test]
+    procedure Lock_NoneCommand_False;
+    [Test]
+    procedure Lock_StatusWithoutTaskId_False;
+    [Test]
+    procedure Lock_ScanWithoutRoot_False;
+    [Test]
+    procedure Lock_ScanSnapshotValid_True;
+    [Test]
+    procedure Lock_FullSnapshotValid_True;
+    [Test]
+    procedure Lock_StatusWithTaskId_True;
+
     // 路径与时间工具
     [Test]
     procedure NormalizePath_ForwardSlashOutput;
@@ -208,6 +224,85 @@ begin
   A.Root := 'C:\data';
   A.TaskID := 'mytask';
   Assert.IsTrue(A.IsValid, 'full-snapshot with root+task valid');
+end;
+
+{ ---- RequiresInstanceLock — 单实例锁范围 (BCW-TD20260727-scope) ---- }
+
+procedure TScanCliTest.Lock_HelpRequested_False;
+var
+  A: TScanCliArgs;
+begin
+  // --help 设 HelpRequested 并把 Command 留 scNone; 不触锁
+  A := Default(TScanCliArgs);
+  A.HelpRequested := True;
+  A.Command := scNone;
+  Assert.IsFalse(A.RequiresInstanceLock, '--help must not acquire instance lock');
+end;
+
+procedure TScanCliTest.Lock_NoneCommand_False;
+var
+  A: TScanCliArgs;
+begin
+  // bogus-cmd -> scNone; 不触锁
+  A := Default(TScanCliArgs);
+  A.Command := scNone;
+  Assert.IsFalse(A.RequiresInstanceLock, 'unknown command must not acquire lock');
+end;
+
+procedure TScanCliTest.Lock_StatusWithoutTaskId_False;
+var
+  A: TScanCliArgs;
+begin
+  // status 缺 task-id 是无效 -> 不触锁, 锁前 Halt=3 (修复 --help/status 撞僵尸)
+  A := Default(TScanCliArgs);
+  A.Command := scStatus;
+  A.TaskID := '';
+  Assert.IsFalse(A.RequiresInstanceLock, 'status without task-id must not acquire lock');
+end;
+
+procedure TScanCliTest.Lock_ScanWithoutRoot_False;
+var
+  A: TScanCliArgs;
+begin
+  // scan-snapshot 缺 --root 无效 -> 不触锁, 锁前 Halt=3
+  A := Default(TScanCliArgs);
+  A.Command := scScanSnapshot;
+  A.TaskID := 'mytask';
+  A.Root := '';
+  Assert.IsFalse(A.RequiresInstanceLock, 'scan without root must not acquire lock');
+end;
+
+procedure TScanCliTest.Lock_ScanSnapshotValid_True;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scScanSnapshot;
+  A.Root := 'C:\data';
+  A.TaskID := 'mytask';
+  Assert.IsTrue(A.RequiresInstanceLock, 'valid scan-snapshot must acquire lock (writes file_states)');
+end;
+
+procedure TScanCliTest.Lock_FullSnapshotValid_True;
+var
+  A: TScanCliArgs;
+begin
+  A := Default(TScanCliArgs);
+  A.Command := scFullSnapshot;
+  A.Root := 'C:\data';
+  A.TaskID := 'mytask';
+  Assert.IsTrue(A.RequiresInstanceLock, 'valid full-snapshot must acquire lock (writes baseline)');
+end;
+
+procedure TScanCliTest.Lock_StatusWithTaskId_True;
+var
+  A: TScanCliArgs;
+begin
+  // status 有效 -> 触锁 (FindOrCreateScanTask 可能建 sync_tasks 行)
+  A := Default(TScanCliArgs);
+  A.Command := scStatus;
+  A.TaskID := 'mytask';
+  Assert.IsTrue(A.RequiresInstanceLock, 'valid status must acquire lock (FindOrCreateScanTask writes)');
 end;
 
 { ---- 路径与时间工具 ---- }

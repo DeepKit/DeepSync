@@ -46,6 +46,9 @@ type
     NoSync: Boolean;            // 默认 True（规格 §4.1 硬约束：扫描不触发复制）
     HelpRequested: Boolean;     // --help/-h/? -> dpr 打 usage 并退出 0 (CLI 惯例)
     function IsValid: Boolean;
+    { 是否需要单实例 mutex — 仅"有效写库命令"上锁 (BCW-TD20260727-scope)
+      HelpRequested/scNone/IsValid=False 一律不上锁，提前 Halt 不撞僵尸实例 rc=5 }
+    function RequiresInstanceLock: Boolean;
   end;
 
   { 退出码 — 规格 §4.4 }
@@ -259,6 +262,16 @@ begin
   if Command = scNone then Exit(False);
   if Command = scStatus then Exit(TaskID <> '');
   Result := (Root <> '') and (TaskID <> '');
+end;
+
+function TScanCliArgs.RequiresInstanceLock: Boolean;
+begin
+  // 仅"会写 sync_tasks/file_states 的有效命令"才上单实例锁 (BCW-TD20260727-scope)
+  // 修复前: dpr line 139 无条件上锁 -> --help/status缺参/bogus-cmd 撞前次残留
+  //   僵尸实例持锁 -> rc=5 误报 "another Scan instance running"
+  // 修复后: HelpRequested/scNone/IsValid=False 走"锁前 Halt"快通道, 不碰 mutex
+  //   只剩 scan-snapshot/full-snapshot/status(有效) 这三条写库路径才上锁
+  Result := IsValid and (Command in [scScanSnapshot, scFullSnapshot, scStatus]);
 end;
 
 { ---- 输出 ---- }
