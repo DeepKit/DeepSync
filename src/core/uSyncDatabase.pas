@@ -116,6 +116,10 @@ type
     FileSize: Int64;
     ModifiedTime: TDateTime;
     IsSynced: Boolean;
+    // 原始相对路径(保留大小写,与 file_states.file_path 一致)。字典 Key 已小写化用于
+    // case-insensitive 去重(ViewScan 处理基线时丢失原大小写),此处保留原版以在 deleted
+    // 事件中还原与 added 一致大小写的路径(规格§3.3 路径一致性)。仅 ScanOnly 读取。
+    FilePath: string;
   end;
 
 type
@@ -189,6 +193,7 @@ type
     function GetFileStateCount(const ATaskID: Integer): Integer;
     function GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileStateCache>;
     function DeleteFileStates(const ATaskID: Integer): Boolean;
+    function DeleteFileState(const ATaskID: Integer; const AFilePath: string): Boolean;
     function GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
     function GetConflictFiles(const ATaskID: Integer): TArray<TFileState>;
     
@@ -1863,6 +1868,38 @@ begin
   end;
 end;
 
+function TSyncDatabase.DeleteFileState(const ATaskID: Integer; const AFilePath: string): Boolean;
+var
+  Context: TUniQueryContext;
+  Root: TJSONObject;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      Root := TJSONObject.Create;
+      try
+        Root.AddPair('task_id', TJSONNumber.Create(ATaskID));
+        Root.AddPair('file_path', AFilePath);
+        UniDbExec('DELETE FROM file_states WHERE task_id = :task_id AND file_path = :file_path',
+          Root.ToJSON, Context);
+      finally
+        Root.Free;
+      end;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        LogError(TFmt('Database.DeleteFileStateFailedFmt', [E.Message]));
+        Result := False;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
 function TSyncDatabase.GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
 var
   List: TList<TFileState>;
@@ -2049,6 +2086,8 @@ begin
           FileState.FileSize := Data.FieldByName('file_size').AsLargeInt;
           FileState.ModifiedTime := Data.FieldByName('modified_time').AsDateTime;
           FileState.IsSynced := SameText(Data.FieldByName('sync_status').AsString, 'synced');
+          // 保留原大小写 path 供 deleted 事件还原 (dictionary Key 已 ToLower, 否则丢失大小写)
+          FileState.FilePath := FilePath;
           Result.AddOrSetValue(FilePath.ToLower, FileState);
           Data.Next;
         end;
