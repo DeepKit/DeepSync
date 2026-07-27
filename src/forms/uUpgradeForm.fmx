@@ -1,0 +1,13 @@
+﻿object UpgradeForm: TUpgradeForm
+  Left = 0
+  Top = 0
+  Width = 450
+  Height = 700
+  Caption = #21319#32423#21040' PRO'
+  FormFactor.Width = 450
+  FormFactor.Height = 700
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+end
