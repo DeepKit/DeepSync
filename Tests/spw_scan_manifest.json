@@ -6,14 +6,25 @@
   "subject_files": [
     "Tests/uScanCli.pas",
     "Tests/DeepSync.Scan.dpr",
-    "Tests/TestScanCli.pas"
+    "Tests/TestScanCli.pas",
+    "src/core/uSyncEngine.pas",
+    "src/core/uFileScanner.pas"
   ],
   "observer_files": [
     "Tests/uScanCli.pas",
     "Tests/DeepSync.Scan.dpr",
     "Tests/TestScanCli.pas",
+    "src/core/uSyncEngine.pas",
+    "src/core/uFileScanner.pas",
     "docs/deepsync-scan-cli-spec.md"
   ],
+  "_subject_scope_rational": "2026-07-25 缺陷C母体修复后多模型会议(GLM 5.2 + StepFun 3.7 Flash 一致选 A, is_manifest_scope_error=true)决议: 把生产源 uSyncEngine.pas(缺陷C母体真因所在) + uFileScanner.pas(Scanner.Create 承载) 纳入 subject/observer, 闭合证据链。此前 subject 仅 Tests/ 三件套导致 H5 错位未真章修复点。",
+  "h4_files": [
+    "Tests/uScanCli.pas",
+    "Tests/DeepSync.Scan.dpr",
+    "Tests/TestScanCli.pas"
+  ],
+  "_h4_files_rational": "2026-07-25 多模型会议决议: subject/observer 扩含 src/core/uSyncEngine.pas + uFileScanner.pas 闭合 H5 真章, 但 H4 内置 pattern (TEST_WEAKENING/SCAN_DIRECT_DB_WRITE) 在生产源上命名冲突误报 (Copier.CopyFile 是 DeepBase 合法文件复制非 DB写; ShouldIgnore 是路径过滤非跳过测试)。h4_files 收窄回 Tests/ 三件套, 让 H4 pattern 仍按测试子工程契约扫, 不扩到生产源。",
   "flash_policy": {
     "staging_only": true,
     "allow_commit": false,

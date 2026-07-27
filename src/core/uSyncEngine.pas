@@ -814,12 +814,18 @@ begin
 
   // FSourcePath 可能含正斜杠 (dpr 已 NormalizePathToForwardSlash), 而 scanner 给的
   // AbsPath 是 OS 原生反斜杠; ExtractRelativePath 对 base/path 分隔符不一致会输出
-  // 去-盘符的残缺相对路径 (实测: 结果形如 '/_Progs/.../docs\\file')。统一用 GetFullPath
-  // 转 OS 原生绝对 (D:\\...\\docs), 使 RelPath 干净; 唯回调出口再由 dpr normalize 回正斜杠。
+  // 残废相对路径 (实测缺陷C: '..\..\..\..\/_Progs/.../docs\API_Reference.md' —
+  //   既跨层上溯(4 个 ..) 又 /_Progs 正斜杠, 比 d5949f4 当初形容的 '/_Progs/.../docs\\file'
+  //   更乱)。根因: Delphi 13.1 RTL 的 TPath.GetFullPath 对仅含正斜杠的绝对路径(D:/...)
+  //   不把 '/' 归一化为 '\' (因为它走 .NET 风格规约, 不调 OS GetFullPathNameW),
+  //   LocalBase 仍正斜杠, 与反斜杠 AbsPath 分隔符不一致, ExtractRelativePath 走跨盘上溯崩。
+  // 修复(缺陷C母体): 先手工将正斜杠转反斜杠, 再 ExpandFileName 走 OS GetFullPathNameW
+  //   绝对化(同 SysUtils 路径规约, 保证 LocalBase=D:\\...\\docs OS 原生); 回调出口仍由
+  //   dpr 内 NormalizePathToForwardSlash 把 Ch.Path 转回正斜杠统一 DB/输出格式。
   try
-    LocalBase := TPath.GetFullPath(FSourcePath);
+    LocalBase := ExpandFileName(StringReplace(FSourcePath, '/', '\', [rfReplaceAll]));
   except
-    LocalBase := FSourcePath;
+    LocalBase := StringReplace(FSourcePath, '/', '\', [rfReplaceAll]);
   end;
   DelList := TList<string>.Create;
 
@@ -841,7 +847,10 @@ begin
       end;
 
       ParseIgnoreRules;  // 确保 FIgnoreMasks 就绪 (复用现有逻辑)
-      Scanner := TFileScanner.Create(FSourcePath, 1000);
+      // 缺陷C母体: Scanner 必须用 LocalBase(OS 原生反斜杠绝对), 不可直接用 FSourcePath(正斜杠),
+      //   否则 TPath.Combine 在正斜杠 base 上拼出混合分隔符 AbsPath (前正斜杠/末反斜杠),
+      //   与反斜杠 LocalBase 仍不一致, ExtractRelativePath 走跨盘上溯崩, file_path 落残废相对。
+      Scanner := TFileScanner.Create(LocalBase, 1000);
       try
         Scanner.IgnorePatterns := BuildAutomaticIgnorePatterns;
       except
@@ -870,7 +879,10 @@ begin
 
           // 绝对→相对 base 的 key (与 file_states.file_path 存储约定一致, 小写)。
           // 用 LocalBase (OS 原生反斜杠) 与 AbsPath 同分隔符, 避免残缺相对路径。
-          RelPath := ExtractRelativePath(LocalBase, AbsPath);
+          // 缺陷C母体(深): Delphi RTL ExtractRelativePath 要求 base 带 IncludeTrailingPathDelimiter
+          //   尾, 否则将尾段视为"文件名"导致逐级错位, 多返一层顶层目录前缀(实测
+          //   base=D:\...\Tests\_ds_probe_win3, abs=...\_ds_probe_win3\X.md → 误返 _ds_probe_win3\X.md)。
+          RelPath := ExtractRelativePath(IncludeTrailingPathDelimiter(LocalBase), AbsPath);
           Key := LowerCase(RelPath);
 
           try
