@@ -1,9 +1,9 @@
 {
   "schema": "spw/evidence/v1",
-  "run_id": "SPW-20260727-184520",
-  "created_at": "2026-07-27T10:45:20.871251+00:00",
+  "run_id": "SPW-20260727-211707",
+  "created_at": "2026-07-27T13:17:07.675733+00:00",
   "manifest_path": "D:\\_Progs\\02Business\\DeepSync\\Tests\\spw_scan_manifest.json",
-  "manifest_sha256": "5105c9ec301e85a8c274b9082f302771f1486a047c159323693d04227aa09ec1",
+  "manifest_sha256": "736e0944765d193a97d6fedafa99238eedd0cb653673a485731c350c33844f6c",
   "project_profile": "generic",
   "risk_lane": "standard",
   "runtime_contract": {},
@@ -16,18 +16,18 @@
   "resource_locks": [],
   "git_provenance": {
     "available": true,
-    "head_sha": "33e85b7f93806fd4bbd3848bc2a0487eec8a7827",
+    "head_sha": "aeaace162c0f0f7fccec375e5f2d21bda195ba9e",
     "dirty": true,
-    "status_sha256": "96c2a3b08c8fa64386cf7c3a7c65d95112d6b9afe5a12411614b9d5d0440409b"
+    "status_sha256": "e272bd96182e4e50be6d65821a9868e9ca2910810e07fc530a0c3dfbd2ae2c84"
   },
   "subject": {
     "workspace": "D:\\_Progs\\02Business\\DeepSync",
-    "sha256": "3a554b38a30d1701228ac6318b6257b055789ab676369a1971b3182d867499b6",
+    "sha256": "347e5bba982a8b8deaa12cffb5b86e5f2bc5b3aa8ef53d795bd6d00a5efd645a",
     "files": [
       {
         "path": "Tests/DeepSync.Scan.dpr",
-        "sha256": "b30903f54597e66b60fc776bf1f0f19df3f4c066701b70d67b038c1660d1f47f",
-        "size": 11692
+        "sha256": "3936c9b2b27dfd6b539a1000779e4a93f7661717fc671abd6b9730d9c8fb927e",
+        "size": 12808
       },
       {
         "path": "Tests/TestScanCli.pas",
@@ -36,8 +36,8 @@
       },
       {
         "path": "Tests/uScanCli.pas",
-        "sha256": "a78c1fe7b05d14f83dbe25185d93f001ab0bf9543d6c10550114e6ebc91451e3",
-        "size": 9808
+        "sha256": "09960ae630e71dca101fc62f8de7269502402b03d7d37041092ee7829be5077c",
+        "size": 9847
       },
       {
         "path": "src/core/uFileScanner.pas",
@@ -73,7 +73,7 @@
       "stdout": "H1 ok: --help 退出0 -> rc=0\nH1 ok: status 缺 task-id 必非零(规格§4.2) -> rc=3\nH1 ok: scan-snapshot 缺 --root 必非零(IsValid拦->ecTaskNotFound) -> rc=3\nH1 ok: scan-snapshot 缺 --task-id 必非零(IsValid拦->ecTaskNotFound) -> rc=3\nH1 ok: 不存在的命令 必非零(scNone->usage->ecTaskNotFound) -> rc=3\nH1 PASS: 受控入口完整, 非法/缺参均非零, --help=0\n",
       "stderr": "",
       "evidence_sha256": "87954f435dc12947133a767a5ccd409af888ff7e2e309f8869d251c3ea79bc60",
-      "duration_ms": 765
+      "duration_ms": 752
     },
     {
       "gate_id": "H2.scan-constraints",
@@ -90,7 +90,7 @@
       "stdout": "H2 ok: NoSync:=True found in uScanCli.pas\nH2 ok: uScanCli.pas 无 mutator 调用\nH2 ok: DeepSync.Scan.dpr 无 mutator 调用\nH2 ok: TSyncTask.ScanOnly 已公开于 uSyncEngine\nH2 PASS: NoSync 恒 True, scan 分支无 mutator, 只读真相源\n",
       "stderr": "",
       "evidence_sha256": "4c29a1b83bf95bdc6f10bd3f9c35410a4dc2c9a5bcdfe3097dbd2b77557b0d5a",
-      "duration_ms": 70
+      "duration_ms": 61
     },
     {
       "gate_id": "H3.counterfactual-tests",
@@ -107,7 +107,7 @@
       "stdout": "H3 ok: cf_build_clean — scan exe + tests exe 均已构建\nH3 ok: cf_tests_pass — 19/0 通过, 0 失败\nH3 ok: cf_exit_codes — help=0 / status-noarg=3 / unknown=3 语义正确\nH3 ok: cf_utf8_source — uScanCli.pas UTF-8 无 BOM\nH3 ok: cf_utf8_source — DeepSync.Scan.dpr UTF-8 无 BOM\nH3 ok: cf_utf8_source — TestScanCli.pas UTF-8 无 BOM\nH3 ok: cf_no_modified_on_unchanged — mtime 比对已精度规约, 无严格 <> 假阳性\nH3 PASS: build+tests+exitcodes+utf8+no-unchanged-modified 全部反事实通过\n",
       "stderr": "",
       "evidence_sha256": "76b737dc2f37d9eaabadc733c1055053883bd873742e9c9ba7ab9ed9dc8e64b6",
-      "duration_ms": 472
+      "duration_ms": 448
     },
     {
       "gate_id": "H4.bypass-patterns",
@@ -153,7 +153,7 @@
       "observation": {
         "findings": []
       },
-      "raw_response_sha256": "c417f8f878bb4cf9bbdff39504da433a3b9e1bff7123d67751eaa47549a355f8",
+      "raw_response_sha256": "9d0f2143c61cfbb6c0cf0425ce8b447811a32d48ec37333ba8b3700218631b36",
       "spw_source_mtime": "2026-07-24T15:55:41.520675+00:00",
       "spw_pyc_stale": false
     },
@@ -208,18 +208,18 @@
   },
   "coverage_status": "COVERED",
   "active_must_debt": 0,
-  "decision_basis_sha256": "530bea1fe3f48e033c28472f5d144e30f865761c24096e210c8ec2d65b6fe653",
+  "decision_basis_sha256": "1d04437420c147618e04b56299a2ba64481b0107955fe3cf9df1ac12a00eae4c",
   "release_ready": true,
   "degradation_reasons": [],
   "degradation_state": "nominal",
   "certification": {
     "status": "issued",
-    "subject_sha256": "3a554b38a30d1701228ac6318b6257b055789ab676369a1971b3182d867499b6",
-    "manifest_sha256": "5105c9ec301e85a8c274b9082f302771f1486a047c159323693d04227aa09ec1",
-    "git_head_sha": "33e85b7f93806fd4bbd3848bc2a0487eec8a7827",
+    "subject_sha256": "347e5bba982a8b8deaa12cffb5b86e5f2bc5b3aa8ef53d795bd6d00a5efd645a",
+    "manifest_sha256": "736e0944765d193a97d6fedafa99238eedd0cb653673a485731c350c33844f6c",
+    "git_head_sha": "aeaace162c0f0f7fccec375e5f2d21bda195ba9e",
     "reason": null,
     "observer_coverage_degraded": false,
     "missing_observer_families": []
   },
-  "evidence_self_sha256": "9fef76551892bdbd857cecec4ee0aa221bd9aed771306a4018115cc737a741a1"
+  "evidence_self_sha256": "f23a2c2bf2d38976587206a929f35051973dc3c68e3c9ef50aead6cc3d7dd900"
 }

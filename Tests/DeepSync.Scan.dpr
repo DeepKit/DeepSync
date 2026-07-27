@@ -100,6 +100,26 @@ begin
       end;
     end;
 
+    // 缺陷E修复(BCW-TD20260725-defectE): 同本地目录只能绑一个 sync_task
+    // (idx_sync_tasks_unique_local 按 source_path 唯一)。此前 name 不匹配即
+    // 盲插新行 → source_path 撞 unique → except 吞 → 返 False → 上层 rc=3
+    // ERR_TASK_NOT_FOUND, 表现为"换 --task-id 重跑同 root 必挂"(老板体感
+    // "大目录不行": 大目录调试反复跑/换 id 最易触此撞库)。
+    // 修复: name 未命中后, 按 source_path 找已有行复用其 task_id (符合
+    // DeepBase "一目录一 task" 设计), 给 WARN_TASK_REUSE 告知用户实际
+    // 复用了哪个底层 task, --task-id 降级为 name 标签而非定位主键。
+    for T in All do
+    begin
+      if (T.SourcePath <> '') and SameText(T.SourcePath, ASourcePath) then
+      begin
+        ATaskID := T.TaskID;
+        Result := True;
+        WriteStderr(WARN_TASK_REUSE + ' root already bound to task id=' + IntToStr(T.TaskID) +
+          ' (name=''' + T.Name + '''); reusing it, --task-id ''' + AName + ''' used as label only.');
+        Exit;
+      end;
+    end;
+
     // 新建: is_enabled=False 防同步引擎误拉起 (决策 D2-B 实现约束)
     // TSyncTask 此处为 DB record, 无 Create/Free, 直接填字段
     NewTask := Default(uSyncDatabase.TSyncTask);

@@ -68,6 +68,7 @@ const
   ERR_BASELINE_MISSING = '[ERR_BASELINE_MISSING]';
   ERR_INTERNAL         = '[ERR_INTERNAL]';
   WARN_SKIP            = 'WARN skip';
+  WARN_TASK_REUSE      = 'WARN reuse';
 
   { 解析命令行, ParamBase=1 跳过 ParamStr(0) }
 function ParseScanCliArgs(ParamBase: Integer = 1): TScanCliArgs;

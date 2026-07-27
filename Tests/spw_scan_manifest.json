@@ -26,6 +26,7 @@
   ],
   "_h4_files_rational": "2026-07-25 多模型会议决议: subject/observer 扩含 src/core/uSyncEngine.pas + uFileScanner.pas 闭合 H5 真章, 但 H4 内置 pattern (TEST_WEAKENING/SCAN_DIRECT_DB_WRITE) 在生产源上命名冲突误报 (Copier.CopyFile 是 DeepBase 合法文件复制非 DB写; ShouldIgnore 是路径过滤非跳过测试)。h4_files 收窄回 Tests/ 三件套, 让 H4 pattern 仍按测试子工程契约扫, 不扩到生产源。",
   "_lock_scope_rational": "2026-07-27 BCW-TD20260727-scope 单实例锁范围修复 (缺陷D): DeepSync.Scan.dpr 此前 line 139 无条件 TryAcquireSingleInstance 在 ParseScanCliArgs 之前上 mutex, 导致 --help/status缺参/bogus-cmd 撞前次 SPW full-snapshot 卡死残留僵尸实例持锁 -> rc=5 误报 'another Scan instance running', SPW 在线模式 H1/H3 曾因此伪 FAIL。本次修复: (1) uScanCli.pas 新增 TScanCliArgs.RequiresInstanceLock 纯函数 (Command in [scScanSnapshot,scFullSnapshot,scStatus] and IsValid 即仅有效写库命令); (2) DeepSync.Scan.dpr 把 ParseScanCliArgs 提前到锁之前, HelpRequested/scNone/IsValid=False 走'锁前 Halt'快通道不碰 mutex, 只剩 RequiresInstanceLock=True 的有效写库命令才上锁串行化 DB 写; (3) TestScanCli.pas 新增 7 个 RequiresInstanceLock DUnitX 取反/正向用例。退出码语义全保留 (--help=0/status-noarg=3/scan缺参=3/bogus=3, H1/H3 验证)。manifest subject 未改 (缺陷C 扩 subject 时已含 dpr+uScanCli+TestScanCli, scope 闭合)",
+  "_defect_E_rational": "2026-07-27 BCW-TD20260725-defectE FindOrCreateScanTask source_path 撞库修复: DeepSync.Scan.dpr 内 FindOrCreateScanTask 此前仅按 name(scan::<id>)查 sync_tasks 命中即复用, 不中则盲 CreateSyncTask 插新行. 但 idx_sync_tasks_unique_local 按 source_path 唯一 -> 同本地目录只能绑一 task. 用户换 --task-id 重跑同 root: name 不中 -> 插新行撞 source_path UNIQUE -> except 吞 -> 返 False -> 上层 rc=3 ERR_TASK_NOT_FOUND (老板体感\"大目录不行\": 大目录调试反复跑/换 id 最易触撞库). 修复: name 未命中后, 增按 T.SourcePath 二次匹配复用其 task_id (符合 DeepBase 一目录一 task 设计), WARN_TASK_REUSE 告知用户实际复用 id 与 --task-id 关系(降级为 name 标签). subject 未扩(缺陷C 扩 scope 时已含 dpr+uScanCli.pas, scope 闭合). 集成验证 4 用例: 全新 root 建新行 rc=0; 同 root 换 id 复用 rc=0+WARN; 同 root 第三 id 增量 rc=0 不再 BASELINE_MISSING (共享已建基线); name-first 重跑无 WARN 回归. H1-H4 确定性全 PASS, H5 双家族(GLM5.2+StepFun3.7Flash) 0 finding 留报 release_ready=true subject_sha256=347e5bba.",
   "flash_policy": {
     "staging_only": true,
     "allow_commit": false,
@@ -36,8 +37,15 @@
     {
       "gate_id": "H1.controlled-entry",
       "required": true,
-      "claims": ["controlled_entry_only"],
-      "command": ["python", "-X", "utf8", "Tests/spw_gates/h1_controlled_entry.py"],
+      "claims": [
+        "controlled_entry_only"
+      ],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h1_controlled_entry.py"
+      ],
       "timeout": 120
     },
     {
@@ -48,7 +56,12 @@
         "state_machine_check",
         "required_fields_on_activation"
       ],
-      "command": ["python", "-X", "utf8", "Tests/spw_gates/h2_scan_constraints.py"],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h2_scan_constraints.py"
+      ],
       "timeout": 120
     },
     {
@@ -64,7 +77,12 @@
         "counterfactual_7",
         "counterfactual_8"
       ],
-      "command": ["python", "-X", "utf8", "Tests/spw_gates/h3_counterfactual.py"],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h3_counterfactual.py"
+      ],
       "timeout": 300
     }
   ],
@@ -81,14 +99,30 @@
     "required_fields_on_activation": [
       "Tests/spw_gates/h2_scan_constraints.py: TSyncTask.ScanOnly must be public in uSyncEngine; IsValid gates root+task-id"
     ],
-    "counterfactual_1": ["Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan.bat produces EXE"],
-    "counterfactual_2": ["Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan_tests.bat produces Tests EXE"],
-    "counterfactual_3": ["Tests/spw_gates/h3_counterfactual.py: cf_tests_pass — DUnitX 12/12"],
-    "counterfactual_4": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — help=0"],
-    "counterfactual_5": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — status-noarg=TaskNotFound=3"],
-    "counterfactual_6": ["Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — unknown=3"],
-    "counterfactual_7": ["Tests/spw_gates/h3_counterfactual.py: cf_iso8601_utc — DateTimeToISO8601UTC Z suffix (DUnitX covers)"],
-    "counterfactual_8": ["Tests/spw_gates/h3_counterfactual.py: cf_utf8_source — scan sources UTF-8 no BOM"]
+    "counterfactual_1": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan.bat produces EXE"
+    ],
+    "counterfactual_2": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_build_clean — build_scan_tests.bat produces Tests EXE"
+    ],
+    "counterfactual_3": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_tests_pass — DUnitX 12/12"
+    ],
+    "counterfactual_4": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — help=0"
+    ],
+    "counterfactual_5": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — status-noarg=TaskNotFound=3"
+    ],
+    "counterfactual_6": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_exit_codes — unknown=3"
+    ],
+    "counterfactual_7": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_iso8601_utc — DateTimeToISO8601UTC Z suffix (DUnitX covers)"
+    ],
+    "counterfactual_8": [
+      "Tests/spw_gates/h3_counterfactual.py: cf_utf8_source — scan sources UTF-8 no BOM"
+    ]
   },
   "h4_patterns": [
     {
