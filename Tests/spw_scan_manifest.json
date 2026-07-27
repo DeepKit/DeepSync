@@ -8,8 +8,12 @@
     "Tests/DeepSync.Scan.dpr",
     "Tests/TestScanCli.pas",
     "src/core/uSyncEngine.pas",
-    "src/core/uFileScanner.pas"
+    "src/core/uFileScanner.pas",
+    "Tests/TestSyncDatabaseFileStates.pas",
+    "Tests/DeepSyncScanMergeTests.dpr",
+    "Tests/TestScanOnlyMerge.pas"
   ],
+  "_streaming_merge_rational": "2026-07-28 BCW 流式母体修复 (老板功能目标: 下游巨大文件夹不崩): TSyncTask.ScanOnly 增量比对此前 O(n) 把整份 file_states 基线拉进 TDictionary<string,TFileState> 内存, 百万级文件夹会崩。改双游标归并: 磁盘侧 TFileScanner.EnumerateFiles 产全局字典序逐文件回调 (O(1) 持单文件, uFileScanner 改动1 已落); 基线侧新增 GetFileStatePathsPaged keyset 分页 (file_path 原大小写, ORDER BY file_path=SQLite BINARY 字节序, 每页 PAGE_LIMIT=1000 有界); 两侧同序归并 (base<disk=deleted 推进base / base=disk=点查GetFileState比mtime=modified或unchanged推进两侧 / base>disk=added推进disk)。NewStates 写回缓冲 FLUSH_BATCH=5000 阈值即 BatchSaveFileStates 落盘清空 (INSERT OR REPLACE 幂等, 分批不丢不错)。内存 O(PAGE_LIMIT)+O(FLUSH_BATCH) 与文件夹大小无关。嵌套过程 FetchNextBasePage/EmitDeleted 因匿名闭包不可捕获, 全部内联 (闭包内 while 用 flag 控制不用 Continue/Break — Delphi 闭包不可跨作用域跳转)。TDD 锚: Tests/TestSyncMergeStreaming.pas (3 用例 added/modified/deleted+幂等) 先红后绿; DB 层 Tests/TestSyncDatabaseFileStates.pas (8 用例 GetFileState/GetFileStatePathsPaged 分页+游标)。subject 扩含这两测试工程闭合证据链。H5 实证: 51237 文件真实树 full-snapshot exit=0; 增量流式归并 exit=0 peakWS=138MB 有界, 正确检出 1 modified (daemon_state.json 实时变); 删除写回幂等 (再扫 0 change 无幽灵 deleted)。h4_files 不扩 (流式合并在生产源 uSyncEngine.pas, H4 pattern TEST_WEAKENING/SCAN_DIRECT_DB_WRITE 不适用, 保持 Tests/ 子工程契约)。",
   "observer_files": [
     "Tests/uScanCli.pas",
     "Tests/DeepSync.Scan.dpr",

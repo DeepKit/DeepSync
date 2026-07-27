@@ -192,6 +192,17 @@ type
     function GetFileStates(const ATaskID: Integer): TArray<TFileState>;
     function GetFileStateCount(const ATaskID: Integer): Integer;
     function GetFileStateMap(const ATaskID: Integer): TDictionary<string, TFileStateCache>;
+    // 缺陷F: 超大仓 (>SYNC_PRELOAD_FILE_STATE_LIMIT) 不再全量预加载基线进内存,
+    //   改逐文件点查 + keyset 分页扫基线判 deleted。下面两方法服务于 ScanOnly 流式路径。
+    //   点查走 idx_file_states_unique_path (task_id, file_path) BINARY collation 单行 seek;
+    //   AFilePath 必须传原始大小写相对路径 (与 file_states.file_path 列存原值一致)。
+    function GetFileState(const ATaskID: Integer; const AFilePath: string;
+      out AFileState: TFileStateCache): Boolean;
+    //   分页按 file_path 严格升序 keyset 游标: WHERE task_id=:t AND file_path>:last
+    //   ORDER BY file_path LIMIT :n。返回原始大小写 file_path (列存原值), 上层以最后一条
+    //   作下一页 :last 的下界 → 无 off-by-one、无边界重复。空数组表末页/无该任务。
+    function GetFileStatePathsPaged(const ATaskID, ALimit: Integer;
+      const ALastPath: string): TArray<string>;
     function DeleteFileStates(const ATaskID: Integer): Boolean;
     function DeleteFileState(const ATaskID: Integer; const AFilePath: string): Boolean;
     function GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
@@ -2098,6 +2109,113 @@ begin
         LogError('GetFileStateMap failed: ' + E.Message);
         FreeAndNil(Result);
         Result := TDictionary<string, TFileStateCache>.Create;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+    Data.Free;
+  end;
+end;
+
+function TSyncDatabase.GetFileState(const ATaskID: Integer; const AFilePath: string;
+  out AFileState: TFileStateCache): Boolean;
+var
+  Context: TUniQueryContext;
+  Root: TJSONObject;
+  Data: TFDMemTable;
+  FilePath: string;
+begin
+  // 缺陷F 流式点查: ScanOnly 在基线超量不预加载时, 每个 walked 文件查单条走唯一索引。
+  //   锁仅持于本次单行查询 (毫秒级), 不跨整个 walk → 不堵并发 DB 访问。
+  //   大小写: file_states.file_path 列存原大小写, 索引 BINARY → AFilePath 必须原大小写
+  //   精确匹配。Windows 大小写被改过的跨会话情形可能 miss (见 ScanOnly 缺陷F 注释)。
+  Result := False;
+  AFileState := Default(TFileStateCache);
+  Data := nil;
+  FDatabaseLock.Enter;
+  try
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      Root := TJSONObject.Create;
+      try
+        Root.AddPair('task_id', TJSONNumber.Create(ATaskID));
+        Root.AddPair('file_path', AFilePath);
+        UniDbSelect(
+          'SELECT file_path, file_size, modified_time, sync_status ' +
+          'FROM file_states WHERE task_id = :task_id AND file_path = :file_path',
+          Root.ToJSON, Data, Context);
+      finally
+        Root.Free;
+      end;
+      if Assigned(Data) and (not Data.Eof) then
+      begin
+        FilePath := Data.FieldByName('file_path').AsString;
+        AFileState.FilePath := FilePath;   // 保留原大小写 (与 GetFileStateMap 同约定)
+        AFileState.FileSize := Data.FieldByName('file_size').AsLargeInt;
+        AFileState.ModifiedTime := Data.FieldByName('modified_time').AsDateTime;
+        AFileState.IsSynced := SameText(Data.FieldByName('sync_status').AsString, 'synced');
+        Result := True;
+      end;
+    except
+      on E: Exception do
+      begin
+        LogError('GetFileState failed: ' + E.Message);
+        Result := False;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+    Data.Free;
+  end;
+end;
+
+function TSyncDatabase.GetFileStatePathsPaged(const ATaskID, ALimit: Integer;
+  const ALastPath: string): TArray<string>;
+var
+  Context: TUniQueryContext;
+  Root: TJSONObject;
+  Data: TFDMemTable;
+  Count: Integer;
+begin
+  // 缺陷F deleted 流式检测: file_states 表按 file_path 严格升序 keyset 分页拉原始大小写
+  //   file_path 列 (覆盖索引 idx_file_states_path (task_id, file_path) 无额外 IO)。锁仅
+  //   持于本次取页 → 上层 ScanOnly 在页间可释放, 不长持锁堵 DB。空数组 = 末页/无该任务。
+  SetLength(Result, 0);
+  Data := nil;
+  FDatabaseLock.Enter;
+  try
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      Root := TJSONObject.Create;
+      try
+        Root.AddPair('task_id', TJSONNumber.Create(ATaskID));
+        Root.AddPair('last_path', ALastPath);          // 严格 > 下界 (空串 = 首页从头)
+        Root.AddPair('limit', TJSONNumber.Create(ALimit));
+        UniDbSelect(
+          'SELECT file_path FROM file_states ' +
+          'WHERE task_id = :task_id AND file_path > :last_path ' +
+          'ORDER BY file_path LIMIT :limit',
+          Root.ToJSON, Data, Context);
+      finally
+        Root.Free;
+      end;
+      if Assigned(Data) then
+      begin
+        Data.First;
+        Count := 0;
+        while not Data.Eof do
+        begin
+          SetLength(Result, Count + 1);
+          Result[Count] := Data.FieldByName('file_path').AsString;
+          Inc(Count);
+          Data.Next;
+        end;
+      end;
+    except
+      on E: Exception do
+      begin
+        LogError('GetFileStatePathsPaged failed: ' + E.Message);
+        SetLength(Result, 0);
       end;
     end;
   finally

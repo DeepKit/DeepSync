@@ -58,7 +58,7 @@ type
 implementation
 
 uses
-  System.Masks, uLogger, uExceptionHandler;
+  System.Masks, System.Generics.Defaults, uLogger, uExceptionHandler;
 
 { TFileScanner }
 
@@ -158,7 +158,7 @@ begin
   Result := False;
 end;
 
-function TFileScanner.EnumerateDirectoryBatch(const DirPath: string; 
+function TFileScanner.EnumerateDirectoryBatch(const DirPath: string;
   Callback: TFileEnumeratorCallback; var TotalProcessed: Integer): Boolean;
 var
   SearchRec: TSearchRec;
@@ -169,12 +169,21 @@ var
 begin
   Result := True;  // True = 继续扫描
   if not TDirectory.Exists(DirPath) then Exit;
-  
+
   SubDirs := TList<string>.Create;
   try
     Continue := True;
-    
-    // 先处理当前目录的文件
+
+    // 全局字典序遍历 (缺陷F 流式归并比对前提):
+    // ScanOnly 双游标归并要求磁盘扫描产出的相对路径序 == 基线
+    // GetFileStatePathsPaged 的 `ORDER BY file_path` 序 (SQLite BINARY/字节序)。
+    // 绝对路径与相对路径共享同前缀, 字典序一致; 故对每个目录的条目名按
+    // 二进制序 (CompareStr, 非 AnsiCompareStr 的区域不敏感序) 排序, 并把文件
+    // 与子目录合并进同一有序列表后顺序处理——文件直接回调、子目录就地递归——
+    // 即可在 DFS 中自然产出全局扁平字典序, 与基线 keyset 序对齐。
+    // (例: 目录含 b.txt / 子目录 a / c.txt => 序 a\* , b.txt, c.txt; 而非
+    //   "先文件后子目录"导致的 b.txt,c.txt,a\* 错序。)
+    // 内存: 每目录一瞬持该目录条目列表 (有界), 不全量缓存。
     if FindFirst(TPath.Combine(DirPath, '*'), faAnyFile, SearchRec) = 0 then
     begin
       try
@@ -182,26 +191,18 @@ begin
           if (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
           begin
             FullPath := TPath.Combine(DirPath, SearchRec.Name);
-            
+
             if (SearchRec.Attr and faDirectory) = 0 then
             begin
-              // 这是文件
+              // 文件: 收集 (稍后统一排序后回调)
               if not ShouldIgnore(FullPath) then
-              begin
-                Inc(TotalProcessed);
-                Callback(FullPath, Continue);
-                if not Continue then
-                begin
-                  Result := False;
-                  Exit;
-                end;
-              end;
+                SubDirs.Add(#0 + FullPath)  // #0 前缀标记=文件
             end
             else
             begin
-              // 这是目录，记录下来稍后递归
+              // 目录: 收集 (稍后统一排序后递归)
               if not ShouldIgnore(FullPath) then
-                SubDirs.Add(FullPath);
+                SubDirs.Add(#1 + FullPath)  // #1 前缀标记=目录
             end;
           end;
         until FindNext(SearchRec) <> 0;
@@ -209,21 +210,48 @@ begin
         FindClose(SearchRec);
       end;
     end;
-    
-    // 递归处理子目录
+
+    // 按条目名二进制序排序。#0 < #1, 故同名时文件先于目录回调, 与 SQLite
+    // BINARY 下 'name.txt'<'name\...' 一致 ('.'(0x2E) < '\'(0x5C))。
+    SubDirs.Sort(TComparer<string>.Construct(
+      function(const L, R: string): Integer
+      var
+        LN, RN: string;
+      begin
+        LN := Copy(L, 2, MaxInt);   // 去标记前缀, 取条目全路径名
+        RN := Copy(R, 2, MaxInt);
+        Result := CompareStr(LN, RN);  // 二进制序, 对齐 SQLite BINARY
+        if Result = 0 then            // 名相同时: 文件 (#0) 先于目录 (#1)
+          Result := Ord(L[1]) - Ord(R[1]);
+      end));
+
+    // 顺序处理: 文件直接回调, 目录就地递归 (产出该子树的全局字典序段)
     for SubDir in SubDirs do
     begin
-      if not EnumerateDirectoryBatch(SubDir, Callback, TotalProcessed) then
+      if SubDir[1] = #0 then
       begin
-        Result := False;
-        Exit;
+        FullPath := Copy(SubDir, 2, MaxInt);
+        Inc(TotalProcessed);
+        Callback(FullPath, Continue);
+        if not Continue then
+        begin
+          Result := False;
+          Exit;
+        end;
+      end
+      else
+      begin
+        if not EnumerateDirectoryBatch(Copy(SubDir, 2, MaxInt), Callback, TotalProcessed) then
+        begin
+          Result := False;
+          Exit;
+        end;
       end;
     end;
   finally
     SubDirs.Free;
   end;
 end;
-
 procedure TFileScanner.EnumerateFiles(Callback: TFileEnumeratorCallback);
 var
   TotalProcessed: Integer;
