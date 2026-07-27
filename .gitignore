@@ -71,8 +71,10 @@ tests/*.out.log.err
 # Local tool state
 .sisyphus/
 
-# Local syncthing runtime data
-data/syncthing-config/
+# Local runtime data — 整个 data/ 为运行时产物 (生产库 deepsync.db / agent_snapshot.db /
+# 各 ConfigDB / agent-runtime.log / smoke_dbg / syncthing-config / QuickShare 等)
+# 永不应入 git; *.db 与 *.log 通配已逐文件覆盖, 此处整目录排除防新生产物漏网.
+data/
 
 # Local release helper with personal token
 scripts/create_release.ps1
