@@ -2070,3 +2070,92 @@
 - **问题**: `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT = 0`，注释写"0 = 无限"。但调用方如果直接将返回值当 `Int64` 上限使用（做减法、比较、展示），`0` 会被误判为"不允许任何文件大小"。
 - **修复**: `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT` 改为 `High(Int64)`，doc 注释更新为"High(Int64) = 无限制"。
 
+
+## v1.1.3-dev 远程同步封版审计修复（2026-08-13）
+
+### 致命（P0）2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 178 | `src/core/uTaskManager.pas` | config.xml 回退路径取 `ExistingDevices[0]` 当本机 ID，把远程设备 ID 写进本机 ID 槽位，文件夹设备列表错位 | 已修复 |
+| 179 | `src/core/uQuickShareManager.pas` | QuickShare 发送只拷本地目录、从不注册 Syncthing 文件夹，却弹"发送成功"，对端收不到 | 已修复 |
+
+### 重要（P1）2 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 180 | `src/core/uSyncthingAPI.pas` | Syncthing POST/PUT/DELETE 缺 X-CSRF-Token，写操作静默失败（实测踩到 CSRF Error） | 已修复 |
+| 181 | `src/core/uTaskManager.pas` | `TThread.Queue(nil)` Delphi 11 语法不兼容，编译失败 | 已修复 |
+
+### 修复详情
+
+#### #178 config.xml 回退本机 ID 错位 (2026-08-13)
+- **问题**: 回退路径用 `ExistingDevices[0]` 取本机设备 ID，双端连过之后首项是远程设备，本机 ID 槽位被远程 ID 顶替。
+- **修复**: 回退改为显式本机 ID，不再依赖列表首项。
+
+#### #179 QuickShare 假成功 (2026-08-13)
+- **问题**: 发送流程从不调用 `AddFolder` 注册 Syncthing 文件夹，本地复制完成即弹"发送成功"，对端根本收不到。
+- **修复**: 新增 `EnsureQuickShareFolder` 注册 `quickshare` folder（双端硬约束），发送前校验 + 触发 `ScanFolder`，失败即报错不再假成功。
+
+#### #180 Syncthing CSRF Token 缺失 (2026-08-13)
+- **问题**: 写方法不带 X-CSRF-Token，服务端返回 CSRF Error，删除/创建 folder 静默失败。
+- **修复**: 从 GET 响应 Set-Cookie 捕获 CSRF token，POST/PUT/DELETE 自动附带。
+
+#### #181 TThread.Queue(nil) 不兼容 (2026-08-13)
+- **问题**: `TThread.Queue(nil, ...)` 在 Delphi 11 无此重载，编译不过。
+- **修复**: 改为 `TThread.ForceQueue`。
+
+### 语言修复（同日）
+
+- `langs/en-US.ini` — 22 处 UTF-8 乱码（`�?`）修复为正确符号。
+
+
+## v1.1.3-dev DeepSync.Scan CLI 缺陷全链修复（2026-07-24 ~ 2026-08-10）
+
+### 致命（P0）3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 182 | `src/scan/uScanEngine.pas` | 缺陷 C：file_path 残废相对路径（母体修复），扫描结果路径不可用 | 已修复 |
+| 183 | `src/scan/uScanStore.pas` | 缺陷 A：deleted 路径大小写不一致，同路径大小写变体判为不同文件 | 已修复 |
+| 184 | `src/scan/uScanEngine.pas` | 缺陷 F：ScanOnly 双游标单边归并，巨大文件夹内存峰值失控 | 已修复 |
+
+### 重要（P1）3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 185 | `src/scan/uScanStore.pas` | 缺陷 B：file_state 不清除，历史状态残留污染增量扫描 | 已修复 |
+| 186 | `src/scan/uScanCLI.pas` | 缺陷 D：单实例锁误锁只读命令 | 已修复 |
+| 187 | `src/scan/uScanStore.pas` | 缺陷 E：FindOrCreateScanTask source_path 撞库，同 root 重复绑 task | 已修复 |
+
+### 修复详情
+
+#### #182 缺陷 C file_path 残废相对路径 (2026-07-31)
+- **问题**: 扫描生成相对路径与 root 拼接时丢失前缀，产出残废路径。
+- **修复**: 母体修复路径归一化，`--root` 正斜杠统一处理。
+
+#### #184 缺陷 F 双游标流式归并 (2026-08-10)
+- **问题**: ScanOnly 归并时双边缓冲全量载入，巨大文件夹峰值内存失控。
+- **修复**: 改为双游标流式归并，实测 51237 文件 peak WS 138MB 有界。
+
+
+## v1.1.3-dev DeepBase i18n 深度集成（2026-08-13）
+
+### 中等（P1）3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 188 | `src/core/uTrayIcon.pas`, `src/forms/uMainForm.pas` | 托盘菜单走 lang.ini 桥 + zh-CN 硬编码，切语言不即时生效，且残留 ini 文件 | 已修复 |
+| 189 | `src/forms/uSettingsForm.pas` | 切语言时设置页文案不同步刷新 | 已修复 |
+| 190 | `DeepSyncConfig.db` | 8 条 zh-CN 翻译乱码（OK/Cancel/Save/Close/Error/Warning/Information/Confirm） | 已修复 |
+
+### 修复详情
+
+#### #188 托盘菜单 lang.ini 桥残留 (2026-08-13)
+- **问题**: 托盘菜单通过 `lang.ini` 桥接语言，且硬编码 zh-CN 文案，与 DeepBase i18n 双轨并存。
+- **修复**: 删 lang.ini 桥 + 硬编码，托盘菜单直读 DeepBase `T()`。
+
+#### #190 zh-CN 乱码 (2026-08-13)
+- **问题**: DB 中 8 条基础按钮文案为 UTF-8 双重编码乱码（`锟斤拷`）。
+- **修复**: 停 Agent 后 SQL 直改，`UPDATE I18nTexts SET TranslatedText=? WHERE SourceText=? AND LangCode='zh-CN'`。
+

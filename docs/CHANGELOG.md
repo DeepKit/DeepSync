@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.3] - 2026-08-13
+
+### Added
+- DeepSync.Scan.exe 增量扫描 CLI（Delphi 13.1 dcc64 Release），按 100 万级量最大化设计，归并式流式架构
+- QuickShare 发送前 `EnsureQuickShareFolder` 注册 Syncthing folder（双端硬约束）+ `ScanFolder` 触发
+
+### Fixed
+- 远程同步封版审计 4 项缺陷：config.xml 回退本机 ID 错位（致命）、QuickShare 假成功（致命）、Syncthing CSRF Token 缺失（重要）、`TThread.Queue(nil)` 不兼容（重要）
+- DeepSync.Scan 缺陷 A-F 全链：deleted 大小写、file_state 残留、file_path 相对路径、单实例锁范围、source_path 撞库、ScanOnly 双游标流式归并
+- DeepBase i18n 深度集成：托盘 lang.ini 桥残留 + zh-CN 硬编码、切语言不即时刷新、DB 8 条 zh-CN 乱码、`langs/en-US.ini` 22 处 UTF-8 乱码
+
+### Changed
+- 托盘菜单直读 DeepBase `T()`，删 lang.ini 桥；主窗体/设置窗体订阅 `SubscribeLanguageChange` 切语言即时刷新 UI
+- DeepSyncConfig.db 修复 8 条 zh-CN 基础按钮文案
+
 ## [1.1.1] - 2026-05-11
 
 ### ?? Delphi 13.1 Migration

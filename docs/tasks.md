@@ -1,25 +1,25 @@
 # DeepSync 当前待办
 
-**版本**: `v1.1.1-dev`
-**更新日期**: `2026-06-16`
-**说明**: 当前将初始配置称为"DeepBase 守护进程"。`root.txt` 与 `DeepBase.Manager` 统一管理：运行阶段与 exe 同目录；配置阶段人工写入目标路径，用于定位数据库文件与 assets 目录；路径与数据库统一归 DeepBase。
+**版本**: `v1.1.3-dev`
+**更新日期**: `2026-08-13`
+**说明**: 已完成工作归档见 `docs/history.md`（含 Phase 113-115：scan CLI 全链、远程同步封版审计修复、DeepBase i18n 深度集成）；已修缺陷见 `docs/bugfix.md`（#178 起）。
 
 ## 当前状态
 
-- 完成 DeepBase 收费、Licensing 迁移、root.txt 配置管理（详见 `docs/history.md` Phase 112）
-- 已完成：5 位专家测试（模拟 16 个真实场景）+ Licensing 模块（8 项优化）
-- **阻塞**：GUI smoke + 双端 Syncthing smoke + 发版验证
+- ✅ 远程同步封版审计：4 项缺陷（2 致命 + 2 重要）已修复并构建验证
+- ✅ DeepBase i18n 深度集成：消除 lang.ini 残留 / 托盘硬编码，切语言即时刷新
+- ✅ DeepSync.Scan.exe 增量扫描 CLI 全链（缺陷 A-F 全部签发）
+- 🔶 **待办**：远程同步列表一致性、删除确认弹窗、GUI/双端 smoke、发版验证（见下）
 
-## P0 当前阻塞
+## P0 远程同步封版收尾（审计遗留）
 
-### 1. Syncthing 双端验证
-
-- [ ] 启动外部进程 Syncthing 做一次双端 smoke：获取设备 ID、刷新设备列表、创建 / 删除共享文件夹
-- [ ] 验证远程启动删除 / 暂停状态在第二次进入时的变更行为
+- [ ] **#6 远程同步列表显示与实际不一致** — 列表显示的同步状态/内容与实际 Syncthing 状态不一致（如任务显示正常但 Syncthing 实际未托管 `to-server`）。需定位 UI 列表数据源与真实状态源的差异
+- [ ] **#7 删除远程同步任务加弹窗确认** — 删除前必须弹窗确认，防止误删 folder 配置（路D实证 00:03 删 folder 事件）。`uTaskManager.pas:3150` 删除流程加确认
 
 ## P1 验证与发版
 
-- [ ] 做一次完整 GUI smoke：设置页面、Syncthing 进程管理、启动/关闭等进程。确认 watcher 异常时能自动恢复
+- [ ] 完整 GUI smoke：设置页面、Syncthing 进程管理、启动/关闭等进程；确认 watcher 异常时能自动恢复
+- [ ] Syncthing 双端 smoke：启动外部进程获取设备 ID、刷新设备列表、创建 / 删除共享文件夹；验证远程启动删除 / 暂停状态在第二次进入时的变更行为
 - [ ] 打包最新的测试压缩包，确认"只需 `root.txt` + DeepBase ConfigDB"
 
 ## 测试分类说明
@@ -41,3 +41,4 @@ DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 
 - `DeepBase.DB.DoQry.pas` 在 `DeepBase\Core\` 与 `DeepBase\Persistence\` 各一份，Core 版本仅做类型传递，数据操作在 Persistence 版本中
 - `DeepBase.Unlock.pas` 在 `DeepBase\Core\` 与 `DeepBase\Features\` 中有重复，需统一
+- 改 truth-source（`DeepSyncConfig.db` / `config.xml`）前必先停 DeepSync.exe / Agent；运行中 Syncthing 会覆盖 config.xml，必须走 REST API

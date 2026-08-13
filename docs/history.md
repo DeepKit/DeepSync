@@ -1002,3 +1002,81 @@
 - **uAntiTamperPackage 暂不迁移** — BLOB / TFDTable / UI 绑定复杂度高，迁移成本大于收益，保留现状
 - **uSyncDatabase PRAGMA / GetLastRawInsertedRowID 保留原生** — SQLite 连接内省操作，不走 DeepBase.DB.DoQry
 
+
+## Phase 113: 增量扫描 CLI — DeepSync.Scan.exe（2026-07-24 ~ 2026-08-10，已完成）
+
+### 背景
+
+真实目标是下游处理**巨大文件夹不崩**。按老板 2026-07-25 决策，DeepSync.Scan 按 **100 万级量最大化设计**，归并式流式架构。
+
+### 交付
+
+- `DeepSync.Scan.exe` 增量扫描 CLI，SPW 门禁（generic profile）H1-H4 全绿，`release_ready=true`
+- 构建入口：`build_scan_release.bat`（Delphi 13.1 dcc64 编 Release exe）
+- 单实例锁仅限写命令，只读命令不触锁
+
+### 缺陷 A-F 全链修复（SPW 投产签发）
+
+- **缺陷 A+B**（`d5949f4`，TD-024-004）— deleted 路径大小写不一致 + file_state 不清除
+- **缺陷 C**（`33e85b7`）— file_path 残废相对路径（母体修复）
+- **缺陷 D**（`aeaace1`）— 单实例锁范围：只读命令不触锁
+- **缺陷 E**（`706cb9e`）— FindOrCreateScanTask source_path 撞库，复用同 root 已绑 task
+- **缺陷 F**（`39bc7e1`）— 母体修复：ScanOnly 双游标流式归并，巨大文件夹不崩（实测 51237 文件 peak WS 138MB 有界）
+
+### 提交记录
+
+- `36054b1` — feat(scan): 增量扫描 CLI
+- `ebd1f8c` — mtime 比对规约 Unix 秒消亚秒假阳性
+- `d5949f4` / `f01d05f` — 缺陷 A+B
+- `33e85b7` / `aeaace1` / `706cb9e` / `39bc7e1` — 缺陷 C / D / E / F
+
+
+## Phase 114: 远程同步封版审计与致命缺陷修复（2026-08-12 ~ 2026-08-13，已完成）
+
+### 背景
+
+两台机器远程同步功能封版审计，4 路并行审计（核心引擎 / Syncthing 集成 / UI 流程 / 运行实证）收敛后分级。
+
+### 缺陷收敛（2 致命 + 2 重要）
+
+| 级别 | 缺陷 | 修复 |
+|---|---|---|
+| 🔴 致命 | `config.xml` 回退路径把远程设备 ID 写进本机 ID 槽位（`uTaskManager`），文件夹设备列表错位 | 回退改为显式本机 ID，不再取 `ExistingDevices[0]` |
+| 🔴 致命 | QuickShare 发送只拷本地目录、从不注册 Syncthing 文件夹，却弹"发送成功"，对端收不到 | 新增 `EnsureQuickShareFolder` 注册 `quickshare` folder（双端硬约束），发送前校验 + 触发 ScanFolder，失败即报错 |
+| 🟠 重要 | Syncthing POST/PUT/DELETE 缺 X-CSRF-Token，写操作静默失败 | 从 GET 响应 Set-Cookie 捕获 CSRF token，写方法自动附带 |
+| 🟠 重要 | `TThread.Queue(nil)` Delphi 11 语法不兼容 | 改为 `ForceQueue` |
+
+### 运行实证结论
+
+- 当前同步正常：Windows（myID `3DCXJWP`）与 Linux（`KKM6RHY`）已连，681 文件 idle
+- 文件夹 ID 硬约束：两边必须是 `to-server`（已对齐）
+- **别手改 config.xml**：运行中 Syncthing 会覆盖，必须走 REST API（`http://127.0.0.1:8384`）
+
+### 提交记录
+
+- `dcb9da0` — fix(remote-sync): 封版审计致命+重要缺陷修复
+
+
+## Phase 115: DeepBase i18n 深度集成（2026-08-13，已完成）
+
+### 背景
+
+消除 ini 残留：托盘菜单仍走 `lang.ini` 桥 + zh-CN 硬编码，切换语言不即时生效。
+
+### 改动
+
+- `uTrayIcon.pas` — 删 `lang.ini` 桥 + zh-CN 硬编码，托盘菜单直读 DeepBase `T()`
+- `uMainForm.pas` — 删写 `lang.ini`；订阅 `SubscribeLanguageChange` 即时刷新 UI + 托盘菜单，FormDestroy 退订
+- `uSettingsForm.pas` — 新增 `ApplyLocalizedText` 归拢全区块文案 + 下拉 Items 重建保留选中；订阅/退订切语言即时刷新
+- `DeepSyncConfig.db` — 修复 8 条 zh-CN 乱码（OK/Cancel/Save/Close/Error/Warning/Information/Confirm）
+- `langs/*.ini` — 修复 22 处 UTF-8 乱码
+
+### 验证
+
+- MSBuild Win64 Release 全量构建 `BUILD_RESULT=0`（107109 行，6.08s）
+- 修复过程中踩到 `Assigned(DeepBase.Manager.DeepBase)` 对函数返回值报 E2036，改用局部变量解决
+
+### 提交记录
+
+- `bf2d5f9` — feat(i18n): 深度集成 DeepBase i18n
+
