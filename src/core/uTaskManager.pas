@@ -1366,6 +1366,8 @@ begin
         Continue;
       end;
 
+      // 状态与实际对齐：轮询刷新时用 Syncthing 真实 folder 状态驱动进度/最近同步，
+      // 而不是把所有非暂停任务一律显示成“运行中 0% | 尚未完成同步”。
       Task.FStatus := otsRunning;
       if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
       begin
@@ -1374,13 +1376,27 @@ begin
           FolderStatus := FSyncthingAPI.GetFolderStatus(Folder.FolderID);
           if Assigned(FolderStatus) then
           begin
-            if SameText(FolderStatus.State, 'scanning') or
-                    SameText(FolderStatus.State, 'syncing') then
-              Task.FStatus := otsRunning
+            if SameText(FolderStatus.State, 'error') then
+              Task.FStatus := otsError
             else if SameText(FolderStatus.State, 'idle') then
-              Task.FStatus := otsRunning
-            else if SameText(FolderStatus.State, 'error') then
-              Task.FStatus := otsError;
+            begin
+              // idle = 已同步完成；写真实完成进度与最近同步时间
+              if (Task.FStatus <> otsError) then
+              begin
+                Task.FStatus := otsComplete;
+                Task.FProgress := 100;
+                if Task.FLastSync <= 0 then
+                  Task.FLastSync := Now;
+              end;
+            end
+            else
+            begin
+              // scanning / syncing：用 db/completion 接口取真实百分比（0-100）
+              Task.FStatus := otsRunning;
+              if Length(RemoteDeviceIDs) > 0 then
+                Task.FProgress := FSyncthingAPI.GetCompletion(
+                  RemoteDeviceIDs[0], Folder.FolderID);
+            end;
           end;
         finally
           FolderStatus.Free;
