@@ -34,7 +34,10 @@ type
     FLastError: string;
     FConnectionAttempts: Integer;
     FDispatchCallbacksOnMainThread: Boolean;
-    
+    // Syncthing CSRF 防护：GET 响应的 Set-Cookie 携带 X-CSRF-Token，
+    // 后续 POST/PUT/DELETE 必须附带同名 header，否则写操作被服务端拒绝。
+    FCSRFToken: string;
+
     // 事件
     FOnEvent: TOnSyncthingEvent;
     FOnError: TOnSyncthingError;
@@ -1040,21 +1043,37 @@ var
   URL: string;
   Content: TStringStream;
   Headers: TArray<TNameValuePair>;
+  CookieHeader: string;
+  HeaderIdx: Integer;
+  IsWriteMethod: Boolean;
 begin
   URL := FBaseURL + APath;
-  
+
+  // Syncthing CSRF 防护：写方法(POST/PUT/DELETE)必须附带 X-CSRF-Token。
+  // token 来自之前 GET 响应 Set-Cookie 中的 X-CSRF-Token cookie。
+  IsWriteMethod := (AMethod = 'POST') or (AMethod = 'PUT') or (AMethod = 'DELETE');
+
   SetLength(Headers, 1);
   Headers[0] := TNameValuePair.Create('X-API-Key', FApiKey);
-  
+
+  HeaderIdx := 1;
   Content := nil;
   try
     if ABody <> '' then
     begin
       Content := TStringStream.Create(ABody, TEncoding.UTF8);
       SetLength(Headers, 2);
-      Headers[1] := TNameValuePair.Create('Content-Type', 'application/json');
+      Headers[HeaderIdx] := TNameValuePair.Create('Content-Type', 'application/json');
+      Inc(HeaderIdx);
     end;
-    
+
+    if IsWriteMethod and (FCSRFToken <> '') then
+    begin
+      SetLength(Headers, HeaderIdx + 1);
+      Headers[HeaderIdx] := TNameValuePair.Create('X-CSRF-Token', FCSRFToken);
+      Inc(HeaderIdx);
+    end;
+
     if AMethod = 'GET' then
       Response := FHttpClient.Get(URL, nil, Headers)
     else if AMethod = 'POST' then
@@ -1065,10 +1084,25 @@ begin
       Response := FHttpClient.Delete(URL, nil, Headers)
     else
       raise TSyncthingAPIError.Create('Unknown HTTP method: ' + AMethod);
-    
+
+    // 从响应中捕获 CSRF token（GET/任意响应都可能有 Set-Cookie）。
+    // Syncthing 在 Set-Cookie 中下发 X-CSRF-Token=<token>; Path=/; HttpOnly。
+    if FCSRFToken = '' then
+    begin
+      CookieHeader := Response.HeaderValue['Set-Cookie'];
+      if (CookieHeader <> '') and (Pos('X-CSRF-Token=', CookieHeader) > 0) then
+      begin
+        FCSRFToken := CookieHeader;
+        FCSRFToken := Copy(FCSRFToken, Pos('X-CSRF-Token=', FCSRFToken) + Length('X-CSRF-Token='), MaxInt);
+        if Pos(';', FCSRFToken) > 0 then
+          FCSRFToken := Copy(FCSRFToken, 1, Pos(';', FCSRFToken) - 1);
+        FCSRFToken := Trim(FCSRFToken);
+      end;
+    end;
+
     if Response.StatusCode >= 400 then
       raise TSyncthingAPIError.CreateFmt('HTTP Error %d: %s', [Response.StatusCode, Response.StatusText]);
-    
+
     Result := Response.ContentAsString;
   finally
     FreeAndNil(Content);
@@ -1170,7 +1204,7 @@ var
         ConnectedCallback := FOnConnected;
         if Assigned(ConnectedCallback) then
           if FDispatchCallbacksOnMainThread then
-            TThread.Queue(nil,
+            TThread.ForceQueue(nil,
               procedure
               begin
                 if Assigned(ConnectedCallback) then
@@ -1207,7 +1241,7 @@ begin
             ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, ERetry.Message]);
             if Assigned(ErrorCallback) then
               if FDispatchCallbacksOnMainThread then
-                TThread.Queue(nil,
+                TThread.ForceQueue(nil,
                   procedure
                   begin
                     if Assigned(ErrorCallback) then
@@ -1226,7 +1260,7 @@ begin
       ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]);
       if Assigned(ErrorCallback) then
         if FDispatchCallbacksOnMainThread then
-          TThread.Queue(nil,
+          TThread.ForceQueue(nil,
             procedure
             begin
               if Assigned(ErrorCallback) then

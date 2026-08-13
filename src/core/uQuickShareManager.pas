@@ -17,6 +17,8 @@ const
   QUICKTEXT_EXT = '.quicktext';
   QUICKTEXT_EXT_E2E = '.quicktext.e2e';  // 加密文本扩展名
   QUICKSHARE_FOLDER = 'QuickShare';
+  // Syncthing 共享 folder ID(两端必须一致,硬约束,类似 to-server)
+  QUICKSHARE_FOLDER_ID = 'quickshare';
   // MRU 类别常量
   MRU_CATEGORY_RECEIVED = 'QuickShare.Received';
   MRU_CATEGORY_SENT = 'QuickShare.Sent';
@@ -87,6 +89,8 @@ type
     FOnLog: TOnQuickShareLog;
     FLastScanFiles: TDictionary<string, TDateTime>;
     FTransferMode: TQuickShareTransferMode;
+    FSyncthingAPI: TSyncthingAPI;
+    FQuickShareFolderID: string;
     // TThread.Queue 优化：使用批量更新避免消息队列积压
     FPendingLogMsgs: TStringList;
     FPendingErrorMsgs: TStringList;
@@ -120,6 +124,8 @@ type
     procedure LoadHistoryFromMRU;
     function DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
     function DoSendText(const Text, Title: string; Priority: TQuickSharePriority): TQuickShareItem;
+    // 确保 QuickShare 目录已注册为 Syncthing 共享 folder
+    function EnsureQuickShareFolder: Boolean;
   public
     constructor Create(const ABasePath: string; const AEnableBackgroundThreads: Boolean = True);
     destructor Destroy; override;
@@ -148,6 +154,8 @@ type
     procedure SaveItemToPath(Item: TQuickShareItem; const DestPath: string);
     
     property QuickSharePath: string read FQuickSharePath;
+    /// <summary>注入 Syncthing API 客户端,使 QuickShare 能注册共享 folder 并触发扫描。</summary>
+    procedure SetSyncthingAPI(AApi: TSyncthingAPI);
     property TransferMode: TQuickShareTransferMode read FTransferMode write FTransferMode;
     property OnReceived: TOnQuickShareReceived read FOnReceived write FOnReceived;
     property OnProgress: TOnQuickShareProgress read FOnProgress write FOnProgress;
@@ -393,6 +401,91 @@ begin
   Result := Copy(GUIDToString(GUID), 2, 8);
 end;
 
+procedure TQuickShareManager.SetSyncthingAPI(AApi: TSyncthingAPI);
+begin
+  FSyncthingAPI := AApi;
+end;
+
+// 确保 QuickShare 目录已注册为 Syncthing 共享 folder。
+// 若 Syncthing 未连接或注册失败,返回 False 由调用方决定是否继续。
+function TQuickShareManager.EnsureQuickShareFolder: Boolean;
+var
+  Folders: TObjectList<TSTFolder>;
+  Folder: TSTFolder;
+  Status: TSTSystemStatus;
+  LocalID: string;
+  RemoteDevices: TObjectList<TSTDevice>;
+  RemoteDeviceIDs: TArray<string>;
+  I: Integer;
+  Found: Boolean;
+begin
+  Result := True;
+  if (FSyncthingAPI = nil) or not FSyncthingAPI.Connected then
+  begin
+    DoLog(T('QuickShare.NoSyncthing'));
+    Exit(False);
+  end;
+
+  // 已缓存 folder ID,直接视为已注册
+  if FQuickShareFolderID <> '' then
+    Exit(True);
+
+  // 先看是否已注册过 quickshare folder
+  Folders := FSyncthingAPI.GetFolders;
+  Found := False;
+  for Folder in Folders do
+    if SameText(Folder.FolderID, QUICKSHARE_FOLDER_ID) then
+    begin
+      Found := True;
+      FQuickShareFolderID := QUICKSHARE_FOLDER_ID;
+      Break;
+    end;
+
+  if Found then
+    Exit(True);
+
+  // 未注册,创建专用 folder,共享给本机 + 所有已配置远程设备。
+  // 与 uTaskManager.StartRemoteTask 构造的 DeviceList 一致:[本机, 远程1, 远程2...]
+  LocalID := '';
+  Status := FSyncthingAPI.GetSystemStatus;
+  if Status <> nil then
+    LocalID := Status.MyID;
+
+  Folder := TSTFolder.Create;
+  try
+    Folder.FolderID := QUICKSHARE_FOLDER_ID;
+    Folder.DisplayLabel := T('QuickShare.FolderLabel');
+    Folder.Path := FQuickSharePath;
+    // 本机槽位(与远程任务一致);LocalID 取不到时留空由服务端补齐
+    SetLength(RemoteDeviceIDs, 0);
+    if LocalID <> '' then
+    begin
+      SetLength(RemoteDeviceIDs, 1);
+      RemoteDeviceIDs[0] := LocalID;
+    end;
+    // 追加所有已配置设备(排除本机,避免重复)
+    RemoteDevices := FSyncthingAPI.Devices;
+    for I := 0 to RemoteDevices.Count - 1 do
+      if (RemoteDevices[I].DeviceID <> '') and (RemoteDevices[I].DeviceID <> LocalID) then
+      begin
+        SetLength(RemoteDeviceIDs, Length(RemoteDeviceIDs) + 1);
+        RemoteDeviceIDs[High(RemoteDeviceIDs)] := RemoteDevices[I].DeviceID;
+      end;
+    Folder.Devices := RemoteDeviceIDs;
+    Folder.Paused := False;
+    if not FSyncthingAPI.AddFolder(Folder) then
+    begin
+      DoLog(T('QuickShare.FolderRegisterFailed'));
+      Exit(False);
+    end;
+    FQuickShareFolderID := QUICKSHARE_FOLDER_ID;
+  finally
+    Folder.Free;
+  end;
+
+  Result := True;
+end;
+
 // 内部方法：实际执行文件发送
 function TQuickShareManager.DoSendFile(const FilePath: string; Priority: TQuickSharePriority): TQuickShareItem;
 var
@@ -475,6 +568,14 @@ begin
       qtmSyncthing:
         begin
           DoProgress(OriginalFileName, 0);
+          // 发送前确保 QuickShare 目录已注册为 Syncthing 共享 folder。
+          // 未注册则文件只会落在本机,对端永远收不到 —— 这就是"假成功"。
+          if not EnsureQuickShareFolder then
+          begin
+            DoError(T('QuickShare.NoSyncthingFolder'));
+            DoProgress(OriginalFileName, 100);
+            Exit(nil);
+          end;
           if UseE2E then
           begin
             // E2E 加密发送
@@ -483,6 +584,9 @@ begin
           end
           else
             TFile.Copy(FilePath, DestPath);
+          // 触发 Syncthing 扫描,让对端能拉取新文件
+          if FSyncthingAPI <> nil then
+            FSyncthingAPI.ScanFolder(QUICKSHARE_FOLDER_ID);
           DoProgress(OriginalFileName, 100);
         end;
       qtmDirect:

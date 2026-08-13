@@ -1304,6 +1304,7 @@ var
   RemoteDeviceIDs: TArray<string>;
   FolderStatus: TSTFolderStatus;
   I: Integer;
+  FolderFound: Boolean;
 begin
   Folders := nil;
   try
@@ -1385,6 +1386,28 @@ begin
           FolderStatus.Free;
         end;
       end;
+    end;
+
+    // 列表与实际对齐：把 Syncthing 中已不存在对应 folder 的远程任务标记为失效。
+    // 这类任务在 Syncthing 侧已被删除（例如上一轮删除任务流程把 folder 移除了），
+    // 但 FRemoteTasks 仍残留旧条目并显示陈旧状态，造成“列表显示与实际不一致”。
+    // 这里不删除条目（用户需要看到它以便手动清理），而是置为错误态让其诚实可见。
+    for I := 0 to FRemoteTasks.Count - 1 do
+    begin
+      Task := FRemoteTasks[I];
+      if not Assigned(Task) or (Task.TaskType <> ottRemote) then
+        Continue;
+      if (Task.ID = '') or SameText(Task.ID, '') then
+        Continue;
+      FolderFound := False;
+      for Folder in Folders do
+        if Assigned(Folder) and SameText(Folder.FolderID, Task.ID) then
+        begin
+          FolderFound := True;
+          Break;
+        end;
+      if not FolderFound and (Task.FStatus <> otsError) then
+        Task.FStatus := otsError;
     end;
   except
     on E: Exception do
@@ -3216,7 +3239,6 @@ var
   Folder: TSTFolder;
   ExistingFolder: TSTFolder;
   ExistingFolders: TObjectList<TSTFolder>;
-  ExistingDevices: TObjectList<TSTDevice>;
   DeviceList: TArray<string>;
   RemoteDeviceCount: Integer;
   I: Integer;
@@ -3269,9 +3291,10 @@ begin
       if FSyncthingProcess.IsRunning then
         FSyncthingProcess.Stop;
 
-      ExistingDevices := FSyncthingAPI.GetDevices;
-      if (ExistingDevices <> nil) and (ExistingDevices.Count > 0) then
-        DeviceList[0] := ExistingDevices[0].DeviceID;
+      // 回退路径：从本机 device ID（config.xml 解析或 SystemStatus）取本机槽位，
+      // 绝不能用 ExistingDevices[0] —— config.xml 中 device[0] 可能是远程设备
+      // （实测本机配置里远程 KKM6RHY 排在第一位），会导致文件夹设备列表错位。
+      DeviceList[0] := GetSyncthingLocalDeviceID;
     end
     else
     begin
@@ -4993,13 +5016,29 @@ end;
 function TTaskManager.GetConfigSyncthingLocalDeviceID: string;
 var
   Devices: TObjectList<TSTDevice>;
+  I: Integer;
 begin
   Result := '';
   Devices := nil;
   try
     Devices := LoadSyncthingDevicesFromConfig;
     if Assigned(Devices) and (Devices.Count > 0) then
-      Result := Trim(Devices[0].DeviceID);
+    begin
+      // 本机 device 在 config.xml 中通常有 name 属性（如 Fy3700），
+      // 远程配对设备往往无 name 或 name 为本机自定义。
+      // 绝不能直接取 Devices[0] —— 实测远程设备可能排在第一位，会把远程 ID 写进本机槽位。
+      for I := 0 to Devices.Count - 1 do
+      begin
+        if Trim(Devices[I].Name) <> '' then
+        begin
+          Result := Trim(Devices[I].DeviceID);
+          Break;
+        end;
+      end;
+      // 全部无 name 时回退到第一个 device（单机/无配对配置下即本机）
+      if Result = '' then
+        Result := Trim(Devices[0].DeviceID);
+    end;
   finally
     Devices.Free;
   end;

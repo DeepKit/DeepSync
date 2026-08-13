@@ -206,6 +206,38 @@ uses
   FMX.DialogService;
 
 type
+  /// <summary>语言下拉选项：语言代码 + 本国显示名（endonym）</summary>
+  TLanguageOption = record
+    Code: string;
+    DisplayName: string;
+  end;
+
+const
+  /// <summary>全部 20 个语言包（与 I18nTexts 的 LangCode 对齐），顺序即下拉顺序</summary>
+  CLanguageOptions: array[0..19] of TLanguageOption = (
+    (Code: 'zh-CN'; DisplayName: '简体中文'),
+    (Code: 'en-US'; DisplayName: 'English (US)'),
+    (Code: 'zh-TW'; DisplayName: '繁體中文'),
+    (Code: 'ja-JP'; DisplayName: '日本語'),
+    (Code: 'ko-KR'; DisplayName: '한국어'),
+    (Code: 'de-DE'; DisplayName: 'Deutsch'),
+    (Code: 'fr-FR'; DisplayName: 'Français'),
+    (Code: 'es-ES'; DisplayName: 'Español'),
+    (Code: 'it-IT'; DisplayName: 'Italiano'),
+    (Code: 'pt-BR'; DisplayName: 'Português (Brasil)'),
+    (Code: 'ru-RU'; DisplayName: 'Русский'),
+    (Code: 'ar-SA'; DisplayName: 'العربية'),
+    (Code: 'nl-NL'; DisplayName: 'Nederlands'),
+    (Code: 'pl-PL'; DisplayName: 'Polski'),
+    (Code: 'sv-SE'; DisplayName: 'Svenska'),
+    (Code: 'th-TH'; DisplayName: 'ไทย'),
+    (Code: 'tr-TR'; DisplayName: 'Türkçe'),
+    (Code: 'vi-VN'; DisplayName: 'Tiếng Việt'),
+    (Code: 'hi-IN'; DisplayName: 'हिन्दी'),
+    (Code: 'id-ID'; DisplayName: 'Bahasa Indonesia')
+  );
+
+type
   TSettingsFormAsyncRef = class(TInterfacedObject, ISettingsFormAsyncRef)
   private
     FOwner: TSettingsForm;
@@ -215,6 +247,19 @@ type
     function TryGetOwner(out AOwner: TSettingsForm): Boolean;
     procedure Queue(const AProc: TSettingsFormSafeProc);
   end;
+
+function LanguageOptionIndex(const ALangCode: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := Low(CLanguageOptions) to High(CLanguageOptions) do
+    if SameText(CLanguageOptions[I].Code, ALangCode) then
+    begin
+      Result := I;
+      Exit;
+    end;
+end;
 
 constructor TSettingsFormAsyncRef.Create(AOwner: TSettingsForm);
 begin
@@ -824,6 +869,8 @@ begin
 end;
 
 procedure TSettingsForm.CreateLanguageControls;
+var
+  I: Integer;
 begin
   // 创建语言设置布局
   FLayoutLanguage := TLayout.Create(Self);
@@ -880,9 +927,9 @@ begin
   FCboLanguage.Width := 180;
   FCboLanguage.Height := 28;
   
-  // 添加内置语言选项 (zh-CN 和 en-US)
-  FCboLanguage.Items.Add(T('Settings.LanguageNameZhCN'));
-  FCboLanguage.Items.Add(T('Settings.LanguageNameEnUS'));
+  // 添加全部 20 个语言选项（本国显示名）
+  for I := Low(CLanguageOptions) to High(CLanguageOptions) do
+    FCboLanguage.Items.Add(CLanguageOptions[I].DisplayName);
 end;
 
 procedure TSettingsForm.CreateThemeControls;
@@ -1516,7 +1563,6 @@ end;
 procedure TSettingsForm.LoadLanguageSettings;
 var
   Mode, Lang: string;
-  I: Integer;
 begin
   // 从 DeepBase.Config 读取语言设置
   Mode := GetConfig('UI.LanguageMode', 'auto');
@@ -1531,22 +1577,10 @@ begin
       FCboLanguage.Enabled := not FSwitchFollowSystem.IsChecked;
   end;
   
-  // 设置语言下拉框选中项
+  // 设置语言下拉框选中项（按语言代码查索引）
   if Assigned(FCboLanguage) then
   begin
-    for I := 0 to FCboLanguage.Items.Count - 1 do
-    begin
-      if SameText(Lang, 'zh-CN') and (I = 0) then
-      begin
-        FCboLanguage.ItemIndex := 0;
-        Break;
-      end
-      else if SameText(Lang, 'en-US') and (I = 1) then
-      begin
-        FCboLanguage.ItemIndex := 1;
-        Break;
-      end;
-    end;
+    FCboLanguage.ItemIndex := LanguageOptionIndex(Lang);
     // 默认选择第一项
     if FCboLanguage.ItemIndex < 0 then
       FCboLanguage.ItemIndex := 0;
@@ -1661,16 +1695,10 @@ begin
   else
     NewMode := 'fixed';
   
-  // 确定语言代码
-  if Assigned(FCboLanguage) and (FCboLanguage.ItemIndex >= 0) then
-  begin
-    case FCboLanguage.ItemIndex of
-      0: NewLang := 'zh-CN';
-      1: NewLang := 'en-US';
-    else
-      NewLang := 'en-US';
-    end;
-  end
+  // 确定语言代码（按下拉索引查表）
+  if Assigned(FCboLanguage) and (FCboLanguage.ItemIndex >= 0)
+    and (FCboLanguage.ItemIndex <= High(CLanguageOptions)) then
+    NewLang := CLanguageOptions[FCboLanguage.ItemIndex].Code
   else
     NewLang := 'en-US';
   

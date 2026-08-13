@@ -22,6 +22,8 @@ type
     FPaused: Boolean;
     FLastSeen: TDateTime;
     FConnectionState: TSTConnectionState;
+    FCompression: string;
+    FIntroducer: Boolean;
   public
     constructor Create;
     procedure LoadFromJSON(AJson: TJSONObject);
@@ -34,6 +36,8 @@ type
     property Paused: Boolean read FPaused write FPaused;
     property LastSeen: TDateTime read FLastSeen write FLastSeen;
     property ConnectionState: TSTConnectionState read FConnectionState write FConnectionState;
+    property Compression: string read FCompression write FCompression;
+    property Introducer: Boolean read FIntroducer write FIntroducer;
   end;
   
   // Syncthing 共享文件夹
@@ -180,7 +184,9 @@ begin
   FDeviceID := AJson.GetValue<string>('deviceID', '');
   FName := AJson.GetValue<string>('name', '');
   FPaused := AJson.GetValue<Boolean>('paused', False);
-  
+  FCompression := AJson.GetValue<string>('compression', '');
+  FIntroducer := AJson.GetValue<Boolean>('introducer', False);
+
   AddrArray := AJson.GetValue<TJSONArray>('addresses');
   if Assigned(AddrArray) then
   begin
@@ -199,7 +205,9 @@ begin
   Result.AddPair('deviceID', FDeviceID);
   Result.AddPair('name', FName);
   Result.AddPair('paused', TJSONBool.Create(FPaused));
-  
+  Result.AddPair('compression', FCompression);
+  Result.AddPair('introducer', TJSONBool.Create(FIntroducer));
+
   AddrArray := TJSONArray.Create;
   for Addr in FAddresses do
     AddrArray.Add(Addr);

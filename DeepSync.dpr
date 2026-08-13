@@ -101,21 +101,66 @@ end;
 
 function DetectSystemLanguage: string;
 {$IFDEF MSWINDOWS}
+const
+  // Winapi.Windows 未导出 LANG_HINDI (0x39)，此处补齐
+  LANG_HINDI = $39;
 var
   LangID: Winapi.Windows.LANGID;
   Primary: Word;
 begin
   // 使用 Windows 用户界面语言作为默认界面语言
   LangID := Winapi.Windows.GetUserDefaultUILanguage;
-  Primary := LangID and $3FF;
-  case Primary of
-    Winapi.Windows.LANG_CHINESE:
-      Result := 'zh-CN';
-    Winapi.Windows.LANG_ENGLISH:
-      Result := 'en-US';
+  // 优先精确匹配完整 LANGID（主语言+子语言），覆盖全部 20 个语言包
+  case LangID of
+    $0401: Result := 'ar-SA';  // Arabic (Saudi Arabia)
+    $0407: Result := 'de-DE';  // German (Germany)
+    $0409: Result := 'en-US';  // English (United States)
+    $040A: Result := 'es-ES';  // Spanish (Spain)
+    $040C: Result := 'fr-FR';  // French (France)
+    $0410: Result := 'it-IT';  // Italian (Italy)
+    $0411: Result := 'ja-JP';  // Japanese (Japan)
+    $0412: Result := 'ko-KR';  // Korean (Korea)
+    $0413: Result := 'nl-NL';  // Dutch (Netherlands)
+    $0415: Result := 'pl-PL';  // Polish (Poland)
+    $0416: Result := 'pt-BR';  // Portuguese (Brazil)
+    $0419: Result := 'ru-RU';  // Russian (Russia)
+    $041D: Result := 'sv-SE';  // Swedish (Sweden)
+    $041E: Result := 'th-TH';  // Thai (Thailand)
+    $041F: Result := 'tr-TR';  // Turkish (Turkey)
+    $0421: Result := 'id-ID';  // Indonesian (Indonesia)
+    $042A: Result := 'vi-VN';  // Vietnamese (Vietnam)
+    $0439: Result := 'hi-IN';  // Hindi (India)
+    $0404: Result := 'zh-TW';  // Chinese (Taiwan)
+    $0804: Result := 'zh-CN';  // Chinese (PR China)
+    $0C04: Result := 'zh-TW';  // Chinese (Hong Kong SAR) → 繁体
+    $1004: Result := 'zh-CN';  // Chinese (Singapore) → 简体
   else
-    // 其他语言暂时回退到英文（可按需扩展到更多语言代码）
-    Result := 'en-US';
+    // 子语言级未命中时按主语言兜底
+    Primary := LangID and $3FF;
+    case Primary of
+      Winapi.Windows.LANG_CHINESE:    Result := 'zh-CN';
+      Winapi.Windows.LANG_ARABIC:     Result := 'ar-SA';
+      Winapi.Windows.LANG_GERMAN:     Result := 'de-DE';
+      Winapi.Windows.LANG_ENGLISH:    Result := 'en-US';
+      Winapi.Windows.LANG_SPANISH:    Result := 'es-ES';
+      Winapi.Windows.LANG_FRENCH:     Result := 'fr-FR';
+      Winapi.Windows.LANG_ITALIAN:    Result := 'it-IT';
+      Winapi.Windows.LANG_JAPANESE:   Result := 'ja-JP';
+      Winapi.Windows.LANG_KOREAN:     Result := 'ko-KR';
+      Winapi.Windows.LANG_DUTCH:      Result := 'nl-NL';
+      Winapi.Windows.LANG_POLISH:     Result := 'pl-PL';
+      Winapi.Windows.LANG_PORTUGUESE: Result := 'pt-BR';
+      Winapi.Windows.LANG_RUSSIAN:    Result := 'ru-RU';
+      Winapi.Windows.LANG_SWEDISH:    Result := 'sv-SE';
+      Winapi.Windows.LANG_THAI:       Result := 'th-TH';
+      Winapi.Windows.LANG_TURKISH:    Result := 'tr-TR';
+      Winapi.Windows.LANG_VIETNAMESE: Result := 'vi-VN';
+      Winapi.Windows.LANG_INDONESIAN: Result := 'id-ID';
+      LANG_HINDI:                     Result := 'hi-IN';
+    else
+      // 其他语言暂时回退到英文（可按需扩展到更多语言代码）
+      Result := 'en-US';
+    end;
   end;
 end;
 {$ELSE}

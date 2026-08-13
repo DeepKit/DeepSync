@@ -279,6 +279,7 @@ type
     function GetLocalDeviceID: string;
     function GetLocalDeviceIDFromSnapshot: string;
     function IsLocalDevice(const ADevice: TSTDevice): Boolean;
+    procedure InjectLocalDevice(ADevices: TObjectList<TSTDevice>);
     procedure RefreshDeviceCards;
     procedure RefreshLocalTaskList;
     procedure RefreshRemoteTaskList;
@@ -1699,6 +1700,8 @@ procedure TMainForm.InitializeQuickShare;
 begin
   FQuickShareManager := TQuickShareManager.Create(GetDataRootPath, False);
   FQuickShareManager.OnLog := HandleQuickShareLog;
+  // 注入 Syncthing API,使 QuickShare 能注册共享 folder 并触发扫描
+  FQuickShareManager.SetSyncthingAPI(FLocalSyncthingAPI);
 end;
 
 procedure TMainForm.CreateBackgroundRefreshTimer;
@@ -1981,6 +1984,9 @@ begin
       if Assigned(ClonedDevice) then
         FAgentDevices.Add(ClonedDevice);
     end;
+
+    // Inject local device — agent /rest/config/devices never returns itself
+    InjectLocalDevice(FAgentDevices);
 
     Result := True;
   finally
@@ -3719,7 +3725,7 @@ begin
   begin
     if not FAgentSyncthingStatus.Valid then
       EnsureAgentSyncthingStatusLoaded;
-    if FAgentSyncthingStatus.Valid then
+    if FAgentSyncthingStatus.Valid and (Trim(FAgentSyncthingStatus.LocalDeviceID) <> '') then
       Exit(Trim(FAgentSyncthingStatus.LocalDeviceID));
   end;
 
@@ -3741,6 +3747,33 @@ begin
     Exit;
 
   Result := SameText(Trim(ADevice.DeviceID), LocalID);
+end;
+
+procedure TMainForm.InjectLocalDevice(ADevices: TObjectList<TSTDevice>);
+var
+  LocalID: string;
+  Device: TSTDevice;
+begin
+  if not Assigned(ADevices) then
+    Exit;
+
+  LocalID := GetLocalDeviceID;
+  if LocalID = '' then
+    Exit;
+
+  // Check if already present
+  for Device in ADevices do
+    if SameText(Trim(Device.DeviceID), LocalID) then
+      Exit;
+
+  Device := TSTDevice.Create;
+  Device.DeviceID := LocalID;
+  Device.Name := Tr('Main.UI.DeviceLocalName', 'This Computer');
+  Device.Connected := True;
+  Device.ConnectionState := csConnected;
+  Device.Compression := 'metadata';
+  Device.Introducer := False;
+  ADevices.Insert(0, Device);
 end;
 
 procedure TMainForm.ClearDeviceCards;
@@ -3903,6 +3936,9 @@ begin
   else
     StatusText := Tr('Main.UI.DeviceOffline', '离线');
 
+  if IsLocalDevice(ADevice) then
+    StatusText := StatusText + ' (' + Tr('Main.UI.DeviceLocal', '本机') + ')';
+
   Card.SetDeviceInfo(ADevice.DeviceID, ADevice.Name, 'computer', StatusText);
   Card.ActionsEnabled := ADevice.DeviceID <> '';
   Card.QuickShareEnabled := (ADevice.DeviceID <> '') and ADevice.Connected;
@@ -3969,7 +4005,10 @@ begin
   NameLabel.TextSettings.Font.Size := 15;
   NameLabel.TextSettings.Font.Style := [TFontStyle.fsBold];
   NameLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
-  NameLabel.Text := ADevice.Name;
+  if IsLocalDevice(ADevice) then
+    NameLabel.Text := ADevice.Name + ' (' + Tr('Main.UI.DeviceLocal', '本机') + ')'
+  else
+    NameLabel.Text := ADevice.Name;
   NameLabel.HitTest := False;
 
   StatusLabel := TLabel.Create(Item);
@@ -4159,6 +4198,12 @@ begin
     end;
   end;
 
+  // Inject local device into the list — Syncthing /rest/config/devices never
+  // returns the local machine, only configured peers.  Without this the local
+  // machine is invisible in the device list even when Syncthing is healthy.
+  if Assigned(Devices) then
+    InjectLocalDevice(Devices);
+
   try
     if (Devices = nil) or (Devices.Count = 0) then
     begin
@@ -4187,10 +4232,8 @@ begin
     // 1. Update existing or add new
     for Device in Devices do
     begin
-      if IsLocalDevice(Device) then Continue;
-      
       DevicesToKeep.Add(Device.DeviceID);
-      if Device.Connected then
+      if Device.Connected and not IsLocalDevice(Device) then
         Inc(FOnlineDeviceCount);
 
       if FDeviceViewMode = dvmCards then
@@ -4215,7 +4258,7 @@ begin
       else // dvmList
       begin
         // List mode still uses full refresh for simplicity in this pass
-        if RenderedCount = 0 then ClearDeviceList; 
+        if RenderedCount = 0 then ClearDeviceList;
         AddDeviceListItem(Device);
         Inc(RenderedCount);
       end;
@@ -8090,6 +8133,18 @@ begin
 
     TaskID := Task.ID;
     TaskName := Task.Name;
+
+    // 删除远程同步任务会同时从 Syncthing 移除共享文件夹配置（RemoveFolder），
+    // 属于不可逆操作 —— 删除前必须二次确认，防止误删导致同步停摆。
+    if not TSimpleConfirmDialog.Execute(
+      Tr('Common.Confirm', 'Confirm'),
+      TrFmt('Main.UI.RemoteTaskDeleteConfirmFmt',
+        '确定要删除远程同步任务 "%s" 吗？删除后将从 Syncthing 移除该共享文件夹，对端将不再收到该文件夹的同步。',
+        [TaskName]),
+      Tr('Common.Delete', '删除'),
+      Tr('Common.Cancel', 'Cancel')) then
+      Exit;
+
     DeleteSucceeded := False;
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskDeleteProcessing', '正在删除任务...'),
@@ -8137,6 +8192,11 @@ begin
     Exit;
 
   Card := TFrameDeviceCard(Sender);
+  if SameText(Card.DeviceID, GetLocalDeviceID) then
+  begin
+    ShowMessage(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
+    Exit;
+  end;
   OpenRemoteTaskDialogForDevice(Card.DeviceID, Card.DeviceName);
 end;
 
@@ -8194,6 +8254,11 @@ begin
   Button := TButton(Sender);
   DeviceName := '';
   Device := nil;
+  if SameText(Button.TagString, GetLocalDeviceID) then
+  begin
+    ShowMessage(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
+    Exit;
+  end;
   if FindSyncthingDevice(Button.TagString, Device) then
     try
       DeviceName := Device.Name;
