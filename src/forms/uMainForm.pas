@@ -224,6 +224,7 @@ type
     procedure QueueUI(const AProc: TMainFormSafeProc);
     procedure QueueUIDelayed(ADelayMs: Cardinal; const AProc: TMainFormSafeProc);
     procedure QueueDeferredLanguageInitialization;
+    procedure HandleLanguageChanged(Sender: TObject);
     procedure ApplyLocalizedText(const ARefreshRuntimeState: Boolean = True);
     procedure ApplyTheme;
     procedure ApplyLogMemoTheme(AMemo: TMemo; const AFontColor: TAlphaColor);
@@ -941,6 +942,11 @@ begin
   if Assigned(FScreenShareForm) then
     FScreenShareForm.OnExternalLog := nil;
 
+  // Unsubscribe language change to avoid dangling callback.
+  var UB := DeepBase.Manager.DeepBase;
+  if Assigned(UB) and UB.IsInitialized then
+    UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
+
   FreeAndNil(FScreenShareForm);
   FreeAndNil(FAgentSupervisor);
   FreeAndNil(FAgentSnapshotStore);
@@ -1028,25 +1034,15 @@ begin
   SetConfig('UI.Language', Lang);
   SetConfig('App.Language', Lang);
 
-  // Write lang.ini for tray icon (which may not have DeepBase callback ready)
-  try
-    var LangIni := TStringList.Create;
-    try
-      LangIni.Values['Lang'] := Lang;
-      LangIni.SaveToFile(
-        System.IOUtils.TPath.Combine(ExtractFilePath(ParamStr(0)), 'lang.ini'),
-        TEncoding.UTF8);
-    finally
-      LangIni.Free;
-    end;
-  except
-    // Non-critical — ignore
-  end;
-
   RefreshRuntimeState := not SameText(Trim(UB.I18n.CurrentLanguage), Lang);
   if RefreshRuntimeState then
     UB.I18n.CurrentLanguage := Lang;
   ApplyLocalizedText(False);
+
+  // Subscribe to language changes so the UI refreshes immediately without
+  // restart. Unsubscribe first to keep this idempotent.
+  UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
+  UB.I18n.SubscribeLanguageChange(HandleLanguageChanged);
 
   if RefreshRuntimeState then
     QueueUIDelayed(120,
@@ -1075,6 +1071,19 @@ begin
         AMainForm.UpdateSelfStatus;
         AMainForm.UpdateStatusBar;
       end);
+end;
+
+procedure TMainForm.HandleLanguageChanged(Sender: TObject);
+begin
+  // Fired by DeepBase i18n when the language changes. Refresh all UI text
+  // immediately (no restart needed) and rebuild the tray menu.
+  if FIsDestroying then
+    Exit;
+  ApplyLocalizedText(False);
+  {$IFDEF MSWINDOWS}
+  if Assigned(FTrayIcon) then
+    FTrayIcon.RefreshTrayMenu;
+  {$ENDIF}
 end;
 
 procedure TMainForm.QueueDeferredLanguageInitialization;

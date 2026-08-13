@@ -7,7 +7,7 @@ interface
 
 {$IFDEF MSWINDOWS}
 uses
-  System.SysUtils, System.Classes, System.IOUtils,
+  System.SysUtils, System.Classes,
   Winapi.Windows, Winapi.Messages, Winapi.ShellAPI,
   FMX.Forms, FMX.Platform.Win,
   DeepBase.i18n;
@@ -200,51 +200,14 @@ begin
     Result := ADefault;
 end;
 
-// Read the cached language code written by MainForm.ApplyLocalizedText.
-// This is a tiny INI file at <ExeDir>\lang.ini that is updated whenever
-// the UI language changes. The tray menu reads it instead of relying on
-// the DeepBase i18n callback (which may not be initialized yet when the
-// tray icon is first shown).
-function ReadTrayLanguageCode: string;
-var
-  Path: string;
-  Lines: TStringList;
-begin
-  Result := '';
-  try
-    Path := TPath.Combine(ExtractFilePath(ParamStr(0)), 'lang.ini');
-    if TFile.Exists(Path) then
-    begin
-      Lines := TStringList.Create;
-      try
-        Lines.LoadFromFile(Path, TEncoding.UTF8);
-        Result := Trim(Lines.Values['Lang']);
-      finally
-        Lines.Free;
-      end;
-    end;
-  except
-    Result := '';
-  end;
-end;
-
-// Fallback translations for tray menu when DeepBase T() is not yet available.
+// Tray menu uses DeepBase i18n directly (T() is available because the tray
+// icon is created after DeepBase.Manager.Initialize installed the global
+// translate callback). No lang.ini bridge needed.
 function TrayMenuText(const AKey, AFallbackEn: string): string;
 var
-  Lang: string;
   TResult: string;
 begin
-  // First, prefer lang.ini which is always up-to-date when ApplyLocalizedText ran.
-  Lang := ReadTrayLanguageCode;
-  if SameText(Lang, 'zh-CN') then
-  begin
-    if SameText(AKey, 'Tray.ShowMainWindow') then Exit('显示主窗口');
-    if SameText(AKey, 'Tray.StartAllTasks')  then Exit('启动所有任务');
-    if SameText(AKey, 'Tray.PauseAllTasks')  then Exit('暂停所有任务');
-    if SameText(AKey, 'Tray.Exit')           then Exit('退出');
-  end;
-
-  // Then try DeepBase T() — if it returns a real translation, use it.
+  // Use DeepBase T() — if it returns a real translation, use it.
   TResult := T(AKey);
   if (TResult <> '') and not SameText(TResult, AKey) then
     Exit(TResult);

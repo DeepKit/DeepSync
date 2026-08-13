@@ -171,6 +171,8 @@ type
     procedure LoadMyDeviceIDAsync(const APreferredSyncthingPath: string = '');
     procedure ApplyTheme;
     procedure InitializeUI;
+    procedure ApplyLocalizedText;
+    procedure HandleLanguageChanged(Sender: TObject);
     procedure ConfigureWindowLayout;
     procedure CreateCategoryTabs;
     function CreateTabSurface(ATab: TTabItem): TRectangle;
@@ -333,11 +335,22 @@ begin
   ApplyTheme;
   InitializeUI;
   LoadSettings;
+
+  // Live language refresh: re-apply UI text when the language changes.
+  var UB := DeepBase.Manager.DeepBase;
+  if Assigned(UB) and UB.IsInitialized then
+  begin
+    UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
+    UB.I18n.SubscribeLanguageChange(HandleLanguageChanged);
+  end;
 end;
 
 destructor TSettingsForm.Destroy;
 begin
   FIsDestroying := True;
+  var UB := DeepBase.Manager.DeepBase;
+  if Assigned(UB) and UB.IsInitialized then
+    UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
   DetachAsyncRef;
   inherited;
 end;
@@ -1485,6 +1498,164 @@ begin
   SpinCleanupInterval.Max := 168;  // 7 days
   SpinLogInterval.Min := 1;
   SpinLogInterval.Max := 1000;
+end;
+
+procedure TSettingsForm.ApplyLocalizedText;
+var
+  ThemeIdx, DeviceIdx: Integer;
+begin
+  if FIsDestroying then
+    Exit;
+
+  // 标题
+  if Assigned(LblTitle) then
+    LblTitle.Text := '⚙️ ' + T('Settings.Title');
+
+  // 分类 Tab
+  if Assigned(FTabGeneral) then
+    FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+  if Assigned(FTabRemote) then
+    FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+  if Assigned(FTabAppearance) then
+    FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+  {$IFDEF MSWINDOWS}
+  if Assigned(FTabStartup) then
+    FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+  {$ENDIF}
+
+  // 远程同步
+  if Assigned(FLblRemoteTitle) then
+    FLblRemoteTitle.Text := '🌐 ' + T('Settings.RemoteSection');
+  if Assigned(FLblMyDeviceID) then
+    FLblMyDeviceID.Text := T('Settings.MyDeviceID');
+  if Assigned(FEditMyDeviceID) then
+    FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+  if Assigned(FLblBtnCopyID) then
+    FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+  if Assigned(FLblBtnShowQR) then
+    FLblBtnShowQR.Text := T('Settings.ShowQR');
+  if Assigned(FLblSyncthingPath) then
+    FLblSyncthingPath.Text := T('Settings.SyncthingPath');
+  if Assigned(FEditSyncthingPath) then
+    FEditSyncthingPath.TextPrompt := T('Settings.SyncthingPathHint');
+  if Assigned(FLblBtnBrowseSyncthing) then
+    FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+  if Assigned(FLblRemoteHint) then
+    FLblRemoteHint.Text := T('Settings.RemoteHint');
+
+  // QuickShare
+  if Assigned(FLblQuickShareTitle) then
+    FLblQuickShareTitle.Text := '⚡ ' + T('Settings.QuickShareSection');
+  if Assigned(FLblSoundNotification) then
+    FLblSoundNotification.Text := T('Settings.SoundNotification');
+  if Assigned(FLblE2EEncryption) then
+    FLblE2EEncryption.Text := T('Settings.E2EEncryption');
+  if Assigned(FLblE2EKey) then
+    FLblE2EKey.Text := T('Settings.E2ESharedKey');
+  if Assigned(FEditE2EKey) then
+    FEditE2EKey.TextPrompt := T('Settings.E2EKeyPlaceholder');
+  if Assigned(FLblBtnGenerateKey) then
+    FLblBtnGenerateKey.Text := T('Settings.GenerateKey');
+  if Assigned(FLblE2EHint) then
+    FLblE2EHint.Text := T('Settings.E2EHint');
+
+  // 语言
+  if Assigned(FLblLanguageTitle) then
+    FLblLanguageTitle.Text := '🌐 ' + T('Settings.LanguageSection');
+  if Assigned(FLblFollowSystem) then
+    FLblFollowSystem.Text := T('Settings.FollowSystemLanguage');
+  if Assigned(FLblLanguage) then
+    FLblLanguage.Text := T('Settings.Language');
+
+  // 外观
+  if Assigned(FLblThemeTitle) then
+    FLblThemeTitle.Text := '🎨 ' + T('Settings.ThemeSection');
+  if Assigned(FLblThemeMode) then
+    FLblThemeMode.Text := T('Settings.ThemeMode');
+  if Assigned(FCboThemeMode) then
+  begin
+    ThemeIdx := FCboThemeMode.ItemIndex;
+    FCboThemeMode.Items.Clear;
+    FCboThemeMode.Items.Add(T('Settings.ThemeSystem'));
+    FCboThemeMode.Items.Add(T('Settings.ThemeLight'));
+    FCboThemeMode.Items.Add(T('Settings.ThemeDark'));
+    FCboThemeMode.ItemIndex := ThemeIdx;
+  end;
+
+  // 显示
+  if Assigned(FLblDisplayTitle) then
+    FLblDisplayTitle.Text := '🗂️ ' + T('Settings.DisplaySection');
+  if Assigned(FLblDeviceView) then
+    FLblDeviceView.Text := T('Settings.DeviceViewMode');
+  if Assigned(FLblDeviceViewHint) then
+    FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
+  if Assigned(FCboDeviceView) then
+  begin
+    DeviceIdx := FCboDeviceView.ItemIndex;
+    FCboDeviceView.Items.Clear;
+    FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
+    FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+    FCboDeviceView.ItemIndex := DeviceIdx;
+  end;
+
+  // 启动
+  {$IFDEF MSWINDOWS}
+  if Assigned(FLblStartupTitle) then
+    FLblStartupTitle.Text := '🚀 ' + T('Settings.StartupSection');
+  if Assigned(FLblAutoStart) then
+    FLblAutoStart.Text := T('Settings.AutoStart');
+  {$ENDIF}
+
+  // 同步设置
+  if Assigned(LblSyncTitle) then
+    LblSyncTitle.Text := '🔄 ' + T('Settings.SyncSection');
+  if Assigned(LblParallelCopy) then
+    LblParallelCopy.Text := T('Settings.ParallelCopy');
+  if Assigned(LblParallelThreads) then
+    LblParallelThreads.Text := T('Settings.ParallelThreads');
+  if Assigned(LblHashCompare) then
+    LblHashCompare.Text := T('Settings.HashCompare');
+
+  // 文件复制设置
+  if Assigned(LblFileCopyTitle) then
+    LblFileCopyTitle.Text := '📁 ' + T('Settings.FileCopySection');
+  if Assigned(LblBufferSize) then
+    LblBufferSize.Text := T('Settings.BufferSize');
+  if Assigned(LblRetryCount) then
+    LblRetryCount.Text := T('Settings.RetryCount');
+
+  // 回收站设置
+  if Assigned(LblRecycleTitle) then
+    LblRecycleTitle.Text := '🗑️ ' + T('Settings.RecycleSection');
+  if Assigned(LblRetentionDays) then
+    LblRetentionDays.Text := T('Settings.RetentionDays');
+  if Assigned(LblCleanupInterval) then
+    LblCleanupInterval.Text := T('Settings.CleanupInterval');
+
+  // 日志设置
+  if Assigned(LblLogTitle) then
+    LblLogTitle.Text := '📝 ' + T('Settings.LogSection');
+  if Assigned(LblDebugOutput) then
+    LblDebugOutput.Text := T('Settings.DebugOutput');
+  if Assigned(LblFileLogging) then
+    LblFileLogging.Text := T('Settings.FileLogging');
+  if Assigned(LblLogInterval) then
+    LblLogInterval.Text := T('Settings.LogInterval');
+
+  // 按钮
+  if Assigned(LblBtnSave) then
+    LblBtnSave.Text := '💾 ' + T('Common.Save');
+  if Assigned(LblBtnReset) then
+    LblBtnReset.Text := '🔄 ' + T('Settings.ResetDefaults');
+  if Assigned(LblBtnCancel) then
+    LblBtnCancel.Text := T('Common.Cancel');
+end;
+
+procedure TSettingsForm.HandleLanguageChanged(Sender: TObject);
+begin
+  if FIsDestroying then
+    Exit;
+  ApplyLocalizedText;
 end;
 
 procedure TSettingsForm.LoadSettings;
