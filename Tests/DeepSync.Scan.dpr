@@ -16,6 +16,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.IOUtils,
+  System.Generics.Collections,
   Winapi.Windows,
   DeepBase.Manager,
   DeepBase.Persistence.Manager.FireDAC,
@@ -26,6 +27,7 @@ uses
   uFileScanner in '..\src\core\uFileScanner.pas',
   uFileHasher in '..\src\core\uFileHasher.pas',
   uSyncEngine in '..\src\core\uSyncEngine.pas',
+  uScanPolicy in '..\src\core\uScanPolicy.pas',
   uScanCli in 'uScanCli.pas';
 
 { ---- 单实例 mutex (仿 DeepSync.Agent.dpr) ---- }
@@ -61,7 +63,7 @@ begin
   WriteLn('Usage:');
   WriteLn('  DeepSync.Scan.exe scan-snapshot --root <dir> --task-id <name> [options]');
   WriteLn('  DeepSync.Scan.exe full-snapshot --root <dir> --task-id <name> [options]');
-  WriteLn('  DeepSync.Scan.exe status --task-id <name>');
+  WriteLn('  DeepSync.Scan.exe status --task-id <name> [options]');
   WriteLn('');
   WriteLn('Options:');
   WriteLn('  --mode mtime|hash      mtime: size+mtime(秒级,快); hash: 内容hash(准)');
@@ -70,8 +72,23 @@ begin
   WriteLn('  --output <file>       write JSONL to file instead of stdout');
   WriteLn('  --include <glob>      include pattern (repeatable)');
   WriteLn('  --exclude <glob>      exclude pattern (repeatable)');
+  WriteLn('  --policy <file>       scan policy YAML file (SSOT; default: config/scan-policy.yaml)');
+  WriteLn('  --data-dir <dir>      directory for deepsync.db and logs (default: <exe_dir>\data\)');
+  WriteLn('  --no-default-excludes disable built-in default exclude rules');
   WriteLn('  --exit-code on-changes exit 1 if changes found, 0 if none');
   WriteLn('  --no-sync              scan only, never trigger copy (default, forced)');
+  WriteLn('');
+  WriteLn('Built-in default excludes (15 rules):');
+  WriteLn('  VCS:         .git/ .svn/ .hg/');
+  WriteLn('  Dependencies: node_modules/');
+  WriteLn('  Editor/IDE:  __history/ __recovery/');
+  WriteLn('  Worktrees:   .worktrees/ .claude/worktrees/');
+  WriteLn('  Build:       Win64/ *.dcu *.exe *.dll *.identcache *.dproj.local');
+  WriteLn('  Test:        pytest-*/');
+  WriteLn('');
+  WriteLn('Note on --task-id:');
+  WriteLn('  Each root directory binds uniquely to a baseline task in the DB.');
+  WriteLn('  --task-id serves as a logical label; reusing an existing root reuses its task.');
   WriteLn('');
   WriteLn('Exit codes: 0=ok/no-change  1=has-changes  2=baseline-missing  3=task-not-found  4=root-invalid  5=internal');
 end;
@@ -120,6 +137,13 @@ begin
       end;
     end;
 
+    // 若 source path 为空（如 status 命令仅传 task-id 且未注册），不创建空记录
+    if ASourcePath = '' then
+    begin
+      Result := False;
+      Exit;
+    end;
+
     // 新建: is_enabled=False 防同步引擎误拉起 (决策 D2-B 实现约束)
     // TSyncTask 此处为 DB record, 无 Create/Free, 直接填字段
     NewTask := Default(uSyncDatabase.TSyncTask);
@@ -139,9 +163,39 @@ begin
   end;
 end;
 
+function FormatGlobList(AList: TList<string>): string;
+var
+  I: Integer;
+  SB: TStringBuilder;
+begin
+  if (AList = nil) or (AList.Count = 0) then
+    Exit('[]');
+  SB := TStringBuilder.Create;
+  try
+    SB.Append('[');
+    for I := 0 to AList.Count - 1 do
+    begin
+      if I > 0 then
+        SB.Append(', ');
+      SB.Append(AList[I]);
+    end;
+    SB.Append(']');
+    Result := SB.ToString;
+  finally
+    SB.Free;
+  end;
+end;
+
 { ---- 主 ---- }
 var
   Args: TScanCliArgs;
+  Policy: TScanPolicy;
+  PolicyErr: string;
+  FoundPolicyPath: string;
+  EffectiveExcludes: TList<string>;
+  EffectiveIncludes: TList<string>;
+  ActualDataDir: string;
+  P: string;
   UB: TDeepBaseManager;
   RootPathDir: string;
   DB: TSyncDatabase;
@@ -154,6 +208,7 @@ var
 begin
   ChangeCount := 0;
   OutWriter := nil;
+  UB := nil;
   ExitCode := Ord(ecSuccess);
 
   { BCW-TD20260727-scope: 解析提前到锁之前, 让只读/无效命令走"不触锁"快通道
@@ -171,60 +226,142 @@ begin
     Halt(ExitCode);
   end;
 
-  // status 命令缺 task-id: 锁前 Halt (status 有效仍需锁, 因 FindOrCreateScanTask
-  // 可能建任务行写 sync_tasks)
-  if (Args.Command = scStatus) and (Args.TaskID = '') then
+  // --policy 校验与加载 (锁前 fail-closed, 不撞僵尸实例)
+  if Args.PolicyFile <> '' then
   begin
-    PrintUsage;
-    ExitCode := Ord(ecTaskNotFound);
-    Halt(ExitCode);
+    FoundPolicyPath := TPath.GetFullPath(Args.PolicyFile);
+    if not TFile.Exists(FoundPolicyPath) then
+    begin
+      WriteStderr(ERR_INTERNAL + ' Policy file not found: ' + Args.PolicyFile);
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
+    if not LoadScanPolicyFromFile(FoundPolicyPath, Policy, PolicyErr) then
+    begin
+      WriteStderr(ERR_INTERNAL + ' ' + PolicyErr);
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
+  end
+  else if TryFindDefaultPolicyFile(FoundPolicyPath) then
+  begin
+    if not LoadScanPolicyFromFile(FoundPolicyPath, Policy, PolicyErr) then
+    begin
+      WriteStderr(ERR_INTERNAL + ' ' + PolicyErr);
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
+  end
+  else
+  begin
+    FoundPolicyPath := '<builtin defaults>';
+    Policy.SetDefaults;
   end;
 
-  // 未知命令(scNone) 或 写库命令缺必填参数(IsValid=False): 锁前 Halt usage
-  if (Args.Command = scNone) or ((Args.Command <> scStatus) and not Args.IsValid) then
+  // 命令行 glob 模式校验 (锁前 fail-closed)
+  for P in Args.IncludeGlobs do
   begin
-    PrintUsage;
-    ExitCode := Ord(ecTaskNotFound);
-    Halt(ExitCode);
+    if not ValidateGlobPattern(P, PolicyErr) then
+    begin
+      WriteStderr(ERR_INTERNAL + ' Invalid --include pattern: ' + PolicyErr);
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
+  end;
+  for P in Args.ExcludeGlobs do
+  begin
+    if not ValidateGlobPattern(P, PolicyErr) then
+    begin
+      WriteStderr(ERR_INTERNAL + ' Invalid --exclude pattern: ' + PolicyErr);
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
   end;
 
-  { 到此只剩 RequiresInstanceLock=True 的有效写库命令 (scan-snapshot/full-snapshot/
-    status-with-taskid): 此时才上单实例锁串行化 DB 写. }
-  if not TryAcquireSingleInstance then
-  begin
-    WriteStderr(ERR_INTERNAL + ' another Scan instance running');
-    ExitCode := Ord(ecInternal);
-    Halt(ExitCode);
-  end;
-
+  // 汇总有效过滤规则 (优先级: 出厂默认 -> 策略文件 -> 命令行叠加)
+  EffectiveExcludes := TList<string>.Create;
+  EffectiveIncludes := TList<string>.Create;
   try
-    { DeepBase 初始化 (仿 DeepSync.Agent.dpr) }
-    UB := DeepBase.Manager.DeepBase;
-    if not Assigned(UB) then
+    if Policy.UseDefaultExcludes and (not Args.NoDefaultExcludes) then
     begin
-      WriteStderr(ERR_INTERNAL + ' DeepBase manager unavailable');
-      ExitCode := Ord(ecInternal);
-      Halt(ExitCode);
+      for P in GetDefaultExcludePatterns do
+        EffectiveExcludes.Add(P);
     end;
-    if not UB.Initialize then
+    for P in Policy.Excludes do
+      if EffectiveExcludes.IndexOf(P) < 0 then
+        EffectiveExcludes.Add(P);
+    for P in Policy.Includes do
+      if EffectiveIncludes.IndexOf(P) < 0 then
+        EffectiveIncludes.Add(P);
+    for P in Args.ExcludeGlobs do
+      if EffectiveExcludes.IndexOf(P) < 0 then
+        EffectiveExcludes.Add(P);
+    for P in Args.IncludeGlobs do
+      if EffectiveIncludes.IndexOf(P) < 0 then
+        EffectiveIncludes.Add(P);
+
+    // status 命令缺 task-id: 锁前 Halt (status 有效仍需锁, 因 FindOrCreateScanTask
+    // 可能建任务行写 sync_tasks)
+    if (Args.Command = scStatus) and (Args.TaskID = '') then
     begin
-      WriteStderr(ERR_INTERNAL + ' DeepBase init failed: ' + UB.LastError);
-      ExitCode := Ord(ecInternal);
+      PrintUsage;
+      ExitCode := Ord(ecTaskNotFound);
       Halt(ExitCode);
     end;
 
-    RootPathDir := GetDeepBaseRootPath(False);
-    EnsureDataDirectory(RootPathDir);
+    // 未知命令(scNone) 或 写库命令缺必填参数(IsValid=False): 锁前 Halt usage
+    if (Args.Command = scNone) or ((Args.Command <> scStatus) and not Args.IsValid) then
+    begin
+      PrintUsage;
+      ExitCode := Ord(ecTaskNotFound);
+      Halt(ExitCode);
+    end;
+
+    { 到此只剩 RequiresInstanceLock=True 的有效写库命令 (scan-snapshot/full-snapshot/
+      status-with-taskid): 此时才上单实例锁串行化 DB 写. }
+    if not TryAcquireSingleInstance then
+    begin
+      WriteStderr(ERR_INTERNAL + ' another Scan instance running');
+      ExitCode := Ord(ecInternal);
+      Halt(ExitCode);
+    end;
 
     try
-      Logger.Targets := [ltFile];
-      Logger.AsyncEnabled := False;
-      Logger.SetLogFile(TPath.Combine(EnsureDataDirectory(RootPathDir), 'scan-cli.log'));
-    except
-    end;
+      { DeepBase 初始化 (仿 DeepSync.Agent.dpr) }
+      UB := DeepBase.Manager.DeepBase;
+      if not Assigned(UB) then
+      begin
+        WriteStderr(ERR_INTERNAL + ' DeepBase manager unavailable');
+        ExitCode := Ord(ecInternal);
+        Halt(ExitCode);
+      end;
+      if not UB.Initialize then
+      begin
+        WriteStderr(ERR_INTERNAL + ' DeepBase init failed: ' + UB.LastError);
+        ExitCode := Ord(ecInternal);
+        Halt(ExitCode);
+      end;
 
-    { DB 实例 (仿 uTaskManager:700: Create(DBPath) → Connect) }
-    DB := TSyncDatabase.Create(TPath.Combine(EnsureDataDirectory(RootPathDir), 'deepsync.db'));
+      if Args.DataDir <> '' then
+      begin
+        ActualDataDir := TPath.GetFullPath(Args.DataDir);
+        TDirectory.CreateDirectory(ActualDataDir);
+      end
+      else
+      begin
+        RootPathDir := GetDeepBaseRootPath(False);
+        ActualDataDir := EnsureDataDirectory(RootPathDir);
+      end;
+
+      try
+        Logger.Targets := [ltFile];
+        Logger.AsyncEnabled := False;
+        Logger.SetLogFile(TPath.Combine(ActualDataDir, 'scan-cli.log'));
+      except
+      end;
+
+      { DB 实例 (仿 uTaskManager:700: Create(DBPath) → Connect) }
+      DB := TSyncDatabase.Create(TPath.Combine(ActualDataDir, 'deepsync.db'));
     try
       try
         if not DB.Connect then
@@ -267,10 +404,18 @@ begin
         Halt(ExitCode);
       end;
 
-      { status 分支: 报告基线条目数 }
+      { status 分支: 报告基线条目数与生效策略 }
       if Args.Command = scStatus then
       begin
         WriteLn(Format('task=%s id=%d file_states=%d', [Args.TaskID, TaskIDNum, DB.GetFileStateCount(TaskIDNum)]));
+        WriteLn('db=' + TPath.GetFullPath(TPath.Combine(ActualDataDir, 'deepsync.db')));
+        WriteLn('policy_source=' + FoundPolicyPath);
+        if Policy.UseDefaultExcludes and (not Args.NoDefaultExcludes) then
+          WriteLn('default_excludes=true')
+        else
+          WriteLn('default_excludes=false');
+        WriteLn('effective_excludes=' + FormatGlobList(EffectiveExcludes));
+        WriteLn('effective_includes=' + FormatGlobList(EffectiveIncludes));
         Flush(Output);
         ExitCode := Ord(ecSuccess);
         Halt(ExitCode);
@@ -289,7 +434,8 @@ begin
       try
         Task.Database := DB;          // 引擎内部访问
         Task.UseHashComparison := (Args.Mode = smHash);
-        // Include/Exclude glob 可后续挂到 IgnoreRulesText; 本版先用任务级默认忽略
+        Task.IgnoreMasks := EffectiveExcludes.ToArray;
+        Task.IncludeMasks := EffectiveIncludes.ToArray;
 
         { 输出 sink }
         if Args.OutputFile <> '' then
@@ -335,6 +481,7 @@ begin
       end;
     finally
       OutWriter.Free;
+      DB.Free;
     end;
   except
     on E: Exception do
@@ -353,6 +500,10 @@ begin
   except
   end;
   ReleaseSingleInstance;
+finally
+  EffectiveExcludes.Free;
+  EffectiveIncludes.Free;
+end;
 
   Halt(ExitCode);
 end.

@@ -42,6 +42,9 @@ type
     OutputFile: string;         // 空 = stdout
     IncludeGlobs: TArray<string>;
     ExcludeGlobs: TArray<string>;
+    PolicyFile: string;         // --policy <file>
+    DataDir: string;            // --data-dir <dir>
+    NoDefaultExcludes: Boolean; // --no-default-excludes
     ExitCodeOnChanges: Boolean;  // --exit-code on-changes
     NoSync: Boolean;            // 默认 True（规格 §4.1 硬约束：扫描不触发复制）
     HelpRequested: Boolean;     // --help/-h/? -> dpr 打 usage 并退出 0 (CLI 惯例)
@@ -72,6 +75,7 @@ const
 
   { 解析命令行, ParamBase=1 跳过 ParamStr(0) }
 function ParseScanCliArgs(ParamBase: Integer = 1): TScanCliArgs;
+function ParseScanCliArgsFromArray(const Args: TArray<string>): TScanCliArgs;
 
   { 把 Windows 反斜杠路径规范化为正斜杠绝对路径 — 规格 §3.3 path 约定 }
 function NormalizePathToForwardSlash(const APath: string): string;
@@ -179,9 +183,8 @@ begin
     Result := '';
 end;
 
-function ParseScanCliArgs(ParamBase: Integer): TScanCliArgs;
+function ParseScanCliArgsFromArray(const Args: TArray<string>): TScanCliArgs;
 var
-  Args: TArray<string>;
   I: Integer;
   Total: Integer;
   Key, Val: string;
@@ -194,21 +197,20 @@ begin
   Result.OutputFile := '';
   SetLength(Result.IncludeGlobs, 0);
   SetLength(Result.ExcludeGlobs, 0);
+  Result.PolicyFile := '';
+  Result.DataDir := '';
+  Result.NoDefaultExcludes := False;
   Result.ExitCodeOnChanges := False;
   Result.NoSync := True;  // 规格 §4.1：默认开，扫描只出清单不触发复制
+  Result.HelpRequested := False;
 
-  Total := ParamCount;
-  if (Total < ParamBase) then Exit;
-
-  // 收集 ParamStr(ParamBase..Total)
-  SetLength(Args, Total + 1);
-  for I := 0 to Total do
-    Args[I] := ParamStr(I);
+  Total := High(Args);
+  if Total < 0 then Exit;
 
   Includes := TList<string>.Create;
   Excludes := TList<string>.Create;
   try
-    I := ParamBase;
+    I := 0;
     while I <= Total do
     begin
       Key := Args[I];
@@ -234,6 +236,12 @@ begin
         Includes.Add(NextParam(I, Args))
       else if Key = '--exclude' then
         Excludes.Add(NextParam(I, Args))
+      else if Key = '--policy' then
+        Result.PolicyFile := NextParam(I, Args)
+      else if Key = '--data-dir' then
+        Result.DataDir := NextParam(I, Args)
+      else if Key = '--no-default-excludes' then
+        Result.NoDefaultExcludes := True
       else if Key = '--exit-code' then
       begin
         Val := NextParam(I, Args);
@@ -255,6 +263,36 @@ begin
     Includes.Free;
     Excludes.Free;
   end;
+end;
+
+function ParseScanCliArgs(ParamBase: Integer): TScanCliArgs;
+var
+  Args: TArray<string>;
+  I: Integer;
+begin
+  if ParamCount < ParamBase then
+  begin
+    Result.Command := scNone;
+    Result.Root := '';
+    Result.TaskID := '';
+    Result.Mode := smMtime;
+    Result.OutputFile := '';
+    SetLength(Result.IncludeGlobs, 0);
+    SetLength(Result.ExcludeGlobs, 0);
+    Result.PolicyFile := '';
+    Result.DataDir := '';
+    Result.NoDefaultExcludes := False;
+    Result.ExitCodeOnChanges := False;
+    Result.NoSync := True;
+    Result.HelpRequested := False;
+    Exit;
+  end;
+
+  SetLength(Args, ParamCount - ParamBase + 1);
+  for I := ParamBase to ParamCount do
+    Args[I - ParamBase] := ParamStr(I);
+
+  Result := ParseScanCliArgsFromArray(Args);
 end;
 
 function TScanCliArgs.IsValid: Boolean;

@@ -1,4 +1,4 @@
-﻿unit uFileScanner;
+unit uFileScanner;
 
 interface
 
@@ -13,17 +13,22 @@ type
     FRootPath: string;
     FBatchSize: Integer;
     FIgnorePatterns: TArray<string>;
+    FIncludePatterns: TArray<string>;
     // 缓存全部文件列表以支持跨批次遍历
     FAllFilesCache: TArray<string>;
     FCacheIndex: Integer;
     FCacheInitialized: Boolean;
     
     function ShouldIgnore(const FilePath: string): Boolean;
+    function ShouldInclude(const FilePath: string): Boolean;
     function EnumerateDirectoryBatch(const DirPath: string; Callback: TFileEnumeratorCallback; var TotalProcessed: Integer): Boolean;
   public
     class function IsReservedDevicePath(const APath: string): Boolean; static;
     class function PathMatchesIgnorePatterns(const APath: string;
       const APatterns: TArray<string>): Boolean; static;
+    class function PathMatchesIncludePatterns(const APath: string;
+      const APatterns: TArray<string>): Boolean; static;
+    class function MatchesPattern(const APath, APattern: string): Boolean; static;
     constructor Create(const ARootPath: string; ABatchSize: Integer = 1000);
     
     procedure EnumerateFiles(Callback: TFileEnumeratorCallback);
@@ -32,6 +37,7 @@ type
     property RootPath: string read FRootPath write FRootPath;
     property BatchSize: Integer read FBatchSize write FBatchSize;
     property IgnorePatterns: TArray<string> read FIgnorePatterns write FIgnorePatterns;
+    property IncludePatterns: TArray<string> read FIncludePatterns write FIncludePatterns;
   end;
 
   TFileIterator = class
@@ -68,6 +74,7 @@ begin
   FRootPath := ARootPath;
   FBatchSize := ABatchSize;
   SetLength(FIgnorePatterns, 0);
+  SetLength(FIncludePatterns, 0);
   SetLength(FAllFilesCache, 0);
   FCacheIndex := 0;
   FCacheInitialized := False;
@@ -76,6 +83,11 @@ end;
 function TFileScanner.ShouldIgnore(const FilePath: string): Boolean;
 begin
   Result := PathMatchesIgnorePatterns(FilePath, FIgnorePatterns);
+end;
+
+function TFileScanner.ShouldInclude(const FilePath: string): Boolean;
+begin
+  Result := PathMatchesIncludePatterns(FilePath, FIncludePatterns);
 end;
 
 class function TFileScanner.IsReservedDevicePath(const APath: string): Boolean;
@@ -106,16 +118,80 @@ begin
   Result := False;
 end;
 
-class function TFileScanner.PathMatchesIgnorePatterns(const APath: string;
-  const APatterns: TArray<string>): Boolean;
+class function TFileScanner.MatchesPattern(const APath, APattern: string): Boolean;
 var
-  Pattern: string;
-  NormalizedPattern: string;
   NormalizedPath: string;
   LowerBoundedPath: string;
   FileName: string;
   Segments: TArray<string>;
   Segment: string;
+  CleanPattern: string;
+  Prefix: string;
+begin
+  Result := False;
+  var RawPattern := Trim(APattern);
+  if RawPattern = '' then Exit(False);
+
+  CleanPattern := StringReplace(RawPattern, '/', '\', [rfReplaceAll]);
+  CleanPattern := ExcludeTrailingPathDelimiter(CleanPattern);
+  if CleanPattern = '' then Exit(False);
+
+  NormalizedPath := StringReplace(Trim(APath), '/', '\', [rfReplaceAll]);
+  FileName := ExtractFileName(NormalizedPath);
+  Segments := NormalizedPath.Split(['\']);
+  LowerBoundedPath := '\' + LowerCase(NormalizedPath) + '\';
+
+  // 处理 ** 前缀: **\*.txt 等价于 *.txt
+  if CleanPattern.StartsWith('**\') then
+    CleanPattern := Copy(CleanPattern, 4, MaxInt)
+  else if CleanPattern = '**' then
+    Exit(True);
+
+  // 1. 单组件模式 (不含路径分隔符 \): 如 *.log, *.dcu, node_modules, pytest-*
+  if Pos('\', CleanPattern) = 0 then
+  begin
+    // 匹配文件名 (或目录名)
+    if MatchesMask(FileName, CleanPattern) then
+      Exit(True);
+
+    // 匹配路径中的任一分段 (例如 node_modules, __history, 或匹配 pytest-* 的子目录)
+    for Segment in Segments do
+    begin
+      if (Segment <> '') and MatchesMask(Segment, CleanPattern) then
+        Exit(True);
+    end;
+  end
+  else
+  begin
+    // 2. 多组件模式 (含路径分隔符 \): 如 .claude\worktrees, docs\*.md, dir\**
+    // 2.1 尾部 ** 处理: 如 dir\** -> 匹配 \dir\ 及其下所有内容
+    if CleanPattern.EndsWith('\**') then
+    begin
+      Prefix := Copy(CleanPattern, 1, Length(CleanPattern) - 3);
+      if Pos('\' + LowerCase(Prefix) + '\', LowerBoundedPath) > 0 then
+        Exit(True);
+    end;
+
+    // 2.2 直接整路径或尾部路径 MatchesMask
+    if MatchesMask(NormalizedPath, CleanPattern) or
+       MatchesMask(NormalizedPath, '*\' + CleanPattern) then
+      Exit(True);
+
+    // 2.3 无通配符时的路径段包含匹配: 如 \.claude\worktrees\
+    if (Pos('*', CleanPattern) = 0) and (Pos('?', CleanPattern) = 0) then
+    begin
+      if Pos('\' + LowerCase(CleanPattern) + '\', LowerBoundedPath) > 0 then
+        Exit(True);
+      if LowerBoundedPath.EndsWith('\' + LowerCase(CleanPattern) + '\') then
+        Exit(True);
+    end;
+  end;
+end;
+
+class function TFileScanner.PathMatchesIgnorePatterns(const APath: string;
+  const APatterns: TArray<string>): Boolean;
+var
+  Pattern: string;
 begin
   if IsReservedDevicePath(APath) then
     Exit(True);
@@ -123,36 +199,27 @@ begin
   if Length(APatterns) = 0 then
     Exit(False);
 
-  NormalizedPath := StringReplace(Trim(APath), '/', '\', [rfReplaceAll]);
-  FileName := ExtractFileName(NormalizedPath);
-  Segments := NormalizedPath.Split(['\']);
-  LowerBoundedPath := '\' + LowerCase(NormalizedPath) + '\';
+  for Pattern in APatterns do
+  begin
+    if MatchesPattern(APath, Pattern) then
+      Exit(True);
+  end;
+
+  Result := False;
+end;
+
+class function TFileScanner.PathMatchesIncludePatterns(const APath: string;
+  const APatterns: TArray<string>): Boolean;
+var
+  Pattern: string;
+begin
+  if Length(APatterns) = 0 then
+    Exit(True);
 
   for Pattern in APatterns do
   begin
-    NormalizedPattern := StringReplace(Trim(Pattern), '/', '\', [rfReplaceAll]);
-    NormalizedPattern := ExcludeTrailingPathDelimiter(NormalizedPattern);
-    if NormalizedPattern = '' then
-      Continue;
-
-    if MatchesMask(FileName, NormalizedPattern) or
-       MatchesMask(NormalizedPath, NormalizedPattern) then
+    if MatchesPattern(APath, Pattern) then
       Exit(True);
-
-    if (Pos('*', NormalizedPattern) = 0) and
-       (Pos('?', NormalizedPattern) = 0) then
-    begin
-      if SameText(FileName, NormalizedPattern) then
-        Exit(True);
-
-      for Segment in Segments do
-        if SameText(Segment, NormalizedPattern) then
-          Exit(True);
-
-      if (Pos('\', NormalizedPattern) > 0) and
-         (Pos('\' + LowerCase(NormalizedPattern) + '\', LowerBoundedPath) > 0) then
-        Exit(True);
-    end;
   end;
 
   Result := False;
@@ -194,13 +261,13 @@ begin
 
             if (SearchRec.Attr and faDirectory) = 0 then
             begin
-              // 文件: 收集 (稍后统一排序后回调)
-              if not ShouldIgnore(FullPath) then
+              // 文件: 收集 (排除检查 + 包含检查)
+              if (not ShouldIgnore(FullPath)) and ShouldInclude(FullPath) then
                 SubDirs.Add(#0 + FullPath)  // #0 前缀标记=文件
             end
             else
             begin
-              // 目录: 收集 (稍后统一排序后递归)
+              // 目录: 收集 (仅排除检查剪枝)
               if not ShouldIgnore(FullPath) then
                 SubDirs.Add(#1 + FullPath)  // #1 前缀标记=目录
             end;

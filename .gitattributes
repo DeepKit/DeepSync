@@ -1,0 +1,45 @@
+# DeepSync 行尾符与文本属性规范
+# 立此文件的法源：WP-20260913-001 交付提交时发现 4 个源文件被整体 CRLF 化，
+# 致 git 误判「整个文件重写」(报 4465 增/3945 删，真实仅约 590 增/70 删)，
+# 会把噪声固化进历史并让 git blame 失真。老板 2026-09-13 裁定：加本文件并归一为 LF。
+#
+# 策略：仓库统一存 LF。Delphi IDE 与 git 默认行为均不受影响
+# (core.autocrlf=false，git 不做自动转换，故必须由本文件显式声明)。
+
+# 通配兜底：所有文本文件入库统一 LF
+* text=auto eol=lf
+
+# --- Delphi 源码与工程 ---
+*.pas    text eol=lf
+*.dpr    text eol=lf
+*.dpk    text eol=lf
+*.inc    text eol=lf
+*.dproj  text eol=lf
+*.groupproj text eol=lf
+
+# --- 脚本 ---
+*.py     text eol=lf
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+*.ps1    text eol=lf
+*.sh     text eol=lf
+
+# --- 文档与配置 ---
+*.md     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.json   text eol=lf
+*.txt    text eol=lf
+
+# --- 二进制：禁止任何转换 ---
+*.exe    binary
+*.dll    binary
+*.db     binary
+*.dcu    binary
+*.res    binary
+*.bpl    binary
+*.png    binary
+*.jpg    binary
+*.ico    binary
+*.zip    binary
+*.7z     binary

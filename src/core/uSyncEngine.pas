@@ -1,4 +1,4 @@
-﻿unit uSyncEngine;
+unit uSyncEngine;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -103,6 +103,7 @@ type
     // Ignore rules (comma/semicolon separated masks)
     FIgnoreRulesText: string;
     FIgnoreMasks: TArray<string>;
+    FIncludeMasks: TArray<string>;
     FIgnoreRegexList: TList<TRegEx>;
     // Advanced filters
     FHasSizeMin: Boolean;
@@ -197,6 +198,8 @@ type
     property RealtimeRecursive: Boolean read FRealtimeRecursive write FRealtimeRecursive;
     property WatchMode: uFileSystemWatcher.TWatchMode read FWatchMode write FWatchMode;
     property IgnoreRulesText: string read FIgnoreRulesText write FIgnoreRulesText;
+    property IgnoreMasks: TArray<string> read FIgnoreMasks write FIgnoreMasks;
+    property IncludeMasks: TArray<string> read FIncludeMasks write FIncludeMasks;
     property UseHashComparison: Boolean read FUseHashComparison write FUseHashComparison;
     property HashOption: THashOption read FHashOption write FHashOption;
     property UseParallelCopy: Boolean read FUseParallelCopy write FUseParallelCopy;
@@ -872,13 +875,24 @@ begin
         end;
       end;
 
-      ParseIgnoreRules;  // 确保 FIgnoreMasks 就绪
+      if Length(FIgnoreMasks) = 0 then
+        ParseIgnoreRules;
       // 缺陷C母体: Scanner 必须用 LocalBase(OS 原生反斜杠绝对), 不可用 FSourcePath(正斜杠)。
       Scanner := TFileScanner.Create(LocalBase, 1000);
       try
-        Scanner.IgnorePatterns := BuildAutomaticIgnorePatterns;
+        var CombinedIgnores := TList<string>.Create;
+        try
+          for var P in FIgnoreMasks do
+            if CombinedIgnores.IndexOf(P) < 0 then CombinedIgnores.Add(P);
+          for var P in BuildAutomaticIgnorePatterns do
+            if CombinedIgnores.IndexOf(P) < 0 then CombinedIgnores.Add(P);
+          Scanner.IgnorePatterns := CombinedIgnores.ToArray;
+        finally
+          CombinedIgnores.Free;
+        end;
+        Scanner.IncludePatterns := FIncludeMasks;
       except
-        // BuildAutomaticIgnorePatterns 失败不阻断扫描
+        // 规则配置失败不阻断扫描
       end;
 
       DoCont := True;
@@ -897,9 +911,10 @@ begin
             Exit;
           end;
           AbsPath := FilePath;
-          // 忽略规则
+          // 忽略规则与包含规则
           try
-            Ig := ShouldIgnore(AbsPath);
+            Ig := ShouldIgnore(AbsPath) or
+                  ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks));
           except
             Ig := False;
           end;
@@ -940,13 +955,23 @@ begin
               Cmp := CompareStr(BasePaths[BaseIdx], DiskKey);
               if Cmp < 0 then
               begin
-                // base < disk → deleted, 推进 base (内联 EmitDeleted)
+                // base < disk → 检查是否被规则排除
                 AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-                if Assigned(ACallback) then
-                  ACallback('deleted', AbsPath, 0, 0, '', '');
-                Inc(DeletedCnt);
-                DelList.Add(BasePaths[BaseIdx]);
-                Inc(BaseIdx);
+                if ShouldIgnore(AbsPath) or
+                   ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
+                begin
+                  // 属被过滤文件，不报 deleted，但从基线清理
+                  DelList.Add(BasePaths[BaseIdx]);
+                  Inc(BaseIdx);
+                end
+                else
+                begin
+                  if Assigned(ACallback) then
+                    ACallback('deleted', AbsPath, 0, 0, '', '');
+                  Inc(DeletedCnt);
+                  DelList.Add(BasePaths[BaseIdx]);
+                  Inc(BaseIdx);
+                end;
               end
               else
               begin
@@ -974,11 +999,20 @@ begin
                   if Cmp < 0 then
                   begin
                     AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-                    if Assigned(ACallback) then
-                      ACallback('deleted', AbsPath, 0, 0, '', '');
-                    Inc(DeletedCnt);
-                    DelList.Add(BasePaths[BaseIdx]);
-                    Inc(BaseIdx);
+                    if ShouldIgnore(AbsPath) or
+                       ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
+                    begin
+                      DelList.Add(BasePaths[BaseIdx]);
+                      Inc(BaseIdx);
+                    end
+                    else
+                    begin
+                      if Assigned(ACallback) then
+                        ACallback('deleted', AbsPath, 0, 0, '', '');
+                      Inc(DeletedCnt);
+                      DelList.Add(BasePaths[BaseIdx]);
+                      Inc(BaseIdx);
+                    end;
                   end
                   else
                     Break;
@@ -1074,11 +1108,20 @@ begin
           end;
           // 内联 EmitDeleted
           AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-          if Assigned(ACallback) then
-            ACallback('deleted', AbsPath, 0, 0, '', '');
-          Inc(DeletedCnt);
-          DelList.Add(BasePaths[BaseIdx]);
-          Inc(BaseIdx);
+          if ShouldIgnore(AbsPath) or
+             ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
+          begin
+            DelList.Add(BasePaths[BaseIdx]);
+            Inc(BaseIdx);
+          end
+          else
+          begin
+            if Assigned(ACallback) then
+              ACallback('deleted', AbsPath, 0, 0, '', '');
+            Inc(DeletedCnt);
+            DelList.Add(BasePaths[BaseIdx]);
+            Inc(BaseIdx);
+          end;
         end;
       end;
 

@@ -1,9 +1,9 @@
 # DeepSync.Scan.exe — 增量资产扫描 CLI 规格
 
-> 版本：v1.0 | 状态：expert-review 会议已定 §3 输出粒度（方案 A）
+> 版本：v1.1 | 状态：WP-20260913-001 扫描策略 SSOT 与过滤器生效定稿
 > 需求方：BetterCiv 第二大脑（`D:/_Progs/.BetterCiv`）资产树管线
 > 提交方：Amy（沈予安）| 实现方：DeepSync 同事
-> 法源：BCW-A20260715-009 第6步（实时增量+周对账）
+> 法源：BCW-A20260715-009 第6步（实时增量+周对账）；WP-20260913-001 (BCW-TD20260913-001)
 
 ---
 
@@ -140,15 +140,30 @@ DeepSync.Scan.exe scan-snapshot \
   --task-id <已注册的 scan source_id> \
   [--mode mtime|hash]          # mtime=size+mtime(默认,快), hash=内容hash(准)
   [--output "changes.jsonl"]   # 不给则出 stdout
-  [--include "**/*.py"]        # 可选 glob 过滤(可多次)
-  [--exclude ".git\nnode_modules\n**/__pycache__"]
-  [--exit-code on-changes]     # 有变化退 1, 无变化退 0(给脚本判断用)
+  [--include "<glob>"]         # 可选 glob 包含过滤 (可多次叠加)
+  [--exclude "<glob>"]         # 可选 glob 排除过滤 (可多次叠加)
+  [--policy "<file>"]          # 策略配置文件 (SSOT 契约; 默认自动探测)
+  [--data-dir "<dir>"]         # 基线 DB 与日志存放目录 (默认: <exe_dir>\data\)
+  [--no-default-excludes]      # 显式关闭出厂内置的 15 条默认排除规则
+  [--exit-code on-changes]     # 有变化退 1, 无变化退 0 (给脚本判断用)
   [--no-sync]                  # 必须默认开: 扫描只出清单不触发任何复制
 ```
 
+**过滤规则语法与语义**：
+- **大小写敏感性**：Windows 平台下 glob 匹配采用**大小写不敏感**（Case-Insensitive）。
+- **裸文件名模式**（如 `*.log`, `*.dcu`, `node_modules`）：不含路径分隔符，匹配任意目录层级下的文件名或路径分段。
+- **带路径模式**（如 `sub/*.txt`, `src/utils/*`）：匹配对应路径结构；支持 `**` 通配任意深度的子目录。
+- **目录级剪枝**：以 `/` 或 `\` 结尾的排除模式（如 `node_modules/`, `.git/`）直接在目录遍历阶段**剪枝跳过**（不进入子目录遍历），确保大仓扫描性能。
+- **过滤优先级**：
+  1. 出厂内置默认排除（15 条）
+  2. 策略文件（`scan-policy.yaml`）
+  3. 命令行参数（`--include` / `--exclude` 追加叠加）
+- **判定仲裁**：**排除优先（Deny beats Allow）**。若文件命中任意排除规则，则坚决丢弃；若指定了至少一条包含模式，则文件必须同时命中至少一条包含模式方可收录；若未指定包含模式，则除排除项外全量收录。
+- **fail-closed 准则**：遇到非法 glob 模式（未闭合中括号、非法冒号等）或无法读取/解析的策略文件，CLI 立即终止并以退出码 5 报错，**禁止静默忽略**。
+
 **行为**：
 1. 按 `--task-id` 从 `file_states` 加载上次快照（`LoadFileStateMap`）。
-2. walk 一次 `--root`（应用 `--include/--exclude`）。
+2. walk 一次 `--root`（应用目录剪枝与文件过滤）。
 3. 逐文件用 `DetermineNeedCopy` 比对（`--mode` 透传 hash 开关）。
 4. 变了的写输出（stdout 或 `--output` 文件），每行一条。
 5. **原子写回新 `file_states` 快照**（写临时文件 → rename），供下次增量基线。
@@ -179,6 +194,8 @@ DeepSync.Scan.exe scan-snapshot \
 DeepSync.Scan.exe full-snapshot \
   --root "<目录>" \
   --task-id <source_id> \
+  [--policy "<file>"] \
+  [--data-dir "<dir>"] \
   [--output "all.jsonl"]
 ```
 
@@ -186,13 +203,22 @@ DeepSync.Scan.exe full-snapshot \
 asset_tree 的全量 scan，但顺带建好增量基线。此命令建立基线后，后续全走
 `scan-snapshot` 出增量。
 
-### 4.3 `status`（查基线健康，可选）
+### 4.3 `status`（查基线健康与策略审计）
 
 ```
-DeepSync.Scan.exe status --task-id <id>
+DeepSync.Scan.exe status --task-id <id> [--data-dir "<dir>"] [--policy "<file>"]
 ```
 
-输出该 task 的基线快照时间、条目数、是否完整。用于排查前先诊断基线是否在。
+回显该 task 的基线条目数、生效策略契约与数据库绝对路径。输出格式：
+```
+task=<name> id=<num> file_states=<count>
+db=<deepsync.db绝对路径>
+policy_source=<策略文件路径或<builtin defaults>>
+default_excludes=true|false
+effective_excludes=[...]
+effective_includes=[...]
+```
+供下游与审计脚本确认"当前生效的排除集为何、是否使用了隔离库"。
 
 ### 4.4 退出码约定
 
@@ -202,8 +228,39 @@ DeepSync.Scan.exe status --task-id <id>
 2  基线缺失 → 提示先跑 full-snapshot
 3  task-id 未注册/无效
 4  --root 不存在或不可读
-5  内部错误（见 §5 错误处理）
+5  内部错误（含策略语法错误、非法 glob 模式等 fail-closed 退出）
 ```
+
+### 4.5 扫描策略 SSOT 契约（`scan-policy.yaml`）
+
+为彻底消除"扫盘器与下游检索器人肉各写一套排除规则"导致的策略漂移与全盘检索失控，
+引入 `config/scan-policy.yaml` 作为跨工具的**唯一真相源（SSOT）契约**。
+扫盘器与下游（Python 资产管线、ripgrep 包装等）共用同一份策略推导排除集。
+
+**出厂内置 15 条默认排除规则**：
+- VCS：`.git/`, `.svn/`, `.hg/`
+- 依赖树：`node_modules/`
+- 编辑器与备份：`__history/`, `__recovery/`
+- 工作树副本：`.worktrees/`, `.claude/worktrees/`
+- 构建产物与中间文件：`Win64/`, `*.dcu`, `*.exe`, `*.dll`, `*.identcache`, `*.dproj.local`
+- 测试残留：`pytest-*/`
+
+**策略文件 YAML 规范**：
+```yaml
+use_default_excludes: true      # false 则仅用本文件列出的规则
+include: []                     # glob 列表；空 = 全收
+exclude: []                     # glob 列表
+skip_binary: true               # 按 NUL 字节探测跳过二进制
+max_file_size_bytes: 0          # 0 = 不限
+follow_links: false             # 本机存在 Junction，默认不跟随
+```
+
+**自动加载发现顺位**：
+1. `<exe_dir>\config\scan-policy.yaml`
+2. `<exe_dir>\..\config\scan-policy.yaml`
+3. `<current_work_dir>\config\scan-policy.yaml`
+4. `<exe_dir>\scan-policy.yaml`
+5. 若均不存在，退回使用出厂内置默认集（`<builtin defaults>`）。命令行 `--policy <file>` 显式指定时拥有最高优先权。
 
 ---
 
@@ -225,16 +282,12 @@ DeepSync.Scan.exe status --task-id <id>
 4. **幂等可重入**：`scan-snapshot` 第二次跑只出上次之后的增量，不能重复全量。
    基线写回要原子（临时文件 → rename），免得中途崩了基线半残。
 
-5. **task-id 隔离**：BetterCiv 有 9 个活跃 source（monism/business/services/center/
-   common/betterciv/ai-tools/web/deploy/codex-skills），asset-source-registry 共 13
-   条目。每个 source 各挂一个 task-id，各自独立快照、各自独立 `file_states`，互不串。
-   直接复用 `sync_tasks` 表，**但 scan 用的 task 与 DeepSync 同步用的 task 要类型区分**
-   （建议 sync_tasks 加 `task_kind` 字段：`sync` vs `scan_only`），避免 scan-only 任务
-   被同步引擎误处理。
-   **坚持 per-source `--task-id`**（或 asset_tree 一次 CLI 调一个 source，调 9 次）——
-   **不要做单缓存、单调用、跨 source 共用 baseline 的简化**，否则跨源故障无法隔离。
-   特别注意 `codex-skills` 源（`D:/_ProgData/Codex/skills`，authority_system="Codex skill
-   registry"）**不在 git 下**，mtime 抖动概率高，建议该源默认 `--mode hash`。
+5. **task-id 与 root 绑定口径（方案乙对齐）**：
+   底层 SQLite `sync_tasks` 表按 `source_path` 维护唯一约束（`idx_sync_tasks_unique_local`），即一个物理 root 目录在库中唯一绑定一行底层任务。
+   - `--task-id` 在新建任务时作为逻辑标签（`name='scan::<task-id>'`）；
+   - 若传入的 `--root` 已绑定任务，引擎将复用该底层任务并向 stderr 输出 `WARN reuse root already bound to task id=...`；
+   - 下游消费方（如 BetterCiv 资产树的 9 个 source）按 per-source 分配不同的 root 目录，天然实现物理与基线故障隔离；但切勿对同一 root 传入不同 `--task-id` 期待建立互相独立的基线（会触发复用警告）。
+   - 特别注意 `codex-skills` 源（`D:/_ProgData/Codex/skills`，authority_system="Codex skill registry"）**不在 git 下**，mtime 抖动概率高，建议该源默认 `--mode hash`。
 
 6. **不动同步逻辑**：CLI 只做"扫描 + 出清单 + 更新快照"，不触发任何文件
    复制/传输/删除。`--no-sync` 是默认且不可关的扫描安全阀。
@@ -253,6 +306,11 @@ DeepSync.Scan.exe status --task-id <id>
    + 日常增量"**而非删除全量——全量做交叉校验兜底，增量做性能。全量是 baseline，diff
    是加速器，diff 可随时重生。此约束属 asset_tree 侧（AMY 实施），但 CLI 须支持全量
    `full-snapshot` 命令以供兜底调用。
+
+9. **基线存储隔离（`--data-dir`）**：
+   - 默认 SQLite 数据库位于 `<exe_dir>\data\deepsync.db`，日志位于 `<exe_dir>\data\scan-cli.log`；
+   - 生产环境中部署副本常驻运行，为防止单测、CI、沙盘验证或临时试跑修改生产基线（BCW-TD20260913-001 D5 教训），支持 `--data-dir <dir>` 参数；
+   - 任何非生产调用须显式指定 `--data-dir` 将基线定向至临时沙盘目录，绝对禁止直接拿部署 exe 试跑污染生产基线。
 
 ---
 
@@ -307,7 +365,7 @@ DeepSync 不在时回退全量，保兼容、不强依赖。
 ## 9. 待决项
 
 - [x] ~~§3 输出粒度方案~~ → expert-review 会议定稿：方案 A 变化清单（见 §3）
-- [ ] §4.3 `status` 命令是否必要（可后定）
+- [x] ~~§4.3 `status` 命令是否必要~~ → 必要，已升级为基线健康与生效策略契约审计命令
 - [ ] sync_tasks 加 `task_kind` 字段是否影响 DeepSync 现有同步逻辑（同事确认）
 - [ ] asset_tree 侧增量合并实现（CLI 就绪后 AMY 实施，见 §8）
 - [ ] asset_tree 周全量 PS1 改造为"每周全量+日常增量"（§5 约束#8）
@@ -320,3 +378,4 @@ DeepSync 不在时回退全量，保兼容、不强依赖。
 |---|---|---|---|
 | 2026-07-22 | v0.1 | draft 骨架，§3 待 expert-review | Amy |
 | 2026-07-22 | v1.0 | expert-review 会议定 §3 方案A；据会议风险点加 §5 约束#7/#8；renamed 回退写明；codex-skills 源特例 | Amy |
+| 2026-09-13 | v1.1 | WP-20260913-001 (BCW-TD20260913-001): 解决 D1-D5 缺陷；贯通 --include/--exclude glob 过滤与目录剪枝；内置 15 条出厂默认排除规则；引入 scan-policy.yaml 跨工具 SSOT 契约；新增 --data-dir 存储隔离；对齐 --task-id root 唯一绑定口径；升级 status 策略回显。 | 罗辑 |

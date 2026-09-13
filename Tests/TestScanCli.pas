@@ -13,7 +13,7 @@ interface
 uses
   DUnitX.TestFramework,
   System.SysUtils, System.DateUtils, System.RegularExpressions, System.IOUtils,
-  uScanCli;
+  uScanCli, uScanPolicy;
 
 type
   [TestFixture]
@@ -64,6 +64,26 @@ type
     procedure NormalizePath_ForwardSlashOutput;
     [Test]
     procedure DateTimeToISO_UtcZSuffix;
+
+    // Glob 校验与出厂默认规则
+    [Test]
+    procedure GlobValidation_ValidPatterns_True;
+    [Test]
+    procedure GlobValidation_InvalidPatterns_False;
+    [Test]
+    procedure DefaultExcludes_CountAndContents;
+
+    // 策略 YAML 解析
+    [Test]
+    procedure PolicyYaml_ParseValidContent;
+    [Test]
+    procedure PolicyYaml_InvalidSyntax_ReturnsFalse;
+    [Test]
+    procedure PolicyYaml_InvalidGlob_ReturnsFalse;
+
+    // CLI 解析
+    [Test]
+    procedure ParseCli_PolicyAndDataDirAndNoDefault;
   end;
 
 implementation
@@ -330,6 +350,140 @@ begin
     '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'),
     'ISO-8601 UTC Z format: got ' + S);
   Assert.EndsWith('Z', S);
+end;
+
+{ ---- Glob 校验与出厂默认规则 ---- }
+
+procedure TScanCliTest.GlobValidation_ValidPatterns_True;
+var
+  Err: string;
+begin
+  Assert.IsTrue(ValidateGlobPattern('*.txt', Err), 'valid pattern *.txt');
+  Assert.IsTrue(ValidateGlobPattern('node_modules/', Err), 'valid pattern node_modules/');
+  Assert.IsTrue(ValidateGlobPattern('**/*.log', Err), 'valid pattern **/*.log');
+  Assert.IsTrue(ValidateGlobPattern('sub/c.txt', Err), 'valid pattern sub/c.txt');
+  Assert.IsTrue(ValidateGlobPattern('[a-z]*.dat', Err), 'valid pattern [a-z]*.dat');
+end;
+
+procedure TScanCliTest.GlobValidation_InvalidPatterns_False;
+var
+  Err: string;
+begin
+  Assert.IsFalse(ValidateGlobPattern('[abc', Err), 'unclosed bracket must fail');
+  Assert.Contains(Err, 'Unclosed bracket');
+  Assert.IsFalse(ValidateGlobPattern('foo:bar', Err), 'colon must fail');
+  Assert.Contains(Err, 'Illegal colon');
+end;
+
+procedure TScanCliTest.DefaultExcludes_CountAndContents;
+var
+  Defaults: TArray<string>;
+  FoundGit, FoundNodeModules, FoundWin64, FoundDcu: Boolean;
+  P: string;
+begin
+  Defaults := GetDefaultExcludePatterns;
+  Assert.AreEqual<Integer>(15, Length(Defaults), 'must have 15 default exclude rules');
+
+  FoundGit := False;
+  FoundNodeModules := False;
+  FoundWin64 := False;
+  FoundDcu := False;
+  for P in Defaults do
+  begin
+    if P = '.git/' then FoundGit := True;
+    if P = 'node_modules/' then FoundNodeModules := True;
+    if P = 'Win64/' then FoundWin64 := True;
+    if P = '*.dcu' then FoundDcu := True;
+  end;
+  Assert.IsTrue(FoundGit, 'default must include .git/');
+  Assert.IsTrue(FoundNodeModules, 'default must include node_modules/');
+  Assert.IsTrue(FoundWin64, 'default must include Win64/');
+  Assert.IsTrue(FoundDcu, 'default must include *.dcu');
+end;
+
+{ ---- 策略 YAML 解析 ---- }
+
+procedure TScanCliTest.PolicyYaml_ParseValidContent;
+var
+  Yaml: string;
+  P: TScanPolicy;
+  Err: string;
+begin
+  Yaml :=
+    'use_default_excludes: false' + sLineBreak +
+    'include:' + sLineBreak +
+    '  - "*.txt"' + sLineBreak +
+    '  - "sub/*.doc"' + sLineBreak +
+    'exclude:' + sLineBreak +
+    '  - "*.log"' + sLineBreak +
+    'skip_binary: false' + sLineBreak +
+    'max_file_size_bytes: 1048576' + sLineBreak +
+    'follow_links: true';
+
+  Assert.IsTrue(LoadScanPolicyFromString(Yaml, 'test.yaml', P, Err), 'valid yaml must parse');
+  Assert.IsFalse(P.UseDefaultExcludes, 'use_default_excludes parsed');
+  Assert.AreEqual<Integer>(2, Length(P.Includes), 'includes count');
+  Assert.AreEqual('*.txt', P.Includes[0]);
+  Assert.AreEqual('sub/*.doc', P.Includes[1]);
+  Assert.AreEqual<Integer>(1, Length(P.Excludes), 'excludes count');
+  Assert.AreEqual('*.log', P.Excludes[0]);
+  Assert.IsFalse(P.SkipBinary, 'skip_binary parsed');
+  Assert.AreEqual(Int64(1048576), P.MaxFileSizeBytes, 'max_file_size_bytes parsed');
+  Assert.IsTrue(P.FollowLinks, 'follow_links parsed');
+end;
+
+procedure TScanCliTest.PolicyYaml_InvalidSyntax_ReturnsFalse;
+var
+  Yaml: string;
+  P: TScanPolicy;
+  Err: string;
+begin
+  Yaml := 'bad_line_without_colon';
+  Assert.IsFalse(LoadScanPolicyFromString(Yaml, 'bad.yaml', P, Err), 'syntax error must fail');
+  Assert.IsTrue(Length(Err) > 0, 'error message must be present');
+end;
+
+procedure TScanCliTest.PolicyYaml_InvalidGlob_ReturnsFalse;
+var
+  Yaml: string;
+  P: TScanPolicy;
+  Err: string;
+begin
+  Yaml := 'exclude: ["[unclosed"]';
+  Assert.IsFalse(LoadScanPolicyFromString(Yaml, 'bad_glob.yaml', P, Err), 'invalid glob must fail');
+  Assert.Contains(Err, 'Unclosed bracket');
+end;
+
+{ ---- CLI 解析 ---- }
+
+procedure TScanCliTest.ParseCli_PolicyAndDataDirAndNoDefault;
+var
+  Raw: TArray<string>;
+  Args: TScanCliArgs;
+begin
+  Raw := [
+    'full-snapshot',
+    '--root', 'D:\repo',
+    '--task-id', 'task_abc',
+    '--policy', 'config\scan-policy.yaml',
+    '--data-dir', 'D:\data\isolated',
+    '--no-default-excludes',
+    '--include', '*.txt',
+    '--exclude', '*.tmp'
+  ];
+  Args := ParseScanCliArgsFromArray(Raw);
+
+  Assert.AreEqual<Integer>(Ord(scFullSnapshot), Ord(Args.Command), 'command full-snapshot');
+  Assert.AreEqual('D:\repo', Args.Root, 'root');
+  Assert.AreEqual('task_abc', Args.TaskID, 'task-id');
+  Assert.AreEqual('config\scan-policy.yaml', Args.PolicyFile, 'policy file');
+  Assert.AreEqual('D:\data\isolated', Args.DataDir, 'data dir');
+  Assert.IsTrue(Args.NoDefaultExcludes, 'no-default-excludes flag');
+  Assert.AreEqual<Integer>(1, Length(Args.IncludeGlobs), 'includes count');
+  Assert.AreEqual('*.txt', Args.IncludeGlobs[0]);
+  Assert.AreEqual<Integer>(1, Length(Args.ExcludeGlobs), 'excludes count');
+  Assert.AreEqual('*.tmp', Args.ExcludeGlobs[0]);
+  Assert.IsTrue(Args.IsValid, 'IsValid must be true');
 end;
 
 initialization
