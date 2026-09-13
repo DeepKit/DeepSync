@@ -84,6 +84,12 @@ type
     // CLI 解析
     [Test]
     procedure ParseCli_PolicyAndDataDirAndNoDefault;
+
+    // 退出码契约 — WP-20260913-001 R9(d): 参数错误独立于 internal
+    [Test]
+    procedure ExitCode_Usage_IsSix_Internal_IsFive;
+    [Test]
+    procedure ExitCode_Enum_ContiguousFromZero;
   end;
 
 implementation
@@ -484,6 +490,23 @@ begin
   Assert.AreEqual<Integer>(1, Length(Args.ExcludeGlobs), 'excludes count');
   Assert.AreEqual('*.tmp', Args.ExcludeGlobs[0]);
   Assert.IsTrue(Args.IsValid, 'IsValid must be true');
+end;
+
+{ ---- 退出码契约 (WP-20260913-001 R9(d)) ---- }
+
+procedure TScanCliTest.ExitCode_Usage_IsSix_Internal_IsFive;
+begin
+  Assert.AreEqual<Integer>(6, Ord(ecUsage), 'ecUsage must be exit code 6');
+  Assert.AreEqual<Integer>(5, Ord(ecInternal), 'ecInternal must remain 5');
+end;
+
+procedure TScanCliTest.ExitCode_Enum_ContiguousFromZero;
+begin
+  // 0..6 无空洞 — 运维按区间分流: 5=程序bug, 6=调用方改参数
+  Assert.AreEqual<Integer>(7, Ord(ecUsage) + 1, 'enum must end at ecUsage');
+  Assert.IsTrue((Ord(ecSuccess) = 0) and (Ord(ecHasChanges) = 1) and
+    (Ord(ecBaselineMissing) = 2) and (Ord(ecTaskNotFound) = 3) and
+    (Ord(ecRootInvalid) = 4), 'existing codes 0..4 must not shift');
 end;
 
 initialization

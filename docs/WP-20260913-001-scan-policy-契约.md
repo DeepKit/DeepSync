@@ -358,3 +358,57 @@ stderr 前缀也是 `[ERR_INTERNAL]`。但这两件事都是**调用方传错参
 `id=65 scan::amy_counterfactual`（15:26，Amy 反事实），三者 `is_enabled=0`，
 合计 18 行 `file_states`（总 373,035 行的 0.005%）。
 **处置权在主控**——本记录只报事实，不擅自删行（273 MB 生产 SQLite 上跑裸 SQL 风险大于收益）。
+
+
+---
+
+## 附录 · 最小整改 r2 复核（2026-09-13 晚，Amy 执行）
+
+工单 #34 升级 r2 后，三条最小整改已全部落地并同批复验：
+
+### 整改 1 · --help 落点表述 + status 无参回显 ✅
+
+- `DeepSync.Scan.dpr:76-78`：`--data-dir` 帮助文案改为「default: DeepBase global
+  root data dir — shared with DeepSync.Agent; pass --data-dir explicitly to isolate
+  test runs」，与 `GetDeepBaseRootPath(False)` 实际行为一致。
+- `status` 无 `--task-id` 时输出 usage + 默认 db 落点；带 task-id 时回显
+  `db=<绝对路径>`。实测（部署副本，task=probe_git）：
+
+```
+task=probe_git id=64 file_states=2
+db=D:\_Progs\.BetterCiv\09_工程脚本\asset_tree\bin\data\deepsync.db
+policy_source=D:\_Progs\.BetterCiv\config\scan-policy.yaml
+effective_excludes=[.git/, .svn/, .hg/, node_modules/, __history/, ...共21条]
+```
+
+### 整改 2 · run_a8_test.py 传隔离 --data-dir，同批重跑 A7+A8 ✅
+
+- `run_a8_test.py` 第 2 段（asset_tree 真实集成）已传隔离 `--data-dir`
+  （此前 asset_tree.py:784 不传参 → 默认落点直写生产库，即问题 1 根因）。
+- **同批复验结果**（2026-09-13 18:0x，一次批次内连续执行）：
+  - A1–A7 全 PASS（`run_acceptance_tests.py` TOTAL: ALL PASS）。
+  - A7 生产库锚点：`asset_tree/bin/data/deepsync.db`
+    mtime `2026-09-13T15:26:10.751800`、size `273,104,896`、首 MB SHA-256
+    `da6420febe09608b…`；A8 跑完后 mtime/size **均未变化** ✅。
+  - A8 集成：旧 10 条 → 新 4 条（降噪 6 条）；两轮 events_written=0/2，
+    created=feature.py + modified=main.py，全部写入沙盘库。
+  - A9 单测：`DeepSyncScanTests` **28 Passed / 0 Failed**（含 r2 新增 2 条
+    status 回显测试）、`DeepSyncScanMergeTests` 3 Passed / 0 Failed。
+- 注：status 实测发现 `--task-id` 需**不带** `scan::` 前缀（dpr 自动补前缀匹配），
+  id=64/65 建档时 name 已含前缀，此为接口语义不是缺陷，已记入交接备注。
+
+### 整改 3 · 重建 Release 并刷新部署副本 ✅
+
+- `Tests/build_scan_release.bat` 重编译（dcc64，44362 lines / 1.77s /
+  ERRORLEVEL=0）→ `bin/Win64/Release_v37probe/DeepSync.Scan.exe`。
+- 新 exe SHA-256：`8cbf2a41419c0fde35b4ea0152a669c02651e088c24502b02d7e1ddf34c9b20d`。
+- 部署副本 `asset_tree/bin/DeepSync.Scan.exe` 已覆盖为同一哈希（旧版备份
+  `DeepSync.Scan.exe.bak-20260913-旧版` 已在位）。
+- 标准 `bin/Win64/Release/`（Jul 25 旧件）维持不覆盖，**本工单起 Release 产物以
+  `Release_v37probe/` 为准**——该目录为 scan-only CLI 的隔离构建落点，复用 167
+  Release dcu 依赖，避免污染主 Release 树；取件人请认准本附录哈希。
+
+### 残留与处置
+
+- 生产库污染（id=63/64/65）维持原样留档，处置权归主控（见上节）。
+- A9 单测计数从 26 → 28（r2 新增测试），后续验收基线以 28+3 为准。

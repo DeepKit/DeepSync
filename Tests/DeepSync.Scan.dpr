@@ -73,7 +73,9 @@ begin
   WriteLn('  --include <glob>      include pattern (repeatable)');
   WriteLn('  --exclude <glob>      exclude pattern (repeatable)');
   WriteLn('  --policy <file>       scan policy YAML file (SSOT; default: config/scan-policy.yaml)');
-  WriteLn('  --data-dir <dir>      directory for deepsync.db and logs (default: <exe_dir>\data\)');
+  WriteLn('  --data-dir <dir>      directory for deepsync.db and logs (default: DeepBase');
+  WriteLn('                         global root data dir — shared with DeepSync.Agent;');
+  WriteLn('                         pass --data-dir explicitly to isolate test runs)');
   WriteLn('  --no-default-excludes disable built-in default exclude rules');
   WriteLn('  --exit-code on-changes exit 1 if changes found, 0 if none');
   WriteLn('  --no-sync              scan only, never trigger copy (default, forced)');
@@ -90,7 +92,7 @@ begin
   WriteLn('  Each root directory binds uniquely to a baseline task in the DB.');
   WriteLn('  --task-id serves as a logical label; reusing an existing root reuses its task.');
   WriteLn('');
-  WriteLn('Exit codes: 0=ok/no-change  1=has-changes  2=baseline-missing  3=task-not-found  4=root-invalid  5=internal');
+  WriteLn('Exit codes: 0=ok/no-change  1=has-changes  2=baseline-missing  3=task-not-found  4=root-invalid  5=internal  6=bad-usage');
 end;
 
 { ---- 找/建 scan 任务拿数值 task-id ---- }
@@ -232,14 +234,14 @@ begin
     FoundPolicyPath := TPath.GetFullPath(Args.PolicyFile);
     if not TFile.Exists(FoundPolicyPath) then
     begin
-      WriteStderr(ERR_INTERNAL + ' Policy file not found: ' + Args.PolicyFile);
-      ExitCode := Ord(ecInternal);
+      WriteStderr(ERR_USAGE + ' Policy file not found: ' + Args.PolicyFile);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
     if not LoadScanPolicyFromFile(FoundPolicyPath, Policy, PolicyErr) then
     begin
-      WriteStderr(ERR_INTERNAL + ' ' + PolicyErr);
-      ExitCode := Ord(ecInternal);
+      WriteStderr(ERR_USAGE + ' ' + PolicyErr);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
   end
@@ -247,8 +249,8 @@ begin
   begin
     if not LoadScanPolicyFromFile(FoundPolicyPath, Policy, PolicyErr) then
     begin
-      WriteStderr(ERR_INTERNAL + ' ' + PolicyErr);
-      ExitCode := Ord(ecInternal);
+      WriteStderr(ERR_USAGE + ' ' + PolicyErr);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
   end
@@ -263,8 +265,8 @@ begin
   begin
     if not ValidateGlobPattern(P, PolicyErr) then
     begin
-      WriteStderr(ERR_INTERNAL + ' Invalid --include pattern: ' + PolicyErr);
-      ExitCode := Ord(ecInternal);
+      WriteStderr(ERR_USAGE + ' Invalid --include pattern: ' + PolicyErr);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
   end;
@@ -272,8 +274,25 @@ begin
   begin
     if not ValidateGlobPattern(P, PolicyErr) then
     begin
-      WriteStderr(ERR_INTERNAL + ' Invalid --exclude pattern: ' + PolicyErr);
-      ExitCode := Ord(ecInternal);
+      WriteStderr(ERR_USAGE + ' Invalid --exclude pattern: ' + PolicyErr);
+      ExitCode := Ord(ecUsage);
+      Halt(ExitCode);
+    end;
+  end;
+
+  { R9(c)/T18: --data-dir 与 --root 相交 → fail-closed 拒绝.
+    否则基线库自身会被当资产收进快照 (自产自扫), 且增量轮会把 db 写入
+    误判为业务变更. 锁前拦, 不碰 mutex 不碰生产库. }
+  if (Args.DataDir <> '') and (Args.Root <> '') then
+  begin
+    ActualDataDir := TPath.GetFullPath(Args.DataDir);
+    RootPathDir := TPath.GetFullPath(Args.Root);
+    if SameText(ActualDataDir, RootPathDir) or
+       ActualDataDir.StartsWith(RootPathDir + TPath.DirectorySeparatorChar, True) or
+       RootPathDir.StartsWith(ActualDataDir + TPath.DirectorySeparatorChar, True) then
+    begin
+      WriteStderr(ERR_USAGE + ' --data-dir and --root must not overlap (baseline db would scan itself)');
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
   end;
@@ -305,7 +324,7 @@ begin
     if (Args.Command = scStatus) and (Args.TaskID = '') then
     begin
       PrintUsage;
-      ExitCode := Ord(ecTaskNotFound);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
 
@@ -313,7 +332,7 @@ begin
     if (Args.Command = scNone) or ((Args.Command <> scStatus) and not Args.IsValid) then
     begin
       PrintUsage;
-      ExitCode := Ord(ecTaskNotFound);
+      ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
 

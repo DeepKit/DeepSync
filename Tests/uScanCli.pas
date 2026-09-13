@@ -54,14 +54,15 @@ type
     function RequiresInstanceLock: Boolean;
   end;
 
-  { 退出码 — 规格 §4.4 }
+  { 退出码 — 规格 §4.4; ecUsage 见 WP-20260913-001 R9(d) }
   TScanExitCode = (
     ecSuccess = 0,          // 无变化或任务成功
     ecHasChanges = 1,       // 仅 --exit-code on-changes 模式
     ecBaselineMissing = 2, // 基线缺失 → 提示先跑 full-snapshot
     ecTaskNotFound = 3,     // task-id 未注册/无效
     ecRootInvalid = 4,      // --root 不存在或不可读
-    ecInternal = 5          // 内部错误
+    ecInternal = 5,         // 内部错误
+    ecUsage = 6             // 调用方参数错误（策略文件缺失/非法glob/未知命令/缺必填）
   );
 
   { stderr 机器可解析前缀 — 规格 §6 }
@@ -70,6 +71,7 @@ const
   ERR_ROOT_INVALID     = '[ERR_ROOT_INVALID]';
   ERR_BASELINE_MISSING = '[ERR_BASELINE_MISSING]';
   ERR_INTERNAL         = '[ERR_INTERNAL]';
+  ERR_USAGE            = '[ERR_USAGE]';
   WARN_SKIP            = 'WARN skip';
   WARN_TASK_REUSE      = 'WARN reuse';
 

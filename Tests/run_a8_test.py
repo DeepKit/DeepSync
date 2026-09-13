@@ -66,11 +66,16 @@ def run_isolated_full_snapshot(exe_src: Path, run_dir: Path, task_id: str) -> li
         shutil.copy2(sk4d, run_dir / "sk4d.dll")
 
     out_file = run_dir / "changes.jsonl"
+    # WP-20260913-001 R6/R7: 不传 --data-dir 时 exe 落点是 DeepBase 全局生产库
+    # (GetDeepBaseRootPath data dir), cwd 隔离对它无效。旧/新 exe 一律显式隔离。
+    data_dir = run_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         str(target_exe), "full-snapshot",
         "--root", str(SAMPLE_SRC),
         "--task-id", task_id,
         "--mode", "mtime",
+        "--data-dir", str(data_dir),
         "--output", str(out_file)
     ]
     p = subprocess.run(cmd, cwd=str(run_dir), capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -127,7 +132,10 @@ def main():
     sources = [{"path": str(SAMPLE_SRC), "id": "sample_proj"}]
 
     # 首次调用: 自动识别 baseline-missing -> 跑 full-snapshot 建立基线
-    r1 = asset_tree._run_l1_deepsync(target_l1_exe, sources, events_path, mode="mtime")
+    # WP-20260913-001 R6/R7: data_dir 缺省时 _run_l1_deepsync 落 asset_tree/data,
+    # 传沙盘内隔离目录, 避免任何调用路径触碰生产 DeepBase 库
+    l1_data_dir = l1_run_dir / "data"
+    r1 = asset_tree._run_l1_deepsync(target_l1_exe, sources, events_path, mode="mtime", data_dir=l1_data_dir)
     print(f"第一轮 (基线建档): events_written={r1['events_written']}, baselines_seeded={r1['baselines_seeded']}")
     assert r1['events_written'] == 0, "首次建基线不应产生增量事件"
     assert len(r1['baselines_seeded']) == 1, "应记录完成建基线"
@@ -138,7 +146,7 @@ def main():
     (SAMPLE_SRC / "src/feature.py").write_text("# new feature", encoding="utf-8")
 
     # 第二轮调用: 应捕获增量变更
-    r2 = asset_tree._run_l1_deepsync(target_l1_exe, sources, events_path, mode="mtime")
+    r2 = asset_tree._run_l1_deepsync(target_l1_exe, sources, events_path, mode="mtime", data_dir=l1_data_dir)
     print(f"第二轮 (增量捕获): events_written={r2['events_written']}, baselines_seeded={r2['baselines_seeded']}")
     assert r2['events_written'] == 2, f"应精确捕获2条变更，实际={r2['events_written']}"
 
