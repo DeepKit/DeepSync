@@ -10,6 +10,7 @@ uses
   DeepBase.i18n,
   uConflictResolveForm, uFilterRulesForm, uAppTheme,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
+  uTaskContracts,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
   uScreenShareForm, uScreenViewerForm, uFlashWaitForm, uSyncthingModels,
   uSettingsForm,

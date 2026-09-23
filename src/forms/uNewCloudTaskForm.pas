@@ -14,53 +14,9 @@ uses
   DeepBase.i18n,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
   uOAuthPKCE, uAliyunDriveClient, uOneDriveClient, uBaiduPanClient,
-  uGoogleDriveClient, uCloudPathBrowserForm, uPlatformUtils;
+  uGoogleDriveClient, uCloudPathBrowserForm, uPlatformUtils, uTaskContracts;
 
 type
-  TCloudTaskDirection = (ctdUpload, ctdDownload, ctdTwoWay);
-  
-  /// <summary>双向同步冲突策略</summary>
-  TCloudConflictStrategy = (
-    ccsLocalPriority,    // 本地优先：冲突时保留本地文件
-    ccsRemotePriority,   // 远程优先：冲突时保留远程文件
-    ccsNewerWins,        // 新版本优先：保留修改时间较新的文件
-    ccsSkip,             // 跳过：不处理冲突文件
-    ccsManual            // 手动选择：弹窗让用户选择
-  );
-
-  TCloudTaskData = record
-    TaskName: string;
-    StorageType: TCloudStorageType; // cstS3 / cstAliyunDrive 先期支持两类
-    LocalPath: string;
-    RemoteBucketOrDrive: string;    // S3: Bucket；AliyunDrive: DriveId
-    RemotePath: string;             // 远程路径/前缀
-    RemoteFolderId: string;         // AliyunDrive: file_id of remote folder
-    Direction: TCloudTaskDirection;
-    ConflictStrategy: TCloudConflictStrategy;  // 双向同步冲突策略
-    Enabled: Boolean;
-    // Authentication (AliyunDrive)
-    DomainId: string;
-    ClientId: string;
-    AccessToken: string;
-    RefreshToken: string;
-    TokenExpiresAt: TDateTime;
-    // Authentication (S3)
-    S3AccessKey: string;
-    S3SecretKey: string;
-    S3Endpoint: string;
-    S3Region: string;
-    // Authentication (OneDrive)
-    OneDriveClientId: string;
-    OneDriveRedirectUri: string;
-    // Authentication (Google Drive)
-    GoogleDriveClientSecret: string;
-    GoogleDriveRedirectUri: string;
-    // Authentication (BaiduPan)
-    BaiduPanAppKey: string;
-    BaiduPanSecretKey: string;
-    BaiduPanRemotePath: string;
-  end;
-
   TNewCloudTaskForm = class(TForm)
   private
     // Layouts

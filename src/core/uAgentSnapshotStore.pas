@@ -21,9 +21,7 @@ uses
   FireDAC.Phys.SQLiteWrapper.Stat,
   DeepBase.DB.DoQry,
   uCloudStorageInterface,
-  uNewLocalTaskForm,
-  uNewRemoteTaskForm,
-  uNewCloudTaskForm,
+  uTaskContracts,
   uTaskManager,
   uSyncthingModels,
   uAgentSupervisor;

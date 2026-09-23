@@ -7,7 +7,7 @@ uses
   System.SysUtils, System.IOUtils, System.Generics.Collections, System.Variants,
   Xml.XMLIntf, Xml.XMLDoc,
   uSyncthingModels, uSyncthingAPI, uSyncthingProcess, uTaskManager,
-  uNewRemoteTaskForm, uLogger
+  uNewRemoteTaskForm, uTaskContracts, uLogger
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.Winsock2
   {$ENDIF};

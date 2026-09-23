@@ -8,7 +8,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.Generics.Defaults, System.IOUtils,
   System.JSON, System.SyncObjs,
-  uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uSyncthingModels, uSyncthingAPI,
+  uTaskContracts, uSyncthingModels, uSyncthingAPI,
   uSyncthingProcess, uSyncEngine, uSyncDatabase, uCloudStorageInterface;
 
 type

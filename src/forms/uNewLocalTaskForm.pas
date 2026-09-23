@@ -10,21 +10,9 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
-  uAppTheme, uFilterRulesForm;
+  uAppTheme, uFilterRulesForm, uTaskContracts;
 
 type
-  TLocalTaskData = record
-    TaskName: string;
-    SourcePath: string;
-    TargetPath: string;
-    SyncMode: Integer;      // 0=手动, 1=实时
-    SyncDirection: Integer; // 0=单向备份, 1=单向反向, 2=双向同步
-    FileCategory: Integer;  // 0=自定义, 1=图片, 2=音乐, 3=视频, 4=文档, 5=代码
-    Enabled: Boolean;
-    FilterRules: string;      // 用户自定义排除规则 (分号/换行分隔)
-    UseDefaultExcludes: Boolean; // 是否启用出厂排除规则集 (默认 True)
-  end;
-
   TNewLocalTaskForm = class(TForm)
     RectBackground: TRectangle;
     LayoutContent: TLayout;

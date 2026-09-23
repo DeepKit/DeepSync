@@ -8,13 +8,13 @@ interface
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, System.JSON,
   System.DateUtils, Data.DB, System.Generics.Collections,
-  System.SyncObjs,
+  System.SyncObjs, System.RegularExpressions,
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Stan.Async,
   FireDAC.DApt, FireDAC.UI.Intf,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
-  uExceptionHandler;
+  FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, DeepBase.Config, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  uExceptionHandler, uFileScanner, uScanPolicy;
 
 type
   // 同步模式枚举
@@ -124,6 +124,37 @@ type
     FilePath: string;
   end;
 
+  // WO-20260922-0276: 被排除规则判死的 file_states 历史行。
+  // MatchedRule 记录命中的具体规则文本, 供 dry-run 清单人工复核(不核对就无法判断
+  // 清理是否误伤, 故不能只给计数)。
+  TDeadFileState = record
+    TaskID: Integer;
+    FilePath: string;
+    FileSize: Int64;
+    SyncStatus: string;
+    MatchedRule: string;
+  end;
+
+  // 与 TSyncTask.ParseIgnoreRules 同一口径解析出的排除规则集。
+  // 单独成类型而非内联进匹配函数, 是为了让同一规则集对多行复用时不重复解析。
+  TExcludeRegexRule = record
+    Pattern: string; // 保留原始模式文本, 供 dry-run 清单回显命中规则
+    Regex: TRegEx;
+  end;
+
+  TExcludeRuleSet = record
+    Masks: TArray<string>;
+    Regexes: TArray<TExcludeRegexRule>;
+    HasSizeMin: Boolean;
+    SizeMinBytes: Int64;
+    HasSizeMax: Boolean;
+    SizeMaxBytes: Int64;
+    HasTimeAfter: Boolean;
+    TimeAfter: TDateTime;
+    HasTimeBefore: Boolean;
+    TimeBefore: TDateTime;
+  end;
+
 type
   TSyncDatabase = class
   private
@@ -207,6 +238,12 @@ type
       const ALastPath: string): TArray<string>;
     function DeleteFileStates(const ATaskID: Integer): Boolean;
     function DeleteFileState(const ATaskID: Integer; const AFilePath: string): Boolean;
+    // WO-20260922-0276: file_states 死数据两段式清理。
+    // 第一段 PreviewExcludedFileStates 只读, 严禁发生任何 DELETE;
+    // 第二段 DeleteExcludedFileStates 必须显式调用, 按 task_id 分批并在事务内执行。
+    // ATaskID <= 0 表示全部任务。
+    function PreviewExcludedFileStates(const ATaskID: Integer = 0): TArray<TDeadFileState>;
+    function DeleteExcludedFileStates(const ATaskID: Integer = 0): Integer;
     function GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;
     function GetConflictFiles(const ATaskID: Integer): TArray<TFileState>;
     
@@ -1930,6 +1967,407 @@ begin
   finally
     FDatabaseLock.Leave;
   end;
+end;
+
+function BuildExcludeRuleSet(const AFilterRules: string;
+  const AUseDefaultExcludes: Boolean): TExcludeRuleSet;
+var
+  Parts: TArray<string>;
+  S, GlobalRules, Trimmed, Pattern: string;
+  Regexes: TList<TExcludeRegexRule>;
+  Masks: TList<string>;
+
+  function ParseSizeToBytes(const Txt: string; out Value: Int64): Boolean;
+  var
+    N: Double;
+    U, Dig: string;
+  begin
+    Result := False;
+    Dig := '';
+    U := '';
+    for var C in Txt do
+    begin
+      if CharInSet(C, ['0'..'9', '.']) then
+        Dig := Dig + C
+      else if not (C = ' ') then
+        U := U + C;
+    end;
+    if Dig = '' then
+      Exit(False);
+    N := StrToFloatDef(Dig, -1);
+    if N < 0 then
+      Exit(False);
+    U := LowerCase(Trim(U));
+    if (U = '') or (U = 'b') then
+      Value := Trunc(N)
+    else if (U = 'kb') or (U = 'k') then
+      Value := Trunc(N * 1024)
+    else if (U = 'mb') or (U = 'm') then
+      Value := Trunc(N * 1024 * 1024)
+    else if (U = 'gb') or (U = 'g') then
+      Value := Trunc(N * 1024 * 1024 * 1024)
+    else
+      Exit(False);
+    Result := True;
+  end;
+
+  function TryParseDate(const Txt: string; out D: TDateTime): Boolean;
+  begin
+    Result := TryISO8601ToDate(Txt, D) or TryStrToDate(Txt, D);
+  end;
+
+begin
+  // 记录含 TArray 管理字段, 逐字段显式初始化, 不用 FillChar 抹引用计数
+  SetLength(Result.Masks, 0);
+  SetLength(Result.Regexes, 0);
+  Result.HasSizeMin := False;
+  Result.SizeMinBytes := 0;
+  Result.HasSizeMax := False;
+  Result.SizeMaxBytes := 0;
+  Result.HasTimeAfter := False;
+  Result.TimeAfter := 0;
+  Result.HasTimeBefore := False;
+  Result.TimeBefore := 0;
+
+  // 与 TSyncTask.ParseIgnoreRules 同一合并顺序: 任务级规则 -> 全局规则 -> 出厂默认集
+  S := AFilterRules;
+  try
+    GlobalRules := GetConfig('Sync.GlobalExcludeRules', '');
+  except
+    GlobalRules := '';
+  end;
+  if GlobalRules <> '' then
+  begin
+    if S <> '' then
+      S := S + #10 + GlobalRules
+    else
+      S := GlobalRules;
+  end;
+
+  Masks := TList<string>.Create;
+  Regexes := TList<TExcludeRegexRule>.Create;
+  try
+    Parts := S.Split([',', ';', #10, #13], TStringSplitOptions.ExcludeEmpty);
+    for S in Parts do
+    begin
+      Trimmed := Trim(S);
+      if Trimmed = '' then
+        Continue;
+
+      if (Length(Trimmed) > 5) and SameText(Copy(Trimmed, 1, 5), 'size>') then
+      begin
+        var Bytes: Int64;
+        if ParseSizeToBytes(Trim(Copy(Trimmed, 6, MaxInt)), Bytes) then
+        begin
+          Result.HasSizeMin := True;
+          Result.SizeMinBytes := Bytes;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 5) and SameText(Copy(Trimmed, 1, 5), 'size<') then
+      begin
+        var Bytes2: Int64;
+        if ParseSizeToBytes(Trim(Copy(Trimmed, 6, MaxInt)), Bytes2) then
+        begin
+          Result.HasSizeMax := True;
+          Result.SizeMaxBytes := Bytes2;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 6) and SameText(Copy(Trimmed, 1, 6), 'mtime>') then
+      begin
+        var D: TDateTime;
+        if TryParseDate(Trim(Copy(Trimmed, 7, MaxInt)), D) then
+        begin
+          Result.HasTimeAfter := True;
+          Result.TimeAfter := D;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) > 6) and SameText(Copy(Trimmed, 1, 6), 'mtime<') then
+      begin
+        var D2: TDateTime;
+        if TryParseDate(Trim(Copy(Trimmed, 7, MaxInt)), D2) then
+        begin
+          Result.HasTimeBefore := True;
+          Result.TimeBefore := D2;
+          Continue;
+        end;
+      end
+      else if (Length(Trimmed) >= 3) and SameText(Copy(Trimmed, 1, 3), 're:') then
+      begin
+        Pattern := Trim(Copy(Trimmed, 4, MaxInt));
+        if Pattern <> '' then
+        begin
+          var Rule: TExcludeRegexRule;
+          Rule.Pattern := Trimmed;
+          try
+            Rule.Regex := TRegEx.Create(Pattern, [roIgnoreCase]);
+            Regexes.Add(Rule);
+          except
+            // 非法正则退回掩码语义, 与引擎一致
+            Masks.Add(Trimmed);
+          end;
+        end;
+        Continue;
+      end;
+      Masks.Add(Trimmed);
+    end;
+
+    if AUseDefaultExcludes then
+      for Pattern in uScanPolicy.GetDefaultExcludePatterns do
+        if (Trim(Pattern) <> '') and (Masks.IndexOf(Pattern) < 0) then
+          Masks.Add(Pattern);
+
+    Result.Masks := Masks.ToArray;
+    Result.Regexes := Regexes.ToArray;
+  finally
+    Regexes.Free;
+    Masks.Free;
+  end;
+end;
+
+{ 单行 file_states 判死: 与 TSyncTask.ShouldIgnore 同一口径。
+  差异点(有意为之): 引擎的 size/mtime 过滤器读磁盘实时值, 而这里只能读
+  file_states 行内快照值 —— 文件可能早已不存在(这正是它成为死数据的原因),
+  读盘一律失败会导致过滤器静默失效, 口径反而更漂移。 }
+function IsFileStateRowExcluded(const ARules: TExcludeRuleSet;
+  const AFilePath: string; const AFileSize: Int64;
+  const AModifiedTime: TDateTime; out AMatchedRule: string): Boolean;
+var
+  Rule: TExcludeRegexRule;
+  Mask: string;
+begin
+  AMatchedRule := '';
+
+  for Mask in ARules.Masks do
+  begin
+    if TFileScanner.MatchesPattern(AFilePath, Mask) then
+    begin
+      AMatchedRule := Mask;
+      Exit(True);
+    end;
+  end;
+
+  for Rule in ARules.Regexes do
+  begin
+    if Rule.Regex.IsMatch(AFilePath) or
+       Rule.Regex.IsMatch(ExtractFileName(AFilePath)) then
+    begin
+      AMatchedRule := Rule.Pattern;
+      Exit(True);
+    end;
+  end;
+
+  if ARules.HasSizeMin and (AFileSize < ARules.SizeMinBytes) then
+  begin
+    AMatchedRule := Format('size>%d', [ARules.SizeMinBytes]);
+    Exit(True);
+  end;
+  if ARules.HasSizeMax and (AFileSize > ARules.SizeMaxBytes) then
+  begin
+    AMatchedRule := Format('size<%d', [ARules.SizeMaxBytes]);
+    Exit(True);
+  end;
+  if ARules.HasTimeAfter and (AModifiedTime < ARules.TimeAfter) then
+  begin
+    AMatchedRule := Format('mtime>%s', [FormatDateTime('yyyy-mm-dd', ARules.TimeAfter)]);
+    Exit(True);
+  end;
+  if ARules.HasTimeBefore and (AModifiedTime > ARules.TimeBefore) then
+  begin
+    AMatchedRule := Format('mtime<%s', [FormatDateTime('yyyy-mm-dd', ARules.TimeBefore)]);
+    Exit(True);
+  end;
+
+  Result := False;
+end;
+
+function TSyncDatabase.PreviewExcludedFileStates(const ATaskID: Integer): TArray<TDeadFileState>;
+var
+  List: TList<TDeadFileState>;
+  Dead: TDeadFileState;
+  Context: TUniQueryContext;
+  Data: TFDMemTable;
+  TaskData: TFDMemTable;
+  Rules: TExcludeRuleSet;
+  FilterRules: string;
+  UseDefaults: Boolean;
+  MatchedRule: string;
+  TaskId: Integer;
+  RowPath: string;
+begin
+  SetLength(Result, 0);
+  List := TList<TDeadFileState>.Create;
+  Data := nil;
+  TaskData := nil;
+  FDatabaseLock.Enter;
+  try
+    try
+      if not Assigned(FConnection) or not FConnection.Connected then
+        Exit;
+
+      Context := MakeSQLiteQueryContext(FConnection);
+
+      // 逐任务取规则集: 不同任务的 filter_rules/use_default_excludes 不同,
+      // 不能用一个全局规则集套所有行 —— 同一条路径在 A 任务是死数据, 在 B 任务不是。
+      if ATaskID > 0 then
+        UniDbSelect(
+          'SELECT id, filter_rules, use_default_excludes FROM sync_tasks WHERE id = :id',
+          BuildIntegerParamJSON('id', ATaskID), TaskData, Context)
+      else
+        UniDbSelect(
+          'SELECT id, filter_rules, use_default_excludes FROM sync_tasks ORDER BY id',
+          '{}', TaskData, Context);
+
+      if Assigned(TaskData) then
+      begin
+        TaskData.First;
+        while not TaskData.Eof do
+        begin
+          TaskId := TaskData.FieldByName('id').AsInteger;
+          FilterRules := TaskData.FieldByName('filter_rules').AsString;
+          UseDefaults := True;
+          if not TaskData.FieldByName('use_default_excludes').IsNull then
+            UseDefaults := TaskData.FieldByName('use_default_excludes').AsBoolean;
+
+          Rules := BuildExcludeRuleSet(FilterRules, UseDefaults);
+          try
+            UniDbSelect(
+              'SELECT file_path, file_size, modified_time, sync_status ' +
+              'FROM file_states WHERE task_id = :task_id ORDER BY file_path',
+              BuildIntegerParamJSON('task_id', TaskId), Data, Context);
+
+            if Assigned(Data) then
+            begin
+              Data.First;
+              while not Data.Eof do
+              begin
+                RowPath := Data.FieldByName('file_path').AsString;
+                if IsFileStateRowExcluded(Rules, RowPath,
+                  Data.FieldByName('file_size').AsLargeInt,
+                  Data.FieldByName('modified_time').AsDateTime, MatchedRule) then
+                begin
+                  Dead.TaskID := TaskId;
+                  Dead.FilePath := RowPath;
+                  Dead.FileSize := Data.FieldByName('file_size').AsLargeInt;
+                  Dead.SyncStatus := Data.FieldByName('sync_status').AsString;
+                  Dead.MatchedRule := MatchedRule;
+                  List.Add(Dead);
+                end;
+                Data.Next;
+              end;
+            end;
+          finally
+            FreeAndNil(Data);
+          end;
+
+          TaskData.Next;
+        end;
+      end;
+
+      Result := List.ToArray;
+    except
+      on E: Exception do
+      begin
+        SetLength(Result, 0);
+        LogError(TFmt('Database.PreviewExcludedFileStatesFailedFmt', [E.Message]));
+        raise;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+    TaskData.Free;
+    Data.Free;
+    List.Free;
+  end;
+end;
+
+function TSyncDatabase.DeleteExcludedFileStates(const ATaskID: Integer): Integer;
+var
+  Dead: TArray<TDeadFileState>;
+  Context: TUniQueryContext;
+  Root: TJSONObject;
+  Deleted: Integer;
+  BatchCount: Integer;
+  I: Integer;
+begin
+  Result := 0;
+  // 第一段: 只读预览, 拿到判死清单后才可能发生任何 DELETE
+  Dead := PreviewExcludedFileStates(ATaskID);
+  if Length(Dead) = 0 then
+    Exit;
+
+  // REQ-006: 按 task_id 分批, 每个 task_id 一个事务。失败只回滚该任务批次,
+  // 已提交的前序任务不回滚; 删除键是 (task_id, file_path) 双键精确匹配,
+  // 因此中断后重跑是幂等的, 不会留半清状态。
+  const BATCH_SIZE = 200;
+  Deleted := 0;
+
+  FDatabaseLock.Enter;
+  try
+    if not Assigned(FConnection) or not FConnection.Connected then
+      Exit;
+    if FConnection.InTransaction then
+      Exit;
+
+    try
+      Context := MakeSQLiteQueryContext(FConnection);
+      I := 0;
+      while I < Length(Dead) do
+      begin
+        var BatchTaskId := Dead[I].TaskID;
+        BatchCount := 0;
+        FConnection.StartTransaction;
+        try
+          while (I < Length(Dead)) and (Dead[I].TaskID = BatchTaskId) do
+          begin
+            Root := TJSONObject.Create;
+            try
+              Root.AddPair('task_id', TJSONNumber.Create(Dead[I].TaskID));
+              Root.AddPair('file_path', Dead[I].FilePath);
+              UniDbExec(
+                'DELETE FROM file_states WHERE task_id = :task_id AND file_path = :file_path',
+                Root.ToJSON, Context);
+            finally
+              Root.Free;
+            end;
+            Inc(I);
+            Inc(BatchCount);
+            Inc(Deleted);
+
+            if BatchCount >= BATCH_SIZE then
+              Break;
+          end;
+          FConnection.Commit;
+        except
+          on E: Exception do
+          begin
+            if FConnection.InTransaction then
+              FConnection.Rollback;
+            LogError(TFmt('Database.DeleteExcludedFileStatesFailedFmt', [E.Message]));
+            // 回滚本任务批次后停止: 后续任务依赖同一清单, 不停下会反复撞同一错误
+            Deleted := Deleted - BatchCount;
+            Break;
+          end;
+        end;
+      end;
+    except
+      on E: Exception do
+      begin
+        if FConnection.InTransaction then
+          FConnection.Rollback;
+        LogError(TFmt('Database.DeleteExcludedFileStatesFailedFmt', [E.Message]));
+        Deleted := 0;
+      end;
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+
+  Result := Deleted;
+  if Result > 0 then
+    LogInfo(Format('DeleteExcludedFileStates: removed %d excluded file_states rows', [Result]));
 end;
 
 function TSyncDatabase.GetPendingFiles(const ATaskID: Integer): TArray<TFileState>;

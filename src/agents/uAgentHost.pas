@@ -18,9 +18,7 @@ uses
   uTaskManager,
   uSyncthingModels,
   uStoragePaths,
-  uNewLocalTaskForm,
-  uNewRemoteTaskForm,
-  uNewCloudTaskForm,
+  uTaskContracts,
   uCloudStorageInterface;
 
 type

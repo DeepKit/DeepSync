@@ -10,19 +10,9 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects, FMX.Memo,
-  uAppTheme;
+  uAppTheme, uTaskContracts;
 
 type
-  TRemoteTaskData = record
-    FolderID: string;
-    FolderLabel: string;
-    LocalPath: string;
-    SyncType: Integer;        // 0=发送与接收, 1=仅发送, 2=仅接收
-    VersioningMode: Integer;  // 0=无, 1=简单, 2=带时间戳
-    DeviceIDs: TArray<string>;
-    Enabled: Boolean;
-  end;
-
   TNewRemoteTaskForm = class(TForm)
     RectBackground: TRectangle;
     LayoutContent: TLayout;

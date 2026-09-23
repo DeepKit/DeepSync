@@ -2493,6 +2493,64 @@
 - **修复**: `QUICKSHARE_UNLOCKED_FILESIZE_LIMIT` 改为 `High(Int64)`，doc 注释更新为"High(Int64) = 无限制"。
 
 
+## v1.1.3-dev 任务数据契约下沉与 file_states 死数据清理（WO-20260922-0276, 2026-09-23）
+
+### 高（P1）— 3 个
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 178 | `src/forms/uNewLocalTaskForm.pas`, `src/forms/uNewRemoteTaskForm.pas`, `src/forms/uNewCloudTaskForm.pas`, `src/core/uTaskManager.pas`, `src/core/uAgentSupervisor.pas`, `src/core/uAgentSnapshotStore.pas`, `src/agents/uAgentHost.pas` | `TLocalTaskData` / `TRemoteTaskData` / `TCloudTaskData` 三个任务数据契约定义在 FMX 表单单元内，导致 `src/core` 与 `src/agents` 为了引用契约类型被迫 `uses` 表单单元 —— 数据契约被 UI 层绑架，core/agent 无法脱离 FMX 独立编译与测试 | ✅ 已修复 |
+| 179 | `src/core/uSyncDatabase.pas` | `file_states` 中"已被排除规则判死"的历史行（如 `*.dcu`、`node_modules/`、`build/` 等规则新增后遗留的旧基线）没有任何清理入口，只能靠 `CleanupStaleRecords` 按 30 天时间一刀切，规则变更造成的死数据会无限期残留并拖慢 keyset 分页扫基线 | ✅ 已修复 |
+| 180 | `src/core/uSyncDatabase.pas` | 死数据清理若直接 DELETE 无法人工复核就动手，误删后 `file_states` 是增量同步的唯一基线，丢了就要全仓重扫；而只做预览又不能落地，缺"先预览后删除"的两段式与按任务分批的事务保护 | ✅ 已修复 |
+
+### 修复详情
+
+#### #178 任务数据契约定义在 FMX 表单单元内，core/agent 被迫依赖 UI 层 (2026-09-23)
+- **问题**:
+  - `TLocalTaskData`（含 `FilterRules` / `UseDefaultExcludes`）定义在 `uNewLocalTaskForm.pas`
+  - `TRemoteTaskData` 定义在 `uNewRemoteTaskForm.pas`，`TCloudTaskData` 与 `TCloudTaskDirection` / `TCloudConflictStrategy` 定义在 `uNewCloudTaskForm.pas`
+  - `src/core/uTaskManager.pas`、`uAgentSupervisor.pas`、`uAgentSnapshotStore.pas` 与 `src/agents/uAgentHost.pas` 因此全部 `uses` 这三个表单单元
+  - 后果：改一个契约字段要连带编译整个 FMX 表单层；headless agent 想只用 core 单元也拖不进 FMX；`Tests/` 下引用契约的夹具也只能通过表单单元间接拿到类型
+- **修复**:
+  - 新增 `src/core/uTaskContracts.pas` 承载三个契约与两个云方向/冲突策略枚举，字段名与类型逐字保持不变（保证 DB / JSON 序列化兼容），`uses` 只依赖 `System.SysUtils` 与 `uCloudStorageInterface`
+  - 三个表单单元删除契约定义，改为 `uses uTaskContracts`
+  - 四个 core/agent 单元的表单单元依赖替换为 `uTaskContracts`
+  - `uMainForm.pas` 仍保留表单单元（它确实要用表单类），同时显式 `uses uTaskContracts`
+  - 为覆盖 "DB→TaskManager→Engine→Agent IPC" 最后一段，将 `TOmniAgentSupervisor.FillTaskFromJSON` 与 `BuildTaskListFromPayload` 从 `private` 提到 `public`（两者均为纯静态无副作用函数，且 `TAgentSnapshotStore` 里有一份逐字重复的实现，公开后可交叉互证）
+- **结果**: `rg -n 'uNew(Local|Remote|Cloud)TaskForm' src/core src/agents` 零命中；契约字段全链路 round-trip 由 `Tests/TestTaskContracts.pas` 的 10 个用例锁定
+
+#### #179 file_states 被排除规则判死的历史数据无清理入口 (2026-09-23)
+- **问题**:
+  - 用户先同步过 `*.dcu`，之后在过滤规则里新增 `*.dcu`（或调整 `use_default_excludes`）
+  - 规则新增前扫进来的 `file_states` 基线行不会消失，之后每次扫基线都会被重新读到再逐条判忽略
+  - 既有 `CleanupStaleRecords(DaysOld=30)` 只按时间淘汰 `recycle_items` / `sync_history` / `failed_file_retries`，不覆盖 `file_states`
+- **修复**:
+  - `uSyncDatabase.pas` 新增 `BuildExcludeRuleSet`：按与 `TSyncTask.ParseIgnoreRules` 完全相同的口径装配规则集（任务级 `filter_rules` → 全局 `Sync.GlobalExcludeRules` → 出厂默认集 `uScanPolicy.GetDefaultExcludePatterns`），并同样支持 `size>` / `size<` / `mtime>` / `mtime<` 与 `re:` 正则
+  - 新增 `IsFileStateRowExcluded`：路径匹配复用引擎同一函数 `TFileScanner.MatchesPattern`，不另写一套 glob 语义
+  - 新增 `PreviewExcludedFileStates(TaskID=0)`：逐任务装配规则集后读该任务 `file_states`，返回 `TArray<TDeadFileState>`（含 `MatchedRule`，便于人工复核到底命中哪条规则）
+  - 与引擎的唯一有意差异：引擎的 size/mtime 过滤器读磁盘实时值，而此处读 `file_states` 行内快照值 —— 死数据的文件往往已不存在，读盘一律失败会让过滤器静默失效，口径反而漂移更远
+- **结果**: 规则变更造成的死数据现在可被精确识别并与命中规则一起列出，不再只能等 30 天
+
+#### #180 缺"先预览后删除"两段式与分批事务保护 (2026-09-23)
+- **问题**:
+  - `file_states` 是增量同步的唯一基线，误删即触发全仓重扫，代价极高
+  - 若清理实现成单条 SQL 一次删全表，既无法人工确认，也没有失败回滚粒度
+- **修复**:
+  - 两段式 API：`PreviewExcludedFileStates`（只读，严禁任何 DELETE）与 `DeleteExcludedFileStates`（必须显式调用）
+  - `DeleteExcludedFileStates` 按 `task_id` 分批，每个任务一个事务；失败只回滚该任务批次并停止，删除键是 `(task_id, file_path)` 双键精确匹配，中断后重跑幂等，不留半清状态
+  - dry-run 语义由 `Test_Preview_DoesNotDelete_AnyRow` 硬断言：预览两次、行数一列不减、第二次预览结果不变
+- **结果**: 删除前可预览、可按任务分批提交、失败可回滚、重跑幂等
+
+### 测试
+
+- `Tests/TestTaskContracts.pas`（新增，10 例，自动被 `run_tests.bat` 拾取）:
+  - REQ-003：`FilterRules` / `UseDefaultExcludes` 经 DB 段与 Agent IPC 段 round-trip 不丢失；载荷缺 `useDefaultExcludes` 键时回退 `True`
+  - REQ-004：只标记被排除路径；规则集逐任务解析（同一路径在 A 任务是死数据、B 任务不是）；`use_default_excludes=False` 时不误杀出厂默认集匹配
+  - REQ-005 / AC-004：dry-run 不删任何行、可重复预览结果不变
+  - REQ-006：显式删除只删判死行、活行保留、二次调用返回 0
+- 全量套件：406 passed / 0 failed / 0 errored（基线 396）
+- Release Win64 全量编译 0 error
+
 ## v1.1.3-dev 远程同步封版审计修复（2026-08-13）
 
 ### 致命（P0）2 个

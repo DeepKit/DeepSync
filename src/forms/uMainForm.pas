@@ -11,7 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.Objects,
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types, FMX.ListBox, FMX.Platform, FMX.TabControl,
-  uAppTheme, uFrameDeviceCard, uFrameQuickTransmit, uTaskManager,
+  uAppTheme, uFrameDeviceCard, uFrameQuickTransmit, uTaskManager, uTaskContracts,
   uAddMachineWizardForm,
   uImportRemoteSyncWizardForm,
   uDeviceManagerForm, uSettingsForm, uUpgradeForm,

@@ -5,7 +5,7 @@ interface
 uses
   DUnitX.TestFramework,
   System.SysUtils, System.IOUtils,
-  uTaskManager, uNewLocalTaskForm, uLogger;
+  uTaskManager, uNewLocalTaskForm, uTaskContracts, uLogger;
 
 type
   [TestFixture]

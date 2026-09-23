@@ -45,7 +45,8 @@ uses
   TestSyncIntegration in 'TestSyncIntegration.pas',
   TestUserBehavior in 'TestUserBehavior.pas',
   uScanCli in 'uScanCli.pas',
-  TestScanCli in 'TestScanCli.pas';
+  TestScanCli in 'TestScanCli.pas',
+  TestTaskContracts in 'TestTaskContracts.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

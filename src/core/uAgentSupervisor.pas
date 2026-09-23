@@ -17,9 +17,7 @@ uses
   uNamedPipeJsonTransport,
   uTaskManager,
   uSyncthingModels,
-  uNewLocalTaskForm,
-  uNewRemoteTaskForm,
-  uNewCloudTaskForm,
+  uTaskContracts,
   uCloudStorageInterface;
 
 type
@@ -143,9 +141,7 @@ type
     class function ParseCloudDirection(const AValue: string): TCloudTaskDirection; static;
     class function ParseCloudConflictStrategy(
       const AValue: string): TCloudConflictStrategy; static;
-    class procedure FillTaskFromJSON(ATask: TOmniTask; AItem: TJSONObject); static;
     class procedure FillDeviceFromJSON(ADevice: TSTDevice; AItem: TJSONObject); static;
-    class function BuildTaskListFromPayload(APayload: TJSONObject): TObjectList<TOmniTask>; static;
     class function BuildDeviceListFromPayload(APayload: TJSONObject): TObjectList<TSTDevice>; static;
     function TryGetTaskListInternal(const AAction: string;
       out ATasks: TObjectList<TOmniTask>; AEnsureRunning: Boolean): Boolean;
@@ -154,6 +150,11 @@ type
     function TryGetSyncthingStatusInternal(
       out AStatus: TOmniAgentSyncthingStatus; AEnsureRunning: Boolean): Boolean;
   public
+    { IPC 反序列化入口: 纯静态无副作用, 公开以便回归测试覆盖
+      "DB->TaskManager->Engine->Agent IPC" 最后一段 (REQ-003) }
+    class procedure FillTaskFromJSON(ATask: TOmniTask; AItem: TJSONObject); static;
+    class function BuildTaskListFromPayload(APayload: TJSONObject): TObjectList<TOmniTask>; static;
+
     function EnsureAgentRunning: Boolean;
     function EnsureScreenAgentRunning: Boolean;
     function TryPingAgent: Boolean;

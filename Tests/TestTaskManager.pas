@@ -8,6 +8,7 @@ interface
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils, System.NetEncoding,
   uTaskManager, uNewLocalTaskForm, uNewRemoteTaskForm, uRemoteSyncCommand, uMainForm,
+  uTaskContracts,
   uLogger;
 
 type
