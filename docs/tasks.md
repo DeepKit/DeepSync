@@ -1,15 +1,19 @@
 # DeepSync 当前待办
 
 **版本**: `v1.1.3-dev`
-**更新日期**: `2026-08-13`
+**更新日期**: `2026-09-23`
 **说明**: 已完成工作归档见 `docs/history.md`（含 Phase 113-115：scan CLI 全链、远程同步封版审计修复、DeepBase i18n 深度集成）；已修缺陷见 `docs/bugfix.md`（#178 起）。
 
 ## 当前状态
 
-- ✅ 远程同步封版审计：4 项缺陷（2 致命 + 2 重要）已修复并构建验证
-- ✅ DeepBase i18n 深度集成：消除 lang.ini 残留 / 托盘硬编码，切语言即时刷新
-- ✅ DeepSync.Scan.exe 增量扫描 CLI 全链（缺陷 A-F 全部签发）
-- 🔶 **待办**：远程同步列表一致性、删除确认弹窗、GUI/双端 smoke、发版验证（见下）
+- ✅ 远程同步封版审计：4 项缺陷（2 致命 + 2 重要）已修复并构建验证（`dcb9da0`）
+- ✅ 远程同步列表一致性（旧 #6）：`TTaskManager.RefreshRemoteTasksFromSyncthing` 每次取列表都以 Syncthing folder 为真相源对齐 — folder 被外部暂停→`otsPaused`、folder 已不存在→`otsError` 诚实可见（不删条目）、外部新建 folder 自动入列
+- ✅ 删除远程任务二次确认（旧 #7）：`uMainForm.pas` `HandleRemoteTaskDeleteClick` 删除前 `TSimpleConfirmDialog` 说明会从 Syncthing 移除共享文件夹
+- ✅ 任务数据契约下沉（WO-20260922-0276）：`TLocalTaskData`/`TRemoteTaskData`/`TCloudTaskData` 唯一定义于 `src/core/uTaskContracts.pas`，3 个 form 单元零重复定义
+- ✅ file_states 死数据两段式清理：`PreviewExcludedFileStates`（只读）+ `DeleteExcludedFileStates`（`(task_id, file_path)` 双键幂等）
+- ✅ 构建链自包含 + CI 修复（WO-20260922-0276 收尾）：`scripts/env/delphi-13.1.bat` 收进入库，`build.bat`/`run_tests.bat` 位置无关 + fail-fast，CI 重写（见 `docs/bugfix.md` #196-#200）
+- ✅ 测试套件：全量 **406 passed / 0 failed / 0 errored / 4 ignored**
+- 🔶 **待办**：GUI/双端 smoke、发版验证、HB 换脸计划（见下）
 
 ## P0 HB 换脸计划（FMX 路线）
 
@@ -23,10 +27,10 @@
 - [ ] ⚠️ 禁区：RSA 本地验签 Licensing、支付回调处理逻辑不动，只换呈现层
 - [ ] 验收：五态回归 + DPI 三档 + dcc64(37.0) 零 Error 零 Warning；v1.1.3 发布包带新 UI
 
-## P0 远程同步封版收尾（审计遗留）
+## 已知未闭合项（跨线/跨仓，需老板裁定）
 
-- [ ] **#6 远程同步列表显示与实际不一致** — 列表显示的同步状态/内容与实际 Syncthing 状态不一致（如任务显示正常但 Syncthing 实际未托管 `to-server`）。需定位 UI 列表数据源与真实状态源的差异
-- [ ] **#7 删除远程同步任务加弹窗确认** — 删除前必须弹窗确认，防止误删 folder 配置（路D实证 00:03 删 folder 事件）。`uTaskManager.pas:3150` 删除流程加确认
+- **DeepBase 私有依赖未 vendored 亦无 submodule** — 全新克隆/CI 编译需先取得 sibling 私有仓（CI 走 `secrets.DEEPBASE_PAT`）。是否纳入本仓属跨仓动作。
+- **DeepBase `.git/config` 的 origin URL 内嵌明文 GitHub PAT** — 凭据卫生问题，应改用 credential helper 或 CI secret。
 
 ## P1 验证与发版
 
