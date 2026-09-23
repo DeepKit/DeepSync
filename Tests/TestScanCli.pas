@@ -13,6 +13,7 @@ interface
 uses
   DUnitX.TestFramework,
   System.SysUtils, System.DateUtils, System.RegularExpressions, System.IOUtils,
+  System.Generics.Collections,
   uScanCli, uScanPolicy;
 
 type
@@ -73,6 +74,14 @@ type
     [Test]
     procedure DefaultExcludes_CountAndContents;
 
+    // 规格口径契约 — 文档声明值必须与代码同源 (规格 §4.5 是 SSOT 契约的对外声明)
+    [Test]
+    procedure Spec_DeclaredRuleCount_MatchesCode;
+    [Test]
+    procedure Spec_EnumeratedRules_MatchCodeSet;
+    [Test]
+    procedure DefaultExcludeCount_Const_MatchesArrayLength;
+
     // 策略 YAML 解析
     [Test]
     procedure PolicyYaml_ParseValidContent;
@@ -90,6 +99,8 @@ type
     procedure ExitCode_Usage_IsSix_Internal_IsFive;
     [Test]
     procedure ExitCode_Enum_ContiguousFromZero;
+  private
+    function FindSpecPath: string;
   end;
 
 implementation
@@ -405,6 +416,133 @@ begin
   Assert.IsTrue(FoundNodeModules, 'default must include node_modules/');
   Assert.IsTrue(FoundWin64, 'default must include Win64/');
   Assert.IsTrue(FoundDcu, 'default must include *.dcu');
+end;
+
+{ ---- 规格口径契约 ---- }
+
+function TScanCliTest.FindSpecPath: string;
+var
+  Dir: string;
+begin
+  // 测试 exe 可能跑在 Tests/ 或 bin/Win64/Debug/，向上找到含 docs/ 的仓库根。
+  // 找不到就返回空串让用例明确失败，不静默跳过 —— 契约测试跳过等于没签。
+  Result := '';
+  Dir := TPath.GetDirectoryName(ParamStr(0));
+  while (Dir <> '') and (Result = '') do
+  begin
+    if TFile.Exists(TPath.Combine(Dir, 'docs\deepsync-scan-cli-spec.md')) then
+      Result := TPath.Combine(Dir, 'docs\deepsync-scan-cli-spec.md')
+    else
+      Dir := TPath.GetDirectoryName(Dir);
+  end;
+end;
+
+// 规格正文里每处"N 条默认排除规则"必须自相一致，且等于 DEFAULT_EXCLUDES 实长。
+// 只扫正文：变更记录是历史陈述， legitimately 会写"当次 15 条，后扩充至 22 条"。
+procedure TScanCliTest.Spec_DeclaredRuleCount_MatchesCode;
+var
+  SpecPath: string;
+  Lines: TArray<string>;
+  I, BodyEnd, Declared, Actual: Integer;
+  M: TMatch;
+begin
+  SpecPath := FindSpecPath;
+  Assert.IsTrue(SpecPath <> '', 'docs/deepsync-scan-cli-spec.md must be locatable from the test exe');
+
+  Lines := TFile.ReadAllLines(SpecPath, TEncoding.UTF8);
+
+  BodyEnd := High(Lines);
+  for I := 0 to High(Lines) do
+    if Lines[I].TrimLeft.StartsWith('## 变更记录') then
+    begin
+      BodyEnd := I;
+      Break;
+    end;
+
+  Actual := Length(GetDefaultExcludePatterns);
+  Declared := -1;
+  for I := 0 to BodyEnd do
+  begin
+    // (?<!目) 排除"127163 条目"这类无关数字
+    M := TRegEx.Match(Lines[I], '(\d+)\s*条(?![目件个])');
+    if not M.Success then
+      Continue;
+    if not Lines[I].Contains('默认排除') then
+      Continue;
+    if Declared < 0 then
+      Declared := StrToInt(M.Groups[1].Value)
+    else
+      Assert.AreEqual(Declared, StrToInt(M.Groups[1].Value),
+        Format('spec line %d states a different rule count', [I + 1]));
+  end;
+
+  Assert.IsTrue(Declared > 0, 'spec body must declare the default exclude rule count');
+  Assert.AreEqual(Actual, Declared,
+    'spec declared rule count must match uScanPolicy.DEFAULT_EXCLUDES');
+end;
+
+// 规格 §4.5 枚举的规则集合必须与 DEFAULT_EXCLUDES 完全一致（集合比，不比顺序：
+// 文档按语义分组排列，代码按数组下标排列，两边顺序本无约束关系）。
+procedure TScanCliTest.Spec_EnumeratedRules_MatchCodeSet;
+var
+  SpecPath, Rule: string;
+  Lines: TArray<string>;
+  I, Start: Integer;
+  SpecRules, CodeRules: TList<string>;
+  M: TMatch;
+begin
+  SpecPath := FindSpecPath;
+  Assert.IsTrue(SpecPath <> '', 'docs/deepsync-scan-cli-spec.md must be locatable from the test exe');
+
+  Lines := TFile.ReadAllLines(SpecPath, TEncoding.UTF8);
+
+  Start := -1;
+  for I := 0 to High(Lines) do
+    if TRegEx.IsMatch(Lines[I], '出厂内置\s*\d+\s*条默认排除规则') then
+    begin
+      Start := I;
+      Break;
+    end;
+  Assert.IsTrue(Start >= 0, 'spec §4.5 must enumerate the default exclude rules');
+
+  SpecRules := TList<string>.Create;
+  try
+    // 从标记行的下一行开始收 bullet；标记行自身含 `uScanPolicy.pas` 之类非规则反引号
+    I := Start + 1;
+    while (I <= High(Lines)) and Lines[I].TrimLeft.StartsWith('-') do
+    begin
+      for M in TRegEx.Matches(Lines[I], '`([^`]+)`') do
+        SpecRules.Add(M.Groups[1].Value);
+      Inc(I);
+    end;
+
+    CodeRules := TList<string>.Create;
+    try
+      for Rule in GetDefaultExcludePatterns do
+        CodeRules.Add(Rule);
+
+      Assert.AreEqual(CodeRules.Count, SpecRules.Count,
+        'spec enumerated rule count must match DEFAULT_EXCLUDES');
+
+      for Rule in CodeRules do
+        Assert.IsTrue(SpecRules.Contains(Rule),
+          Format('rule "%s" is in DEFAULT_EXCLUDES but missing from spec §4.5', [Rule]));
+      for Rule in SpecRules do
+        Assert.IsTrue(CodeRules.Contains(Rule),
+          Format('rule "%s" is documented in spec §4.5 but absent from DEFAULT_EXCLUDES', [Rule]));
+    finally
+      CodeRules.Free;
+    end;
+  finally
+    SpecRules.Free;
+  end;
+end;
+
+// DEFAULT_EXCLUDE_COUNT 与数组实长是两个独立声明，改数组忘了改常量就会静默分叉。
+procedure TScanCliTest.DefaultExcludeCount_Const_MatchesArrayLength;
+begin
+  Assert.AreEqual<Integer>(Length(DEFAULT_EXCLUDES), DEFAULT_EXCLUDE_COUNT,
+    'DEFAULT_EXCLUDE_COUNT must equal Length(DEFAULT_EXCLUDES)');
 end;
 
 { ---- 策略 YAML 解析 ---- }

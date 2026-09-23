@@ -174,21 +174,20 @@ end;
 procedure TTestQuickShareManager.Test_SendFile_WithoutSyncthing_IsRefused;
 var
   SrcFile: string;
-  Manager: TQuickShareManager;
 begin
   // Syncthing 传输模式下，QuickShare folder 未注册时发送必须失败：
   // 文件落在本机但对端永远收不到，那才是"假成功"。
-  Manager := TQuickShareManager.Create(FBaseDir, False);
-  try
-    Manager.TransferMode := qtmSyncthing;
-    SrcFile := CreateTempTextFile('no_syncthing_src.txt', 'x');
-    Assert.IsFalse(Manager.SendFile(SrcFile),
-      'SendFile should be refused when QuickShare folder is not registered in Syncthing');
-    Assert.AreEqual(0, Integer(Length(Manager.GetSentItems)),
-      'Refused send should not record a sent item');
-  finally
-    Manager.Free;
-  end;
+  // 复用夹具的 FManager 而不是另建一个 —— Setup 每个用例都重建实例，
+  // GetSentItems 本就为空，另建只会多一条生命周期要管。
+  FManager.TransferMode := qtmSyncthing;
+  SrcFile := CreateTempTextFile('no_syncthing_src.txt', 'x');
+  Assert.IsFalse(FManager.SendFile(SrcFile),
+    'SendFile should be refused when QuickShare folder is not registered in Syncthing');
+  Assert.AreEqual(0, Integer(Length(FManager.GetSentItems)),
+    'Refused send should not record a sent item');
 end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TTestQuickShareManager);
 
 end.

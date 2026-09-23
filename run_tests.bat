@@ -26,10 +26,17 @@ if %ERRORLEVEL% NEQ 0 (
 echo.
 echo Running Core Test Suite...
 echo ========================================
-echo Core fixtures: all except Subprocess/SlowIntegration
+echo Core fixtures: everything except the environment-dependent categories.
+echo.
+echo NOTE: do NOT reintroduce a fixture-name allow-list (-r:) here. The previous
+echo one listed 20 names of which 8 no longer exist (TestStress/TestCompatibility/
+echo TestCloudStorage were split into sub-fixtures) while silently skipping 41
+echo registered fixtures -- including TestScanCli (the spec contract tests) and
+echo TestQuickShareManager. New fixtures must be picked up automatically, so gate
+echo by category (-e:) instead of by hand-maintained fixture names.
 echo.
 cd /d "D:\_Progs\02Business\DeepSync\bin\Win64\Debug"
-.\DeepSyncTests.exe -r:TestStoragePaths,TestNamedPipeJsonTransport,TestRemoteProxyTunnel,TestTaskManager,TestTaskManagerSmoke,TestSyncthingManagement,TestAtomicWrite,TestAsyncLogger,TestQuickShareManager,TestScreenViewerRuntime,TestUIForms,TestTCPTransfer,TestThumbnailGenerator,TestScreenCapture,TestParallelTransfer,TestStress,TestCompatibility,TestCloudStorage,TestSyncIntegration,TestUserBehavior -b -cm:quiet -exit:Continue
+.\DeepSyncTests.exe -e:Subprocess,CrossProcess,SlowIntegration -b -cm:quiet -exit:Continue
 
 echo.
 echo ========================================
