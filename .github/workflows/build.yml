@@ -25,15 +25,18 @@ on:
           - Win64
 
 env:
-  # Delphi/RAD Studio version (adjust as needed)
-  DELPHI_VERSION: '12 Athens'
-  BDS_VERSION: '12.0'
+  DELPHI_VERSION: '13.1 Florence'
+  BDS_VERSION: '37.0'
+  # DeepBase is a separate PRIVATE repo (DeepKit/DeepBase) and is deliberately not
+  # vendored. Tests cannot link without it.
+  DEEPBASE_REPO: 'DeepKit/DeepBase'
+  DEEPBASE_BRANCH: 'upgrade/delphi-13'
 
 jobs:
   build:
     name: Build (${{ inputs.configuration || 'Release' }} ${{ inputs.platform || 'Win64' }})
     runs-on: windows-latest
-    
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -42,14 +45,31 @@ jobs:
         uses: delphi-github-actions/setup-rad-studio@v1
         with:
           version: ${{ env.DELPHI_VERSION }}
-          # Note: Requires self-hosted runner with RAD Studio installed
-          # or configured license server
 
-      - name: Build project
+      # rsvars.bat swallows failures, so a wrong/empty %BDS% used to make msbuild
+      # silently fall back to whatever compiler happened to be on PATH -> false pass.
+      # Resolve BDS explicitly and fail fast instead.
+      - name: Resolve BDS root
         shell: cmd
         run: |
-          call "%BDS%\bin\rsvars.bat"
-          msbuild DeepSync.dproj /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=${{ inputs.platform || 'Win64' }} /t:Build /v:minimal
+          if not defined BDS (
+            for %%R in (
+              "C:\Program Files (x86)\Embarcadero\Studio\37.0"
+              "D:\Program Files (x86)\Embarcadero\Studio\37.0"
+            ) do if exist %%R\bin\rsvars.bat set "BDS=%%~R"
+          )
+          if not defined BDS (
+            echo ::error::Could not locate RAD Studio 13.1 Florence ^(BDS 37.0^). Set the BDS environment variable explicitly.
+            exit /b 1
+          )
+          echo BDS=%BDS%
+          echo "BDS=%BDS%" >> "%GITHUB_ENV%"
+
+      # Delegate to the canonical in-repo entry point so CI and local builds share
+      # one truth source (vendored env script + dcc32/msbuild guards).
+      - name: Build project
+        shell: cmd
+        run: build.bat ${{ inputs.configuration || 'Release' }} ${{ inputs.platform || 'Win64' }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -62,7 +82,7 @@ jobs:
     name: Run tests
     runs-on: windows-latest
     needs: build
-    
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -72,35 +92,63 @@ jobs:
         with:
           version: ${{ env.DELPHI_VERSION }}
 
-      - name: Build DUnit tests
+      - name: Resolve BDS root
         shell: cmd
         run: |
-          call "%BDS%\bin\rsvars.bat"
-          set "UNIT_PATHS=%CD%;%CD%\src\core;%CD%\src\frames;%CD%\src\forms;%CD%\..\DeepBase\Core;%CD%\..\DeepBase\FMX"
-          dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%CD%\bin\Win64\Debug" -N0"%CD%\bin\Win64\Debug" -DDEBUG tests\DeepSyncTests.dpr
-
-      - name: Run DUnit tests
-        shell: cmd
-        run: |
-          if not exist bin\Win64\Debug\DeepSyncTests.exe (
-            echo ERROR: Test runner not found at bin\Win64\Debug\DeepSyncTests.exe
+          if not defined BDS (
+            for %%R in (
+              "C:\Program Files (x86)\Embarcadero\Studio\37.0"
+              "D:\Program Files (x86)\Embarcadero\Studio\37.0"
+            ) do if exist %%R\bin\rsvars.bat set "BDS=%%~R"
+          )
+          if not defined BDS (
+            echo ::error::Could not locate RAD Studio 13.1 Florence ^(BDS 37.0^). Set the BDS environment variable explicitly.
             exit /b 1
           )
-          bin\Win64\Debug\DeepSyncTests.exe --exitbehavior:Continue --xmlfile:tests\dunitx-results-ci.xml
+          echo "BDS=%BDS%" >> "%GITHUB_ENV%"
+
+      # DeepBase must be a sibling of the DeepSync checkout.
+      # Requires a PAT with access to DeepKit/DeepBase (repo secret DEEPBASE_PAT);
+      # GITHUB_TOKEN alone cannot read another private repo.
+      - name: Checkout DeepBase (private dependency)
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ env.DEEPBASE_REPO }}
+          ref: ${{ env.DEEPBASE_BRANCH }}
+          token: ${{ secrets.DEEPBASE_PAT || secrets.GITHUB_TOKEN }}
+          path: ../DeepBase
+
+      - name: Verify DeepBase dependency
+        shell: cmd
+        run: |
+          if not exist "..\DeepBase\Core" (
+            echo ::error::DeepBase not found at ..\DeepBase\Core.
+            echo ::error::It is a separate private repo ^(%DEEPBASE_REPO% @ %DEEPBASE_BRANCH%^) that must be checked out as a sibling of DeepSync.
+            echo ::error::Add a DEEPBASE_PAT secret with read access, or run tests on a self-hosted runner that already has it.
+            exit /b 1
+          )
+
+      # Delegate to the canonical entry point: correct unit paths, category-based
+      # fixture gating, and DUnitX's real CLI flags.
+      - name: Build and run DUnit tests
+        shell: cmd
+        run: run_tests.bat "%CD%\Tests\dunitx-results-ci.xml"
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         with:
           name: dunitx-results
-          path: tests/dunitx-results-ci.xml
+          path: Tests/dunitx-results-ci.xml
           retention-days: 30
+          if-no-files-found: error
 
   release:
     name: Create Release
     runs-on: ubuntu-latest
     needs: test
     if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-    
+
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -110,7 +158,8 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
-          files: artifacts/**/*.exe
+          # Only the application binary; the DUnitX runner exe is not a release asset.
+          files: artifacts/DeepSync-*/DeepSync.exe
           draft: true
           prerelease: ${{ contains(github.ref, 'beta') }}
         env:

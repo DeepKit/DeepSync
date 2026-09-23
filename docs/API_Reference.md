@@ -243,7 +243,7 @@ var
   Sync: TS3SyncProvider;
   R: TCloudResult;
 begin
-  Config := TS3DeepConfiger.Create
+  Config := TS3ConfigBuilder.Create
     .Provider(s3pAWS)
     .AccessKey('AKID')
     .SecretKey('SECRET')

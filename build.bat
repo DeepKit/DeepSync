@@ -2,8 +2,12 @@
 REM ===== DeepSync Build Script (Delphi 13.1) =====
 REM Usage: build.bat [Debug|Release] [Win32|Win64]
 REM Default: Release Win64
+REM Location-independent: msbuild is driven against DeepSync.dproj in this script's
+REM own directory, so it works from a double-click, an arbitrary CWD, or CI.
 
-call "%~dp0..\scripts\env\delphi-13.1.bat"
+cd /d "%~dp0"
+
+call "%~dp0scripts\env\delphi-13.1.bat"
 if "%BDS%"=="" (
     echo [BUILD] FATAL: BDS is empty - env script did not run. Refusing to build to avoid a false pass.
     exit /b 1
@@ -21,7 +25,7 @@ REM rsvars.bat uses `call` without propagating a failure code, so a wrong BDS pa
 REM fails silently and msbuild then resolves from the system PATH -> false pass.
 if not exist "%BDS%\bin\dcc32.exe" (
     echo [BUILD] FATAL: dcc32.exe not found under BDS="%BDS%".
-    echo [BUILD] Expected the canonical env at ..\scripts\env\delphi-13.1.bat (BDS 37.0^).
+    echo [BUILD] Expected the canonical env at scripts\env\delphi-13.1.bat (BDS 37.0^).
     echo [BUILD] A stale script pointing at a missing Studio install (e.g. 23.0/12.0^) produces a FALSE pass - fix the env, not this script.
     exit /b 1
 )

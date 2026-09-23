@@ -2696,3 +2696,48 @@
 - **问题**: 基线库写在 exe 同目录的 `data/`，不在被扫 root 下。只用沙盘目录跑 `full-snapshot`，改动的却是部署副本的 `asset_tree/bin/data/deepsync.db`（273 MB）+ `scan-cli.log`。任何一次"拿部署 exe 试跑一下"都会静默污染生产基线。
 - **修复**: `Tests/uScanCli.pas` 新增 `--data-dir <dir>` 参数；`Tests/DeepSync.Scan.dpr` 在**锁前**做 fail-closed 校验——`--data-dir` 与 `--root` 相同或互为父子目录时直接 `ERR_USAGE` 退出（否则基线库会扫到自己）。
 - **结果**: 单测、CI、沙盘验证可显式隔离存储，不再触碰生产基线。
+
+---
+
+## v1.1.3-dev 构建链自包含与 CI 修复（WO-20260922-0276 收尾, 2026-09-23）
+
+### 缺陷清单
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 196 | `build.bat` / `run_tests.bat` | 构建入口引用**仓库外**的 env 脚本 `%~dp0..\scripts\env\delphi-13.1.bat`（解析为 `D:/_Progs/02Business/scripts/env/...`）。全新克隆无此文件 → 全新克隆**根本无法构建**，仓库不自包含 | ✅ 已根治 |
+| 197 | `run_tests.bat` | 绝对路径写死 `D:\_Progs\02Business\DeepSync` / `D:\_Progs\02Business\DeepBase`，换任何 checkout 路径即编译失败 | ✅ 已根治 |
+| 198 | `.github/workflows/build.yml` | CI 完全不可用：① `DELPHI_VERSION: '12 Athens'` / `BDS_VERSION: '12.0'`（真相源是 13.1 Florence / BDS 37.0）；② `call "%BDS%\bin\rsvars.bat"` 而 **BDS 从未被赋值**，实际执行 `call "\bin\rsvars.bat"`，rsvars 静默失败后 msbuild 从 PATH 抓编译器 → **假阳性构建**；③ test job 手搓 `dcc64.exe` 且 `UNIT_PATHS` 漏 `Persistence`/`CloudServices`/`Libs`/`include`；④ 发布 job 的 `artifacts/**/*.exe` 会把测试 runner `DeepSyncTests.exe` 一起打进 release | ✅ 已根治 |
+| 199 | `run_tests.bat`（CI 化引入） | 给测试 runner 传 `-xmlfile:` 生成 NUnit XML。DUnitX 实际只接受 `--xmlfile:` 或 `-xml:`，单横线 `-xmlfile:` **被静默忽略、不报错、不产出文件**，CI 上传 artifacts 步骤随后失败。曾误判为 `--exitbehavior:Continue` 写法错误（该写法经 `--help` 核验是合法的），真实缺口在 XML flag | ✅ 已根治 |
+| 200 | 仓库（结构性） | `DeepBase` 是独立私有仓（`DeepKit/DeepBase` @ `upgrade/delphi-13`），**既未收进入库也无 submodule**（`git ls-files | grep -ci deepbase` = 0，`.gitmodules` 不存在）。CI 与全新克隆编译必然失败，且此前无任何 fail-fast 提示 | ⚠️ 已显式化：CI 增加依赖校验步骤 + `DEEPBASE_ROOT` 覆盖；是否 vendored 留待老板裁定（跨仓动作，超出 AI 自决范围） |
+
+### 修复详情
+
+#### #196/#197 构建入口自包含（2026-09-23）
+- **问题**: `%~dp0..\scripts\env\delphi-13.1.bat` 逃逸出仓库；`run_tests.bat` 另有一批 `D:\_Progs\...` 绝对路径。
+- **修复**:
+  - 将 env 脚本收进入库至 `scripts/env/delphi-13.1.bat`，加来源注释说明父级共享副本保持不动（DeepBase 等项目仍依赖它）
+  - 两个入口改为 `%~dp0scripts\env\delphi-13.1.bat`
+  - `run_tests.bat` 全部改为 `%~dp0` 相对路径，并新增 DeepBase 存在性 fail-fast 守卫
+  - `build.bat` 增加 `cd /d "%~dp0"`，从任意 CWD（含双击）均可构建
+  - env 脚本支持以预设 `%BDS%` / `%DEEPBASE_ROOT%` 覆盖默认值，供 CI 与非默认安装路径使用
+- **验证**: 从 `C:\Windows` 调用 `build.bat Release Win64` → exit 0 / BUILD SUCCESSFUL；`run_tests.bat` → 406 passed / 0 failed / 0 errored / 4 ignored。
+
+#### #198 CI 重写（2026-09-23）
+- **修复**:
+  - 版本常量改为 `13.1 Florence` / `37.0`，删除 Athens 12.0 残留
+  - 新增 "Resolve BDS root" 步骤：探测两个已知安装根，找不到即 `::error::` + `exit /b 1`，并把 `BDS` 写入 `GITHUB_ENV`，杜绝 rsvars 静默失败导致的假阳性
+  - build/test 两个 job **委托** `build.bat` / `run_tests.bat`，删掉手搓 `dcc64.exe`，使 CI 与本地共用同一份 unit-path 与守卫逻辑（此前两份必然漂移）
+  - 新增 DeepBase `actions/checkout` 步骤（`path: ../DeepBase`，PAT 走 `secrets.DEEPBASE_PAT`）+ 存在性校验
+  - 发布 job 文件 glob 收窄为 `artifacts/DeepSync-*/DeepSync.exe`，测试 runner 不再进入 release assets
+- **验证**: YAML 解析通过，3 job / 步骤清单与预期一致。
+
+#### #199 DUnitX flag 实证校正（2026-09-23）
+- **问题**: `-xmlfile:` 不产出文件。以 `DeepSyncTests.exe --help` 取证，合法形式仅 `--xmlfile:value` / `-xml:value`。
+- **修复**: `run_tests.bat` 改用 `-xml:%~f1`（`%~f1` 在 `cd` 之前展开，故相对路径按调用方 CWD 解析）；`.github/README.md` 增加 flag 名备忘，防止再犯。
+- **验证**: `run_tests.bat "%CD%\Tests\dunitx-results-ci.xml"` → 生成 81 KB XML，406/0/0 全绿。
+
+#### #200 DeepBase 依赖显式化（2026-09-23）
+- **问题**: 私有依赖仓既不 vendored 也无 submodule，全新克隆 / CI 编译必败且无提示。
+- **修复**: CI 增加显式校验与错误指引；`.github/README.md` 写明 `DEEPBASE_PAT` 需求；`run_tests.bat` 支持 `DEEPBASE_ROOT` 覆盖并 fail-fast。
+- **未决**: 是否将 DeepBase 以 submodule/vendored 形式纳入本仓属跨仓动作，需老板裁定（见优化工单）。

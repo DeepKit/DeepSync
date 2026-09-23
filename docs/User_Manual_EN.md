@@ -285,7 +285,7 @@ What you can do now
 - List objects, download/upload (incl. multipart for large files), delete, copy
 
 How to try (developer preview)
-1. In your Delphi code, use `uCloudStorageFactory` and `TS3DeepConfiger` to create a client.
+1. In your Delphi code, use `uCloudStorageFactory` and `TS3ConfigBuilder` to create a client.
 2. Use `uS3SyncProvider` to run sync tasks (local �?S3) programmatically.
 3. See API_Reference (Cloud Storage) for examples.
 
