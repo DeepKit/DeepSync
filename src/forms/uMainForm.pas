@@ -1896,8 +1896,8 @@ begin
         Task.Name := Q.FieldByName('name').AsString;
         Task.SourcePath := Q.FieldByName('source_path').AsString;
         Task.TargetPath := Q.FieldByName('target_path').AsString;
-        Task.Enabled := Q.FieldByName('is_enabled').AsInteger = 1;
-        Task.AutoResume := Q.FieldByName('auto_resume').AsInteger = 1;
+        Task.Enabled := Q.FieldByName('is_enabled').AsBoolean;
+        Task.AutoResume := Q.FieldByName('auto_resume').AsBoolean;
         Task.Status := otsIdle;
         LocalData := Default(TLocalTaskData);
         LocalData.TaskName := Task.Name;
@@ -1907,6 +1907,8 @@ begin
         LocalData.SyncDirection := Q.FieldByName('sync_direction').AsInteger;
         LocalData.FileCategory := Q.FieldByName('file_type').AsInteger;
         LocalData.Enabled := Task.Enabled;
+        LocalData.FilterRules := Q.FieldByName('filter_rules').AsString;
+        LocalData.UseDefaultExcludes := Q.FieldByName('use_default_excludes').AsBoolean;
         Task.LocalTaskData := LocalData;
         FAgentLocalTasks.Add(Task);
         Q.Next;

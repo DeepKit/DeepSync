@@ -1,4 +1,4 @@
-unit TestQuickShareManager;
+﻿unit TestQuickShareManager;
 
 interface
 
@@ -39,6 +39,9 @@ type
 
     [Test]
     procedure Test_Callbacks_Dispatched;
+
+    [Test]
+    procedure Test_SendFile_WithoutSyncthing_IsRefused;
   end;
 
 implementation
@@ -54,8 +57,12 @@ begin
   FBaseDir := TPath.Combine(TPath.GetTempPath, 'QuickShareTest_' + FormatDateTime('yyyymmddhhnnsszzz', Now));
   TDirectory.CreateDirectory(FBaseDir);
 
-  // 测试中关闭后台扫�?队列线程，避免并发与泄漏干扰
+  // 测试中关闭后台扫描队列线程，避免并发与泄漏干扰
   FManager := TQuickShareManager.Create(FBaseDir, False);
+  // 夹具不注入 TSyncthingAPI，qtmSyncthing 模式会被"未注册 folder 不允许发送"
+  // 的防假成功守卫拦掉（见 EnsureQuickShareFolder）。这里切到 direct 模式验证
+  // 本地拷贝链路；守卫本身由 Test_SendFile_WithoutSyncthing_IsRefused 覆盖。
+  FManager.TransferMode := qtmDirect;
   FLogCount := 0;
   FProgressCount := 0;
   FErrorCount := 0;
@@ -162,6 +169,26 @@ begin
   Assert.IsTrue(FLogCount >= 2, 'Expected at least 2 log callbacks');
   Assert.IsTrue(FProgressCount >= 2, 'Expected at least 2 progress callbacks');
   Assert.AreEqual(0, FErrorCount, 'No error callbacks expected');
+end;
+
+procedure TTestQuickShareManager.Test_SendFile_WithoutSyncthing_IsRefused;
+var
+  SrcFile: string;
+  Manager: TQuickShareManager;
+begin
+  // Syncthing 传输模式下，QuickShare folder 未注册时发送必须失败：
+  // 文件落在本机但对端永远收不到，那才是"假成功"。
+  Manager := TQuickShareManager.Create(FBaseDir, False);
+  try
+    Manager.TransferMode := qtmSyncthing;
+    SrcFile := CreateTempTextFile('no_syncthing_src.txt', 'x');
+    Assert.IsFalse(Manager.SendFile(SrcFile),
+      'SendFile should be refused when QuickShare folder is not registered in Syncthing');
+    Assert.AreEqual(0, Integer(Length(Manager.GetSentItems)),
+      'Refused send should not record a sent item');
+  finally
+    Manager.Free;
+  end;
 end;
 
 end.

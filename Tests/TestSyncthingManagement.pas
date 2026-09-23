@@ -1,4 +1,4 @@
-unit TestSyncthingManagement;
+﻿unit TestSyncthingManagement;
 
 interface
 
@@ -47,21 +47,33 @@ implementation
 
 function FindBundledSyncthingExe: string;
 var
-  Candidates: TArray<string>;
+  StartDir: string;
+  I: Integer;
   Candidate: string;
 begin
-  Candidates := [
-    TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'syncthing\syncthing.exe'),
-    TPath.GetFullPath(TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), '..\..\..\syncthing\syncthing.exe')),
-    TPath.Combine(TDirectory.GetCurrentDirectory, 'syncthing\syncthing.exe'),
-    TPath.Combine(TDirectory.GetCurrentDirectory, 'bin\Win64\Release\syncthing\syncthing.exe')
-  ];
-
-  for Candidate in Candidates do
+  // Mirror TSyncthingProcess.FindSyncthing: <dir>\syncthing\syncthing.exe then
+  // <dir>\syncthing.exe, walking up the exe directory. The Debug build lands in
+  // bin\Win64\Debug while the bundled payload stays at bin\syncthing.
+  StartDir := TPath.GetDirectoryName(ParamStr(0));
+  for I := 0 to 5 do
   begin
+    Candidate := TPath.Combine(TPath.Combine(StartDir, 'syncthing'), 'syncthing.exe');
     if TFile.Exists(Candidate) then
       Exit(Candidate);
+    Candidate := TPath.Combine(StartDir, 'syncthing.exe');
+    if TFile.Exists(Candidate) then
+      Exit(Candidate);
+    if StartDir = '' then
+      Break;
+    StartDir := ExtractFileDir(StartDir);
   end;
+
+  Candidate := TPath.Combine(TDirectory.GetCurrentDirectory, 'syncthing\syncthing.exe');
+  if TFile.Exists(Candidate) then
+    Exit(Candidate);
+  Candidate := TPath.Combine(TDirectory.GetCurrentDirectory, 'bin\Win64\Release\syncthing\syncthing.exe');
+  if TFile.Exists(Candidate) then
+    Exit(Candidate);
 
   Result := '';
 end;
@@ -471,7 +483,12 @@ begin
       Sleep(250);
     end;
 
-    Assert.IsTrue(Found, 'Remote folder should be written to Syncthing config.xml');
+    Assert.IsTrue(Found, 'Remote folder should be written to Syncthing config.xml' +
+      ' | BaseURL=' + BaseURL +
+      ' | api.BaseURL=' + Manager.SyncthingAPI.BaseURL +
+      ' | api.ConfigPath=' + Manager.SyncthingAPI.ConfigPath +
+      ' | ApiError=' + Manager.SyncthingAPI.LastError +
+      ' | Logs: ' + GetRecentLogText);
     Assert.IsFalse(Paused, 'Folder should be active after StartRemoteTask');
     Assert.AreEqual(SyncPath, FolderPath, 'Folder path should match remote task local path');
 
@@ -482,7 +499,9 @@ begin
 
     Assert.IsTrue(TryReadFolderFromConfig(ConfigPath, RemoteData.FolderID, Paused, FolderPath),
       'Remote folder should remain present after pause');
-    Assert.IsTrue(Paused, 'Folder should be paused after StopRemoteTask');
+    Assert.IsTrue(Paused, 'Folder should be paused after StopRemoteTask' +
+      ' | ApiError=' + Manager.SyncthingAPI.LastError +
+      ' | Logs: ' + GetRecentLogText);
 
     MarkStage('disconnect-api');
     Manager.SyncthingAPI.OnEvent := nil;

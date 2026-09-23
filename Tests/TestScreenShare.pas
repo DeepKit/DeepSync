@@ -1,4 +1,4 @@
-unit TestScreenShare;
+﻿unit TestScreenShare;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -1812,7 +1812,8 @@ begin
     Packet1 := Builder.BuildKeyFrame(Data1);
     Packet2 := Builder.BuildAudioPacket(Data2);
     
-    // 一次性添加两个包的数�?    Parser.AddData(Packet1);
+    // 一次性添加两个包的数据
+    Parser.AddData(Packet1);
     Parser.AddData(Packet2);
     
     Count := 0;
@@ -1920,7 +1921,8 @@ begin
     SetLength(Data, 100);
     Packet := Builder.BuildKeyFrame(Data);
     
-    // 只添加一半数�?    var HalfPacket: TBytes;
+    // 只添加一半数据
+    var HalfPacket: TBytes;
     SetLength(HalfPacket, Length(Packet) div 2);
     Move(Packet[0], HalfPacket[0], Length(HalfPacket));
     
@@ -2022,7 +2024,7 @@ begin
       Assert.IsNotNull(Stream, 'Stream should not be nil');
       Assert.IsTrue(Stream.Size > 0, 'Stream should have data');
       
-      // 检�?JPEG 魔数
+      // 检查 JPEG 魔数
       Stream.Position := 0;
       var Magic: Word;
       Stream.ReadBuffer(Magic, 2);
@@ -2044,10 +2046,12 @@ begin
   try
     Capture.SetCaptureFullScreen;
     
-    // 低质�?    Capture.JPEGQuality := 20;
+    // 低质量
+    Capture.JPEGQuality := 20;
     StreamLow := Capture.CaptureToJPEG;
     
-    // 高质�?    Capture.JPEGQuality := 90;
+    // 高质量
+    Capture.JPEGQuality := 90;
     StreamHigh := Capture.CaptureToJPEG;
     
     try
@@ -5707,7 +5711,8 @@ var
 begin
   Share := TSyncScreenShare.Create(nil, ssmBroadcaster);
   try
-    // 测试默认�?    Assert.AreEqual(15, Share.FrameRate, 'Default FrameRate should be 15');
+    // 测试默认值
+    Assert.AreEqual(15, Share.FrameRate, 'Default FrameRate should be 15');
     Assert.AreEqual(60, Share.JPEGQuality, 'Default JPEGQuality should be 60');
     Assert.IsFalse(Share.AudioEnabled, 'AudioEnabled should be false by default');
     

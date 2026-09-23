@@ -1,4 +1,4 @@
-program DeepSync_Scan;
+﻿program DeepSync_Scan;
 
 {
   DeepSync.Scan.exe — 增量资产扫描 CLI (只扫描不传输)

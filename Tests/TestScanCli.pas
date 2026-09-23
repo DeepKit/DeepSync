@@ -1,4 +1,4 @@
-unit TestScanCli;
+﻿unit TestScanCli;
 
 {
   DeepSync.Scan CLI 逻辑层单测 — 法源 docs/deepsync-scan-cli-spec.md v1.0
@@ -388,7 +388,7 @@ var
   P: string;
 begin
   Defaults := GetDefaultExcludePatterns;
-  Assert.AreEqual<Integer>(15, Length(Defaults), 'must have 15 default exclude rules');
+  Assert.AreEqual<Integer>(22, Length(Defaults), 'must have 22 default exclude rules');
 
   FoundGit := False;
   FoundNodeModules := False;

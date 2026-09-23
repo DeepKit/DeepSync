@@ -24,6 +24,8 @@ type
     BytesCopied: Int64;
     ElapsedMs: Int64;
     ErrorMessage: string;
+    IsPermanentFailure: Boolean;
+    ErrorCode: Cardinal;
   end;
 
   // 批量复制结果
@@ -84,6 +86,16 @@ type
     property OnProgress: TFileCopyProgress read FOnProgress write FOnProgress;
   end;
 
+const
+  MAX_EXTENDED_PATH_LENGTH = 32767;
+  ERR_PATH_TOO_LONG = 'ERR_PATH_TOO_LONG';
+
+// 长路径与错误分类公共函数 (WO-20260921-0274 D1/D2)
+function ToLongPath(const APath: string): string;
+function EnsureDirectoryExists(const ADirPath: string): Boolean;
+function IsPermanentWin32Error(ErrorCode: Cardinal): Boolean;
+function IsPermanentCopyException(E: Exception): Boolean;
+
 // 便捷函数
 function QuickCopyFile(const Src, Dst: string; 
   OnProgress: TFileCopyProgress = nil): Boolean;
@@ -95,6 +107,124 @@ function QuickCopyFileAsync(const Src, Dst: string;
   OnCompleted: TProc<TFileCopyResult> = nil; CallbackOnMainThread: Boolean = True): ITask;
 
 implementation
+
+function ToLongPath(const APath: string): string;
+var
+  Normalized: string;
+begin
+  if APath = '' then
+    Exit('');
+
+  Normalized := Trim(APath);
+  Normalized := StringReplace(Normalized, '/', '\', [rfReplaceAll]);
+
+  // 已有 extended-length 前缀 (\\?\ 或 \\.\)
+  if (Length(Normalized) >= 4) and
+     (Normalized[1] = '\') and (Normalized[2] = '\') and
+     ((Normalized[3] = '?') or (Normalized[3] = '.')) and
+     (Normalized[4] = '\') then
+  begin
+    if Length(Normalized) > MAX_EXTENDED_PATH_LENGTH then
+      raise EPathTooLongException.Create(ERR_PATH_TOO_LONG + ': ' + APath);
+    Exit(Normalized);
+  end;
+
+  // 展开相对路径与 . / .. 节点 (Win32 \\?\ 前缀下会禁用点号折叠语义，必须先规范化)
+  Normalized := ExpandFileName(Normalized);
+
+  // UNC 路径：\\server\share -> \\?\UNC\server\share
+  if (Length(Normalized) >= 2) and (Normalized[1] = '\') and (Normalized[2] = '\') then
+    Normalized := '\\?\UNC\' + Copy(Normalized, 3, Length(Normalized) - 2)
+  // 本地盘符：C:\path -> \\?\C:\path
+  else if (Length(Normalized) >= 2) and (Normalized[2] = ':') then
+    Normalized := '\\?\' + Normalized;
+
+  if Length(Normalized) > MAX_EXTENDED_PATH_LENGTH then
+    raise EPathTooLongException.Create(ERR_PATH_TOO_LONG + ': ' + APath);
+
+  Result := Normalized;
+end;
+
+function EnsureDirectoryExists(const ADirPath: string): Boolean;
+var
+  LongDir: string;
+begin
+  if Trim(ADirPath) = '' then
+    Exit(True);
+
+  try
+    LongDir := ToLongPath(ADirPath);
+    if DirectoryExists(LongDir) then
+      Exit(True);
+    Result := ForceDirectories(LongDir);
+  except
+    Result := False;
+  end;
+end;
+
+function IsPermanentWin32Error(ErrorCode: Cardinal): Boolean;
+begin
+  case ErrorCode of
+    ERROR_FILE_NOT_FOUND,       // 2: 源文件不存在
+    ERROR_PATH_NOT_FOUND,       // 3: 路径不存在且无法创建
+    ERROR_ACCESS_DENIED,        // 5: 权限拒绝 (只读目标、目录占用)
+    ERROR_INVALID_NAME,         // 123: 路径包含非法字符
+    ERROR_DIR_NOT_EMPTY,        // 145: 无法覆盖目录
+    ERROR_BAD_PATHNAME,         // 161: 格式不合法
+    ERROR_FILENAME_EXCED_RANGE, // 206: 超出 MAX_PATH 且无法解析
+    ERROR_DIRECTORY,            // 267: 目录名称无效
+    ERROR_DISK_FULL,            // 112: 磁盘已满
+    ERROR_HANDLE_DISK_FULL,     // 39: 磁盘空间已耗尽
+    ERROR_NOT_SUPPORTED,        // 50: 文件系统不支持
+    ERROR_INVALID_PARAMETER:    // 87: 无效参数
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+function IsPermanentCopyException(E: Exception): Boolean;
+var
+  Msg: string;
+  LastErr: Cardinal;
+begin
+  if (E is EPathTooLongException) then
+    Exit(True);
+
+  if (E is EOSError) then
+  begin
+    if IsPermanentWin32Error(EOSError(E).ErrorCode) then
+      Exit(True);
+  end;
+
+  if (E is EInOutError) then
+  begin
+    if IsPermanentWin32Error(EInOutError(E).ErrorCode) then
+      Exit(True);
+  end;
+
+  Msg := E.Message;
+  if Pos(ERR_PATH_TOO_LONG, Msg) > 0 then
+    Exit(True);
+
+  LastErr := GetLastError;
+  if (LastErr <> 0) and IsPermanentWin32Error(LastErr) then
+    Exit(True);
+
+  if (E is EFCreateError) or (E is EFOpenError) then
+  begin
+    if (Pos('Cannot create file', Msg) > 0) or (Pos('无法创建文件', Msg) > 0) then
+    begin
+      if (LastErr = ERROR_DISK_FULL) or (LastErr = ERROR_HANDLE_DISK_FULL) or
+         (LastErr = ERROR_INVALID_NAME) or (LastErr = ERROR_FILENAME_EXCED_RANGE) or
+         (LastErr = ERROR_PATH_NOT_FOUND) or (LastErr = ERROR_DIRECTORY) or
+         (LastErr = ERROR_ACCESS_DENIED) then
+        Exit(True);
+    end;
+  end;
+
+  Result := False;
+end;
 
 { TFileCopyOptions }
 
@@ -173,6 +303,7 @@ var
   SrcTime: TDateTime;
   Cancel: Boolean;
   StartTick: UInt64;
+  LongSrc, LongDst: string;
 begin
   SrcTime := 0;  // 避免编译器警告
   Result.Success := False;
@@ -181,53 +312,76 @@ begin
   Result.BytesCopied := 0;
   Result.ElapsedMs := 0;
   Result.ErrorMessage := '';
+  Result.IsPermanentFailure := False;
+  Result.ErrorCode := 0;
   
   StartTick := GetTickCount64;
   Cancel := False;
   
-  // 检查源文件
-  if not System.IOUtils.TFile.Exists(Src) then
+  // 转换长路径并校验（WO-20260921-0274 D1）
+  try
+    LongSrc := ToLongPath(Src);
+    LongDst := ToLongPath(Dst);
+  except
+    on E: Exception do
+    begin
+      Result.ErrorMessage := ExceptionHandler.GetUserMessage(E);
+      Result.IsPermanentFailure := True;
+      Result.ElapsedMs := GetTickCount64 - StartTick;
+      Exit;
+    end;
+  end;
+
+  // 检查源文件是否存在
+  if not FileExists(LongSrc) then
   begin
     Result.ErrorMessage := T('FileCopy.SourceNotExist');
+    Result.IsPermanentFailure := True; // 源文件缺失不可通过重试自愈
+    Result.ElapsedMs := GetTickCount64 - StartTick;
     Exit;
   end;
   
   // 创建目标目录
-  DstDir := TPath.GetDirectoryName(Dst);
-  if (DstDir <> '') and not TDirectory.Exists(DstDir) then
+  DstDir := ExtractFilePath(Dst);
+  if (DstDir <> '') and not EnsureDirectoryExists(DstDir) then
   begin
-    try
-      TDirectory.CreateDirectory(DstDir);
-    except
-      on E: Exception do
-      begin
-        Result.ErrorMessage := ExceptionHandler.GetUserMessage(E);
-        ExceptionHandler.Handle(E, 'FileCopy.CreateDir:' + DstDir);
-        Exit;
-      end;
-    end;
+    var LastErr := GetLastError;
+    Result.ErrorCode := LastErr;
+    Result.ErrorMessage := SysErrorMessage(LastErr);
+    Result.IsPermanentFailure := IsPermanentWin32Error(LastErr);
+    ExceptionHandler.Handle(Exception.Create(Result.ErrorMessage), 'FileCopy.CreateDir:' + DstDir);
+    Result.ElapsedMs := GetTickCount64 - StartTick;
+    Exit;
   end;
   
   // 检查是否覆盖
-  if System.IOUtils.TFile.Exists(Dst) and not FOptions.OverwriteExisting then
+  if FileExists(LongDst) and not FOptions.OverwriteExisting then
   begin
     Result.ErrorMessage := T('FileCopy.DestExists');
+    Result.IsPermanentFailure := True;
+    Result.ElapsedMs := GetTickCount64 - StartTick;
     Exit;
   end;
   
   try
     // 打开源文件
-    SrcStream := TFileStream.Create(Src, fmOpenRead or fmShareDenyNone);
+    SrcStream := TFileStream.Create(LongSrc, fmOpenRead or fmShareDenyNone);
     try
       TotalBytes := SrcStream.Size;
       BytesCopied := 0;
       
       // 保存源文件时间戳
       if FOptions.PreserveTimestamp then
-        SrcTime := System.IOUtils.TFile.GetLastWriteTime(Src);
+      begin
+        try
+          SrcTime := System.IOUtils.TFile.GetLastWriteTime(LongSrc);
+        except
+          SrcTime := 0;
+        end;
+      end;
       
-      // 创建目标文件
-      DstStream := TFileStream.Create(Dst, fmCreate);
+      // 创建目标文件（使用长路径前缀绕过 MAX_PATH 限制）
+      DstStream := TFileStream.Create(LongDst, fmCreate);
       try
         SetLength(Buffer, FOptions.BufferSize);
         
@@ -240,8 +394,8 @@ begin
             DstStream.Free;
             DstStream := nil;
             try
-              if System.IOUtils.TFile.Exists(Dst) then
-                System.IOUtils.TFile.Delete(Dst);
+              if FileExists(LongDst) then
+                DeleteFile(PChar(LongDst));
             except
             end;
             Exit;
@@ -275,8 +429,8 @@ begin
                 DstStream.Free;
                 DstStream := nil;
                 try
-                  if System.IOUtils.TFile.Exists(Dst) then
-                    System.IOUtils.TFile.Delete(Dst);
+                  if FileExists(LongDst) then
+                    DeleteFile(PChar(LongDst));
                 except
                 end;
                 Exit;
@@ -291,8 +445,13 @@ begin
       end;
       
       // 恢复时间戳
-      if FOptions.PreserveTimestamp then
-        System.IOUtils.TFile.SetLastWriteTime(Dst, SrcTime);
+      if FOptions.PreserveTimestamp and (SrcTime > 0) then
+      begin
+        try
+          System.IOUtils.TFile.SetLastWriteTime(LongDst, SrcTime);
+        except
+        end;
+      end;
       
       Result.Success := True;
     finally
@@ -301,13 +460,15 @@ begin
   except
     on E: Exception do
     begin
+      Result.ErrorCode := GetLastError;
       Result.ErrorMessage := ExceptionHandler.GetUserMessage(E);
+      Result.IsPermanentFailure := IsPermanentCopyException(E);
       ExceptionHandler.Handle(E, 'FileCopy.CopyChunked:' + Src);
       // 清理失败的目标文件
-      if System.IOUtils.TFile.Exists(Dst) then
+      if FileExists(LongDst) then
       begin
         try
-          System.IOUtils.TFile.Delete(Dst);
+          DeleteFile(PChar(LongDst));
         except
           on E2: Exception do
             ExceptionHandler.Handle(E2, 'FileCopy.CleanupFailed:' + Dst);
@@ -327,10 +488,11 @@ begin
   begin
     Result := CopyFileChunked(Src, Dst);
     
-    if Result.Success or IsCancelled then
-      Exit;
+    // 熔断守卫：成功、已取消、或判定为永久性错误时立即终止重试 (WO-20260921-0274 D2)
+    if Result.Success or IsCancelled or Result.IsPermanentFailure then
+      Break;
     
-    // 最后一次不等待
+    // 瞬态错误延迟重试（最后一次不等待）
     if I < FOptions.RetryCount - 1 then
     begin
       Logger.LogWarning('FileCopy', TFmt('FileCopy.RetryWarnFmt',
@@ -339,7 +501,14 @@ begin
     end;
   end;
   
-  Logger.LogError('FileCopy', TFmt('FileCopy.RetryExhaustedFmt', [Src, Result.ErrorMessage]));
+  if not Result.Success and not IsCancelled then
+  begin
+    if Result.IsPermanentFailure then
+      Logger.LogError('FileCopy', Format('Permanent failure copying [%s] -> [%s]: %s (no retry)',
+        [ExtractFileName(Src), ExtractFileName(Dst), Result.ErrorMessage]))
+    else
+      Logger.LogError('FileCopy', TFmt('FileCopy.RetryExhaustedFmt', [Src, Result.ErrorMessage]));
+  end;
 end;
 
 function TFileCopier.CopyFile(const Src, Dst: string): TFileCopyResult;

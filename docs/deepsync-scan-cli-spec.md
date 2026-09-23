@@ -144,7 +144,7 @@ DeepSync.Scan.exe scan-snapshot \
   [--exclude "<glob>"]         # 可选 glob 排除过滤 (可多次叠加)
   [--policy "<file>"]          # 策略配置文件 (SSOT 契约; 默认自动探测)
   [--data-dir "<dir>"]         # 基线 DB 与日志存放目录 (默认: <exe_dir>\data\)
-  [--no-default-excludes]      # 显式关闭出厂内置的 15 条默认排除规则
+  [--no-default-excludes]      # 显式关闭出厂内置的 22 条默认排除规则
   [--exit-code on-changes]     # 有变化退 1, 无变化退 0 (给脚本判断用)
   [--no-sync]                  # 必须默认开: 扫描只出清单不触发任何复制
 ```
@@ -155,7 +155,7 @@ DeepSync.Scan.exe scan-snapshot \
 - **带路径模式**（如 `sub/*.txt`, `src/utils/*`）：匹配对应路径结构；支持 `**` 通配任意深度的子目录。
 - **目录级剪枝**：以 `/` 或 `\` 结尾的排除模式（如 `node_modules/`, `.git/`）直接在目录遍历阶段**剪枝跳过**（不进入子目录遍历），确保大仓扫描性能。
 - **过滤优先级**：
-  1. 出厂内置默认排除（15 条）
+  1. 出厂内置默认排除（22 条）
   2. 策略文件（`scan-policy.yaml`）
   3. 命令行参数（`--include` / `--exclude` 追加叠加）
 - **判定仲裁**：**排除优先（Deny beats Allow）**。若文件命中任意排除规则，则坚决丢弃；若指定了至少一条包含模式，则文件必须同时命中至少一条包含模式方可收录；若未指定包含模式，则除排除项外全量收录。
@@ -237,13 +237,13 @@ effective_includes=[...]
 引入 `config/scan-policy.yaml` 作为跨工具的**唯一真相源（SSOT）契约**。
 扫盘器与下游（Python 资产管线、ripgrep 包装等）共用同一份策略推导排除集。
 
-**出厂内置 15 条默认排除规则**：
+**出厂内置 22 条默认排除规则**（SSOT：`src/core/uScanPolicy.pas` 的 `DEFAULT_EXCLUDES`）：
 - VCS：`.git/`, `.svn/`, `.hg/`
 - 依赖树：`node_modules/`
-- 编辑器与备份：`__history/`, `__recovery/`
+- Python 缓存：`__pycache__/`, `.pytest_cache/`, `pytest-*/`
+- 编辑器与备份：`__history/`, `__recovery/`, `.idea/`, `.vscode/`, `.claude/`
 - 工作树副本：`.worktrees/`, `.claude/worktrees/`
-- 构建产物与中间文件：`Win64/`, `*.dcu`, `*.exe`, `*.dll`, `*.identcache`, `*.dproj.local`
-- 测试残留：`pytest-*/`
+- 构建产物与中间文件：`build/`, `bin/Win64/`, `Win64/`, `*.dcu`, `*.exe`, `*.dll`, `*.identcache`, `*.dproj.local`
 
 **策略文件 YAML 规范**：
 ```yaml
@@ -378,4 +378,4 @@ DeepSync 不在时回退全量，保兼容、不强依赖。
 |---|---|---|---|
 | 2026-07-22 | v0.1 | draft 骨架，§3 待 expert-review | Amy |
 | 2026-07-22 | v1.0 | expert-review 会议定 §3 方案A；据会议风险点加 §5 约束#7/#8；renamed 回退写明；codex-skills 源特例 | Amy |
-| 2026-09-13 | v1.1 | WP-20260913-001 (BCW-TD20260913-001): 解决 D1-D5 缺陷；贯通 --include/--exclude glob 过滤与目录剪枝；内置 15 条出厂默认排除规则；引入 scan-policy.yaml 跨工具 SSOT 契约；新增 --data-dir 存储隔离；对齐 --task-id root 唯一绑定口径；升级 status 策略回显。 | 罗辑 |
+| 2026-09-13 | v1.1 | WP-20260913-001 (BCW-TD20260913-001): 解决 D1-D5 缺陷；贯通 --include/--exclude glob 过滤与目录剪枝；内置出厂默认排除规则（当次 15 条，后扩充至 22 条）；引入 scan-policy.yaml 跨工具 SSOT 契约；新增 --data-dir 存储隔离；对齐 --task-id root 唯一绑定口径；升级 status 策略回显。 | 罗辑 |

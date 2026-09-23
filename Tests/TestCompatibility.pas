@@ -1,15 +1,15 @@
-unit TestCompatibility;
+ï»¿unit TestCompatibility;
 
 {*******************************************************************************
   DeepSync - Compatibility Tests
   
-  ¼æÈİĞÔ²âÊÔ¸²¸Ç£º
-  - ¶àÍøÂç»·¾³ (WiFi/4G/5G/¸ßÑÓ³ÙÄ£Äâ)
-  - Ğ­Òé°æ±¾¼æÈİĞÔ
-  - ÎÄ¼şÏµÍ³¼æÈİĞÔ (Â·¾¶³¤¶È¡¢ÌØÊâ×Ö·û¡¢±àÂë)
-  - ²»Í¬Êı¾İ¸ñÊ½¼æÈİĞÔ
+  å…¼å®¹æ€§æµ‹è¯•è¦†ç›–ï¼š
+  - å¤šç½‘ç»œç¯å¢ƒ (WiFi/4G/5G/é«˜å»¶è¿Ÿæ¨¡æ‹Ÿ)
+  - åè®®ç‰ˆæœ¬å…¼å®¹æ€§
+  - æ–‡ä»¶ç³»ç»Ÿå…¼å®¹æ€§ (è·¯å¾„é•¿åº¦ã€ç‰¹æ®Šå­—ç¬¦ã€ç¼–ç )
+  - ä¸åŒæ•°æ®æ ¼å¼å…¼å®¹æ€§
   
-  Phase 10.3.3 ÊµÏÖ
+  Phase 10.3.3 å®ç°
 *******************************************************************************}
 
 interface
@@ -23,7 +23,7 @@ uses
 
 type
   /// <summary>
-  /// ÍøÂç»·¾³Ä£Äâ¹¤¾ß
+  /// ç½‘ç»œç¯å¢ƒæ¨¡æ‹Ÿå·¥å…·
   /// </summary>
   TNetworkSimulator = class
   public
@@ -37,7 +37,7 @@ type
   end;
 
   /// <summary>
-  /// ÍøÂç»·¾³¼æÈİĞÔ²âÊÔ
+  /// ç½‘ç»œç¯å¢ƒå…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestNetworkCompatibility = class
@@ -69,7 +69,7 @@ type
   end;
   
   /// <summary>
-  /// Ğ­Òé¼æÈİĞÔ²âÊÔ
+  /// åè®®å…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestProtocolCompatibility = class
@@ -97,7 +97,7 @@ type
   end;
   
   /// <summary>
-  /// ÎÄ¼şÏµÍ³¼æÈİĞÔ²âÊÔ
+  /// æ–‡ä»¶ç³»ç»Ÿå…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestFileSystemCompatibility = class
@@ -141,7 +141,7 @@ type
   end;
   
   /// <summary>
-  /// Êı¾İ¸ñÊ½¼æÈİĞÔ²âÊÔ
+  /// æ•°æ®æ ¼å¼å…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestDataFormatCompatibility = class
@@ -182,7 +182,7 @@ type
   end;
   
   /// <summary>
-  /// ¿çÆ½Ì¨Â·¾¶¼æÈİĞÔ²âÊÔ
+  /// è·¨å¹³å°è·¯å¾„å…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestCrossplatformPath = class
@@ -204,7 +204,7 @@ type
   end;
   
   /// <summary>
-  /// Ê±¼äÓëÊ±Çø¼æÈİĞÔ²âÊÔ
+  /// æ—¶é—´ä¸æ—¶åŒºå…¼å®¹æ€§æµ‹è¯•
   /// </summary>
   [TestFixture]
   TTestTimeCompatibility = class
@@ -231,29 +231,29 @@ uses
 
 class function TNetworkSimulator.SimulateLatency(ALatencyMs: Integer): Boolean;
 begin
-  // Ä£ÄâÍøÂçÑÓ³Ù - ½öÓÃÓÚ²âÊÔ¸ÅÄîÑéÖ¤
-  // Êµ¼ÊÑÓ³ÙÄ£ÄâĞèÒªÔÚÍøÂç²ãÊµÏÖ
+  // æ¨¡æ‹Ÿç½‘ç»œå»¶è¿Ÿ - ä»…ç”¨äºæµ‹è¯•æ¦‚å¿µéªŒè¯
+  // å®é™…å»¶è¿Ÿæ¨¡æ‹Ÿéœ€è¦åœ¨ç½‘ç»œå±‚å®ç°
   Sleep(ALatencyMs);
   Result := True;
 end;
 
 class function TNetworkSimulator.SimulatePacketLoss(ALossPercent: Integer): Boolean;
 begin
-  // Ä£Äâ¶ª°üÂÊ
+  // æ¨¡æ‹Ÿä¸¢åŒ…ç‡
   Result := Random(100) >= ALossPercent;
 end;
 
 class function TNetworkSimulator.SimulateBandwidthLimit(ABytesPerSecond: Int64): Boolean;
 begin
-  // ´ø¿íÏŞÖÆÄ£Äâ - ¸ÅÄîÑéÖ¤
+  // å¸¦å®½é™åˆ¶æ¨¡æ‹Ÿ - æ¦‚å¿µéªŒè¯
   Result := ABytesPerSecond > 0;
 end;
 
 class function TNetworkSimulator.GetNetworkType: string;
 begin
-  // ¼òµ¥µÄÍøÂçÀàĞÍ¼ì²â
-  // Êµ¼ÊÊµÏÖĞèÒª¸ü¸´ÔÓµÄÍøÂç½Ó¿Ú¼ì²â
-  Result := 'Ethernet'; // Ä¬ÈÏ·µ»ØÒÔÌ«Íø
+  // ç®€å•çš„ç½‘ç»œç±»å‹æ£€æµ‹
+  // å®é™…å®ç°éœ€è¦æ›´å¤æ‚çš„ç½‘ç»œæ¥å£æ£€æµ‹
+  Result := 'Ethernet'; // é»˜è®¤è¿”å›ä»¥å¤ªç½‘
 end;
 
 class function TNetworkSimulator.IsIPv6Available: Boolean;
@@ -304,7 +304,7 @@ end;
 
 class function TNetworkSimulator.GetLocalIPv6: string;
 begin
-  // IPv6 µØÖ·»ñÈ¡ĞèÒª¸ü¸´ÔÓµÄÊµÏÖ
+  // IPv6 åœ°å€è·å–éœ€è¦æ›´å¤æ‚çš„å®ç°
   Result := '::1';
 end;
 
@@ -344,7 +344,7 @@ end;
 
 procedure TTestNetworkCompatibility.Test_PrivateIP_Detection;
 begin
-  // ²âÊÔË½ÓĞ IP ¼ì²â
+  // æµ‹è¯•ç§æœ‰ IP æ£€æµ‹
   Assert.IsTrue(IsPrivateIP('192.168.1.1'), '192.168.x.x should be private');
   Assert.IsTrue(IsPrivateIP('10.0.0.1'), '10.x.x.x should be private');
   Assert.IsTrue(IsPrivateIP('172.16.0.1'), '172.16.x.x should be private');
@@ -363,7 +363,7 @@ end;
 
 procedure TTestNetworkCompatibility.Test_ConnectionType_Mapping;
 begin
-  // ²âÊÔÁ¬½ÓÀàĞÍ×Ö·û´®×ª»»
+  // æµ‹è¯•è¿æ¥ç±»å‹å­—ç¬¦ä¸²è½¬æ¢
   Assert.AreEqual('TCP Direct', ConnectionTypeToString(ctTCPDirect));
   Assert.AreEqual('WebRTC', ConnectionTypeToString(ctWebRTC));
   Assert.AreEqual('Syncthing', ConnectionTypeToString(ctSyncthing));
@@ -376,8 +376,8 @@ var
 begin
   Manager := TConnectionManager.Create;
   try
-    // ²âÊÔ¸ßÑÓ³Ù»·¾³ÏÂµÄ³¬Ê±ÉèÖÃ
-    Manager.TCPTimeout := 30000; // 30Ãë³¬Ê±ÓÃÓÚ¸ßÑÓ³ÙÍøÂç
+    // æµ‹è¯•é«˜å»¶è¿Ÿç¯å¢ƒä¸‹çš„è¶…æ—¶è®¾ç½®
+    Manager.TCPTimeout := 30000; // 30ç§’è¶…æ—¶ç”¨äºé«˜å»¶è¿Ÿç½‘ç»œ
     Assert.AreEqual<Integer>(30000, Manager.TCPTimeout, 
       'Should support high latency timeout');
   finally
@@ -392,7 +392,7 @@ var
   Header: TTransferPacketHeader;
   Bytes: TBytes;
 begin
-  // ²âÊÔ°üÍ·×Ö½ÚĞò
+  // æµ‹è¯•åŒ…å¤´å­—èŠ‚åº
   Header.Magic := TRANSFER_MAGIC;
   Header.Version := TRANSFER_PROTOCOL_VERSION;
   Header.PacketType := Ord(tptFileChunk);
@@ -407,7 +407,7 @@ end;
 
 procedure TTestProtocolCompatibility.Test_PacketType_AllValues;
 begin
-  // ²âÊÔËùÓĞ°üÀàĞÍ
+  // æµ‹è¯•æ‰€æœ‰åŒ…ç±»å‹
   Assert.AreEqual('Handshake', PacketTypeToString(tptHandshake));
   Assert.AreEqual('FileHeader', PacketTypeToString(tptFileHeader));
   Assert.AreEqual('FileChunk', PacketTypeToString(tptFileChunk));
@@ -419,7 +419,7 @@ end;
 
 procedure TTestProtocolCompatibility.Test_TransferState_AllValues;
 begin
-  // ²âÊÔËùÓĞ´«Êä×´Ì¬
+  // æµ‹è¯•æ‰€æœ‰ä¼ è¾“çŠ¶æ€
   Assert.AreEqual('Idle', TransferStateToString(tsIdle));
   Assert.AreEqual('Connecting', TransferStateToString(tsConnecting));
   Assert.AreEqual('Transferring', TransferStateToString(tsTransferring));
@@ -434,7 +434,7 @@ var
   Data: TBytes;
   CRC1, CRC2: UInt32;
 begin
-  // ²âÊÔ CRC32 ¼ÆËãµÄÎÈ¶¨ĞÔ
+  // æµ‹è¯• CRC32 è®¡ç®—çš„ç¨³å®šæ€§
   Data := TEncoding.UTF8.GetBytes('Test data for CRC32 stability check');
   
   CRC1 := CalcCRC32(Data);
@@ -442,7 +442,7 @@ begin
   
   Assert.AreEqual(CRC1, CRC2, 'CRC32 should be deterministic');
   
-  // ÒÑÖªÖµ²âÊÔ
+  // å·²çŸ¥å€¼æµ‹è¯•
   Data := TBytes.Create($00, $01, $02, $03);
   CRC1 := CalcCRC32(Data);
   CRC2 := CalcCRC32(Data);
@@ -458,19 +458,19 @@ begin
   ID := GenerateTransferID;
   IDStr := GUIDToString(ID);
   
-  // GUID ¸ñÊ½: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}
+  // GUID æ ¼å¼: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}
   Assert.AreEqual<Integer>(38, Length(IDStr), 'GUID string should be 38 chars');
   Assert.AreEqual('{', IDStr[1], 'GUID should start with {');
   Assert.AreEqual('}', IDStr[38], 'GUID should end with }');
   
-  // ²âÊÔ×Ö½Ú×ª»»
+  // æµ‹è¯•å­—èŠ‚è½¬æ¢
   Bytes := GUIDToTransferID(ID);
   Assert.AreEqual<Integer>(16, Length(Bytes), 'Transfer ID should be 16 bytes');
 end;
 
 procedure TTestProtocolCompatibility.Test_ChunkSize_Boundaries;
 begin
-  // ²âÊÔ·Ö¿é´óĞ¡±ß½ç
+  // æµ‹è¯•åˆ†å—å¤§å°è¾¹ç•Œ
   Assert.AreEqual(UInt32(64 * 1024), DEFAULT_CHUNK_SIZE, 
     'Default chunk size should be 64KB');
   Assert.IsTrue(DEFAULT_CHUNK_SIZE >= 1024, 'Chunk size should be >= 1KB');
@@ -482,7 +482,7 @@ procedure TTestProtocolCompatibility.Test_FileSize_Boundaries;
 var
   FileSize: Int64;
 begin
-  // ²âÊÔ´óÎÄ¼ş´óĞ¡Ö§³Ö
+  // æµ‹è¯•å¤§æ–‡ä»¶å¤§å°æ”¯æŒ
   FileSize := Int64(4) * 1024 * 1024 * 1024; // 4GB
   Assert.AreEqual<Int64>(Int64(4) * 1024 * 1024 * 1024, FileSize, 
     'Should support 4GB+ file size');
@@ -518,7 +518,7 @@ var
   LongDir, LongFile: string;
   I: Integer;
 begin
-  // ´´½¨½Ï³¤µÄÂ·¾¶£¨²»³¬¹ı Windows MAX_PATH£©
+  // åˆ›å»ºè¾ƒé•¿çš„è·¯å¾„ï¼ˆä¸è¶…è¿‡ Windows MAX_PATHï¼‰
   LongDir := FTempDir;
   for I := 1 to 5 do
     LongDir := TPath.Combine(LongDir, 'subdir_' + IntToStr(I));
@@ -535,7 +535,7 @@ procedure TTestFileSystemCompatibility.Test_Unicode_Filename;
 var
   FileName: string;
 begin
-  FileName := TPath.Combine(FTempDir, '§æ§Ñ§Û§İ_§ä§Ö§ã§ä.txt'); // Russian
+  FileName := TPath.Combine(FTempDir, 'Ñ„Ğ°Ğ¹Ğ»_Ñ‚ĞµÑÑ‚.txt'); // Russian
   TFile.WriteAllText(FileName, 'Unicode test');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support Russian filename');
 end;
@@ -544,10 +544,10 @@ procedure TTestFileSystemCompatibility.Test_Chinese_Filename;
 var
   FileName: string;
 begin
-  FileName := TPath.Combine(FTempDir, 'ÖĞÎÄÎÄ¼şÃû²âÊÔ.txt');
-  TFile.WriteAllText(FileName, 'ÖĞÎÄÄÚÈİ');
+  FileName := TPath.Combine(FTempDir, 'ä¸­æ–‡æ–‡ä»¶åæµ‹è¯•.txt');
+  TFile.WriteAllText(FileName, 'ä¸­æ–‡å†…å®¹');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support Chinese filename');
-  Assert.AreEqual('ÖĞÎÄÄÚÈİ', TFile.ReadAllText(FileName), 
+  Assert.AreEqual('ä¸­æ–‡å†…å®¹', TFile.ReadAllText(FileName), 
     'Should preserve Chinese content');
 end;
 
@@ -555,7 +555,7 @@ procedure TTestFileSystemCompatibility.Test_Japanese_Filename;
 var
   FileName: string;
 begin
-  FileName := TPath.Combine(FTempDir, '¥Æ¥¹¥È¥Õ¥¡¥¤¥ë.txt'); // Japanese
+  FileName := TPath.Combine(FTempDir, 'ãƒ†ã‚¹ãƒˆãƒ•ã‚¡ã‚¤ãƒ«.txt'); // Japanese
   TFile.WriteAllText(FileName, 'Japanese content');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support Japanese filename');
 end;
@@ -564,7 +564,7 @@ procedure TTestFileSystemCompatibility.Test_Emoji_Filename;
 var
   FileName: string;
 begin
-  // ×¢Òâ£ºÄ³Ğ©ÎÄ¼şÏµÍ³¿ÉÄÜ²»Ö§³Ö emoji ÎÄ¼şÃû
+  // æ³¨æ„ï¼šæŸäº›æ–‡ä»¶ç³»ç»Ÿå¯èƒ½ä¸æ”¯æŒ emoji æ–‡ä»¶å
   try
     FileName := TPath.Combine(FTempDir, '??test??.txt');
     TFile.WriteAllText(FileName, 'Emoji test');
@@ -579,7 +579,7 @@ procedure TTestFileSystemCompatibility.Test_Special_Characters_Filename;
 var
   FileName: string;
 begin
-  // ²âÊÔÔÊĞíµÄÌØÊâ×Ö·û
+  // æµ‹è¯•å…è®¸çš„ç‰¹æ®Šå­—ç¬¦
   FileName := TPath.Combine(FTempDir, 'test-file_name (1).txt');
   TFile.WriteAllText(FileName, 'test');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support special chars in filename');
@@ -621,17 +621,17 @@ procedure TTestFileSystemCompatibility.Test_Extension_Handling;
 var
   FileName: string;
 begin
-  // ÎŞÀ©Õ¹Ãû
+  // æ— æ‰©å±•å
   FileName := TPath.Combine(FTempDir, 'noextension');
   TFile.WriteAllText(FileName, 'test');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support files without extension');
   
-  // ¶àÀ©Õ¹Ãû
+  // å¤šæ‰©å±•å
   FileName := TPath.Combine(FTempDir, 'file.tar.gz');
   TFile.WriteAllText(FileName, 'test');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support multiple extensions');
   
-  // ½öÀ©Õ¹Ãû
+  // ä»…æ‰©å±•å
   FileName := TPath.Combine(FTempDir, '.ext');
   TFile.WriteAllText(FileName, 'test');
   Assert.IsTrue(TFile.Exists(FileName), 'Should support extension-only names');
@@ -646,7 +646,7 @@ begin
   
   TFile.WriteAllText(File1, 'content1');
   
-  // Windows ÎÄ¼şÏµÍ³´óĞ¡Ğ´²»Ãô¸Ğ
+  // Windows æ–‡ä»¶ç³»ç»Ÿå¤§å°å†™ä¸æ•æ„Ÿ
   {$IFDEF MSWINDOWS}
   Assert.IsTrue(TFile.Exists(File2), 
     'Windows should be case-insensitive');
@@ -678,7 +678,7 @@ var
   Content, ReadContent: string;
 begin
   FileName := TPath.Combine(FTempDir, 'utf8.txt');
-  Content := 'ÖĞÎÄ English ÈÕ±¾ÕZ ???';
+  Content := 'ä¸­æ–‡ English æ—¥æœ¬èª ???';
   
   TFile.WriteAllText(FileName, Content, TEncoding.UTF8);
   ReadContent := TFile.ReadAllText(FileName, TEncoding.UTF8);
@@ -692,7 +692,7 @@ var
   Content, ReadContent: string;
 begin
   FileName := TPath.Combine(FTempDir, 'utf16.txt');
-  Content := 'ÖĞÎÄ English ÈÕ±¾ÕZ';
+  Content := 'ä¸­æ–‡ English æ—¥æœ¬èª';
   
   TFile.WriteAllText(FileName, Content, TEncoding.Unicode);
   ReadContent := TFile.ReadAllText(FileName, TEncoding.Unicode);
@@ -722,7 +722,7 @@ var
 begin
   FileName := TPath.Combine(FTempDir, 'bom.txt');
   
-  // Ğ´Èë´ø BOM µÄ UTF-8
+  // å†™å…¥å¸¦ BOM çš„ UTF-8
   Content := 'Test with BOM';
   Bytes := TEncoding.UTF8.GetPreamble;
   SetLength(Bytes, Length(Bytes) + Length(TEncoding.UTF8.GetBytes(Content)));
@@ -732,7 +732,7 @@ begin
   
   TFile.WriteAllBytes(FileName, Bytes);
   
-  // ¶ÁÈ¡Ó¦¸ÃÄÜÕıÈ·´¦Àí BOM
+  // è¯»å–åº”è¯¥èƒ½æ­£ç¡®å¤„ç† BOM
   Assert.IsTrue(TFile.Exists(FileName), 'BOM file should exist');
 end;
 
@@ -759,7 +759,7 @@ begin
   FileName := TPath.Combine(FTempDir, 'lf.txt');
   Content := 'Line1'#10'Line2'#10'Line3';
   
-  // Ö±½ÓĞ´Èë×Ö½ÚÒÔ±ÜÃâ Delphi ×Ô¶¯×ª»»
+  // ç›´æ¥å†™å…¥å­—èŠ‚ä»¥é¿å… Delphi è‡ªåŠ¨è½¬æ¢
   Bytes := TEncoding.UTF8.GetBytes(Content);
   TFile.WriteAllBytes(FileName, Bytes);
   
@@ -775,7 +775,7 @@ var
 begin
   FileName := TPath.Combine(FTempDir, 'binary.bin');
   
-  // Éú³É°üº¬ËùÓĞ×Ö½ÚÖµµÄÊı¾İ
+  // ç”ŸæˆåŒ…å«æ‰€æœ‰å­—èŠ‚å€¼çš„æ•°æ®
   SetLength(Data, 256);
   for I := 0 to 255 do
     Data[I] := I;
@@ -796,7 +796,7 @@ var
 begin
   FileName := TPath.Combine(FTempDir, 'nullbytes.bin');
   
-  // Êı¾İÖĞ°üº¬¿Õ×Ö½Ú
+  // æ•°æ®ä¸­åŒ…å«ç©ºå­—èŠ‚
   Data := TBytes.Create($00, $01, $00, $02, $00, $03, $00);
   
   TFile.WriteAllBytes(FileName, Data);
@@ -829,11 +829,11 @@ procedure TTestCrossplatformPath.Test_PathSeparator_Normalization;
 var
   Path: string;
 begin
-  // Windows Ê¹ÓÃ·´Ğ±¸Ü
+  // Windows ä½¿ç”¨åæ–œæ 
   Path := 'dir1\dir2\file.txt';
   Assert.IsTrue(Pos('\', Path) > 0, 'Windows path should use backslash');
   
-  // TPath Ó¦¸ÃÄÜÕıÈ·×éºÏÂ·¾¶
+  // TPath åº”è¯¥èƒ½æ­£ç¡®ç»„åˆè·¯å¾„
   Path := TPath.Combine('dir1', 'dir2');
   Assert.IsNotEmpty(Path, 'TPath.Combine should work');
 end;
@@ -844,7 +844,7 @@ var
 begin
   UNCPath := '\\server\share\file.txt';
   Assert.IsTrue(UNCPath.StartsWith('\\'), 'UNC path should start with \\');
-  // UNC Â·¾¶½âÎö
+  // UNC è·¯å¾„è§£æ
   Assert.AreEqual('file.txt', TPath.GetFileName(UNCPath), 
     'Should extract filename from UNC path');
 end;
@@ -856,7 +856,7 @@ begin
   BasePath := 'C:\Users\Test';
   RelPath := '..\Other';
   
-  // TPath ²»Ö±½ÓÖ§³ÖÏà¶ÔÂ·¾¶½âÎö£¬ÕâÀï²âÊÔ»ù±¾¹¦ÄÜ
+  // TPath ä¸ç›´æ¥æ”¯æŒç›¸å¯¹è·¯å¾„è§£æï¼Œè¿™é‡Œæµ‹è¯•åŸºæœ¬åŠŸèƒ½
   FullPath := TPath.Combine(BasePath, 'subdir');
   Assert.IsNotEmpty(FullPath, 'Should combine paths');
 end;
@@ -893,7 +893,7 @@ begin
   LocalTime := Now;
   UTCTime := TTimeZone.Local.ToUniversalTime(LocalTime);
   
-  // UTC ºÍ±¾µØÊ±¼äÓ¦¸ÃÓĞ²îÒì£¨³ı·ÇÔÚ UTC Ê±Çø£©
+  // UTC å’Œæœ¬åœ°æ—¶é—´åº”è¯¥æœ‰å·®å¼‚ï¼ˆé™¤éåœ¨ UTC æ—¶åŒºï¼‰
   Assert.IsTrue(Abs(LocalTime - UTCTime) < 1, 
     'UTC conversion should be within 24 hours');
 end;
@@ -921,8 +921,8 @@ begin
     TFile.WriteAllText(FileName, 'test');
     ReadTime := TFile.GetLastWriteTime(FileName);
     
-    // ÎÄ¼şÊ±¼ä¾«¶ÈÍ¨³£Îª 100ns£¬µ«Êµ¼Ê¿ÉÄÜÓĞ¼¸ÃëµÄ²îÒì
-    Assert.IsTrue(Abs(WriteTime - ReadTime) < 1/86400 * 10, // 10 ÃëÄÚ
+    // æ–‡ä»¶æ—¶é—´ç²¾åº¦é€šå¸¸ä¸º 100nsï¼Œä½†å®é™…å¯èƒ½æœ‰å‡ ç§’çš„å·®å¼‚
+    Assert.IsTrue(Abs(WriteTime - ReadTime) < 1/86400 * 10, // 10 ç§’å†…
       'File time should be close to write time');
   finally
     if TFile.Exists(FileName) then
@@ -940,7 +940,7 @@ begin
   Offset := TZ.GetUtcOffset(Now);
   OffsetHours := Offset.TotalHours;
   
-  // Ê±ÇøÆ«ÒÆÓ¦¸ÃÔÚ -12 µ½ +14 Ğ¡Ê±Ö®¼ä
+  // æ—¶åŒºåç§»åº”è¯¥åœ¨ -12 åˆ° +14 å°æ—¶ä¹‹é—´
   Assert.IsTrue((OffsetHours >= -12) and (OffsetHours <= 14),
     Format('Timezone offset should be valid: %.1f hours', [OffsetHours]));
 end;

@@ -1,4 +1,4 @@
-unit uScanPolicy;
+﻿unit uScanPolicy;
 
 {
   DeepSync.Scan 策略文件 SSOT 模块
@@ -22,23 +22,30 @@ uses
   System.Character;
 
 const
-  DEFAULT_EXCLUDE_COUNT = 15;
-  DEFAULT_EXCLUDES: array[0..14] of string = (
+  DEFAULT_EXCLUDE_COUNT = 22;
+  DEFAULT_EXCLUDES: array[0..21] of string = (
     '.git/',
     '.svn/',
     '.hg/',
     'node_modules/',
+    '__pycache__/',
+    '.pytest_cache/',
+    'pytest-*/',
     '__history/',
     '__recovery/',
     '.worktrees/',
     '.claude/worktrees/',
+    '.claude/',
+    '.idea/',
+    '.vscode/',
+    'build/',
+    'bin/Win64/',
     'Win64/',
     '*.dcu',
     '*.exe',
     '*.dll',
     '*.identcache',
-    '*.dproj.local',
-    'pytest-*/'
+    '*.dproj.local'
   );
 
 type

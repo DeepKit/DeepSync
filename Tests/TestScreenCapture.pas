@@ -1,4 +1,4 @@
-unit TestScreenCapture;
+﻿unit TestScreenCapture;
 
 interface
 
@@ -159,7 +159,7 @@ procedure TTestScreenCapture.Test_CaptureFrame_DeltaFrame_NoDifference;
 var
   Frame1, Frame2: TCaptureFrameData;
 begin
-  // 第一帧是关键�?
+  // 第一帧是关键帧
   Frame1 := FCapture.CaptureFrame;
   Assert.AreEqual(TCaptureFrameType.cftKeyFrame, Frame1.FrameType);
   
@@ -178,7 +178,7 @@ begin
   FCapture.CaptureFrame;
   FCapture.CaptureFrame;
   
-  // 强制下一帧为关键�?
+  // 强制下一帧为关键帧
   FCapture.ForceKeyFrame;
   Frame := FCapture.CaptureFrame;
   

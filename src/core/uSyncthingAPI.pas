@@ -72,6 +72,7 @@ type
     function AddFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
     function RemoveFolderViaConfigXml(const AFolderID: string): Boolean;
     function UpdateFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
+    function SetFolderPausedViaConfigXml(const AFolderID: string; const APaused: Boolean): Boolean;
   public
     function DoGet(const APath: string): string;
     constructor Create(const ABaseURL: string = 'http://127.0.0.1:8384'; const AApiKey: string = '');
@@ -333,9 +334,10 @@ begin
     Exit;
 
   if DispatchOnMainThread then
-    TThread.Queue(Self,
+    TThread.Queue(nil,
       procedure
       begin
+
         if Assigned(ErrorCallback) then
           ErrorCallback(ErrorSender, ErrorMessage);
       end)
@@ -385,7 +387,7 @@ begin
             EventCopy.CopyFrom(Event);
             var QueuedEvent := EventCopy;
 
-            TThread.Queue(Self,
+            TThread.Queue(nil,
               procedure
               var
                 LocalEvent: TSTEvent;
@@ -704,38 +706,36 @@ end;
 
 function TSyncthingAPI.TryAdoptRunningConfiguration: Boolean;
 var
-  CandidateDir: string;
   CandidateKey: string;
   CandidateBaseURL: string;
-  OldConfigPath: string;
   OldApiKey: string;
   OldBaseURL: string;
 begin
   Result := False;
-  OldConfigPath := FConfigPath;
+  // 只在已经指向的配置目录内发现运行时 GUI 地址与密钥。绝不允许把 API
+  // 重定位到无关的 Syncthing 实例（例如用户本机的 %LOCALAPPDATA%\Syncthing）：
+  // 调用方显式指定的 ConfigPath/BaseURL 是契约，抢占有率会导致后续
+  // AddFolder/PauseFolder 全部写进别人的配置，把用户的同步目录改掉。
+  if FConfigPath = '' then
+    Exit;
+
   OldApiKey := FApiKey;
   OldBaseURL := FBaseURL;
 
-  for CandidateDir in GetConfigDirectories do
-  begin
-    if not TryLoadRuntimeConfigFromConfigDir(CandidateDir, CandidateKey, CandidateBaseURL) then
-      Continue;
+  if not TryLoadRuntimeConfigFromConfigDir(FConfigPath, CandidateKey, CandidateBaseURL) then
+    Exit;
 
-    FConfigPath := CandidateDir;
-    FApiKey := CandidateKey;
-    if CandidateBaseURL <> '' then
-      FBaseURL := CandidateBaseURL;
-    try
-      DoRequest('GET', '/rest/system/ping');
-      Exit(True);
-    except
-      // Try the next candidate.
-    end;
+  FApiKey := CandidateKey;
+  if CandidateBaseURL <> '' then
+    FBaseURL := CandidateBaseURL;
+  try
+    DoRequest('GET', '/rest/system/ping');
+    Exit(True);
+  except
+    FApiKey := OldApiKey;
+    FBaseURL := OldBaseURL;
+    Result := False;
   end;
-
-  FConfigPath := OldConfigPath;
-  FApiKey := OldApiKey;
-  FBaseURL := OldBaseURL;
 end;
 
 function TSyncthingAPI.GetConfigFilePath: string;
@@ -754,14 +754,36 @@ begin
   ADoc := nil;
 
   ConfigFile := GetConfigFilePath;
+
+  // 配置目录还是全新的时候必须给出一棵可写的空 <configuration> 文档，
+  // 否则 AddFolderViaConfigXml/UpdateFolderViaConfigXml 会在第一步就退出，
+  // 全新安装环境下第一个远程文件夹永远建不出来。
   if not TFile.Exists(ConfigFile) then
-    Exit(False);
+  begin
+    ADoc := TXMLDocument.Create(nil);
+    try
+      ADoc.Active := True;
+      ADoc.Version := '1.0';
+      ADoc.Encoding := 'UTF-8';
+      ADoc.AddChild('configuration');
+      Result := True;
+    except
+      ADoc := nil;
+      Result := False;
+    end;
+    Exit;
+  end;
 
   try
     ADoc := TXMLDocument.Create(nil);
     ADoc.Active := True;
     ADoc.LoadFromFile(ConfigFile);
-    Result := Assigned(ADoc.DocumentElement);
+    if not Assigned(ADoc.DocumentElement) then
+    begin
+      ADoc := nil;
+      Exit(False);
+    end;
+    Result := True;
   except
     ADoc := nil;
     Result := False;
@@ -1037,6 +1059,29 @@ begin
   Result := SaveConfigXml(Doc);
 end;
 
+// 暂停/恢复的 config.xml 兜底。PauseFolder/ResumeFolder 只会在运行时的 FFolders
+// 里找文件夹，而 AddFolder 失败回退到 config.xml 写入时运行时根本没有这个文件夹
+// （例如文件夹引用了 syncthing 还不认识的远端设备，REST 会整包拒绝），
+// 此时暂停会被静默丢弃，而调用方 StopRemoteTask 仍然上报"已暂停"。
+function TSyncthingAPI.SetFolderPausedViaConfigXml(const AFolderID: string;
+  const APaused: Boolean): Boolean;
+var
+  Doc: IXMLDocument;
+  Root, FolderNode: IXMLNode;
+begin
+  Result := False;
+  if not LoadConfigXml(Doc) then
+    Exit(False);
+
+  Root := Doc.DocumentElement;
+  FolderNode := FindFolderNode(Root, AFolderID);
+  if not Assigned(FolderNode) then
+    Exit(False);
+
+  FolderNode.Attributes['paused'] := LowerCase(BoolToStr(APaused, True));
+  Result := SaveConfigXml(Doc);
+end;
+
 function TSyncthingAPI.DoRequest(const AMethod, APath: string; const ABody: string): string;
 var
   Response: IHTTPResponse;
@@ -1295,7 +1340,9 @@ var
 begin
   Result := False;
 
-  if (FConfigPath <> '') and TFile.Exists(GetConfigFilePath) then
+  // 已指定 ConfigPath 时只认这个目录：取不到密钥就明确失败，
+  // 不能顺手把 FConfigPath 改到别的实例上去（见 TryAdoptRunningConfiguration）。
+  if FConfigPath <> '' then
   begin
     if TryLoadApiKeyFromConfigDir(FConfigPath, CandidateKey) then
     begin
@@ -1712,7 +1759,9 @@ begin
     end;
   end;
   if Assigned(TargetFolder) then
-    Result := UpdateFolder(TargetFolder);
+    Result := UpdateFolder(TargetFolder)
+  else
+    Result := SetFolderPausedViaConfigXml(AFolderID, True);
 end;
 
 function TSyncthingAPI.ResumeFolder(const AFolderID: string): Boolean;
@@ -1756,7 +1805,9 @@ begin
     end;
   end;
   if Assigned(TargetFolder) then
-    Result := UpdateFolder(TargetFolder);
+    Result := UpdateFolder(TargetFolder)
+  else
+    Result := SetFolderPausedViaConfigXml(AFolderID, False);
 end;
 
 procedure TSyncthingAPI.StartEventListener;

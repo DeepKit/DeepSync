@@ -1,4 +1,4 @@
-program BuildRunner;
+﻿program BuildRunner;
 
 {$APPTYPE CONSOLE}
 

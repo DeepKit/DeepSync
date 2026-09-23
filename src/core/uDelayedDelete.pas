@@ -64,6 +64,9 @@ type
     /// <summary>从数据库获取未清理的回收项</summary>
     class function GetPendingRecycleItems(TaskID: Integer; AConnection: TFDConnection): TArray<TRecycleItem>;
     
+    /// <summary>物理清理已标记为软删除且超过保留期的数据库记录</summary>
+    class function PurgeExpiredRecords(AConnection: TFDConnection; RetentionDays: Integer = 30): Integer;
+    
     /// <summary>计算文件哈希值（用于元数据）</summary>
     class function ComputeFileHash(const FilePath: string): string;
   end;
@@ -231,9 +234,32 @@ begin
     
     // 清理空目录
     CleanupEmptyDirs(RecyclePath);
+
+    // 物理清理已软删除且超过保留期的数据库记录 (Defect D5)
+    if Assigned(AConnection) then
+      PurgeExpiredRecords(AConnection, RetentionDays);
   except
     on E: Exception do
       ExceptionHandler.Handle(E, 'DelayedDelete.CleanupExpired:' + BasePath);
+  end;
+end;
+
+class function TDelayedDeleteManager.PurgeExpiredRecords(AConnection: TFDConnection; RetentionDays: Integer = 30): Integer;
+var
+  CutoffDate: TDateTime;
+  CutoffStr: string;
+begin
+  Result := 0;
+  if not Assigned(AConnection) then Exit;
+  try
+    CutoffDate := IncDay(Now, -RetentionDays);
+    CutoffStr := FormatDateTime('yyyy-mm-dd hh:nn:ss', CutoffDate);
+    Result := AConnection.ExecSQL(
+      'DELETE FROM recycle_items WHERE is_purged = 1 AND scheduled_purge < :cutoff',
+      [CutoffStr]);
+  except
+    on E: Exception do
+      ExceptionHandler.Handle(E, 'DelayedDelete.PurgeExpiredRecords');
   end;
 end;
 

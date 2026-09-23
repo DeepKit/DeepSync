@@ -1,4 +1,4 @@
-program DeepSyncScanTests;
+﻿program DeepSyncScanTests;
 
 {
   DeepSync.Scan CLI 逻辑层 DUnitX runner — 仅链 uScanCli + TestScanCli,

@@ -1,4 +1,4 @@
-unit TestScanOnlyMerge;
+﻿unit TestScanOnlyMerge;
 
 {*******************************************************************************
   DeepSync - 缺陷F 流式归并比对 正确性契约测试

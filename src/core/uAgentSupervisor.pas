@@ -254,6 +254,8 @@ begin
   Result.AddPair('syncDirection', TJSONNumber.Create(AData.SyncDirection));
   Result.AddPair('fileCategory', TJSONNumber.Create(AData.FileCategory));
   Result.AddPair('enabled', TJSONBool.Create(AData.Enabled));
+  Result.AddPair('filterRules', AData.FilterRules);
+  Result.AddPair('useDefaultExcludes', TJSONBool.Create(AData.UseDefaultExcludes));
 end;
 
 function BuildRemoteTaskPayload(const AData: TRemoteTaskData;
@@ -950,6 +952,8 @@ begin
         LocalData.SyncDirection := AItem.GetValue<Integer>('syncDirection', 0);
         LocalData.FileCategory := AItem.GetValue<Integer>('fileCategory', 0);
         LocalData.Enabled := ATask.Enabled;
+        LocalData.FilterRules := TOmniIPC.GetString(AItem, 'filterRules', '');
+        LocalData.UseDefaultExcludes := AItem.GetValue<Boolean>('useDefaultExcludes', True);
         ATask.LocalTaskData := LocalData;
       end;
     ottRemote:

@@ -95,6 +95,32 @@ root.txt
 *.corrupted
 *.corrupted_*
 *.backup
+*.backup.*
 autofix-output/
 test_payment_qr.png
 payment_test_qr.png
+
+# 一次性构建脚手架 / 环境探测残留 (never track)
+37.0(Delphi
+_build*.bat
+_build*.cmd
+_build*.txt
+_build*.props
+._build.bat
+.build*.bat
+_boa.txt
+_cb.bat
+_check_env.bat
+_run_build.bat
+dsbuild_tmp.bat
+_build_temp.ps1
+start-with-syncthing.bat
+Release
+
+# AI 工具本地状态 (never track)
+.ai-workbench/
+.bgor/
+.claude/
+
+# 根目录中文交接台账, 已归档至 docs/ (任务 #5)
+tasks.md

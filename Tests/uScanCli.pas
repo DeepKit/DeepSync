@@ -1,4 +1,4 @@
-unit uScanCli;
+﻿unit uScanCli;
 
 {
   DeepSync.Scan.exe CLI 逻辑层

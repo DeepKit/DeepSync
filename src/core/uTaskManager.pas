@@ -246,6 +246,7 @@ uses
   uConflictResolveForm,
   uStoragePaths;
 
+
 const
   DATA_SUBDIR = 'data';
 
@@ -2001,6 +2002,8 @@ begin
       Task.FLocalTaskData.SyncDirection := Integer(DbTask.SyncDirection);
       Task.FLocalTaskData.FileCategory := Integer(DbTask.FileType);
       Task.FLocalTaskData.Enabled := Task.FEnabled;
+      Task.FLocalTaskData.FilterRules := DbTask.FilterRules;
+      Task.FLocalTaskData.UseDefaultExcludes := DbTask.UseDefaultExcludes;
 
       if Assigned(FindDuplicateLocalTask(Task.LocalTaskData)) then
         Task.Free
@@ -2402,7 +2405,8 @@ begin
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
   DbTask.IsEnabled := NormData.Enabled;
   DbTask.AutoResume := NormData.Enabled and (NormData.SyncMode = 1);
-  DbTask.FilterRules := '';
+  DbTask.FilterRules := NormData.FilterRules;
+  DbTask.UseDefaultExcludes := NormData.UseDefaultExcludes;
   DbTask.PresetID := 0;
   DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
   DbTask.UseHashComparison := False;
@@ -2465,7 +2469,11 @@ begin
 
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
-  
+
+  // 调用方未携带排除规则时沿用存量值：DB 只走这条更新路径，空串写库等于清空用户配置
+  if NormData.FilterRules = '' then
+    NormData.FilterRules := Task.FLocalTaskData.FilterRules;
+
   // 检查路径嵌套
   if IsPathNested(NormData.SourcePath, NormData.TargetPath) then
   begin
@@ -2504,7 +2512,8 @@ begin
   DbTask.ConflictStrategy := uSyncDatabase.csSourcePriority;
   DbTask.IsEnabled := NormData.Enabled;
   DbTask.AutoResume := Task.AutoResume;
-  DbTask.FilterRules := '';
+  DbTask.FilterRules := NormData.FilterRules;
+  DbTask.UseDefaultExcludes := NormData.UseDefaultExcludes;
   DbTask.PresetID := 0;
   DbTask.FileType := uSyncDatabase.TFileCategory(NormData.FileCategory);
   DbTask.UseHashComparison := False;
@@ -2709,11 +2718,19 @@ begin
           EngineTask.LogIntervalFiles := EffectiveLogInterval;
           EngineTask.RealtimeIntervalMs := Defaults.RealtimeIntervalMs;
           
-          // 设置文件类型过滤规则
-          var IgnoreRules := GetFileCategoryIgnore(TaskFileCategory);
-          if IgnoreRules <> '' then
-            EngineTask.IgnoreRulesText := IgnoreRules;
-          
+          // 用户自定义排除规则 + 文件类型内置规则, 缺一不可
+          // (否则 UI 配的 filter_rules 只落库不生效 — 缺陷C/D/E/WO-0274-D4 闭环)
+          EngineTask.IgnoreRulesText := Task.LocalTaskData.FilterRules;
+          var CategoryIgnore := GetFileCategoryIgnore(TaskFileCategory);
+          if CategoryIgnore <> '' then
+          begin
+            if EngineTask.IgnoreRulesText <> '' then
+              EngineTask.IgnoreRulesText := EngineTask.IgnoreRulesText + #10 + CategoryIgnore
+            else
+              EngineTask.IgnoreRulesText := CategoryIgnore;
+          end;
+          EngineTask.UseDefaultExcludes := Task.LocalTaskData.UseDefaultExcludes;
+
           // 设置取消令牌供引擎检查
           EngineTask.CancelEvent := CancelEvent;
           
@@ -3323,6 +3340,7 @@ begin
       Exit;
     end;
 
+    // GetFolders 返回的是 TSyncthingAPI 内部的 FFolders 列表，所有权归 API，不能释放。
     ExistingFolders := FSyncthingAPI.GetFolders;
     ExistingFolder := nil;
     for Folder in ExistingFolders do

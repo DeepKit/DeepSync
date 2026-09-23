@@ -1,4 +1,4 @@
-unit TestAsyncLogger;
+﻿unit TestAsyncLogger;
 
 interface
 
@@ -40,7 +40,10 @@ type
     
     [Test]
     procedure Test_ConcurrentLogging;
-    
+
+    [Test]
+    procedure Test_ConsecutiveDuplicates_AreSuppressed;
+
     [Test]
     procedure Test_LogFormat_ContainsTimestamp;
     
@@ -72,6 +75,9 @@ begin
   L.Targets := [ltFile, ltMemory];
   L.MinLevel := llDebug;
   L.AsyncEnabled := False;
+  // 本夹具要验证"并发写不丢条目"，而 D3 的连续重复抑制会把完全相同的消息
+  // 折叠成 2 条 + 1 条汇总。抑制行为由 Test_ConsecutiveDuplicates_AreSuppressed 覆盖。
+  L.SuppressConsecutiveDuplicates := False;
   L.ClearMemoryLog;
   L.SetLogFile(FLogFile);
 end;
@@ -87,6 +93,7 @@ begin
     L.CloseLogFile;
     L.Targets := [ltDebugOutput];
     L.AsyncEnabled := True;
+    L.SuppressConsecutiveDuplicates := True;
     L.ClearMemoryLog;
   except
   end;
@@ -177,7 +184,8 @@ var
   I: Integer;
   Entries: TArray<TLogEntry>;
 begin
-  // 启动 5 个并发任务，每个写入 20 条日�?  for I := 0 to 4 do
+  // 启动 5 个并发任务，每个写入 20 条日志
+  for I := 0 to 4 do
   begin
     Threads[I] := TThread.CreateAnonymousThread(
       procedure
@@ -191,7 +199,8 @@ begin
     Threads[I].Start;
   end;
   
-  // 等待所有线程完�?  for I := 0 to High(Threads) do
+  // 等待所有线程完成
+  for I := 0 to High(Threads) do
   begin
     Threads[I].WaitFor;
     Threads[I].Free;
@@ -201,6 +210,33 @@ begin
   Assert.IsTrue(TFile.Exists(FLogFile), 'Log file should exist after concurrent writes');
   Assert.AreEqual(100, Integer(Length(Entries)), 'Concurrent logging should produce 100 entries');
   Assert.AreEqual('Concurrent log entry', Entries[High(Entries)].Message);
+end;
+
+procedure TTestAsyncLogger.Test_ConsecutiveDuplicates_AreSuppressed;
+var
+  L: TLogger;
+  I: Integer;
+  Entries: TArray<TLogEntry>;
+begin
+  // D3：连续重复消息保留前 2 条，其余折叠成 1 条汇总
+  L := Logger;
+  L.SuppressConsecutiveDuplicates := True;
+  try
+    L.ClearMemoryLog;
+    for I := 1 to 5 do
+      L.LogInfo('Dup', 'Same message');
+    Entries := GetEntries;
+
+    Assert.AreEqual(3, Integer(Length(Entries)),
+      'Five identical consecutive messages should collapse to 2 entries plus a summary');
+    Assert.AreEqual('Same message', Entries[0].Message);
+    Assert.AreEqual('Same message', Entries[1].Message);
+    Assert.IsTrue(Entries[2].Message.Contains('Suppressed'),
+      'Third entry should be the duplicate-suppression summary');
+  finally
+    L.SuppressConsecutiveDuplicates := False;
+    L.ClearMemoryLog;
+  end;
 end;
 
 procedure TTestAsyncLogger.Test_LogFormat_ContainsTimestamp;

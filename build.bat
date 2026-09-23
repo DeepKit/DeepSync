@@ -4,6 +4,10 @@ REM Usage: build.bat [Debug|Release] [Win32|Win64]
 REM Default: Release Win64
 
 call "%~dp0..\scripts\env\delphi-13.1.bat"
+if "%BDS%"=="" (
+    echo [BUILD] FATAL: BDS is empty - env script did not run. Refusing to build to avoid a false pass.
+    exit /b 1
+)
 
 setlocal enabledelayedexpansion
 
@@ -12,6 +16,23 @@ set PLATFORM=%~2
 
 if "%CONFIG%"=="" set CONFIG=Release
 if "%PLATFORM%"=="" set PLATFORM=Win64
+
+REM rsvars.bat uses `call` without propagating a failure code, so a wrong BDS path
+REM fails silently and msbuild then resolves from the system PATH -> false pass.
+if not exist "%BDS%\bin\dcc32.exe" (
+    echo [BUILD] FATAL: dcc32.exe not found under BDS="%BDS%".
+    echo [BUILD] Expected the canonical env at ..\scripts\env\delphi-13.1.bat (BDS 37.0^).
+    echo [BUILD] A stale script pointing at a missing Studio install (e.g. 23.0/12.0^) produces a FALSE pass - fix the env, not this script.
+    exit /b 1
+)
+
+for /f "usebackq tokens=*" %%i in (`where dcc32 2^>nul`) do set DCC32_ON_PATH=%%i
+if not defined DCC32_ON_PATH (
+    echo [BUILD] FATAL: dcc32.exe not on PATH after rsvars - the environment is not usable.
+    exit /b 1
+)
+
+echo [BUILD] dcc32 resolved: %DCC32_ON_PATH%
 
 echo Building DeepSync - Configuration: %CONFIG%, Platform: %PLATFORM%
 

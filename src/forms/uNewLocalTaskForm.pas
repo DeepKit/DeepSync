@@ -10,7 +10,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
-  uAppTheme;
+  uAppTheme, uFilterRulesForm;
 
 type
   TLocalTaskData = record
@@ -21,6 +21,8 @@ type
     SyncDirection: Integer; // 0=单向备份, 1=单向反向, 2=双向同步
     FileCategory: Integer;  // 0=自定义, 1=图片, 2=音乐, 3=视频, 4=文档, 5=代码
     Enabled: Boolean;
+    FilterRules: string;      // 用户自定义排除规则 (分号/换行分隔)
+    UseDefaultExcludes: Boolean; // 是否启用出厂排除规则集 (默认 True)
   end;
 
   TNewLocalTaskForm = class(TForm)
@@ -50,6 +52,13 @@ type
     LblDeleteBehavior: TLabel;
     LblFileCategory: TLabel;
     ComboFileCategory: TComboBox;
+    LblFilterRules: TLabel;
+    LblFilterRulesHint: TLabel;
+    EditFilterRules: TEdit;
+    BtnFilterRules: TRectangle;
+    LblBtnFilterRules: TLabel;
+    ChkUseDefaultExcludes: TCheckBox;
+    LblUseDefaultExcludesHint: TLabel;
     LayoutButtons: TLayout;
     BtnCancel: TRectangle;
     LblBtnCancel: TLabel;
@@ -69,6 +78,9 @@ type
     procedure InitializeUI;
     procedure CreateDynamicControls;
     procedure ComboSyncDirectionChange(Sender: TObject);
+    procedure BtnFilterRulesClick(Sender: TObject);
+    procedure ChkUseDefaultExcludesChange(Sender: TObject);
+    function FilterSummary(const ARules: string): string;
     function ValidateInput: Boolean;
     procedure HandleTitleMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Single);
@@ -199,16 +211,79 @@ begin
   LblDeleteBehavior.Height := 16;
   LblDeleteBehavior.StyledSettings := [];
   
+  // 排除规则标签
+  LblFilterRules := TLabel.Create(Self);
+  LblFilterRules.Parent := RectPanel;
+  LblFilterRules.Position.X := ComboSyncDirection.Position.X;
+  LblFilterRules.Position.Y := LblDeleteBehavior.Position.Y + 20;
+  LblFilterRules.Width := 80;
+  LblFilterRules.Height := 20;
+  LblFilterRules.Text := T('LocalTask.FilterRulesLabel');
+  LblFilterRules.StyledSettings := [];
+
+  // 排除规则输入框（展示当前规则；点击右侧按钮打开规则编辑器）
+  EditFilterRules := TEdit.Create(Self);
+  EditFilterRules.Parent := RectPanel;
+  EditFilterRules.Position.X := ComboSyncDirection.Position.X;
+  EditFilterRules.Position.Y := LblFilterRules.Position.Y + 24;
+  EditFilterRules.Width := 290;
+  EditFilterRules.Height := 30;
+  EditFilterRules.TextPrompt := T('LocalTask.FilterRulesPrompt');
+  EditFilterRules.ReadOnly := True;
+
+  BtnFilterRules := TRectangle.Create(Self);
+  BtnFilterRules.Parent := RectPanel;
+  BtnFilterRules.Position.X := EditFilterRules.Position.X + EditFilterRules.Width + 10;
+  BtnFilterRules.Position.Y := EditFilterRules.Position.Y;
+  BtnFilterRules.Width := 60;
+  BtnFilterRules.Height := 30;
+  BtnFilterRules.OnClick := BtnFilterRulesClick;
+
+  LblBtnFilterRules := TLabel.Create(Self);
+  LblBtnFilterRules.Parent := BtnFilterRules;
+  LblBtnFilterRules.Align := TAlignLayout.Client;
+  LblBtnFilterRules.Text := T('LocalTask.FilterRulesEdit');
+  LblBtnFilterRules.StyledSettings := [];
+  LblBtnFilterRules.HitTest := False;
+
+  // 排除规则说明（告知用户当前会排除什么）
+  LblFilterRulesHint := TLabel.Create(Self);
+  LblFilterRulesHint.Parent := RectPanel;
+  LblFilterRulesHint.Position.X := ComboSyncDirection.Position.X;
+  LblFilterRulesHint.Position.Y := EditFilterRules.Position.Y + EditFilterRules.Height + 2;
+  LblFilterRulesHint.Width := 350;
+  LblFilterRulesHint.Height := 16;
+  LblFilterRulesHint.StyledSettings := [];
+
+  // 出厂排除规则开关
+  ChkUseDefaultExcludes := TCheckBox.Create(Self);
+  ChkUseDefaultExcludes.Parent := RectPanel;
+  ChkUseDefaultExcludes.Position.X := ComboSyncDirection.Position.X;
+  ChkUseDefaultExcludes.Position.Y := LblFilterRulesHint.Position.Y + 18;
+  ChkUseDefaultExcludes.Width := 120;
+  ChkUseDefaultExcludes.Height := 22;
+  ChkUseDefaultExcludes.Text := T('LocalTask.UseDefaultExcludes');
+  ChkUseDefaultExcludes.IsChecked := True;
+  ChkUseDefaultExcludes.OnChange := ChkUseDefaultExcludesChange;
+
+  LblUseDefaultExcludesHint := TLabel.Create(Self);
+  LblUseDefaultExcludesHint.Parent := RectPanel;
+  LblUseDefaultExcludesHint.Position.X := ComboSyncDirection.Position.X;
+  LblUseDefaultExcludesHint.Position.Y := ChkUseDefaultExcludes.Position.Y + 24;
+  LblUseDefaultExcludesHint.Width := 350;
+  LblUseDefaultExcludesHint.Height := 16;
+  LblUseDefaultExcludesHint.StyledSettings := [];
+
   // 调整文件类型位置
-  LblFileCategory.Position.Y := LblFileCategory.Position.Y + 85;
-  ComboFileCategory.Position.Y := ComboFileCategory.Position.Y + 85;
-  
+  LblFileCategory.Position.Y := LblFileCategory.Position.Y + 165;
+  ComboFileCategory.Position.Y := ComboFileCategory.Position.Y + 165;
+
   // 调整按钮区域位置
-  LayoutButtons.Position.Y := LayoutButtons.Position.Y + 85;
-  
+  LayoutButtons.Position.Y := LayoutButtons.Position.Y + 165;
+
   // 调整面板高度
-  RectPanel.Height := RectPanel.Height + 85;
-  LayoutContent.Height := LayoutContent.Height + 85;
+  RectPanel.Height := RectPanel.Height + 165;
+  LayoutContent.Height := LayoutContent.Height + 165;
 
   // 同步扩展内容后，宿主窗体也要跟着增高，否则底部边框会被裁掉。
   if ClientHeight < Round(LayoutContent.Height + 56) then
@@ -230,6 +305,38 @@ begin
       LblSyncDirectionHint.Text := T('LocalTask.DirectionHintTwoWay');
       LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorTwoWay');
     end;
+  end;
+end;
+
+function TNewLocalTaskForm.FilterSummary(const ARules: string): string;
+begin
+  if StringReplace(ARules, ';', '', [rfReplaceAll]).Trim() <> '' then
+    Result := T('LocalTask.FilterRulesAppliedFmt') + ': ' + ARules
+  else
+    Result := T('LocalTask.FilterRulesAppliedEmpty');
+end;
+
+procedure TNewLocalTaskForm.BtnFilterRulesClick(Sender: TObject);
+var
+  Rules: string;
+begin
+  Rules := EditFilterRules.Text;
+  if ShowFilterRulesDialog(Rules) then
+  begin
+    EditFilterRules.Text := Rules;
+    LblFilterRulesHint.Text := LblFilterRulesHint.Text + #13#10 + T('LocalTask.FilterRulesRestartRequired');
+  end;
+end;
+
+procedure TNewLocalTaskForm.ChkUseDefaultExcludesChange(Sender: TObject);
+begin
+  if Assigned(ChkUseDefaultExcludes) then
+  begin
+    if ChkUseDefaultExcludes.IsChecked and (LblUseDefaultExcludesHint <> nil) then
+      LblUseDefaultExcludesHint.Text := T('LocalTask.UseDefaultExcludesHintOn')
+    else if LblUseDefaultExcludesHint <> nil then
+      LblUseDefaultExcludesHint.Text := T('LocalTask.UseDefaultExcludesHintOff');
+    LblFilterRulesHint.Text := FilterSummary(EditFilterRules.Text);
   end;
 end;
 
@@ -355,7 +462,11 @@ begin
   ComboSyncDirection.ItemIndex := AData.SyncDirection;
   ComboFileCategory.ItemIndex := AData.FileCategory;
   ComboSyncDirectionChange(nil); // 更新说明
-  
+
+  EditFilterRules.Text := AData.FilterRules;
+  ChkUseDefaultExcludes.IsChecked := AData.UseDefaultExcludes;
+  ChkUseDefaultExcludesChange(nil); // 更新说明
+
   LblTitle.Text := T('LocalTask.TitleEdit');
   LblBtnCreate.Text := T('LocalTask.SaveChanges');
 end;
@@ -468,6 +579,8 @@ begin
     FTaskData.SyncDirection := ComboSyncDirection.ItemIndex;
     FTaskData.FileCategory := ComboFileCategory.ItemIndex;
     FTaskData.Enabled := True;
+    FTaskData.FilterRules := EditFilterRules.Text;
+    FTaskData.UseDefaultExcludes := ChkUseDefaultExcludes.IsChecked;
     
     ModalResult := mrOk;
   end;

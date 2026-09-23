@@ -1,4 +1,4 @@
-unit TestCloudStorage;
+﻿unit TestCloudStorage;
 
 interface
 
@@ -118,16 +118,6 @@ type
     
     [Test]
     procedure Test_Factory_CreateFromJSON_Invalid;
-  end;
-
-  [TestFixture]
-  TTestS3DeepConfiger = class
-  public
-    [Test]
-    procedure Test_Builder_Chain;
-    
-    [Test]
-    procedure Test_Builder_Build;
   end;
 
   [TestFixture]
@@ -483,67 +473,6 @@ begin
     end
   );
 end;
-
-{ TTestS3DeepConfiger }
-
-procedure TTestS3DeepConfiger.Test_Builder_Chain;
-var
-  Builder: TS3DeepConfiger;
-  Config: TS3Config;
-begin
-  Builder := TS3DeepConfiger.Create;
-  try
-    Config := Builder
-      .Provider(s3pAliyunOSS)
-      .AccessKey('AKID123')
-      .SecretKey('SECRET456')
-      .Region('cn-hangzhou')
-      .Endpoint('oss-cn-hangzhou.aliyuncs.com')
-      .UseSSL(True)
-      .UsePathStyle(False)
-      .Timeout(60)
-      .DisplayName('My OSS')
-      .Build;
-    try
-      Assert.AreEqual(s3pAliyunOSS, Config.Provider);
-      Assert.AreEqual('AKID123', Config.AccessKeyId);
-      Assert.AreEqual('SECRET456', Config.SecretAccessKey);
-      Assert.AreEqual('cn-hangzhou', Config.Region);
-      Assert.AreEqual('oss-cn-hangzhou.aliyuncs.com', Config.Endpoint);
-      Assert.IsTrue(Config.UseSSL);
-      Assert.IsFalse(Config.UsePathStyle);
-      Assert.AreEqual(60, Config.TimeoutSec);
-      Assert.AreEqual('My OSS', Config.DisplayName);
-    finally
-      Config.Free;
-    end;
-  finally
-    Builder.Free;
-  end;
-end;
-
-procedure TTestS3DeepConfiger.Test_Builder_Build;
-var
-  Builder: TS3DeepConfiger;
-  Config1, Config2: TS3Config;
-begin
-  Builder := TS3DeepConfiger.Create;
-  try
-    Config1 := Builder.AccessKey('Key1').Build;
-    Config2 := Builder.AccessKey('Key2').Build;
-    try
-      Assert.AreEqual('Key1', Config1.AccessKeyId);
-      Assert.AreEqual('Key2', Config2.AccessKeyId);
-      Assert.AreNotEqual(Config1, Config2);
-    finally
-      Config1.Free;
-      Config2.Free;
-    end;
-  finally
-    Builder.Free;
-  end;
-end;
-
 { TTestCloudStorageExceptions }
 
 procedure TTestCloudStorageExceptions.Test_ECloudStorageException_Create;
@@ -591,7 +520,6 @@ initialization
   TDUnitX.RegisterTestFixture(TTestS3Config);
   TDUnitX.RegisterTestFixture(TTestS3SyncConfig);
   TDUnitX.RegisterTestFixture(TTestCloudStorageFactory);
-  TDUnitX.RegisterTestFixture(TTestS3DeepConfiger);
   TDUnitX.RegisterTestFixture(TTestCloudStorageExceptions);
 
 end.

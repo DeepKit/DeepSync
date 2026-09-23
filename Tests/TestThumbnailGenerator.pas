@@ -1,4 +1,4 @@
-unit TestThumbnailGenerator;
+﻿unit TestThumbnailGenerator;
 
 {*******************************************************************************
   DeepSync - Thumbnail Generator Unit Tests
@@ -97,7 +97,8 @@ end;
 procedure TTestThumbnailGenerator.TearDown;
 begin
   FreeAndNil(FGenerator);
-  // 给工作线程时间完全退�?  Sleep(50);
+  // 给工作线程时间完全退出
+  Sleep(50);
   if TDirectory.Exists(FTestDir) then
   try
     TDirectory.Delete(FTestDir, True);

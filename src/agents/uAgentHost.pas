@@ -702,6 +702,9 @@ begin
         Result.AddPair('syncMode', TJSONNumber.Create(ATask.LocalTaskData.SyncMode));
         Result.AddPair('syncDirection', TJSONNumber.Create(ATask.LocalTaskData.SyncDirection));
         Result.AddPair('fileCategory', TJSONNumber.Create(ATask.LocalTaskData.FileCategory));
+        Result.AddPair('filterRules', ATask.LocalTaskData.FilterRules);
+        Result.AddPair('useDefaultExcludes',
+          TJSONBool.Create(ATask.LocalTaskData.UseDefaultExcludes));
       end;
     ottRemote:
       begin
@@ -920,6 +923,8 @@ begin
   AData.SyncDirection := APayload.GetValue<Integer>('syncDirection', 0);
   AData.FileCategory := APayload.GetValue<Integer>('fileCategory', 0);
   AData.Enabled := APayload.GetValue<Boolean>('enabled', True);
+  AData.FilterRules := TOmniIPC.GetString(APayload, 'filterRules', '');
+  AData.UseDefaultExcludes := APayload.GetValue<Boolean>('useDefaultExcludes', True);
   Result := True;
 end;
 

@@ -1,4 +1,4 @@
-program DeepSyncFileStateTests;
+﻿program DeepSyncFileStateTests;
 
 {
   DeepSync 缺陷F 流式比对 — DB 层契约 DUnitX runner。

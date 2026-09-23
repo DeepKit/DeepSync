@@ -1,13 +1,18 @@
 @echo off
 setlocal
 
-REM Setup environment
-call "D:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+REM Canonical env (BDS 37.0). The old Studio\23.0 path no longer exists and
+REM rsvars.bat swallows the failure, which used to cause false "builds".
+call "%~dp0..\scripts\env\delphi-13.1.bat"
+if not exist "%BDS%\bin\dcc64.exe" (
+    echo [TEST] FATAL: BDS="%BDS%" has no dcc64.exe - refusing to continue.
+    exit /b 1
+)
 
 REM Build Tests
 cd /d "D:\_Progs\02Business\DeepSync\Tests"
 
-set UNIT_PATHS=D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\frames;D:\_Progs\02Business\DeepSync\src\forms;D:\_Progs\02Business\DeepBase\Core;D:\_Progs\02Business\DeepBase\FMX
+set UNIT_PATHS=D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\frames;D:\_Progs\02Business\DeepSync\src\forms;D:\_Progs\02Business\DeepBase\Core;D:\_Progs\02Business\DeepBase\FMX;D:\_Progs\02Business\DeepBase\Features;D:\_Progs\02Business\DeepBase\Persistence;D:\_Progs\02Business\DeepBase\CloudServices;D:\_Progs\02Business\DeepBase\Libs;D:\_Progs\02Business\DeepBase\include
 
 echo Building DeepSyncTests...
 dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"..\bin\Win64\Debug" -N0"..\bin\Win64\Debug" -DDEBUG DeepSyncTests.dpr

@@ -1,4 +1,4 @@
-unit uSyncEngine;
+﻿unit uSyncEngine;
 
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
@@ -11,7 +11,7 @@ uses
   System.Threading,
   Winapi.Windows, DeepBase.Config, DeepBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
-  uFileHasher, uFileCopyUtils, uStoragePaths;
+  uFileHasher, uFileCopyUtils, uStoragePaths, uScanPolicy;
 
 const
   // Sync constants
@@ -102,6 +102,7 @@ type
     FWatchMode: uFileSystemWatcher.TWatchMode;
     // Ignore rules (comma/semicolon separated masks)
     FIgnoreRulesText: string;
+    FUseDefaultExcludes: Boolean;
     FIgnoreMasks: TArray<string>;
     FIncludeMasks: TArray<string>;
     FIgnoreRegexList: TList<TRegEx>;
@@ -141,7 +142,6 @@ type
     procedure ExecuteIncremental(const Changes: TArray<TFileChange>);
     function BuildAutomaticIgnorePatterns: TArray<string>;
     function ShouldIgnore(const APath: string): Boolean;
-    procedure ParseIgnoreRules;
     procedure SaveToDatabase;
     procedure LoadFromDatabase;
     procedure SyncOneDirection(const FromPath, ToPath: string; var Success: Boolean; var ErrMsg: string; var Info: TSyncProgress; var FilesProcessed: Integer);
@@ -171,6 +171,7 @@ type
     procedure Resume; virtual;
     procedure Save;
     procedure Load;
+    procedure ParseIgnoreRules;
     { ScanOnly — 只扫描不传输 (规格 deepsync-scan-cli-spec.md §4.1, 决策 B 2026-07-23)
       加载上次 file_states 快照基线 → 枚举 FSourcePath → 比对当前 size/mtime(或 hash)
       → 收集 added/modified/deleted → 写回新快照 → 经 ACallback 输出。
@@ -198,6 +199,7 @@ type
     property RealtimeRecursive: Boolean read FRealtimeRecursive write FRealtimeRecursive;
     property WatchMode: uFileSystemWatcher.TWatchMode read FWatchMode write FWatchMode;
     property IgnoreRulesText: string read FIgnoreRulesText write FIgnoreRulesText;
+    property UseDefaultExcludes: Boolean read FUseDefaultExcludes write FUseDefaultExcludes;
     property IgnoreMasks: TArray<string> read FIgnoreMasks write FIgnoreMasks;
     property IncludeMasks: TArray<string> read FIncludeMasks write FIncludeMasks;
     property UseHashComparison: Boolean read FUseHashComparison write FUseHashComparison;
@@ -281,6 +283,7 @@ begin
   FRealtimeRecursive := True;
   FWatchMode := uFileSystemWatcher.wmNative;
   FIgnoreRulesText := '';
+  FUseDefaultExcludes := True;
   SetLength(FIgnoreMasks, 0);
   FIgnoreRegexList := TList<TRegEx>.Create;
   FHasSizeMin := False;
@@ -348,9 +351,11 @@ var
   CreatedDirs: TDictionary<string, Boolean>;
   FileStateMap: TDictionary<string, TFileStateCache>;
   PendingStateUpdates: TList<TFileState>;
+  CooldownSet: TDictionary<string, Boolean>;
   StoredState: TFileStateCache;
   SrcSize: Int64;
   SkippedByDB: Integer;
+  SkippedByCooldown: Integer;
   IsFromSource: Boolean;
   Cancelled: Boolean;
   HasStoredState: Boolean;
@@ -366,9 +371,23 @@ begin
   FilesToCopy := TList<TPair<string, string>>.Create;
   CreatedDirs := TDictionary<string, Boolean>.Create;
   PendingStateUpdates := TList<TFileState>.Create;
+  CooldownSet := TDictionary<string, Boolean>.Create;
   FileStateMap := nil;
   SkippedByDB := 0;
+  SkippedByCooldown := 0;
   try
+    if Assigned(FDatabase) and (FTaskID > 0) then
+    begin
+      var CDMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+      try
+        var CDPaths := CDMgr.GetCooldownSourcePaths(FTaskID);
+        for var Pth in CDPaths do
+          CooldownSet.AddOrSetValue(Pth.ToLower, True);
+      finally
+        CDMgr.Free;
+      end;
+    end;
+
     FileStateMap := LoadFileStateMap;
     IsFromSource := SameText(FromPath, FSourcePath);
     
@@ -389,6 +408,11 @@ begin
           
           Src := FilePath;
           if ShouldIgnore(Src) then Exit;
+          if (CooldownSet.Count > 0) and CooldownSet.ContainsKey(Src.ToLower) then
+          begin
+            Inc(SkippedByCooldown);
+            Exit;
+          end;
       
           Rel := Src.Substring(Length(FromPath));
           if (Length(Rel) > 0) and ((Rel[1] = '\') or (Rel[1] = '/')) then
@@ -525,7 +549,15 @@ begin
       Logger.LogInfo('SyncTask', SkipMsg);
       if Assigned(FOnLog) then FOnLog(SkipMsg, 0);
     end;
+
+    if SkippedByCooldown > 0 then
+    begin
+      var CdMsg := Format('Cooldown skip: %d failed/cooling files skipped from sync queue', [SkippedByCooldown]);
+      Logger.LogInfo('SyncTask', CdMsg);
+      if Assigned(FOnLog) then FOnLog(CdMsg, 0);
+    end;
   finally
+    CooldownSet.Free;
     CreatedDirs.Free;
     FilesToCopy.Free;
     FileStateMap.Free;
@@ -1269,8 +1301,9 @@ begin
             [FailedResult.SourcePath, FailedResult.ErrorMessage]));
           
           if Assigned(RetryMgr) then
-            RetryMgr.RecordFailure(FTaskID, FailedResult.SourcePath, 
-              FailedResult.DestPath, ffoCopy, FailedResult.ErrorMessage, SYNC_RETRY_MAX_ATTEMPTS);
+            RetryMgr.RecordOrRetryFailure(FTaskID, FailedResult.SourcePath, 
+              FailedResult.DestPath, ffoCopy, FailedResult.ErrorMessage, SYNC_RETRY_MAX_ATTEMPTS,
+              FailedResult.IsPermanentFailure);
         end;
       finally
         RetryMgr.Free;
@@ -1322,8 +1355,9 @@ begin
             [FilesToCopy[I].Key, CopyResult.ErrorMessage]));
           
           if Assigned(RetryMgr) then
-            RetryMgr.RecordFailure(FTaskID, FilesToCopy[I].Key, 
-              FilesToCopy[I].Value, ffoCopy, CopyResult.ErrorMessage, SYNC_RETRY_MAX_ATTEMPTS);
+            RetryMgr.RecordOrRetryFailure(FTaskID, FilesToCopy[I].Key, 
+              FilesToCopy[I].Value, ffoCopy, CopyResult.ErrorMessage, SYNC_RETRY_MAX_ATTEMPTS,
+              CopyResult.IsPermanentFailure);
         end;
       except
         on E: Exception do
@@ -1332,6 +1366,10 @@ begin
           ErrMsg := E.Message;
           Logger.LogError('SyncTask', Format('File copy failed [%s]: %s', 
             [FilesToCopy[I].Key, E.Message]));
+          if Assigned(RetryMgr) then
+            RetryMgr.RecordOrRetryFailure(FTaskID, FilesToCopy[I].Key,
+              FilesToCopy[I].Value, ffoCopy, E.Message, SYNC_RETRY_MAX_ATTEMPTS,
+              IsPermanentCopyException(E));
         end;
       end;
       
@@ -1529,13 +1567,27 @@ begin
             // 重试文件复制
             if TFile.Exists(FailedFile.SourcePath) then
             begin
-              var Dir := TPath.GetDirectoryName(FailedFile.TargetPath);
-              if (Dir <> '') and (not TDirectory.Exists(Dir)) then
-                TDirectory.CreateDirectory(Dir);
-              
-              TFile.Copy(FailedFile.SourcePath, FailedFile.TargetPath, True);
-              Success := True;
-              Logger.LogInfo('SyncTask', Format('Successfully retried file copy: %s', [FailedFile.SourcePath]));
+              var Copier := TFileCopier.Create(TFileCopyOptions.Default);
+              try
+                var CopyRes := Copier.CopyFile(FailedFile.SourcePath, FailedFile.TargetPath);
+                if CopyRes.Success then
+                begin
+                  Success := True;
+                  Logger.LogInfo('SyncTask', Format('Successfully retried file copy: %s', [FailedFile.SourcePath]));
+                end
+                else
+                begin
+                  Success := False;
+                  if CopyRes.IsPermanentFailure then
+                  begin
+                    Logger.LogWarning('SyncTask', Format('Retry encountered permanent failure for [%s]: %s (archiving)',
+                      [FailedFile.SourcePath, CopyRes.ErrorMessage]));
+                    RetryMgr.RecordOrRetryFailure(FTaskID, FailedFile.SourcePath, FailedFile.TargetPath, FailedFile.Operation, CopyRes.ErrorMessage, SYNC_RETRY_MAX_ATTEMPTS, True);
+                  end;
+                end;
+              finally
+                Copier.Free;
+              end;
             end
             else
             begin
@@ -1548,7 +1600,7 @@ begin
         
         if Success then
           RetryMgr.MarkAsResolved(FailedFile.ID)
-        else
+        else if not (FailedFile.IsPermanent or FailedFile.IsArchived) then
           RetryMgr.IncrementRetryCount(FailedFile.ID);
           
       except
@@ -1562,7 +1614,11 @@ begin
           end
           else
             Inc(SuppressedRetryWarningCount);
-          RetryMgr.IncrementRetryCount(FailedFile.ID);
+
+          if IsPermanentCopyException(E) then
+            RetryMgr.RecordOrRetryFailure(FTaskID, FailedFile.SourcePath, FailedFile.TargetPath, FailedFile.Operation, E.Message, SYNC_RETRY_MAX_ATTEMPTS, True)
+          else
+            RetryMgr.IncrementRetryCount(FailedFile.ID);
         end;
       end;
     end;
@@ -1580,9 +1636,10 @@ begin
         'Suppressed %d repetitive failed-file retry warnings for task #%d',
         [SuppressedRetryWarningCount, FTaskID]));
     
-    // 清理已解决的记录
+    // 清理已解决的记录与归档超期记录
     RetryMgr.CleanupResolved(7);
     RetryMgr.CleanupExceededRetries;
+    RetryMgr.ArchiveExpiredRetries(24);
     
   finally
     RetryMgr.Free;
@@ -1728,6 +1785,7 @@ begin
     FEnabled := DBTask.IsEnabled;
     FFilterRules := DBTask.FilterRules;
     FIgnoreRulesText := FFilterRules;
+    FUseDefaultExcludes := DBTask.UseDefaultExcludes;
     FPresetID := DBTask.PresetID;
     FUseHashComparison := DBTask.UseHashComparison;
     FHashOption := THashOption(DBTask.HashOption);
@@ -2496,6 +2554,13 @@ begin
       begin
         L.Add(Trimmed);
       end;
+    end;
+    if FUseDefaultExcludes then
+    begin
+      var DefaultPatterns := uScanPolicy.GetDefaultExcludePatterns;
+      for Pattern in DefaultPatterns do
+        if (Trim(Pattern) <> '') and (not ContainsPattern(Pattern)) then
+          L.Add(Pattern);
     end;
     AutomaticPatterns := BuildAutomaticIgnorePatterns;
     for Pattern in AutomaticPatterns do

@@ -11,6 +11,18 @@
 - ✅ DeepSync.Scan.exe 增量扫描 CLI 全链（缺陷 A-F 全部签发）
 - 🔶 **待办**：远程同步列表一致性、删除确认弹窗、GUI/双端 smoke、发版验证（见下）
 
+## P0 HB 换脸计划（FMX 路线）
+
+> 本产品是 HB-FMX 孪生库的头号验证场。支付后端 deepkit.top 在线、4 SKU 已注册、微信 QR 流程已通——换脸是变现前最后一块拼图。（原根目录 `tasks.md`，2026-08-24 归档于此）
+
+- [ ] 前置：确认 DeepBase.FMX.HB.* 就绪（FMX.Skia 内置单元路线）
+- [ ] 主题：沧海蓝·亮（暗色继承）；密度：舒适为主 / 笔记本紧凑可选
+- [ ] Free/PRO 升级对话框 → THbDualButton（PRO ¥99 终身/¥29 年付，A005 价表零冲突）
+- [ ] 同步进行态 → THbSkeleton + THbProgressRing；配对成功/冲突提示 → THbToast
+- [ ] 设备/任务看板 → THbCard + THbListRow；屏幕协作入口 → THbChip
+- [ ] ⚠️ 禁区：RSA 本地验签 Licensing、支付回调处理逻辑不动，只换呈现层
+- [ ] 验收：五态回归 + DPI 三档 + dcc64(37.0) 零 Error 零 Warning；v1.1.3 发布包带新 UI
+
 ## P0 远程同步封版收尾（审计遗留）
 
 - [ ] **#6 远程同步列表显示与实际不一致** — 列表显示的同步状态/内容与实际 Syncthing 状态不一致（如任务显示正常但 Syncthing 实际未托管 `to-server`）。需定位 UI 列表数据源与真实状态源的差异

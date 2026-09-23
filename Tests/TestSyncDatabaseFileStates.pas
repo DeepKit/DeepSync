@@ -1,4 +1,4 @@
-unit TestSyncDatabaseFileStates;
+﻿unit TestSyncDatabaseFileStates;
 
 {*******************************************************************************
   DeepSync - 缺陷F 流式比对 DB 层契约测试

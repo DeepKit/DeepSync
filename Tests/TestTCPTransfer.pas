@@ -1,9 +1,9 @@
-unit TestTCPTransfer;
+﻿unit TestTCPTransfer;
 
 {*******************************************************************************
   DeepSync - TCP Transfer Unit Tests
   
-  测试 TCP 分块传输协议�?
+  测试 TCP 分块传输协议：
   - 协议定义 (uTransferProtocol)
   - 分块传输 (uTCPTransfer)
   - 连接管理 (uConnectionManager)

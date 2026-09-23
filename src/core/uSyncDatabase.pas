@@ -6,7 +6,8 @@
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, System.JSON, Data.DB, System.Generics.Collections,
+  Winapi.Windows, System.SysUtils, System.Classes, System.IOUtils, System.Variants, System.JSON,
+  System.DateUtils, Data.DB, System.Generics.Collections,
   System.SyncObjs,
   FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Stan.Async,
   FireDAC.DApt, FireDAC.UI.Intf,
@@ -49,6 +50,7 @@ type
     ConflictStrategy: TConflictStrategy;
     IsEnabled: Boolean;
     FilterRules: string; // JSON格式的过滤规则
+    UseDefaultExcludes: Boolean; // 是否启用出厂排除规则集
     PresetID: Integer;
     FileType: TFileCategory; // 文件类型分类
     UseHashComparison: Boolean; // 是否使用哈希比较
@@ -217,6 +219,10 @@ type
     procedure RollbackTransaction;
     function InTransaction: Boolean;
     
+    // 维护操作 (Defect D5)
+    function VacuumDatabase: Boolean;
+    function CleanupStaleRecords(DaysOld: Integer = 30): Integer;
+    
     // 属性
     property Connection: TFDConnection read FConnection;
     property DatabasePath: string read FDatabasePath;
@@ -252,6 +258,7 @@ begin
     Root.AddPair('is_enabled', TJSONBool.Create(ATask.IsEnabled));
     Root.AddPair('auto_resume', TJSONBool.Create(ATask.AutoResume));
     Root.AddPair('filter_rules', ATask.FilterRules);
+    Root.AddPair('use_default_excludes', TJSONBool.Create(ATask.UseDefaultExcludes));
     Root.AddPair('preset_id', TJSONNumber.Create(ATask.PresetID));
     Root.AddPair('file_type', TJSONNumber.Create(Integer(ATask.FileType)));
     Root.AddPair('use_hash_comparison', TJSONBool.Create(ATask.UseHashComparison));
@@ -413,6 +420,9 @@ begin
   else
     ATask.AutoResume := False;
   ATask.FilterRules := ADataSet.FieldByName('filter_rules').AsString;
+  // use_default_excludes 声明为 BOOLEAN → FireDAC 映射为 ftBoolean，AsInteger 会抛
+  // "Cannot access field ... as type Integer"（ftBoolean 不支持 AsInteger）
+  ATask.UseDefaultExcludes := ADataSet.FieldByName('use_default_excludes').AsBoolean;
   if not ADataSet.FieldByName('preset_id').IsNull then
     ATask.PresetID := ADataSet.FieldByName('preset_id').AsInteger
   else
@@ -690,6 +700,7 @@ begin
       '  is_enabled BOOLEAN NOT NULL DEFAULT 1,' +
       '  auto_resume BOOLEAN,' +
       '  filter_rules TEXT,' + // JSON格式
+      '  use_default_excludes BOOLEAN NOT NULL DEFAULT 1,' +
       '  preset_id INTEGER,' +
       '  file_type INTEGER NOT NULL DEFAULT 0,' + // 0=自定义, 1=图片, 2=音乐, 3=视频, 4=文档, 5=开发
       '  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,' +
@@ -751,6 +762,16 @@ begin
       ExecQueryWithRetry(FQuery);
     except
       // 升级旧库失败时保持继续启动
+    end;
+
+    // 检查并添加 use_default_excludes 字段（是否启用出厂排除规则集）
+    // 默认 1：存量任务在工厂默认开启状态下运行，升级后行为不漂移
+    try
+      FQuery.SQL.Text := 'ALTER TABLE sync_tasks ADD COLUMN use_default_excludes BOOLEAN NOT NULL DEFAULT 1';
+      ExecQueryWithRetry(FQuery);
+      LogDebug('CreateTables: use_default_excludes column added to sync_tasks');
+    except
+      // 字段已存在，忽略错误
     end;
 
     LogDebug('CreateTables: Creating cloud_tasks table...');
@@ -981,9 +1002,9 @@ begin
       ParamsJSON := BuildSyncTaskParamsJSON(ATask, False);
       UniDbExec(
         'INSERT INTO sync_tasks (name, source_path, target_path, sync_mode, sync_direction, ' +
-        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, file_type, use_hash_comparison, hash_option) ' +
+        'conflict_strategy, is_enabled, auto_resume, filter_rules, use_default_excludes, preset_id, file_type, use_hash_comparison, hash_option) ' +
         'VALUES (:name, :source_path, :target_path, :sync_mode, :sync_direction, ' +
-        ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, NULLIF(:preset_id, 0), :file_type, :use_hash_comparison, :hash_option)',
+        ':conflict_strategy, :is_enabled, :auto_resume, :filter_rules, :use_default_excludes, NULLIF(:preset_id, 0), :file_type, :use_hash_comparison, :hash_option)',
         ParamsJSON, Context);
       
       LogDebug('CreateSyncTask: Getting generated ID');
@@ -1037,7 +1058,7 @@ begin
         'UPDATE sync_tasks SET name = :name, source_path = :source_path, ' +
         'target_path = :target_path, sync_mode = :sync_mode, sync_direction = :sync_direction, ' +
         'conflict_strategy = :conflict_strategy, is_enabled = :is_enabled, auto_resume = :auto_resume, ' +
-        'filter_rules = :filter_rules, preset_id = NULLIF(:preset_id, 0), ' +
+        'filter_rules = :filter_rules, use_default_excludes = :use_default_excludes, preset_id = NULLIF(:preset_id, 0), ' +
         'file_type = :file_type, use_hash_comparison = :use_hash_comparison, ' +
         'hash_option = :hash_option, updated_at = CURRENT_TIMESTAMP WHERE id = :id',
         ParamsJSON, Context);
@@ -1112,7 +1133,7 @@ begin
       UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE id = :id',
+        'file_type, use_hash_comparison, hash_option, use_default_excludes, created_at, updated_at FROM sync_tasks WHERE id = :id',
         BuildIntegerParamJSON('id', ATaskID), Data, Context);
 
       if Assigned(Data) and not Data.IsEmpty then
@@ -1147,7 +1168,7 @@ begin
       UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks ORDER BY name',
+        'file_type, use_hash_comparison, hash_option, use_default_excludes, created_at, updated_at FROM sync_tasks ORDER BY name',
         '', Data, Context);
       if Assigned(Data) then
       begin
@@ -1191,7 +1212,7 @@ begin
       UniDbSelect(
         'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
         'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name',
+        'file_type, use_hash_comparison, hash_option, use_default_excludes, created_at, updated_at FROM sync_tasks WHERE is_enabled = 1 ORDER BY name',
         '', Data, Context);
       if Assigned(Data) then
       begin
@@ -2336,6 +2357,63 @@ end;
 function TSyncDatabase.InTransaction: Boolean;
 begin
   Result := Assigned(FConnection) and FConnection.InTransaction;
+end;
+
+function TSyncDatabase.VacuumDatabase: Boolean;
+begin
+  Result := False;
+  FDatabaseLock.Enter;
+  try
+    if not Assigned(FConnection) or not FConnection.Connected then Exit;
+    if FConnection.InTransaction then Exit;
+    try
+      FConnection.ExecSQL('VACUUM');
+      Result := True;
+      LogInfo('VacuumDatabase: SQLite vacuum completed successfully');
+    except
+      on E: Exception do
+        LogError('VacuumDatabase failed: ' + E.Message);
+    end;
+  finally
+    FDatabaseLock.Leave;
+  end;
+end;
+
+function TSyncDatabase.CleanupStaleRecords(DaysOld: Integer = 30): Integer;
+var
+  CutoffDate: string;
+  CntRecycle, CntHistory, CntRetries: Integer;
+begin
+  Result := 0;
+  FDatabaseLock.Enter;
+  try
+    if not Assigned(FConnection) or not FConnection.Connected then Exit;
+    CutoffDate := FormatDateTime('yyyy-mm-dd hh:nn:ss', IncDay(Now, -DaysOld));
+    try
+      CntRecycle := FConnection.ExecSQL(
+        'DELETE FROM recycle_items WHERE is_purged = 1 AND scheduled_purge < :cutoff',
+        [CutoffDate]);
+      Inc(Result, CntRecycle);
+    except
+    end;
+    try
+      CntHistory := FConnection.ExecSQL(
+        'DELETE FROM sync_history WHERE started_at < :cutoff',
+        [CutoffDate]);
+      Inc(Result, CntHistory);
+    except
+    end;
+    try
+      CntRetries := FConnection.ExecSQL(
+        'DELETE FROM failed_file_retries WHERE (is_resolved = 1 OR is_archived = 1) AND updated_at < :cutoff',
+        [CutoffDate]);
+      Inc(Result, CntRetries);
+    except
+    end;
+    LogInfo(Format('CleanupStaleRecords: Purged %d stale records older than %d days', [Result, DaysOld]));
+  finally
+    FDatabaseLock.Leave;
+  end;
 end;
 
 end.

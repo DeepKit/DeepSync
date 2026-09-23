@@ -922,27 +922,36 @@ end;
 
 procedure TTestMemoryPressure.Test_StringList_Stress;
 var
-  List: TStringList;
   MemBefore, MemAfter: Int64;
-begin
-  MemBefore := GetCurrentMemoryUsage;
-  
-  List := TStringList.Create;
-  try
-    // 添加 10000 个字符串
-    for var I := 1 to 10000 do
-      List.Add(TStressTestHelper.GenerateRandomText(100));
-    
-    Assert.AreEqual(10000, List.Count, 'Should have 10000 strings');
-    
-    // 清空
-    List.Clear;
-    
-    MemAfter := GetCurrentMemoryUsage;
-  finally
-    List.Free;
+
+  procedure RunOneRound;
+  var
+    List: TStringList;
+    I: Integer;
+  begin
+    List := TStringList.Create;
+    try
+      for I := 1 to 10000 do
+        List.Add(TStressTestHelper.GenerateRandomText(100));
+
+      Assert.AreEqual(10000, List.Count, 'Should have 10000 strings');
+
+      List.Clear;
+      Assert.AreEqual(0, List.Count, 'List should be empty after Clear');
+    finally
+      List.Free;
+    end;
   end;
-  
+
+begin
+  // 第一轮预热：10000 个字符串释放后，内存管理器会把空闲块留在自己的空闲链里，
+  // 不预热的话 working set 涨的就是分配器缓存，而不是泄漏。
+  RunOneRound;
+
+  MemBefore := GetCurrentMemoryUsage;
+  RunOneRound;
+  MemAfter := GetCurrentMemoryUsage;
+
   // 检查内存释放
   Assert.IsTrue(MemAfter <= MemBefore + 1024 * 1024,
     Format('StringList memory released (before=%d, after=%d)', [MemBefore, MemAfter]));
