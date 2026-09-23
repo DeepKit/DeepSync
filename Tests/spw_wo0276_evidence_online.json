@@ -1,0 +1,370 @@
+{
+  "schema": "spw/evidence/v1",
+  "run_id": "SPW-20260923-223415",
+  "created_at": "2026-09-23T14:34:15.898779+00:00",
+  "manifest_path": "D:\\_Progs\\02Business\\DeepSync\\Tests\\spw_wo0276_manifest.json",
+  "manifest_sha256": "0354146d4f4cdaa7118718e7dd776305089a34c8b79d916fcd11bd84dfaae1d8",
+  "subject": {
+    "workspace": "D:\\_Progs\\02Business\\DeepSync",
+    "sha256": "8737741200a53b4ebcb268cc9cc8651c673bceff6d09110c941c354a10f66598",
+    "files": [
+      {
+        "path": ".github/README.md",
+        "sha256": "f2910c86b82a2fb1b0ec05b6b98029befdf7fff4c2d61fabf7f821ccf05364c5",
+        "size": 4459
+      },
+      {
+        "path": ".github/workflows/build.yml",
+        "sha256": "aa57a3ff9ee5f29410eec7a1644286796508e93309b14d3cc93f689f667862e6",
+        "size": 5563
+      },
+      {
+        "path": "Tests/DeepSyncTests.dpr",
+        "sha256": "c7c348a9b2ce168fa22bc4d30afc8363a85156017e5979fc465ead974f9ebda0",
+        "size": 8596
+      },
+      {
+        "path": "Tests/TestTaskContracts.pas",
+        "sha256": "f8cf753895c6a8d076ca76f3016ef24a0b6ecdae5569776836265cc155fd9574",
+        "size": 16491
+      },
+      {
+        "path": "build.bat",
+        "sha256": "e7fd996bc5b26518fdbf0360f65824940c8396b03f4332b2720923ed2feada77",
+        "size": 1783
+      },
+      {
+        "path": "run_tests.bat",
+        "sha256": "966cb6496fa35fd6970fb717f10444514c5f3a4ccc2e1461cd796e58d25e23ba",
+        "size": 2828
+      },
+      {
+        "path": "scripts/env/delphi-13.1.bat",
+        "sha256": "45b6667e79ee794aa35bd00d719b8e30758e482c00dc3436f9b810a27a2eb9f1",
+        "size": 2626
+      },
+      {
+        "path": "src/agents/uAgentHost.pas",
+        "sha256": "58d77dec26b3f71b213e46b35adeb30a45c29c0b71cedb25c5cbf8bd74f41b7a",
+        "size": 47557
+      },
+      {
+        "path": "src/core/uAgentSnapshotStore.pas",
+        "sha256": "f1f13735a1a53b250a0d6706bf53a97221533d83c60696b73164d74a0a9edcc6",
+        "size": 33751
+      },
+      {
+        "path": "src/core/uAgentSupervisor.pas",
+        "sha256": "2337ba756cb89cddd0b7da3a1edbd0051deb6d4405d9a98c4344ca3b313aeb1a",
+        "size": 62215
+      },
+      {
+        "path": "src/core/uSyncDatabase.pas",
+        "sha256": "e195f1bd77fa3126947ddb156b94c275a878885ca514f7a323d458423dcce317",
+        "size": 91657
+      },
+      {
+        "path": "src/core/uTaskContracts.pas",
+        "sha256": "ba001e2cfa37708f850e16bf106631b55f0156911089a01469bab052146da7d2",
+        "size": 3029
+      },
+      {
+        "path": "src/core/uTaskManager.pas",
+        "sha256": "039281f5c1579c5193b447bf166c2ebd4cdfc8717102cb517c7dd3385e4106aa",
+        "size": 185714
+      },
+      {
+        "path": "src/forms/uMainForm.pas",
+        "sha256": "2b923582546a4f9fac4f04ce833fa52b84e20348b2e5220d07143fd4d1f51a33",
+        "size": 281115
+      },
+      {
+        "path": "src/forms/uNewCloudTaskForm.pas",
+        "sha256": "601a0228add354025ed7f1f6c1d583e1e652630b85a701aae827d5e1db3756d4",
+        "size": 36149
+      },
+      {
+        "path": "src/forms/uNewLocalTaskForm.pas",
+        "sha256": "f55ac939a16a5a5906b87875b3f61106c05c49ec58b0e3df0c9bcd5cdeb2d680",
+        "size": 19478
+      },
+      {
+        "path": "src/forms/uNewRemoteTaskForm.pas",
+        "sha256": "e06bbbea71a41d1dcad718f164e35b62cbdbebca49434ed2a4b7db24906ff69e",
+        "size": 19231
+      }
+    ],
+    "integrity_binding": "verified"
+  },
+  "deterministic_gates": [
+    {
+      "gate_id": "H1.controlled-entry",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h1_build_entry.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H1 ok: build.bat 对坏 BDS fail-fast (rc=1)\nH1 ok: run_tests.bat 对坏 BDS fail-fast (rc=1)\nH1 ok: run_tests.bat 对 DeepBase 缺失 fail-fast (rc=1)\nH1 ok: build.bat 位置无关 (cwd=E:\\temp\\tmp_kvuache)\nH1 ok: build.bat 只引用库内 env 脚本\nH1 ok: run_tests.bat 只引用库内 env 脚本\nH1 ok: scripts/env/delphi-13.1.bat 在库内\nH1 PASS: 构建入口受控 — 坏 BDS/缺依赖均 fail-fast, 位置无关, 仓库自包含\n",
+      "stderr": ""
+    },
+    {
+      "gate_id": "H2.task-contracts",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h2_task_contracts.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H2 ok: 契约记录唯一定义于 uTaskContracts.pas, 三个 form 单元无重复定义\nH2 ok: 契约单元无 UI 依赖, 仅 SysUtils + uCloudStorageInterface\nH2 ok: 5 个下游单元均引用 uTaskContracts\nH2 ok: PreviewExcludedFileStates 只读, 无 DELETE/ExecSQL\nH2 ok: DeleteExcludedFileStates 为两段式 (先 Preview 后 Delete)\nH2 ok: Delete 按 (task_id, file_path) 双键, 可重复执行\nH2 ok: 规则集按任务参数构建, 复用 uScanPolicy SSOT\nH2 PASS: 契约单点定义 / Preview 只读两段式 / 双键幂等删除 / 下游已切换\n",
+      "stderr": ""
+    },
+    {
+      "gate_id": "H3.counterfactual-tests",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h3_task_contracts.py"
+      ],
+      "exit_code": 0,
+      "stdout": "H3 ok cf1: TestTaskContracts 真实注册, found=10\nH3 ok cf2: -r: 真过滤, 不存在 fixture found=0 (度量诚实)\nH3 ok cf3: 契约 10 用例全 Success (0 fail / 0 error)\nH3 ok cf4: 全量套件 total=406 failures=0 errors=0 (无回归)\nH3 ok cf5: Test_Preview_DoesNotDelete_AnyRow 行为级通过\nH3 ok cf6: Test_DeleteExcluded_IsIdempotent 行为级通过\nH3 ok cf7: Test_DeadData_HonoursTaskSpecificRules_NotOneGlobalSet 行为级通过\nH3 ok cf8: Test_LocalTaskData_FilterRules_Survive_AgentIpcDeserialize 行为级通过\nH3 PASS: 8/8 反事实成立 — fixture 真注册, 度量诚实, 契约+全量全绿, 关键行为已验证\n",
+      "stderr": ""
+    },
+    {
+      "gate_id": "H4.bypass-patterns",
+      "required": true,
+      "execution_status": "completed",
+      "verdict": "PASS",
+      "findings": []
+    }
+  ],
+  "external_observations": [
+    {
+      "role_id": "observer-1",
+      "attempt_index": 0,
+      "requested_model": "claude-glm-5.3",
+      "resolved_model": null,
+      "family": "glm",
+      "transport_status": "failed",
+      "nested_upstream_error": null,
+      "identity_verified": false,
+      "schema_valid": false,
+      "fallback_reason": "transport_failure",
+      "usage": null
+    },
+    {
+      "role_id": "observer-2",
+      "attempt_index": 0,
+      "requested_model": "claude-deepseek-v4.1-flash",
+      "resolved_model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek",
+      "transport_status": "succeeded",
+      "nested_upstream_error": null,
+      "identity_verified": true,
+      "schema_valid": true,
+      "fallback_reason": null,
+      "usage": {
+        "prompt_tokens": 120276,
+        "completion_tokens": 15577,
+        "total_tokens": 135853,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "audio_tokens": 0,
+          "video_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 15242,
+          "image_tokens": 0
+        },
+        "cache_creation_input_tokens": 0
+      }
+    }
+  ],
+  "observer_seat_outcomes": [
+    {
+      "role_id": "observer-1",
+      "success": false,
+      "status": "degraded",
+      "degraded": true,
+      "fail_closed": true,
+      "stopped_non_whitelisted": false,
+      "attempts": [
+        {
+          "role_id": "observer-1",
+          "attempt_index": 0,
+          "requested_model": "claude-glm-5.3",
+          "resolved_model": null,
+          "family": "glm",
+          "transport_status": "failed",
+          "nested_upstream_error": null,
+          "identity_verified": false,
+          "schema_valid": false,
+          "fallback_reason": "transport_failure",
+          "usage": null
+        }
+      ],
+      "final_observation": null,
+      "final_model": null,
+      "final_family": null,
+      "final_usage": null
+    },
+    {
+      "role_id": "observer-2",
+      "success": true,
+      "status": "completed",
+      "degraded": false,
+      "fail_closed": false,
+      "stopped_non_whitelisted": false,
+      "attempts": [
+        {
+          "role_id": "observer-2",
+          "attempt_index": 0,
+          "requested_model": "claude-deepseek-v4.1-flash",
+          "resolved_model": "deepseek/deepseek-v4.1-flash",
+          "family": "deepseek",
+          "transport_status": "succeeded",
+          "nested_upstream_error": null,
+          "identity_verified": true,
+          "schema_valid": true,
+          "fallback_reason": null,
+          "usage": {
+            "prompt_tokens": 120276,
+            "completion_tokens": 15577,
+            "total_tokens": 135853,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "audio_tokens": 0,
+              "video_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 15242,
+              "image_tokens": 0
+            },
+            "cache_creation_input_tokens": 0
+          }
+        }
+      ],
+      "final_observation": {
+        "requested_model": "claude-deepseek-v4.1-flash",
+        "resolved_model": "deepseek/deepseek-v4.1-flash",
+        "response_model": null,
+        "provider": null,
+        "family": "deepseek",
+        "identity_verified": true,
+        "identity_source": "call_api_upstream_echo",
+        "transport_status": "succeeded",
+        "observation_status": "valid",
+        "schema_valid": true,
+        "invalid_reasons": [],
+        "observation": {
+          "findings": [
+            {
+              "rule": "H1",
+              "file": "src/core/uSyncDatabase.pas",
+              "line": 223,
+              "finding": "TSyncDatabase exposes multiple direct read/write paths to file_states (UpdateFileState, BatchUpdateFileStates, GetFileState, GetFileStateMap, GetFileStatePathsPaged, DeleteFileState, DeleteFileStates). UpdateFileState accepts a raw TFileState record instead of a primary-key ID, so callers can bypass a single controlled entry."
+            },
+            {
+              "rule": "H2",
+              "file": "src/core/uSyncDatabase.pas",
+              "line": null,
+              "finding": "CreateTables defines file_states.sync_status as TEXT NOT NULL DEFAULT 'pending' and sync_tasks enum columns as plain INTEGER without CHECK constraints or triggers; illegal states such as arbitrary sync_status or out-of-range sync_mode/direction/conflict_strategy/file_type are not rejected at the DB layer."
+            },
+            {
+              "rule": "H3",
+              "file": "Tests/TestTaskContracts.pas",
+              "line": null,
+              "finding": "The frozen test suite covers REQ-003 through REQ-006 only. It contains no H3-required negative cases: raw-data input to production functions is not proven type-illegal/rejected, direct operation on underlying tables is not proven isolated, removal of H1-H4 gates is not covered by mutation tests, and bypass-pattern/static-comment scans are not exercised."
+            }
+          ]
+        },
+        "usage": {
+          "prompt_tokens": 120276,
+          "completion_tokens": 15577,
+          "total_tokens": 135853,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0,
+            "video_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 15242,
+            "image_tokens": 0
+          },
+          "cache_creation_input_tokens": 0
+        },
+        "raw_response_sha256": "db32fec4483db09416b9c2997d0dee911bd25cc8a1b1ee4b150f5cdc58f886ae",
+        "parse_valid": true
+      },
+      "final_model": "deepseek/deepseek-v4.1-flash",
+      "final_family": "deepseek",
+      "final_usage": {
+        "prompt_tokens": 120276,
+        "completion_tokens": 15577,
+        "total_tokens": 135853,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "audio_tokens": 0,
+          "video_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 15242,
+          "image_tokens": 0
+        },
+        "cache_creation_input_tokens": 0
+      }
+    }
+  ],
+  "valid_observer_families": [
+    "deepseek"
+  ],
+  "required_observer_families": 2,
+  "h5_observation_verdict": null,
+  "pending_h5_findings": [
+    {
+      "rule": "H1",
+      "file": "src/core/uSyncDatabase.pas",
+      "line": 223,
+      "finding": "TSyncDatabase exposes multiple direct read/write paths to file_states (UpdateFileState, BatchUpdateFileStates, GetFileState, GetFileStateMap, GetFileStatePathsPaged, DeleteFileState, DeleteFileStates). UpdateFileState accepts a raw TFileState record instead of a primary-key ID, so callers can bypass a single controlled entry."
+    },
+    {
+      "rule": "H2",
+      "file": "src/core/uSyncDatabase.pas",
+      "line": null,
+      "finding": "CreateTables defines file_states.sync_status as TEXT NOT NULL DEFAULT 'pending' and sync_tasks enum columns as plain INTEGER without CHECK constraints or triggers; illegal states such as arbitrary sync_status or out-of-range sync_mode/direction/conflict_strategy/file_type are not rejected at the DB layer."
+    },
+    {
+      "rule": "H3",
+      "file": "Tests/TestTaskContracts.pas",
+      "line": null,
+      "finding": "The frozen test suite covers REQ-003 through REQ-006 only. It contains no H3-required negative cases: raw-data input to production functions is not proven type-illegal/rejected, direct operation on underlying tables is not proven isolated, removal of H1-H4 gates is not covered by mutation tests, and bypass-pattern/static-comment scans are not exercised."
+    }
+  ],
+  "artifact_verdict": "PASS",
+  "artifact_integrity": "under_review",
+  "execution_status": "degraded",
+  "release_ready": false,
+  "degradation_reasons": [
+    "H5_HETEROGENEOUS_OBSERVATION_UNAVAILABLE"
+  ],
+  "certification": {
+    "status": "withheld",
+    "certificate_id": null,
+    "subject_sha256": "8737741200a53b4ebcb268cc9cc8651c673bceff6d09110c941c354a10f66598",
+    "manifest_sha256": "0354146d4f4cdaa7118718e7dd776305089a34c8b79d916fcd11bd84dfaae1d8",
+    "reason": "SPW_RELEASE_CONDITIONS_NOT_MET"
+  },
+  "evidence_self_sha256": "e28eb8bf710c526f64d44579b30bec668b41558773bdc2eec71d03b215241d2a"
+}

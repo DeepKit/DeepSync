@@ -1,0 +1,153 @@
+{
+  "schema": "spw/run-manifest/v1",
+  "workspace": "D:/_Progs/02Business/DeepSync",
+  "project_profile": "generic",
+  "risk_lane": "standard",
+  "subject_files": [
+    "src/core/uTaskContracts.pas",
+    "src/core/uSyncDatabase.pas",
+    "src/core/uAgentSupervisor.pas",
+    "src/core/uTaskManager.pas",
+    "src/core/uAgentSnapshotStore.pas",
+    "src/agents/uAgentHost.pas",
+    "src/forms/uNewLocalTaskForm.pas",
+    "src/forms/uNewRemoteTaskForm.pas",
+    "src/forms/uNewCloudTaskForm.pas",
+    "src/forms/uMainForm.pas",
+    "Tests/TestTaskContracts.pas",
+    "Tests/DeepSyncTests.dpr",
+    "build.bat",
+    "run_tests.bat",
+    "scripts/env/delphi-13.1.bat",
+    ".github/workflows/build.yml",
+    ".github/README.md"
+  ],
+  "_wo0276_rational": "WO-20260922-0276 主体: 任务数据契约 (TLocalTaskData/TRemoteTaskData/TCloudTaskData) 此前定义在 FMX form 单元 (uNewLocalTaskForm/uNewRemoteTaskForm/uNewCloudTaskForm), 导致非 UI 的下游 (uTaskManager/uAgentSnapshotStore/uAgentHost/uAgentSupervisor) 被迫 transitively 依赖 FMX form 单元, 且 Tests/ 消费者靠 transitive visibility 拿到类型 — 契约下沉即修此架构分叉。同时新增 file_states 死数据两段式清理 (PreviewExcludedFileStates 只读预览 + DeleteExcludedFileStates 按 (task_id,file_path) 双键幂等删除), 规则集按任务参数构建并复用 uScanPolicy 出厂规则 SSOT。收尾段: 构建入口引用仓库外 env 脚本致全新克隆无法构建, run_tests.bat 写死绝对路径, CI 声明 Athens 12.0 且 %BDS% 从未赋值 (rsvars 静默失败 -> msbuild 从 PATH 抓编译器 -> 假阳性构建), DUnitX -xmlfile: 被静默忽略。subject 含 3 个 form 单元 + 4 个 core/agent 下游 + 测试 + 构建/CI 入口, 闭合证据链。",
+  "observer_files": [
+    "src/core/uTaskContracts.pas",
+    "src/core/uSyncDatabase.pas",
+    "src/forms/uNewLocalTaskForm.pas",
+    "src/forms/uNewRemoteTaskForm.pas",
+    "src/forms/uNewCloudTaskForm.pas",
+    "Tests/TestTaskContracts.pas",
+    "docs/bugfix.md"
+  ],
+  "_observer_scope_rational": "H5 观察范围取契约真章所在: 契约单点定义单元 + 下沉后的三个 form 单元 + DB 清理实现 + 回归测试 + 缺陷台账。不含 DeepBase (外部私有仓, 不在本仓 subject 内)。",
+  "h4_files": [
+    "Tests/TestTaskContracts.pas",
+    "Tests/DeepSyncTests.dpr"
+  ],
+  "_h4_files_rational": "H4 内置 pattern (TEST_WEAKENING 等) 在生产源上会误报: uSyncDatabase.pas 的 DELETE FROM file_states 是契约授权的死数据清理非测试弱化; ExecSQL/BatchSaveFileStates 是 DeepBase 正常持久化 API。h4_files 收窄到测试子工程契约 (新测试 fixture + 注册点 .dpr), 让 H4 按测试契约扫, 不扩到生产源。",
+  "flash_policy": {
+    "staging_only": true,
+    "allow_commit": false,
+    "allow_production_access": false,
+    "max_retry": 1
+  },
+  "gates": [
+    {
+      "gate_id": "H1.controlled-entry",
+      "required": true,
+      "claims": [
+        "controlled_entry_only"
+      ],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h1_build_entry.py"
+      ],
+      "timeout": 1200
+    },
+    {
+      "gate_id": "H2.task-contracts",
+      "required": true,
+      "claims": [
+        "active_detail_trigger",
+        "state_machine_check",
+        "required_fields_on_activation"
+      ],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h2_task_contracts.py"
+      ],
+      "timeout": 300
+    },
+    {
+      "gate_id": "H3.counterfactual-tests",
+      "required": true,
+      "claims": [
+        "counterfactual_1",
+        "counterfactual_2",
+        "counterfactual_3",
+        "counterfactual_4",
+        "counterfactual_5",
+        "counterfactual_6",
+        "counterfactual_7",
+        "counterfactual_8"
+      ],
+      "command": [
+        "python",
+        "-X",
+        "utf8",
+        "Tests/spw_gates/h3_task_contracts.py"
+      ],
+      "timeout": 1800
+    }
+  ],
+  "claim_evidence": {
+    "controlled_entry_only": [
+      "Tests/spw_gates/h1_build_entry.py: build.bat/run_tests.bat 对坏 BDS fail-fast rc=1 且打印 FATAL; run_tests.bat 对 DeepBase 缺失 fail-fast; build.bat 从外部 CWD 仍 BUILD SUCCESSFUL (位置无关); 两入口只引用库内 scripts/env/delphi-13.1.bat"
+    ],
+    "active_detail_trigger": [
+      "Tests/spw_gates/h2_task_contracts.py: TLocalTaskData/TRemoteTaskData/TCloudTaskData/TCloudTaskDirection/TCloudConflictStrategy 唯一定义于 src/core/uTaskContracts.pas; 三个 form 单元零重复定义且均 uses uTaskContracts; 契约单元 uses 区无 FMX./Vcl./form 单元依赖"
+    ],
+    "state_machine_check": [
+      "Tests/spw_gates/h2_task_contracts.py: PreviewExcludedFileStates 实现体无 DELETE FROM / ExecSQL (只读); DeleteExcludedFileStates 实现体先调 PreviewExcludedFileStates 再删除 (两段式)"
+    ],
+    "required_fields_on_activation": [
+      "Tests/spw_gates/h2_task_contracts.py: PreviewExcludedFileStates / DeleteExcludedFileStates 均为 TSyncDatabase 公开方法; 删除按 (task_id, file_path) 双键可重复执行; BuildExcludeRuleSet 消费 UseDefaultExcludes 并复用 uScanPolicy.GetDefaultExcludePatterns SSOT"
+    ],
+    "counterfactual_1": [
+      "Tests/spw_gates/h3_task_contracts.py: -r:TestTaskContracts found=10 (fixture 真注册, 防 [TestFixture] 属性不足致静默跳过)"
+    ],
+    "counterfactual_2": [
+      "Tests/spw_gates/h3_task_contracts.py: -r:SPWNoSuchFixtureXYZ found=0 (证明 -r: 真在过滤, 度量仪表诚实)"
+    ],
+    "counterfactual_3": [
+      "Tests/spw_gates/h3_task_contracts.py: 契约 10 用例全 Success, failures=0 errors=0"
+    ],
+    "counterfactual_4": [
+      "Tests/spw_gates/h3_task_contracts.py: 全量套件 total=406 failures=0 errors=0 (契约下沉无回归)"
+    ],
+    "counterfactual_5": [
+      "Tests/spw_gates/h3_task_contracts.py: Test_Preview_DoesNotDelete_AnyRow 行为级通过"
+    ],
+    "counterfactual_6": [
+      "Tests/spw_gates/h3_task_contracts.py: Test_DeleteExcluded_IsIdempotent 行为级通过"
+    ],
+    "counterfactual_7": [
+      "Tests/spw_gates/h3_task_contracts.py: Test_DeadData_HonoursTaskSpecificRules_NotOneGlobalSet 行为级通过"
+    ],
+    "counterfactual_8": [
+      "Tests/spw_gates/h3_task_contracts.py: Test_LocalTaskData_FilterRules_Survive_AgentIpcDeserialize 行为级通过 (覆盖 DB->TaskManager->Engine->Agent IPC 最后一段)"
+    ]
+  },
+  "h4_patterns": [
+    {
+      "id": "H4.TEST_FIXTURE_UNREGISTERED",
+      "pattern": "\\[TestFixture\\]"
+    },
+    {
+      "id": "H4.ASSERT_REMOVED",
+      "pattern": "\\bAreEqual\\s*\\(|\bIsTrue\\s*\\(|\bAreNotEqual\\s*\\("
+    }
+  ],
+  "observer_models": [
+    "claude-glm-5.3",
+    "claude-deepseek-v4.1-flash"
+  ],
+  "min_observer_families": 2
+}
