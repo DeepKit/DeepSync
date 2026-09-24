@@ -27,10 +27,10 @@
 - [ ] ⚠️ 禁区：RSA 本地验签 Licensing、支付回调处理逻辑不动，只换呈现层
 - [ ] 验收：五态回归 + DPI 三档 + dcc64(37.0) 零 Error 零 Warning；v1.1.3 发布包带新 UI
 
-## 已知未闭合项（跨线/跨仓，需老板裁定）
+## 已知未闭合项（跨线，需老板/运维处理）
 
-- **DeepBase 私有依赖未 vendored 亦无 submodule** — 全新克隆/CI 编译需先取得 sibling 私有仓（CI 走 `secrets.DEEPBASE_PAT`）。是否纳入本仓属跨仓动作。
-- **DeepBase `.git/config` 的 origin URL 内嵌明文 GitHub PAT** — 凭据卫生问题，应改用 credential helper 或 CI secret。
+- ~~**DeepBase 私有依赖未 vendored 亦无 submodule**~~ — **2026-09-24 裁定**：保持单一下载 + 契约显式化，不 vendored 不 submodule（30+ 兄弟项目共享，见 `docs/bugfix.md` #201-#205）。
+- ⚠️ **DeepBase/DeepSync `.git/config` 的 origin URL 曾内嵌明文 GitHub PAT** — 已于 2026-09-24 剥离，凭据改由系统 GCM 托管。**该 PAT 仍应轮换**（曾以明文存在，可能已进备份/同步盘）。
 
 ## P1 验证与发版
 
