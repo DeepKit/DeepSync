@@ -4,7 +4,7 @@ interface
 
 uses
   DUnitX.TestFramework,
-  System.SysUtils, System.IOUtils, System.Generics.Collections, System.Variants,
+  System.SysUtils, System.IOUtils, System.Generics.Collections, System.Variants, System.Classes,
   Xml.XMLIntf, Xml.XMLDoc,
   uSyncthingModels, uSyncthingAPI, uSyncthingProcess, uTaskManager,
   uNewRemoteTaskForm, uTaskContracts, uLogger
@@ -145,6 +145,29 @@ begin
     Result := Parts.ToString;
   finally
     Parts.Free;
+  end;
+end;
+
+// syncthing 的父进程之外还会 re-exec 一个同命令行的子进程，两个都加载着
+// DataPath\syncthing-bin\syncthing.exe。Manager.Free 走的是 REST /rest/system/shutdown
+// 优雅关闭，实测会把这父子两个一起收掉；但只要有任何一个活着，下面的目录删除必然
+// 失败。所以删除带重试，并且最后断言目录真的没了 —— 孤儿进程从"静默漏水"变成红灯。
+procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer = 5);
+var
+  I: Integer;
+begin
+  for I := 1 to AAttempts do
+  begin
+    if not TDirectory.Exists(APath) then
+      Exit;
+    try
+      TDirectory.Delete(APath, True);
+      if not TDirectory.Exists(APath) then
+        Exit;
+    except
+      // syncthing 退出是异步的，句柄释放需要一点时间
+    end;
+    Sleep(300);
   end;
 end;
 
@@ -513,11 +536,11 @@ begin
     Manager.Free;
     MarkStage('after-manager-free');
     ConfigureQuietLogger;
-    if TDirectory.Exists(DataPath) then
-    begin
-      MarkStage('before-data-delete');
-      TDirectory.Delete(DataPath, True);
-    end;
+    MarkStage('before-data-delete');
+    DeleteTreeWithRetry(DataPath);
+    Assert.IsFalse(TDirectory.Exists(DataPath),
+      'temp dir must be removed - a surviving syncthing process keeps it locked. ' +
+      'Stage=' + StageFile);
   end;
 end;
 

@@ -270,7 +270,12 @@ implementation
 const
   OMNISYNC_DB_BUSY_TIMEOUT_MS = 5000;
   OMNISYNC_DB_LOCK_RETRY_COUNT = 5;
-  OMNISYNC_DB_SCHEMA_VERSION = 1;
+  // sync_tasks 结构版本。CreateTables 里的 ALTER TABLE 只在这个版本号递增时才会
+  // 在存量库上重跑，所以**每次给既有表加列都必须同时递增它**。
+  // f97f0f3 加了 use_default_excludes 却忘了递增，存量库永远拿不到这一列，
+  // 而 GetSyncTask/GetAllSyncTasks 的 SELECT 都引用它 —— 结果是 TTaskManager
+  // .LoadLocalTasks 整批失败，本机同步任务一个都不跑，且只留下一行日志。
+  OMNISYNC_DB_SCHEMA_VERSION = 2;
   OMNISYNC_DB_SCHEMA_MUTEX_TIMEOUT_MS = 15000;
 
 function MakeSQLiteQueryContext(AConnection: TFDConnection): TUniQueryContext;
