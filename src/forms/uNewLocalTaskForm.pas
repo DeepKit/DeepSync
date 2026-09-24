@@ -7,6 +7,7 @@ interface
 
 uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
+  System.Math,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
@@ -15,6 +16,7 @@ uses
 type
   TNewLocalTaskForm = class(TForm)
     RectBackground: TRectangle;
+    ScrollForm: TVertScrollBox;
     LayoutContent: TLayout;
     RectPanel: TRectangle;
     ShadowEffect: TShadowEffect;
@@ -152,68 +154,93 @@ begin
 end;
 
 procedure TNewLocalTaskForm.CreateDynamicControls;
+const
+  Margin = 24;
+  ContentWidth = 432;
+  GapTight = 4;      // 控件与其说明文字
+  GapLabel = 16;     // 说明文字与下一个标签
+  GapSection = 20;   // 分组之间的间距
+var
+  Y: Single;
 begin
+  // 本窗体的字段全部按顺序纵向排布在 RectPanel 上，滚动由 ScrollForm 负责。
+  // 早期用魔法偏移量(+165)把面板顶高，结果标签和下拉框互相压住、底部被裁，
+  // 现在改成单一 Y 游标顺序推进，绝不再出现坐标重叠。
+  Y := ComboSyncMode.Position.Y + ComboSyncMode.Height + 12;
+
   // 同步模式说明
   LblSyncModeHint := TLabel.Create(Self);
   LblSyncModeHint.Parent := RectPanel;
-  LblSyncModeHint.Position.X := ComboSyncMode.Position.X;
-  LblSyncModeHint.Position.Y := ComboSyncMode.Position.Y + ComboSyncMode.Height + 2;
-  LblSyncModeHint.Width := 350;
+  LblSyncModeHint.Position.X := Margin;
+  LblSyncModeHint.Position.Y := Y;
+  LblSyncModeHint.Width := ContentWidth;
   LblSyncModeHint.Height := 16;
   LblSyncModeHint.StyledSettings := [];
-  
+
+  Y := LblSyncModeHint.Position.Y + LblSyncModeHint.Height + GapLabel;
+
   // 同步方向标签
   LblSyncDirection := TLabel.Create(Self);
   LblSyncDirection.Parent := RectPanel;
-  LblSyncDirection.Position.X := LblSyncMode.Position.X;
-  LblSyncDirection.Position.Y := LblSyncMode.Position.Y + 65;
-  LblSyncDirection.Width := 80;
+  LblSyncDirection.Position.X := Margin;
+  LblSyncDirection.Position.Y := Y;
+  LblSyncDirection.Width := 100;
   LblSyncDirection.Height := 20;
   LblSyncDirection.Text := T('LocalTask.DirectionLabel');
   LblSyncDirection.StyledSettings := [];
-  
+
+  Y := LblSyncDirection.Position.Y + LblSyncDirection.Height + GapTight;
+
   // 同步方向下拉框
   ComboSyncDirection := TComboBox.Create(Self);
   ComboSyncDirection.Parent := RectPanel;
-  ComboSyncDirection.Position.X := ComboSyncMode.Position.X;
-  ComboSyncDirection.Position.Y := ComboSyncMode.Position.Y + 65;
+  ComboSyncDirection.Position.X := Margin;
+  ComboSyncDirection.Position.Y := Y;
   ComboSyncDirection.Width := ComboSyncMode.Width;
   ComboSyncDirection.Height := 30;
   ComboSyncDirection.OnChange := ComboSyncDirectionChange;
-  
+
+  Y := ComboSyncDirection.Position.Y + ComboSyncDirection.Height + GapTight;
+
   // 同步方向说明
   LblSyncDirectionHint := TLabel.Create(Self);
   LblSyncDirectionHint.Parent := RectPanel;
-  LblSyncDirectionHint.Position.X := ComboSyncDirection.Position.X;
-  LblSyncDirectionHint.Position.Y := ComboSyncDirection.Position.Y + ComboSyncDirection.Height + 2;
-  LblSyncDirectionHint.Width := 350;
+  LblSyncDirectionHint.Position.X := Margin;
+  LblSyncDirectionHint.Position.Y := Y;
+  LblSyncDirectionHint.Width := ContentWidth;
   LblSyncDirectionHint.Height := 16;
   LblSyncDirectionHint.StyledSettings := [];
-  
+
+  Y := LblSyncDirectionHint.Position.Y + LblSyncDirectionHint.Height + GapTight;
+
   // 删除行为说明
   LblDeleteBehavior := TLabel.Create(Self);
   LblDeleteBehavior.Parent := RectPanel;
-  LblDeleteBehavior.Position.X := ComboSyncDirection.Position.X;
-  LblDeleteBehavior.Position.Y := LblSyncDirectionHint.Position.Y + 18;
-  LblDeleteBehavior.Width := 350;
+  LblDeleteBehavior.Position.X := Margin;
+  LblDeleteBehavior.Position.Y := Y;
+  LblDeleteBehavior.Width := ContentWidth;
   LblDeleteBehavior.Height := 16;
   LblDeleteBehavior.StyledSettings := [];
-  
+
+  Y := LblDeleteBehavior.Position.Y + LblDeleteBehavior.Height + GapSection;
+
   // 排除规则标签
   LblFilterRules := TLabel.Create(Self);
   LblFilterRules.Parent := RectPanel;
-  LblFilterRules.Position.X := ComboSyncDirection.Position.X;
-  LblFilterRules.Position.Y := LblDeleteBehavior.Position.Y + 20;
-  LblFilterRules.Width := 80;
+  LblFilterRules.Position.X := Margin;
+  LblFilterRules.Position.Y := Y;
+  LblFilterRules.Width := 100;
   LblFilterRules.Height := 20;
   LblFilterRules.Text := T('LocalTask.FilterRulesLabel');
   LblFilterRules.StyledSettings := [];
 
+  Y := LblFilterRules.Position.Y + LblFilterRules.Height + GapTight;
+
   // 排除规则输入框（展示当前规则；点击右侧按钮打开规则编辑器）
   EditFilterRules := TEdit.Create(Self);
   EditFilterRules.Parent := RectPanel;
-  EditFilterRules.Position.X := ComboSyncDirection.Position.X;
-  EditFilterRules.Position.Y := LblFilterRules.Position.Y + 24;
+  EditFilterRules.Position.X := Margin;
+  EditFilterRules.Position.Y := Y;
   EditFilterRules.Width := 290;
   EditFilterRules.Height := 30;
   EditFilterRules.TextPrompt := T('LocalTask.FilterRulesPrompt');
@@ -234,48 +261,45 @@ begin
   LblBtnFilterRules.StyledSettings := [];
   LblBtnFilterRules.HitTest := False;
 
+  Y := EditFilterRules.Position.Y + EditFilterRules.Height + GapTight;
+
   // 排除规则说明（告知用户当前会排除什么）
   LblFilterRulesHint := TLabel.Create(Self);
   LblFilterRulesHint.Parent := RectPanel;
-  LblFilterRulesHint.Position.X := ComboSyncDirection.Position.X;
-  LblFilterRulesHint.Position.Y := EditFilterRules.Position.Y + EditFilterRules.Height + 2;
-  LblFilterRulesHint.Width := 350;
+  LblFilterRulesHint.Position.X := Margin;
+  LblFilterRulesHint.Position.Y := Y;
+  LblFilterRulesHint.Width := ContentWidth;
   LblFilterRulesHint.Height := 16;
   LblFilterRulesHint.StyledSettings := [];
+
+  Y := LblFilterRulesHint.Position.Y + LblFilterRulesHint.Height + 12;
 
   // 出厂排除规则开关
   ChkUseDefaultExcludes := TCheckBox.Create(Self);
   ChkUseDefaultExcludes.Parent := RectPanel;
-  ChkUseDefaultExcludes.Position.X := ComboSyncDirection.Position.X;
-  ChkUseDefaultExcludes.Position.Y := LblFilterRulesHint.Position.Y + 18;
+  ChkUseDefaultExcludes.Position.X := Margin;
+  ChkUseDefaultExcludes.Position.Y := Y;
   ChkUseDefaultExcludes.Width := 120;
   ChkUseDefaultExcludes.Height := 22;
   ChkUseDefaultExcludes.Text := T('LocalTask.UseDefaultExcludes');
   ChkUseDefaultExcludes.IsChecked := True;
   ChkUseDefaultExcludes.OnChange := ChkUseDefaultExcludesChange;
 
+  Y := ChkUseDefaultExcludes.Position.Y + ChkUseDefaultExcludes.Height + GapTight;
+
   LblUseDefaultExcludesHint := TLabel.Create(Self);
   LblUseDefaultExcludesHint.Parent := RectPanel;
-  LblUseDefaultExcludesHint.Position.X := ComboSyncDirection.Position.X;
-  LblUseDefaultExcludesHint.Position.Y := ChkUseDefaultExcludes.Position.Y + 24;
-  LblUseDefaultExcludesHint.Width := 350;
+  LblUseDefaultExcludesHint.Position.X := Margin;
+  LblUseDefaultExcludesHint.Position.Y := Y;
+  LblUseDefaultExcludesHint.Width := ContentWidth;
   LblUseDefaultExcludesHint.Height := 16;
   LblUseDefaultExcludesHint.StyledSettings := [];
 
-  // 调整文件类型位置
-  LblFileCategory.Position.Y := LblFileCategory.Position.Y + 165;
-  ComboFileCategory.Position.Y := ComboFileCategory.Position.Y + 165;
-
-  // 调整按钮区域位置
-  LayoutButtons.Position.Y := LayoutButtons.Position.Y + 165;
-
-  // 调整面板高度
-  RectPanel.Height := RectPanel.Height + 165;
-  LayoutContent.Height := LayoutContent.Height + 165;
-
-  // 同步扩展内容后，宿主窗体也要跟着增高，否则底部边框会被裁掉。
-  if ClientHeight < Round(LayoutContent.Height + 56) then
-    ClientHeight := Round(LayoutContent.Height + 56);
+  // LayoutButtons 是 Align=Bottom，始终贴面板底部；面板高度取
+  // "最后一个控件 + 24 间距 + 40 按钮 + 24 边距"，保证按钮不与内容重叠。
+  RectPanel.Height := Ceil(LblUseDefaultExcludesHint.Position.Y +
+    LblUseDefaultExcludesHint.Height + 24 + LayoutButtons.Height + 24);
+  LayoutContent.Height := RectPanel.Height;
 end;
 
 procedure TNewLocalTaskForm.ComboSyncDirectionChange(Sender: TObject);

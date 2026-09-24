@@ -3,7 +3,7 @@
   Top = 0
   BorderStyle = None
   Caption = ''
-  ClientHeight = 480
+  ClientHeight = 620
   ClientWidth = 600
   Position = OwnerFormCenter
   FormFactor.Width = 320
@@ -14,20 +14,29 @@
   object RectBackground: TRectangle
     Align = Client
     Size.Width = 600.000000000000000000
-    Size.Height = 480.000000000000000000
+    Size.Height = 620.000000000000000000
     Size.PlatformDefault = False
     Stroke.Kind = None
-    object LayoutContent: TLayout
-      Align = Center
-      Size.Width = 480.000000000000000000
-      Size.Height = 440.000000000000000000
+    object ScrollForm: TVertScrollBox
+      Align = Client
+      Size.Width = 600.000000000000000000
+      Size.Height = 620.000000000000000000
       Size.PlatformDefault = False
-      object RectPanel: TRectangle
-        Align = Client
+      ShowScrollBars = True
+      DisableMouseWheel = False
+      object LayoutContent: TLayout
+        Align = None
+        Position.X = 60.000000000000000000
+        Position.Y = 0.000000000000000000
         Size.Width = 480.000000000000000000
-        Size.Height = 440.000000000000000000
+        Size.Height = 710.000000000000000000
         Size.PlatformDefault = False
-        Stroke.Kind = None
+        object RectPanel: TRectangle
+          Align = Client
+          Size.Width = 480.000000000000000000
+          Size.Height = 710.000000000000000000
+          Size.PlatformDefault = False
+          Stroke.Kind = None
         object ShadowEffect: TShadowEffect
           Distance = 4.000000000000000000
           Direction = 45.000000000000000000
@@ -229,4 +238,5 @@
       end
     end
   end
+end
 end
