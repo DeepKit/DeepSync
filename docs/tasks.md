@@ -1,7 +1,7 @@
 # DeepSync 当前待办
 
 **版本**: `v1.1.3-dev`
-**更新日期**: `2026-09-23`
+**更新日期**: `2026-09-24`
 **说明**: 已完成工作归档见 `docs/history.md`（含 Phase 113-115：scan CLI 全链、远程同步封版审计修复、DeepBase i18n 深度集成）；已修缺陷见 `docs/bugfix.md`（#178 起）。
 
 ## 当前状态
@@ -31,6 +31,7 @@
 
 - ~~**DeepBase 私有依赖未 vendored 亦无 submodule**~~ — **2026-09-24 裁定**：保持单一下载 + 契约显式化，不 vendored 不 submodule（30+ 兄弟项目共享，见 `docs/bugfix.md` #201-#205）。
 - ⚠️ **DeepBase/DeepSync `.git/config` 的 origin URL 曾内嵌明文 GitHub PAT** — 已于 2026-09-24 剥离，凭据改由系统 GCM 托管。**该 PAT 仍应轮换**（曾以明文存在，可能已进备份/同步盘）。
+- 📤 **DeepBase 自身缺陷已单独立单**（2026-09-24）— `docs/WO-20260924-DeepBase-优化工单.md`，7 项（P0×3/P1×1/P2×3）+ 2 条失实陈述更正。核心：共享库工作树带 6 个安全单元未提交改动、无有效发布版本（540 commits 无版本）、`upgrade/delphi-13` 是 403 提交死分支却被写进过 DeepSync CI。转交老板 → DeepBase 侧 AI 处置，DeepSync 侧不代改。
 
 ## P1 验证与发版
 
@@ -55,6 +56,6 @@ DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 
 ## 重要注意事项
 
-- `DeepBase.DB.DoQry.pas` 在 `DeepBase\Core\` 与 `DeepBase\Persistence\` 各一份，Core 版本仅做类型传递，数据操作在 Persistence 版本中
-- `DeepBase.Unlock.pas` 在 `DeepBase\Core\` 与 `DeepBase\Features\` 中有重复，需统一
+- ~~`DeepBase.DB.DoQry.pas` 在 `DeepBase\Core\` 与 `DeepBase\Persistence\` 各一份~~ — **2026-09-24 实测已不成立**：`Core\` 下无此单元，仅 `Persistence\DeepBase.DB.DoQry.pas` 一份（历史上可能重复，现已收敛）
+- ~~`DeepBase.Unlock.pas` 在 `DeepBase\Core\` 与 `DeepBase\Features\` 中有重复~~ — **2026-09-24 实测已不成立**：`Core\` 下无此单元，仅 `Features\DeepBase.Unlock.pas` 一份
 - 改 truth-source（`DeepSyncConfig.db` / `config.xml`）前必先停 DeepSync.exe / Agent；运行中 Syncthing 会覆盖 config.xml，必须走 REST API
