@@ -44,6 +44,7 @@ type
     procedure DetachProcessHandle;
     procedure StartMonitorThread;
     procedure StopMonitorThread;
+    procedure TerminateProcessTree(APID: TSyncthingProcessID);
   public
     constructor Create;
     destructor Destroy; override;
@@ -75,7 +76,7 @@ implementation
 
 uses
   uStoragePaths,
-  System.Zip
+  System.Zip, System.Generics.Collections
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI
   {$ENDIF};
@@ -627,6 +628,71 @@ begin
   end;
 end;
 
+// syncthing.exe 起来后会 re-exec 一个同命令行的子进程，真正 listen GUI 端口的是那个
+// 子进程，CreateProcess 返回给我们的只是父进程。只杀父进程的话子进程会继续占着
+// --home 和端口活下去，下一次 FindSyncthingProcess 又会把它认成"已有的实例"挂上去，
+// 于是 FOwnsProcess 永远为 False，Stop 从此变成空操作 —— 用户再也停不掉 syncthing。
+procedure TSyncthingProcess.TerminateProcessTree(APID: TSyncthingProcessID);
+{$IFDEF MSWINDOWS}
+var
+  Descendants: TList<TSyncthingProcessID>;
+  Snap: THandle;
+  Entry: TProcessEntry32W;
+  I: Integer;
+  H: THandle;
+  Pid: TSyncthingProcessID;
+begin
+  if APID = 0 then
+    Exit;
+
+  // 必须先收子孙快照再杀父进程：父进程一退出，子进程的 th32ParentProcessID 仍是父的，
+  // 但此时已无法通过"父还活着"推导出这条关系。
+  Descendants := TList<TSyncthingProcessID>.Create;
+  try
+    for I := 1 to 2 do // 一层 re-exec，两轮足够覆盖孙进程
+    begin
+      Snap := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+      if Snap = INVALID_HANDLE_VALUE then
+        Break;
+      try
+        Entry.dwSize := SizeOf(Entry);
+        if Process32FirstW(Snap, Entry) then
+        begin
+          repeat
+            Pid := Entry.th32ProcessID;
+            if (Pid <> APID) and (Descendants.IndexOf(Pid) < 0) and
+               ((Entry.th32ParentProcessID = APID) or (Descendants.IndexOf(Entry.th32ParentProcessID) >= 0)) then
+              Descendants.Add(Pid);
+          until not Process32NextW(Snap, Entry);
+        end;
+      finally
+        CloseHandle(Snap);
+      end;
+      if Descendants.Count = 0 then
+        Break;
+    end;
+
+    for Pid in Descendants do
+    begin
+      H := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, Pid);
+      if H <> 0 then
+      try
+        TerminateProcess(H, 0);
+        WaitForSingleObject(H, 5000);
+      finally
+        CloseHandle(H);
+      end;
+    end;
+  finally
+    Descendants.Free;
+  end;
+end;
+{$ELSE}
+begin
+  // 非 Windows 没有进程树可清
+end;
+{$ENDIF}
+
 function TSyncthingProcess.Stop: Boolean;
 {$IFDEF MSWINDOWS}
 var
@@ -674,8 +740,12 @@ begin
 
       if not Result then
       begin
+        // 父进程一退，re-exec 出来的子进程仍持有 GUI 端口和 --home；必须连它一起收掉，
+        // 否则下次 FindSyncthingProcess 会把它认成已有实例（FOwnsProcess=False），
+        // Stop 从此变成空操作。TryGracefulShutdown 走 REST，已实测会同时收掉父子两个。
         TerminateProcess(ProcessHandle, 0);
         WaitForSingleObject(ProcessHandle, 5000);
+        TerminateProcessTree(ProcessID);
         DetachProcessHandle;
         SetState(spsStopped);
         Result := True;
