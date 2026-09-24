@@ -236,6 +236,10 @@ begin
     end;
     EnsureDataDirectory(UB.RootPath);
 
+    // 语言包导入必须在选定语言之前：I18nTexts 缺键时界面会直接显示 T('X.Y') 原文。
+    // 以 langs\ 内容指纹幂等，语言包没变时只扫一次元数据、不写库。
+    ImportLanguageFiles;
+
     // 使用 DeepBase 的 i18n，在启动时根据配置和操作系统语言选择界面语言
     // 优先级：用户配置 (fixed) > 系统语言 (auto)
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
