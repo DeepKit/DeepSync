@@ -1,0 +1,50 @@
+{
+  "$schema": "./deepbase-contract.schema.md",
+  "_comment": "DeepBase 兼容性契约。DeepBase 是 30+ 兄弟项目共享的平台库 (D:/_Progs/02Business/DeepBase), 既不适 vendored 也不该 submodule — 那会为每个消费者复制一份并立刻分叉。本仓按路径引用单一下载, 用本契约把'到底依赖哪些单元/哪个提交'显式化, 让 build.bat/run_tests.bat 能 fail-fast, 而不是只查一个 Core 目录存在就放行。",
+  "source_repo": "DeepKit/DeepBase",
+  "resolution": "sibling-by-path",
+  "default_root_env": "DEEPBASE_ROOT",
+  "default_root_relative": "../DeepBase",
+  "pinned_commit": "a3e3f38",
+  "pinned_branch": "master",
+  "pin_mode": "warn",
+  "_pin_mode_why": "DeepBase 无有效发布版本 (CHANGELOG 最新仍是 [Unreleased] - 2026-05-15), 30+ 项目都从 master 吃源码, master 持续在动。故 pinned_commit 只作诊断基线: 不一致时告警并打印差异提交数, 不阻断构建 — 真正阻断的是缺单元/缺目录。",
+  "required_dirs": [
+    "Core",
+    "Features",
+    "Persistence"
+  ],
+  "required_units": [
+    { "unit": "DeepBase.i18n", "subdir": "Core", "consumers": 54, "critical": true, "why": "全仓 i18n 单一入口, 54 个消费者; 缺失即全界面文案退回硬编码" },
+    { "unit": "DeepBase.Config", "subdir": "Core", "consumers": 17, "critical": true, "why": "配置读写, 17 个消费者" },
+    { "unit": "DeepBase.Manager", "subdir": "Core", "consumers": 13, "critical": true, "why": "DeepBase 门面/生命周期, 13 个消费者" },
+    { "unit": "DeepBase.AIErrorHandler.Bootstrap", "subdir": "Core", "consumers": 6, "critical": false, "why": "AI 错误处理装配" },
+    { "unit": "DeepBase.DB.DoQry", "subdir": "Persistence", "consumers": 4, "critical": true, "why": "DB 查询唯一入口; 注意 Core/ 与 Persistence/ 各有一份, 数据操作在 Persistence 版 (见 docs/tasks.md 注意事项)" },
+    { "unit": "DeepBase.Security", "subdir": "Core", "consumers": 3, "critical": false, "why": "安全基元" },
+    { "unit": "DeepBase.Crypto.Random", "subdir": "Core", "consumers": 3, "critical": false, "why": "随机数" },
+    { "unit": "DeepBase.Types", "subdir": "Core", "consumers": 2, "critical": false, "why": "共享类型" },
+    { "unit": "DeepBase.Crypto.AES", "subdir": "Core", "consumers": 2, "critical": false, "why": "AES 加解密" },
+    { "unit": "DeepBase.Crypto.Hash", "subdir": "Core", "consumers": 2, "critical": false, "why": "哈希" },
+    { "unit": "DeepBase.Crypto.Encoding", "subdir": "Core", "consumers": 2, "critical": false, "why": "编码" },
+    { "unit": "DeepBase.MRU", "subdir": "Core", "consumers": 2, "critical": false, "why": "最近使用列表" },
+    { "unit": "DeepBase.Licensing", "subdir": "Features", "consumers": 2, "critical": true, "why": "授权验签; HB 换脸计划明令禁区 — 只换呈现层不动验签逻辑" },
+    { "unit": "DeepBase.Unlock", "subdir": "Features", "consumers": 1, "critical": false, "why": "解锁流程; 注意 Core/ 与 Features/ 有重复定义, 需统一 (见 docs/tasks.md 注意事项)" },
+    { "unit": "DeepBase.AutoFix", "subdir": "Core", "consumers": 1, "critical": false, "why": "自动修复" },
+    { "unit": "DeepBase.AutoFix.ScenarioRunner", "subdir": "Core", "consumers": 1, "critical": false, "why": "场景运行器" },
+    { "unit": "DeepBase.Commerce.Types", "subdir": "Features", "consumers": 1, "critical": false, "why": "商务类型" },
+    { "unit": "DeepBase.Persistence.Manager.FireDAC", "subdir": "Persistence", "consumers": 1, "critical": true, "why": "FireDAC 持久化管理器" }
+  ],
+  "unit_path_dirs": [
+    "Core",
+    "Features",
+    "Persistence"
+  ],
+  "_unit_path_dirs_why": "UNIT_PATHS 只该列真实存在的目录。此前列了 8 个, 其中 Services/ 与 CloudServices/ 等在 DeepBase 并不存在 (悬空路径), FMX/VCL/Libs/include 当前无被引用单元 — 保留悬空路径会让 dcc 静默跳过, 掩盖真实依赖漂移。",
+  "ci_checkout": {
+    "action": "actions/checkout",
+    "repository": "DeepKit/DeepBase",
+    "path": "../DeepBase",
+    "token": "secrets.DEEPBASE_PAT || secrets.GITHUB_TOKEN",
+    "_why": "私有仓, CI 必须带 PAT; 见 .github/workflows/build.yml 的 'Checkout DeepBase' 步骤"
+  }
+}

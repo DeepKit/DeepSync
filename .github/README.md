@@ -29,11 +29,32 @@ compiler was on `PATH` and produce a false pass.
 
 `actions/checkout` for DeepBase requires a PAT; `secrets.GITHUB_TOKEN` is scoped to this
 repo only and cannot read another private repository. Add a **`DEEPBASE_PAT`** repository
-secret with read access to `DeepKit/DeepBase`, or run the `test` job on a self-hosted
+secret with read access to `DeepKit/DeepBase`, or run the jobs on a self-hosted
 runner that already has a sibling `DeepBase` checkout.
 
-The workflow verifies `../DeepBase\Core` exists before compiling and aborts with an
-explanatory error otherwise.
+DeepBase is **not vendored and not a submodule**, deliberately. It is a shared platform
+library consumed by 30+ sibling projects under `02Business/`, all resolving it as a
+single sibling checkout by path. Vendoring it would fork a 496-unit library per consumer;
+a submodule would duplicate it into every consumer repo with no coordination. Instead the
+dependency contract is explicit and enforced:
+
+- **`scripts/deepbase-contract.json`** — the 18 units DeepSync actually compiles against,
+  the 3 directories they live in, the pinned baseline commit, and per-unit consumer counts.
+- **`scripts/check-deepbase.py`** — validates a checkout against that contract and fails
+  fast. `build.bat` and `run_tests.bat` call it before handing off to dcc64/msbuild, and
+  both CI jobs call it after checking DeepBase out.
+
+The old guard only asked "does `Core\` exist". A stale, partial, or wrong-branch DeepBase
+satisfies that and then fails *inside* the compiler as a pile of `E2003`/`F2613` that reads
+like a DeepSync bug. The contract check names the actual missing units instead.
+
+```bash
+# Check any checkout against the contract
+python -X utf8 scripts/check-deepbase.py ../DeepBase
+```
+
+Rebuild the contract after adding DeepBase units: re-run the consumer scan over
+`src/` + `Tests/`, then update `required_units` / `required_dirs` and `pinned_commit`.
 
 ### Recommended: Self-Hosted Runner Setup
 
@@ -105,6 +126,22 @@ The vendored env script did not execute or found no install. Either fix
 
 Set `DEEPBASE_ROOT` to the DeepBase checkout, or place it at `..\DeepBase` relative to
 this repo. `scripts/env/delphi-13.1.bat` derives the source paths from it.
+
+### "DeepBase contract violation" / "缺少单元"
+
+The checkout exists but does not satisfy `scripts/deepbase-contract.json`. The output
+names each missing unit and how many DeepSync files consume it, so severity is visible
+at a glance. Causes, in order of likelihood:
+
+1. **Wrong branch** — the checkout is on a branch that predates a unit DeepSync started
+   using. Switch DeepBase to the contract's `pinned_branch`.
+2. **Partial checkout** — an interrupted clone. Re-fetch.
+3. **DeepSync added a new DeepBase unit** — the contract is stale. Re-run the consumer
+   scan and add the unit to `required_units`.
+
+A commit-baseline mismatch is only a WARNING by design: DeepBase has no release, its
+CHANGELOG is still `[Unreleased] - 2026-05-15`, and master moves constantly, so pinning
+hard would block builds for no benefit. What blocks is missing units.
 
 ### DUnitX CLI flag names
 

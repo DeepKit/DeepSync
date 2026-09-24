@@ -15,15 +15,22 @@ if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 set "TESTS_DIR=%ROOT%\Tests"
 set "OUT_DIR=%ROOT%\bin\Win64\Debug"
 
-if "%DEEPBASE_ROOT%"=="" set "DEEPBASE_ROOT=%ROOT%\..\DeepBase"
-if not exist "%DEEPBASE_ROOT%\Core" (
-    echo [TEST] FATAL: DeepBase not found at "%DEEPBASE_ROOT%".
-    echo [TEST] DeepBase is a separate private repo (DeepKit/DeepBase^) and is NOT vendored.
-    echo [TEST] Set DEEPBASE_ROOT to its checkout path before running tests.
+REM The vendored env script hardcodes an absolute DEEPBASE_ROOT default, which is wrong
+REM for a fresh clone living elsewhere. Verify it and fall back to the sibling next to
+REM this repo, so "DeepBase missing" is reported instead of silently compiling against
+REM a stranger's checkout.
+if not exist "%DEEPBASE_ROOT%\Core" set "DEEPBASE_ROOT=%ROOT%\..\DeepBase"
+
+REM Contract check (fail-fast): required dirs + 18 required units + commit baseline.
+REM Replaces the old "does Core\ exist" guard, which a stale/partial/wrong-branch
+REM DeepBase could satisfy and then surface as bogus dcc64 errors.
+python -X utf8 "%~dp0scripts\check-deepbase.py" "%DEEPBASE_ROOT%"
+if errorlevel 1 (
+    echo [TEST] FATAL: DeepBase contract check failed - refusing to build tests.
     exit /b 1
 )
 
-set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\FMX;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence;%DEEPBASE_ROOT%\CloudServices;%DEEPBASE_ROOT%\Libs;%DEEPBASE_ROOT%\include
+set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 

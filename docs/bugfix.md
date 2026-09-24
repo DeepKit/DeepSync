@@ -2709,7 +2709,7 @@
 | 197 | `run_tests.bat` | 绝对路径写死 `D:\_Progs\02Business\DeepSync` / `D:\_Progs\02Business\DeepBase`，换任何 checkout 路径即编译失败 | ✅ 已根治 |
 | 198 | `.github/workflows/build.yml` | CI 完全不可用：① `DELPHI_VERSION: '12 Athens'` / `BDS_VERSION: '12.0'`（真相源是 13.1 Florence / BDS 37.0）；② `call "%BDS%\bin\rsvars.bat"` 而 **BDS 从未被赋值**，实际执行 `call "\bin\rsvars.bat"`，rsvars 静默失败后 msbuild 从 PATH 抓编译器 → **假阳性构建**；③ test job 手搓 `dcc64.exe` 且 `UNIT_PATHS` 漏 `Persistence`/`CloudServices`/`Libs`/`include`；④ 发布 job 的 `artifacts/**/*.exe` 会把测试 runner `DeepSyncTests.exe` 一起打进 release | ✅ 已根治 |
 | 199 | `run_tests.bat`（CI 化引入） | 给测试 runner 传 `-xmlfile:` 生成 NUnit XML。DUnitX 实际只接受 `--xmlfile:` 或 `-xml:`，单横线 `-xmlfile:` **被静默忽略、不报错、不产出文件**，CI 上传 artifacts 步骤随后失败。曾误判为 `--exitbehavior:Continue` 写法错误（该写法经 `--help` 核验是合法的），真实缺口在 XML flag | ✅ 已根治 |
-| 200 | 仓库（结构性） | `DeepBase` 是独立私有仓（`DeepKit/DeepBase` @ `upgrade/delphi-13`），**既未收进入库也无 submodule**（`git ls-files | grep -ci deepbase` = 0，`.gitmodules` 不存在）。CI 与全新克隆编译必然失败，且此前无任何 fail-fast 提示 | ⚠️ 已显式化：CI 增加依赖校验步骤 + `DEEPBASE_ROOT` 覆盖；是否 vendored 留待老板裁定（跨仓动作，超出 AI 自决范围） |
+| 200 | 仓库（结构性） | `DeepBase` 是独立私有仓（`DeepKit/DeepBase` @ `upgrade/delphi-13`），**既未收进入库也无 submodule**（`git ls-files | grep -ci deepbase` = 0，`.gitmodules` 不存在）。CI 与全新克隆编译必然失败，且此前无任何 fail-fast 提示 | ✅ 已裁定（2026-09-24）：保持单一下载 + 依赖契约显式化，见下一节 |
 
 ### 修复详情
 
@@ -2741,3 +2741,47 @@
 - **问题**: 私有依赖仓既不 vendored 也无 submodule，全新克隆 / CI 编译必败且无提示。
 - **修复**: CI 增加显式校验与错误指引；`.github/README.md` 写明 `DEEPBASE_PAT` 需求；`run_tests.bat` 支持 `DEEPBASE_ROOT` 覆盖并 fail-fast。
 - **未决**: 是否将 DeepBase 以 submodule/vendored 形式纳入本仓属跨仓动作，需老板裁定（见优化工单）。
+
+## v1.1.3-dev DeepBase 依赖契约化与 CI 产物路径修正（2026-09-24）
+
+> 背景: 优化工单 WO-20260923-RUIZI-OPT-001 §5 把「DeepBase 是否纳入本仓」列为待老板裁定项。
+> 老板 2026-09-24 授权处置。结论: **不 vendored、不 submodule** — 实证 DeepBase 被
+> `02Business/` 下 **30+ 兄弟项目**引用（DeepAxis/DeepDsh/DeepRKey/DeepForgeLite/DeepSVG/
+> DeepMoveC/DeepConfig/ArtifactOS/AsWish/DeepFrames/DeepSpec…），是共享平台库而非 DeepSync
+> 私有依赖; 收进入库等于为每个消费者 fork 一份 496 单元的库并立刻分叉。改为把契约显式化。
+
+### 缺陷清单
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 201 | `build.bat` | 成功时打印 `Output: bin\%PLATFORM%\%CONFIG%\DeepSync.exe`，但 `DeepSync.dproj` 的 `DCC_ExeOutput` 是 `.\bin`，实际产物在 `bin\DeepSync.exe`。打印的路径**不存在**，误导排障 | ✅ 已根治 |
+| 202 | `.github/workflows/build.yml` | `build` job **从未检出 DeepBase**，却直接跑 `build.bat`。msbuild 编译 DeepBase 源码，缺依赖时只会吐一串 E2003，读起来像 DeepSync 自己的 bug | ✅ 已根治：build job 补 checkout + 契约校验 |
+| 203 | `.github/workflows/build.yml` | `DEEPBASE_BRANCH: 'upgrade/delphi-13'` **只是本地分支**，DeepBase 远端只有 `origin/main` 与 `origin/master`。checkout 失败后被 `continue-on-error: true` 静默吞掉，最终在 Verify 步才以「DeepBase not found」报错——把分支名写错伪装成了依赖缺失 | ✅ 已根治：改为 `master`（本地检出与远端一致的分支） |
+| 204 | `run_tests.bat` | `UNIT_PATHS` 列了 8 个 DeepBase 子目录，其中 `Services`、`CloudServices`、`FMX`、`Libs`、`include` **在 DeepBase 并不存在或当前无被引用单元**（悬空路径）。悬空路径让 dcc 静默跳过，掩盖真实依赖漂移 | ✅ 已根治：收窄为 `Core`/`Features`/`Persistence`，全量 406/0/0 复验无回归 |
+| 205 | `build.bat` / `run_tests.bat` / CI | DeepBase 守卫只问「`Core\` 目录存在吗」。一个**陈旧/残缺/错分支**的 DeepBase 能轻易满足该条件，然后在编译阶段才失败 | ✅ 已根治：见下方契约机制 |
+
+### 根治机制: 依赖契约 + fail-fast
+
+- **`scripts/deepbase-contract.json`** — 声明 18 个 DeepSync 真实编译依赖的单元（跨
+  `Core` 13 / `Features` 3 / `Persistence` 2）、3 个必需目录、基线提交 `a3e3f38`，
+  以及每个单元的消费者数与关键性。`DeepBase.i18n` 有 **54 个消费者**，是最关键的单点。
+- **`scripts/check-deepbase.py`** — 按契约校验任意检出: 缺目录/缺单元 → 硬失败并
+  **按严重度+消费者数排序**列出; HEAD 偏离基线 → 只告警不阻断（DeepBase 无发布版本、
+  CHANGELOG 仍是 `[Unreleased] - 2026-05-15`、master 持续在动，硬阻断只会无谓卡构建）;
+  非 git 检出 → 告警。
+- `build.bat` / `run_tests.bat` 在交给 dcc64/msbuild **之前**调用; CI 两个 job 在
+  checkout DeepBase 后也调用。
+
+**验证**:
+- 正常路径: `run_tests.bat` → 406 passed / 0 failed / 0 errored / 4 ignored;
+  `build.bat Release Win64` → BUILD SUCCESSFUL, 产物 `bin\DeepSync.exe`。
+- 失败路径: 以「只含 2/18 单元」的假 DeepBase 喂给 `run_tests.bat` → 契约校验报
+  `FATAL: DeepBase 契约违反 (16 项)`，`[TEST] FATAL ... refusing to build tests`，
+  **在编译前退出**，未进入 dcc64。
+
+### 顺带处置: 凭据卫生
+
+`DeepSync` 与 `DeepBase` 两个仓库的 `.git/config` origin URL 均内嵌**明文 GitHub PAT**
+（`https://<token>@github.com/...`）。已剥离为干净 URL，凭据改由系统级
+Git Credential Manager（2.9.0）托管; 清理后全 `.git` 目录复扫无 token 残留。
+⚠️ 该 PAT 曾以明文存在，**仍应轮换**。

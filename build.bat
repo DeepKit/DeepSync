@@ -38,6 +38,16 @@ if not defined DCC32_ON_PATH (
 
 echo [BUILD] dcc32 resolved: %DCC32_ON_PATH%
 
+REM DeepBase is a shared sibling repo (30+ consumers), not vendored. msbuild reports a
+REM missing/wrong-branch DeepBase as a pile of E2003/F2613 that looks like our own bug,
+REM so check the contract before handing over to the IDE build.
+if not exist "%DEEPBASE_ROOT%\Core" set "DEEPBASE_ROOT=%~dp0..\DeepBase"
+python -X utf8 "%~dp0scripts\check-deepbase.py" "%DEEPBASE_ROOT%"
+if errorlevel 1 (
+    echo [BUILD] FATAL: DeepBase contract check failed - refusing to build.
+    exit /b 1
+)
+
 echo Building DeepSync - Configuration: %CONFIG%, Platform: %PLATFORM%
 
 %MSBUILD% DeepSync.dproj /p:Configuration=%CONFIG% /p:Platform=%PLATFORM% /t:Build /v:minimal
@@ -49,6 +59,6 @@ if errorlevel 1 (
 
 echo.
 echo BUILD SUCCESSFUL
-echo Output: bin\%PLATFORM%\%CONFIG%\DeepSync.exe
+echo Output: bin\DeepSync.exe
 
 exit /b 0

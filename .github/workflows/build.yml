@@ -28,9 +28,14 @@ env:
   DELPHI_VERSION: '13.1 Florence'
   BDS_VERSION: '37.0'
   # DeepBase is a separate PRIVATE repo (DeepKit/DeepBase) and is deliberately not
-  # vendored. Tests cannot link without it.
+  # vendored. Both compile and test need it. It is shared by 30+ sibling projects,
+  # so it stays a single sibling checkout referenced by path — see
+  # scripts/deepbase-contract.json for the required units and pinned baseline.
   DEEPBASE_REPO: 'DeepKit/DeepBase'
-  DEEPBASE_BRANCH: 'upgrade/delphi-13'
+  # Must exist on the remote. 'upgrade/delphi-13' was a local-only branch: the
+  # checkout failed, continue-on-error swallowed it, and the job died later at
+  # "DeepBase not found" — a misleading error for a branch typo.
+  DEEPBASE_BRANCH: 'master'
 
 jobs:
   build:
@@ -65,6 +70,30 @@ jobs:
           echo BDS=%BDS%
           echo "BDS=%BDS%" >> "%GITHUB_ENV%"
 
+      # msbuild compiles DeepBase sources, so the build job needs the same sibling
+      # checkout the test job has. Without it build.bat's contract guard correctly
+      # fails fast instead of letting msbuild emit E2003s that read like our own bug.
+      - name: Checkout DeepBase (private dependency)
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ env.DEEPBASE_REPO }}
+          ref: ${{ env.DEEPBASE_BRANCH }}
+          token: ${{ secrets.DEEPBASE_PAT || secrets.GITHUB_TOKEN }}
+          path: ../DeepBase
+
+      - name: Verify DeepBase dependency
+        shell: cmd
+        run: |
+          if not exist "..\DeepBase\Core" (
+            echo ::error::DeepBase not found at ..\DeepBase\Core.
+            echo ::error::It is a separate private repo ^(%DEEPBASE_REPO% @ %DEEPBASE_BRANCH%^) that must be checked out as a sibling of DeepSync.
+            echo ::error::Add a DEEPBASE_PAT secret with read access, or run tests on a self-hosted runner that already has it.
+            exit /b 1
+          )
+          python -X utf8 scripts\check-deepbase.py ..\DeepBase
+          if errorlevel 1 exit /b 1
+
       # Delegate to the canonical in-repo entry point so CI and local builds share
       # one truth source (vendored env script + dcc32/msbuild guards).
       - name: Build project
@@ -75,7 +104,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DeepSync-${{ inputs.platform || 'Win64' }}-${{ inputs.configuration || 'Release' }}
-          path: bin/${{ inputs.platform || 'Win64' }}/${{ inputs.configuration || 'Release' }}/DeepSync.exe
+          # DeepSync.dproj sets DCC_ExeOutput=.\bin, so the exe lands at bin\DeepSync.exe
+          # regardless of platform/configuration. Do not "restore" a per-config path here.
+          path: bin/DeepSync.exe
+          if-no-files-found: error
           retention-days: 30
 
   test:
@@ -128,6 +160,11 @@ jobs:
             echo ::error::Add a DEEPBASE_PAT secret with read access, or run tests on a self-hosted runner that already has it.
             exit /b 1
           )
+          REM Contract check: required dirs + 18 required units. A wrong-branch or
+          REM partial DeepBase passes the "does Core exist" test above and then
+          REM fails inside dcc64 as a pile of E2003 that reads like our own bug.
+          python -X utf8 scripts\check-deepbase.py ..\DeepBase
+          if errorlevel 1 exit /b 1
 
       # Delegate to the canonical entry point: correct unit paths, category-based
       # fixture gating, and DUnitX's real CLI flags.
