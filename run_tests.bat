@@ -59,8 +59,33 @@ set "RUN_ARGS=-e:Subprocess,CrossProcess,SlowIntegration -b -cm:quiet -exit:Cont
 REM DUnitX accepts only "--xmlfile:" or "-xml:" (single-dash "-xmlfile:" is rejected).
 if not "%~1"=="" set "RUN_ARGS=%RUN_ARGS% -xml:%~f1"
 
+REM DS-006: DUnitX 的退出码和控制台摘要都证明不了"这一轮跑完了"——runner 挂死被外部
+REM 杀掉时汇总根本不会出现，退出码也可能不是 0。唯一可靠依据是 av_crash_log.txt 里
+REM 的 "=== TESTING ENDS:"。这个日志是追加写的，所以先复制一份当区间边界，
+REM 稍后只校验本次新增的尾部（否则上一轮的 ENDS 行会把本轮挂死也判成通过）。
+set "CRASH_LOG=%OUT_DIR%\av_crash_log.txt"
+set "CRASH_PREV=%OUT_DIR%\av_crash_log.prev.txt"
+set "CONSOLE_LOG=%OUT_DIR%\_test_console.log"
+if exist "%CRASH_LOG%" copy /y "%CRASH_LOG%" "%CRASH_PREV%" >nul
+
 cd /d "%OUT_DIR%"
-.\DeepSyncTests.exe %RUN_ARGS%
+.\DeepSyncTests.exe %RUN_ARGS% > "%CONSOLE_LOG%" 2>&1
+set "TEST_EXIT=%ERRORLEVEL%"
+type "%CONSOLE_LOG%"
+
+echo.
+echo ========================================
+echo Integrity check (WO-20260924-DeepSync-OPT-001 / DS-006)...
+python -X utf8 "%~dp0scripts\check_test_integrity.py" "%CRASH_LOG%" "%CRASH_PREV%" "%CONSOLE_LOG%"
+if errorlevel 1 (
+    echo.
+    echo TEST GATE FAILED - see the integrity check above. ^(exit=%TEST_EXIT%^)
+    REM 必须显式 exit /b：上面的 echo 会把 errorlevel 清成 0，
+    REM 那样 CI 会拿到一个假的绿灯。
+    endlocal
+    exit /b 1
+)
+if %TEST_EXIT% NEQ 0 echo [TEST] WARN: DeepSyncTests.exe exited with %TEST_EXIT% ^(integrity check passed^)
 
 echo.
 echo ========================================
