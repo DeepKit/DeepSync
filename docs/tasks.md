@@ -31,7 +31,7 @@
 
 - ~~**DeepBase 私有依赖未 vendored 亦无 submodule**~~ — **2026-09-24 裁定**：保持单一下载 + 契约显式化，不 vendored 不 submodule（30+ 兄弟项目共享，见 `docs/bugfix.md` #201-#205）。
 - ⚠️ **DeepBase/DeepSync `.git/config` 的 origin URL 曾内嵌明文 GitHub PAT** — 已于 2026-09-24 剥离，凭据改由系统 GCM 托管。**该 PAT 仍应轮换**（曾以明文存在，可能已进备份/同步盘）。
-- 📤 **DeepBase 自身缺陷已单独立单**（2026-09-24）— `docs/WO-20260924-DeepBase-优化工单.md`，7 项（P0×3/P1×1/P2×3）+ 2 条失实陈述更正。核心：共享库工作树带 6 个安全单元未提交改动、无有效发布版本（540 commits 无版本）、`upgrade/delphi-13` 是 403 提交死分支却被写进过 DeepSync CI。转交老板 → DeepBase 侧 AI 处置，DeepSync 侧不代改。
+- 📤 **DeepBase 自身缺陷已单独立单**（2026-09-24）— `docs/WO-20260924-DeepBase-优化工单.md`，7 项（P0×3/P1×1/P2×3）+ 2 条失实陈述更正。核心：共享库工作树带 7 个安全/授权单元未提交改动、无有效发布版本（540 commits 无版本）、`upgrade/delphi-13` 是 403 提交死分支却被写进过 DeepSync CI。转交老板 → DeepBase 侧 AI 处置，DeepSync 侧不代改。
 
 ## P1 验证与发版
 
