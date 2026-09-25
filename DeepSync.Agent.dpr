@@ -2,6 +2,8 @@ program DeepSync_Agent;
 
 {$APPTYPE CONSOLE}
 
+{$R DeepSync.Agent.res}
+
 uses
   System.SysUtils,
   System.Classes,

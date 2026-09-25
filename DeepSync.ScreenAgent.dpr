@@ -2,6 +2,8 @@ program DeepSync_ScreenAgent;
 
 {$APPTYPE CONSOLE}
 
+{$R DeepSync.ScreenAgent.res}
+
 uses
   System.SysUtils,
   System.Classes,

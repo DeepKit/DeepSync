@@ -2785,3 +2785,103 @@
 （`https://<token>@github.com/...`）。已剥离为干净 URL，凭据改由系统级
 Git Credential Manager（2.9.0）托管; 清理后全 `.git` 目录复扫无 token 残留。
 ⚠️ 该 PAT 曾以明文存在，**仍应轮换**。
+
+## v1.1.3-dev 封版前实机冒烟：Agent 重启循环 / 日志可诊断性 / 日志编码（2026-09-25）
+
+> 背景: 优化工单收尾阶段对 `dist\DeepSync-1.1.3.0-win64.zip` 做解压实机冒烟
+> （干净目录 `E:\temp\deepsync-smoke`，首次启动）。冒烟暴露 3 个问题，其中一个
+> 是**开发环境长期掩盖的真实缺陷**。三个均未修复，已登记等工单。
+
+### 缺陷清单
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 206 | `DeepSync.Agent.dpr`, `src/agents/uAgentHost.pas`, `src/core/uSyncthingProcess.pas` | Agent 在被 GUI 托管时以 **10 秒固定周期**硬故障自尽并以 **exit code 216**（Delphi RTL 一般保护错退出码）退出，随后被托管方重新拉起，形成无限重启循环。全程**无 Delphi 异常、无 WER 事件、无 unhandled 日志**，生产现场表现为 agent 反复重启 | 🔍 根因链已定位，待修 |
+| 207 | `DeepSync.Agent.dpr` | `AppendAgentRuntimeTrace` 绕过 uLogger、用 `TFile.AppendAllText` 直写同一个 `agent-runtime.log`，异常被裸 `except end` 吞掉 → dpr 里 4 条 TRACE（`Before Host.Create` / `Before Host.Start` / `After Host.Start` / `Loop exit`）**100% 丢失**，日志里一行都看不到 | 🔍 已定位，待修 |
+| 208 | `src/core/uLogger.pas` | 日志文件按 ANSI/CP936 落盘且不带 BOM，非 ASCII 内容码页相关；本产品发货 20 个语言包，非中文语言的日志在别处不可读 | 🔍 已定位，待修 |
+
+### 206 Agent 被托管时 10 秒硬故障重启循环（致命）
+
+**现象**: 干净解压目录首次启动 GUI 后，`DeepSync.Agent` 每 ~10 秒死一次并被拉起，
+PID 每次不同；前 ~5 分钟持续，之后停止。
+
+**证据链**:
+
+1. **退出码 216（0xD8）**。对每次重启的 agent 进程挂 `EnableRaisingEvents` + `Exited`
+   事件，连续 4 次全部为 `code=216`，无一例外。216 是 Delphi RTL 的
+   **general protection fault** 退出码 —— 意味着故障点**没能被转成可捕获的
+   Delphi 异常**。
+2. **父进程 = GUI**。`Win32_Process.ParentProcessId` 确认 agent 的父进程就是 GUI
+   本身，没有第三方注入或服务托挂。
+3. **只有 GUI 托管时才犯**。把打包产物里的 `DeepSync.Agent.exe` 单独拉起、不做任何
+   IPC 交互，连续采样 47.2 秒**存活**，一次都没死。→ 不是 agent 自身自爆。
+4. **日志侧完全静默**。agent 全量日志中 WARN/ERROR 行数为 **0**；只有两种动作
+   `sys.get-info`(76) 与 `agent.syncthing.warmup`(76)；`%TEMP%\
+   DeepSync_Agent_unhandled.log` 从未生成。
+5. **终结方式 = RTL 直退**。日志中出现 `Log Session Ended`（由
+   `TLogger.Destroy → CloseLogFile`，`uLogger.pas:197` 写），但 dpr 的
+   `Agent process stopping` **从未出现**。两者差一条栈回溯的代价：终结化段跑了、
+   栈没有展开 → 正好是 `Halt`/RTL 硬退的特征，也解释了为什么没有 WER 事件
+   （SEH 在到达 WER 之前就被 RTL 接管。
+
+**根因链（已闭环）**:
+
+```
+GUI 每 ~3.5s 轮询 → agent.syncthing.warmup
+   → agent 启动 syncthing（连 --home 指向本机 data\syncthing-config）
+      → syncthing 起不来：ERR listen tcp 127.0.0.1:8384: bind: Only one usage ...
+      → 1 秒后 Exiting
+         → agent 随后 exit 216（GPF）
+```
+
+`data\syncthing-config\syncthing.log` 记录了同一 10 秒节拍的失败尝试
+（`21:38:13` / `21:38:23`，与 agent 重启时刻一一对应）。8384 之所以被占用，
+是因为**开发机上的 dev syncthing 自 2026/09/18 起一直持有**
+（`--home=D:\_Progs\02Business\DeepSync\data\syncthing-config`）。
+
+**为什么开发环境从未暴露**: agent 的 syncthing 预热逻辑按端口识别"已有实例"
+（`FOwnsProcess=False`），dev syncthing 正好占着 8384，于是预热走"已存在"分支
+直接成功 —— **客户机上 8384 空闲、syncthing 真起不来时才会踩到的路径，
+在开发机上永远是通的**。这类"开发环境掩盖"的缺陷，只有解压实机冒烟才照得出来。
+
+**为什么查不出故障点**: 见 207。agent 崩在 syncthing 预热/监管路径上，而唯一能
+指出崩在哪的 TRACE 全被吞了；GPF 又不产生异常对象，所以三种日志渠道
+（runtime log / unhandled log / WER）**同时为空**。
+
+**排除项（均有证据，非猜测）**:
+- agent 自身自爆 —— 单独跑 47.2s 存活（见上 3）。
+- GUI 硬杀 —— `TerminateProcess` 全仓只出现在 `uSyncthingProcess.pas:699/765`，
+  且锁的是 syncthing 句柄，不碰 agent。
+- `DeepBase.AutoFix.SelfTerminator` 自杀 —— agent 从未调用
+  `ConfirmSelfTermination`，`FTerminationSource=''` 时 `HandleFatal` 直接返回，
+  不会 `Halt(2)`。
+- 未处理 Delphi 异常 —— 无 `DeepSync_Agent_unhandled.log`，且整个日志 0 条 ERROR。
+- 本次会话引入 —— agent 侧改动只有 2 行版本号
+  （`git diff --stat DeepSync.Agent.dpr` = `2 ++`），属**存量缺陷**。
+
+**修复方向**（工单化，不在本次修复）: warmup 失败必须是可降级的非致命路径 ——
+先把 syncthing 启动失败当作正常状态上报而不是让 agent 陪葬；同时给
+`FindSyncthingProcess` 的端口识别加 home 目录交叉校验，避免认错实例。
+
+### 207 agent TRACE 全量丢失（可诊断性）
+
+`AppendAgentRuntimeTrace`（`DeepSync.Agent.dpr:68-79`）绕开 uLogger，用
+`TFile.AppendAllText` 直写**正被 uLogger 以 `AssignFile`/`Append` 持有的同一个
+`agent-runtime.log`**，外层是裸 `except end`。
+
+**影响**: 4 条 TRACE 在任何日志里都找不到。这直接导致 206 无法从日志定位故障点 ——
+属"缺陷掩盖缺陷"。同一文件两路句柄并发写还存在内容交错风险。
+
+**修复方向**: TRACE 一律走 `Logger.LogDebug/LogInfo`，删掉
+`AppendAgentRuntimeTrace`；若确需崩溃前直写，改写到独立文件
+（`agent-trace.log`）且**必须把异常显式上报**，不允许静默吞。
+
+### 208 日志按 ANSI 落盘且无 BOM（编码）
+
+`gui-runtime.log` / `agent-runtime.log` 均为 ANSI/CP936、无 BOM：
+`utf-8` 解码在第 114 字节 `0xc6` 处失败，`cp936` 解码成功。GUI 的启动横幅
+（`DeepSync GUI 正在启动 version=1.1.3.0`）在非中文语言的现场、或任何以 UTF-8
+读取日志的工具里都是乱码。产品发货 20 个语言包，日志编码却只有一种码页能读。
+
+**修复方向**: uLogger 文件目标统一 UTF-8 带 BOM（与 `langs\*.ini` 一致，参见
+《i18n 语言包 ANSI 破坏事故》的处理结论）。

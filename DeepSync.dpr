@@ -24,6 +24,7 @@ uses
   uDialogUtils in 'src\core\uDialogUtils.pas',
   uAtomicWrite in 'src\core\uAtomicWrite.pas',
   uStoragePaths in 'src\core\uStoragePaths.pas',
+  uLogger in 'src\core\uLogger.pas',
   {$ENDIF}
   uMainForm in 'src\forms\uMainForm.pas' {MainForm},
   uFormStateBinder in 'src\forms\uFormStateBinder.pas',
@@ -255,6 +256,15 @@ begin
       Exit;
     end;
     EnsureDataDirectory(UB.RootPath);
+
+    // GUI 落盘日志：uLogger 默认 Targets=[ltDebugOutput]，145 处调用点在 Release 下
+    // 只进内存环形缓冲，进程一退全丢——用户报"任务卡住"时无任何现场。这里补文件通道
+    // （位置与 Agent 的 agent-runtime.log 一致，都在 data\ 下，不新增配置文件）。
+    // 刻意不用 DeepBase.Logging：其 FLogFileDir 固定 EXE 同级 Logs\，且写库失败会回落写文件。
+    Logger.SetLogFile(TPath.Combine(EnsureDataDirectory(UB.RootPath), 'gui-runtime.log'));
+    Logger.Targets := [ltDebugOutput, ltFile];
+    Logger.LogInfo('Bootstrap', Format('DeepSync GUI 启动 — version=%s, root=%s',
+      [GetExecutableVersion, UB.RootPath]));
 
     // 语言包导入必须在选定语言之前：I18nTexts 缺键时界面会直接显示 T('X.Y') 原文。
     // 以 langs\ 内容指纹幂等，语言包没变时只扫一次元数据、不写库。

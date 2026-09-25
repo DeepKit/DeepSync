@@ -7,19 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.1.3] - 2026-08-13
+## [1.1.3] - 2026-09-25
+
+> 本条目自 2026-08-13 首版后持续追加；1.1.3 尚未发版，以下内容随首个 1.1.3 正式包一并交付。
 
 ### Added
 - DeepSync.Scan.exe 增量扫描 CLI（Delphi 13.1 dcc64 Release），按 100 万级量最大化设计，归并式流式架构
 - QuickShare 发送前 `EnsureQuickShareFolder` 注册 Syncthing folder（双端硬约束）+ `ScanFolder` 触发
+- 主窗体与设置窗体的窗口几何跨启动持久化（DeepBase `TDeepBaseFormState`，经 `src/forms/uFormStateBinder.pas` 接入）
+- 新建本地任务窗体改滚动框布局，消除坐标重叠与底部裁切
 
 ### Fixed
 - 远程同步封版审计 4 项缺陷：config.xml 回退本机 ID 错位（致命）、QuickShare 假成功（致命）、Syncthing CSRF Token 缺失（重要）、`TThread.Queue(nil)` 不兼容（重要）
 - DeepSync.Scan 缺陷 A-F 全链：deleted 大小写、file_state 残留、file_path 相对路径、单实例锁范围、source_path 撞库、ScanOnly 双游标流式归并
 - DeepBase i18n 深度集成：托盘 lang.ini 桥残留 + zh-CN 硬编码、切语言不即时刷新、DB 8 条 zh-CN 乱码、`langs/en-US.ini` 22 处 UTF-8 乱码
 
+### Fixed（2026-08-13 ~ 2026-09-25 追加）
+- **本机同步任务整批静默停摆**（`d1251eb`）：`sync_tasks` 加列未递增 `OMNISYNC_DB_SCHEMA_VERSION`，存量库 ALTER 从未执行，任务列表全空且只在日志留一行 WARN
+- **Syncthing 停不掉**（`1afd404`）：`Stop` 只杀父进程，re-exec 子进程占死端口与 `--home`
+- **i18n 导入按 ANSI 写库**（`5a3933c` / `67798db`）：未声明字符集致 emoji/阿拉伯/泰文全写成 `?`，且指纹判鲜让烂数据永不自愈；19 个被破坏的语言包已恢复
+- **主窗体不可缩放**（`dd07ce4`）：改为 Sizeable 并按新尺寸重排自适应控件
+- **测试门禁假绿灯**（`bb1515f` / `32b6c2e`）：runner 被杀/挂死时只看退出码会误判；契约测试源码缺 UTF-8 BOM 致字面量被按 CP936 读成乱码，断言形同虚设
+- **Syncthing 解析/解包目标**（`27e331e`）：固定为 `<root>\bin\syncthing`，解包不再落到不可预期的目录
+
 ### Changed
 - 托盘菜单直读 DeepBase `T()`，删 lang.ini 桥；主窗体/设置窗体订阅 `SubscribeLanguageChange` 切语言即时刷新 UI
+- 任务数据契约下沉至 `src/core/uTaskContracts.pas`；`file_states` 死数据清理改为只读预览 + 双键幂等删除两段式
+- 构建链自包含：`scripts/env/delphi-13.1.bat` 收入库，`build.bat`/`run_tests.bat` 位置无关并 fail-fast，全新克隆可构建可测
+- DeepBase 依赖显式契约化（`scripts/deepbase-contract.json`），不再 vendored / 不 submodule
 - DeepSyncConfig.db 修复 8 条 zh-CN 基础按钮文案
 
 ## [1.1.1] - 2026-05-11

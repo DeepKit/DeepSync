@@ -76,8 +76,10 @@ tests/*.out.log.err
 # 永不应入 git; *.db 与 *.log 通配已逐文件覆盖, 此处整目录排除防新生产物漏网.
 data/
 
-# Local release helper with personal token
-scripts/create_release.ps1
+# create_release.ps1 used to be ignored because it hardcoded a live PAT. The
+# rewrite authenticates via `gh` (system credential manager) and carries no
+# secret, so it is tracked like any other release script. Publishing is still an
+# owner-authorized action; the script only makes it safe to run.
 
 # Release packages and build scripts
 OmniSync_v*.zip

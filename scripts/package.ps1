@@ -1,0 +1,231 @@
+﻿<#
+.SYNOPSIS
+    Packages the shippable DeepSync binaries into a clean release zip.
+
+.DESCRIPTION
+    WHY this exists: the repo has no working packager. build_all.bat emits to
+    three different directories (bin\, bin\, bin\Win64\Release\), and those same
+    directories also hold 167 .dcu files, 100 MB+ .rsm files, a git-tracked
+    SyncLocal.db, a live DeepSyncConfig.db, and stale orphan binaries from June.
+    Anything that "just zip the bin dir" ships that junk plus, worse, bin\root.txt
+    which pins DeepBase to the developer's D:\ path and makes every customer
+    install die with ecInvalidPath on startup.
+
+    So: explicit whitelist, clean staging dir, positive assertions on missing
+    artifacts, negative assertions on forbidden artifacts, freshness measured
+    against HEAD. Deliberately NOT shipped:
+      - root.txt        DeepBase CreateRootTxt writes the EXE dir on first run;
+                        shipping the developer's path is a guaranteed first-run crash.
+      - *Config.db      DoLocateConfigDB auto-creates + CreateSchema(IF NOT EXISTS).
+                        Shipping it would clone Licensing.DeviceId onto every
+                        customer on deepkit.top and leak dev residue (LLM keys, MRU).
+      - *.dcu/*.rsm/*.map/*.log/*.bak   build debris.
+      - DeepSync.Scan.exe   dev/CLI tool, not a shipped product (same call as build_all.bat).
+
+    Usage:  powershell -File scripts\package.ps1 [-Version 1.1.3.0]
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = '1.1.3.0',
+    [string]$OutDir  = 'dist',
+    [string]$Staging = 'deepsync-stage',
+    [switch]$SkipFreshness
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+# NOTE: $PSScriptRoot is NOT usable in this param block. With [CmdletBinding()]
+# present, Windows PowerShell 5.1 evaluates parameter defaults before binding
+# $PSScriptRoot, so it arrives empty and Join-Path fails with "empty string".
+# Resolve everything from it here instead.
+$ScriptDir = $PSScriptRoot
+$RepoRoot  = (Resolve-Path (Join-Path $ScriptDir '..')).Path
+
+$StagingPath = if ([System.IO.Path]::IsPathRooted($Staging)) { $Staging } else { Join-Path $env:TEMP $Staging }
+$OutPath     = if ([System.IO.Path]::IsPathRooted($OutDir))  { $OutDir }  else { Join-Path $RepoRoot $OutDir }
+$OutPath     = [System.IO.Path]::GetFullPath($OutPath)
+$StagingPath = [System.IO.Path]::GetFullPath($StagingPath)
+
+$failures = New-Object System.Collections.Generic.List[string]
+
+function Fail([string]$msg) {
+    $script:failures.Add($msg)
+    Write-Host "[FAIL] $msg" -ForegroundColor Red
+}
+function Ok([string]$msg)   { Write-Host "[ OK ] $msg" -ForegroundColor Green }
+function Info([string]$msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
+
+# ---------------------------------------------------------------- 0. process lock
+# F2039 ("Could not create output file") is what a locked exe looks like from the
+# compiler's side and is useless to whoever hits it. Check it up front instead.
+Info 'Checking for running DeepSync processes...'
+$lockedNames = 'DeepSync', 'DeepSync.Agent', 'DeepSync.ScreenAgent', 'DeepSync.Scan'
+$running = Get-Process -Name $lockedNames -ErrorAction SilentlyContinue
+if ($running) {
+    foreach ($p in $running) {
+        Fail "Process $($p.ProcessName) (PID $($p.Id)) is running and locks binaries. Stop it before packaging."
+    }
+} else {
+    Ok 'No DeepSync processes running.'
+}
+
+# Stage into a clean directory every run. A leftover file from a previous run would
+# otherwise pass the forbidden-artifact scan as if it had been freshly collected.
+if (Test-Path -LiteralPath $StagingPath) {
+    Remove-Item -LiteralPath $StagingPath -Recurse -Force
+}
+New-Item -ItemType Directory -Path $StagingPath -Force | Out-Null
+
+# ---------------------------------------------------------------- 1. whitelist
+# [source-relative-to-repo] = [destination-in-package]
+$whitelist = [ordered]@{
+    'bin\DeepSync.exe'                           = 'DeepSync.exe'
+    'bin\DeepSync.Agent.exe'                     = 'DeepSync.Agent.exe'
+    'bin\Win64\Release\DeepSync.ScreenAgent.exe' = 'DeepSync.ScreenAgent.exe'
+    'bin\sk4d.dll'                               = 'sk4d.dll'
+    'bin\syncthing\syncthing.exe'                = 'syncthing\syncthing.exe'
+}
+
+Info 'Collecting whitelisted artifacts...'
+foreach ($rel in $whitelist.Keys) {
+    $src = Join-Path $RepoRoot $rel
+    if (-not (Test-Path -LiteralPath $src)) {
+        Fail "Missing required artifact: $rel (run build_all.bat Release Win64)"
+        continue
+    }
+    $dst = Join-Path $StagingPath $whitelist[$rel]
+    $dstDir = Split-Path $dst -Parent
+    if (-not (Test-Path -LiteralPath $dstDir)) {
+        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    Ok ('{0,-48} -> {1}' -f $rel, $whitelist[$rel])
+}
+
+# langs\*.ini: imported fingerprint-gated on every startup (DeepSync.dpr
+# ImportLanguageFiles). Ship the packs, not the DB they were already imported into.
+$langSrc = Join-Path $RepoRoot 'langs'
+$inis = Get-ChildItem -LiteralPath $langSrc -Filter '*.ini' -File -ErrorAction SilentlyContinue
+if (-not $inis -or $inis.Count -eq 0) {
+    Fail 'No langs\*.ini found - the GUI would render raw T(''X.Y'') keys on first run.'
+} else {
+    $langDst = Join-Path $StagingPath 'langs'
+    New-Item -ItemType Directory -Path $langDst -Force | Out-Null
+    foreach ($ini in $inis) { Copy-Item -LiteralPath $ini.FullName -Destination $langDst -Force }
+    Ok ('langs\*.ini ({0} packs)                              -> langs\' -f $inis.Count)
+}
+
+# Syncthing self-extraction fallback (bugfix.md #45). Soft dependency: syncthing.exe
+# is already staged, so a missing archive degrades resilience, not function.
+$fallbackRel = 'dist\DeepSync-friend-test-20260409-fix02-win64\syncthing-windows-amd64-v2.0.12.zip'
+$fallbackSrc = Join-Path $RepoRoot $fallbackRel
+if (Test-Path -LiteralPath $fallbackSrc) {
+    $fbDst = Join-Path $StagingPath 'syncthing\syncthing-windows-amd64-v2.0.12.zip'
+    Copy-Item -LiteralPath $fallbackSrc -Destination $fbDst -Force
+    Ok ('{0,-48} -> syncthing\syncthing-windows-amd64-v2.0.12.zip' -f 'dist\...\syncthing-windows-amd64-v2.0.12.zip')
+} else {
+    Write-Host "[WARN] Syncthing fallback zip missing ($fallbackRel) - shipping without it." -ForegroundColor Yellow
+}
+
+if ($failures.Count -gt 0) {
+    Write-Host ''
+    Write-Host ("Packaging aborted: {0} problem(s)." -f $failures.Count) -ForegroundColor Red
+    exit 1
+}
+
+# ---------------------------------------------------------------- 2. version resources
+# A wrong version resource mis-attributes every Sentry crash report, because
+# GetExecutableVersion (uSentryClient) reads it straight off the exe.
+Info 'Verifying version resources...'
+foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+    $path = Join-Path $StagingPath $exe
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    $vi = (Get-Item -LiteralPath $path).VersionInfo
+    $fv = '{0}.{1}.{2}.{3}' -f $vi.FileMajorPart, $vi.FileMinorPart, $vi.FileBuildPart, $vi.FilePrivatePart
+    if ($fv -ne $Version) {
+        Fail "$exe reports FileVersion=$fv, expected $Version."
+    } else {
+        Ok ("{0,-28} FileVersion={1}  Product={2}" -f $exe, $fv, $vi.ProductName)
+    }
+}
+
+# ---------------------------------------------------------------- 3. freshness vs HEAD
+if (-not $SkipFreshness) {
+    Info 'Checking binary freshness against HEAD...'
+    Push-Location $RepoRoot
+    try { $headRaw = (git log -1 --format=%cI 2>$null) } finally { Pop-Location }
+    if (-not $headRaw) {
+        Fail 'Could not read HEAD commit time; refusing to assert freshness (re-run with -SkipFreshness only if manually verified).'
+    } else {
+        # StrictMode: use the full type name, [datetimeoffset] accelerator is not bound.
+        $headTime = [System.DateTimeOffset]::Parse($headRaw, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+        Info ('HEAD committed {0:yyyy-MM-dd HH:mm:ss}' -f $headTime)
+        foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+            $path = Join-Path $StagingPath $exe
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $mtime = (Get-Item -LiteralPath $path).LastWriteTime
+            if ($mtime -lt $headTime) {
+                Fail ('{0} built {1:yyyy-MM-dd HH:mm:ss}, BEFORE HEAD - the binary predates committed source.' -f $exe, $mtime)
+            } else {
+                Ok ('{0,-28} built {1:yyyy-MM-dd HH:mm:ss}' -f $exe, $mtime)
+            }
+        }
+        # Vendored third-party binaries are pinned on purpose and predate HEAD.
+        foreach ($pin in 'sk4d.dll', 'syncthing\syncthing.exe') {
+            $path = Join-Path $StagingPath $pin
+            if (Test-Path -LiteralPath $path) {
+                Ok ('{0,-28} pinned third-party binary (freshness not asserted)' -f $pin)
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- 4. forbidden artifacts
+# The whitelist already excludes these; assert anyway so a future catch-all copy
+# cannot silently reintroduce them.
+Info 'Asserting no forbidden artifacts in staging...'
+$forbiddenPatterns = 'root.txt', '*.dcu', '*.rsm', '*.map', '*.db', '*.db-wal', '*.db-shm',
+                     '*.bak', '*.log', '*.~*', '*.drc', '*.identcache', '*.local', '*.exe.bak'
+$forbiddenHits = 0
+foreach ($pat in $forbiddenPatterns) {
+    $hits = Get-ChildItem -LiteralPath $StagingPath -Recurse -File -Filter $pat -ErrorAction SilentlyContinue
+    foreach ($h in $hits) { Fail "Forbidden artifact staged: $($h.FullName)"; $forbiddenHits++ }
+}
+if ($forbiddenHits -eq 0) { Ok 'Staging is clean of root.txt / db / dcu / rsm / log / bak.' }
+
+# ---------------------------------------------------------------- 5. zip
+if ($failures.Count -gt 0) {
+    Write-Host ''
+    Write-Host ("Packaging aborted: {0} problem(s)." -f $failures.Count) -ForegroundColor Red
+    exit 1
+}
+
+if (-not (Test-Path -LiteralPath $OutPath)) {
+    New-Item -ItemType Directory -Path $OutPath -Force | Out-Null
+}
+$zipPath = Join-Path $OutPath ("DeepSync-$Version-win64.zip")
+if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+
+# Collect first, then compress: -Path with a wildcard silently no-ops if the
+# staging directory is empty, which would produce a valid-looking empty zip.
+$stagedItems = Get-ChildItem -LiteralPath $StagingPath -Force
+if (-not $stagedItems -or $stagedItems.Count -eq 0) { Fail 'Staging is empty - refusing to write an empty zip.'; exit 1 }
+Compress-Archive -Path ($stagedItems | ForEach-Object { $_.FullName }) -DestinationPath $zipPath -CompressionLevel Optimal
+
+$sizeMB = [math]::Round(((Get-Item -LiteralPath $zipPath).Length / 1MB), 1)
+Write-Host ''
+Ok "PACKAGED: $zipPath ($sizeMB MB)"
+Write-Host ''
+Write-Host 'Package contents:' -ForegroundColor Yellow
+Get-ChildItem -LiteralPath $StagingPath -Recurse -Force | Sort-Object FullName | ForEach-Object {
+    $rel = $_.FullName.Substring($StagingPath.Length).TrimStart('\')
+    if ($_.PSIsContainer) { Write-Host ("  {0}\" -f $rel) }
+    else { Write-Host ('  {0,-46} {1,12:N0} bytes' -f $rel, $_.Length) }
+}
+Write-Host ''
+Write-Host 'NOT shipped (by design): root.txt, *Config.db, *.dcu, *.rsm, *.log, DeepSync.Scan.exe' -ForegroundColor DarkGray
+Write-Host '  root.txt    -> DeepBase CreateRootTxt writes the EXE dir on first run' -ForegroundColor DarkGray
+Write-Host '  *Config.db  -> DoLocateConfigDB auto-creates + CreateSchema(IF NOT EXISTS);' -ForegroundColor DarkGray
+Write-Host '                  shipping it would clone Licensing.DeviceId onto every customer' -ForegroundColor DarkGray
+exit 0

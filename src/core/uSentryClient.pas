@@ -121,6 +121,12 @@ type
   /// </summary>
   procedure CloseSentry;
 
+  /// <summary>
+  /// 读取当前 EXE 的文件版本资源（x.y.z.w）。版本资源是崩溃归因的唯一凭据，
+  /// 放接口区以便启动链路复用。
+  /// </summary>
+  function GetExecutableVersion: string;
+
 implementation
 
 uses
