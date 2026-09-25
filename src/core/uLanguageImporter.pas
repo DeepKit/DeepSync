@@ -17,7 +17,8 @@ unit uLanguageImporter;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Types, System.IOUtils;
+  System.SysUtils, System.Classes, System.Types, System.IOUtils,
+  FireDAC.Comp.Client;
 
 /// <summary>
 /// Import language assets into DeepBase I18nTexts if the langs\ content
@@ -36,12 +37,18 @@ procedure ForceImportLanguageFiles;
 /// <param name="AIniPath">Full path to the .ini file</param>
 /// <param name="ALangCode">Language code (e.g., 'zh-CN', 'en-US')</param>
 /// <returns>Number of entries imported</returns>
-function ImportLanguageFile(const AIniPath, ALangCode: string): Integer;
+function ImportLanguageFile(const AIniPath, ALangCode: string): Integer; overload;
+
+/// <summary>
+/// Import a single language .ini file into an explicit connection (test seam).
+/// </summary>
+function ImportLanguageFile(AConn: TFDConnection; const AIniPath,
+  ALangCode: string): Integer; overload;
 
 implementation
 
 uses
-  FireDAC.Comp.Client,
+  Data.DB,
   System.Hash,
   DeepBase.Manager,
   DeepBase.Config,
@@ -280,6 +287,17 @@ end;
 
 function ImportLanguageFile(const AIniPath, ALangCode: string): Integer;
 var
+  UB: TDeepBaseManager;
+begin
+  UB := DeepBase.Manager.DeepBase;
+  if (not Assigned(UB)) or (not UB.IsInitialized) then
+    Exit(0);
+  Result := ImportLanguageFile(TFDConnection(UB.ConfigDB), AIniPath, ALangCode);
+end;
+
+function ImportLanguageFile(AConn: TFDConnection; const AIniPath,
+  ALangCode: string): Integer;
+var
   Lines: TStringList;
   Line: string;
   Section: string;
@@ -290,16 +308,11 @@ var
   Query: TFDQuery;
   Conn: TFDConnection;
   OwnTx: Boolean;
-  UB: TDeepBaseManager;
   NowStr: string;
 begin
   Result := 0;
 
-  if not FileExists(AIniPath) then
-    Exit;
-
-  UB := DeepBase.Manager.DeepBase;
-  if not Assigned(UB) or not UB.IsInitialized then
+  if (not Assigned(AConn)) or (not FileExists(AIniPath)) then
     Exit;
 
   NowStr := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now);
@@ -311,13 +324,13 @@ begin
 
     Query := TFDQuery.Create(nil);
     try
-      Query.Connection := TFDConnection(UB.ConfigDB);
+      Query.Connection := AConn;
       Query.SQL.Text :=
         'INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) ' +
         'VALUES (:SourceText, :LangCode, :TranslatedText, :LastUsedAt)';
 
       // 整文件单事务：SQLite 逐行自动提交会让几百个文案的导入退化成几百次 fsync。
-      Conn := TFDConnection(UB.ConfigDB);
+      Conn := AConn;
       OwnTx := not Conn.InTransaction;
       if OwnTx then
         Conn.StartTransaction;
@@ -360,9 +373,14 @@ begin
 
           SourceText := Section + '.' + Key;
 
+          // FireDAC 对未声明类型的命名参数会推断成 ftString（ANSI），TFDParam.SetAsString
+          // 会走一遍本机代码页转换：中文在 CP936 里所以活着，emoji / 阿拉伯 / 泰文 /
+          // 越南语声调 / 葡萄牙语 ç 全都变成 '?'，界面上就成了一片 "??"。
+          // 必须显式声明 ftWideString，实测 (probe) 用它可以原样往返。
+          Query.ParamByName('TranslatedText').DataType := ftWideString;
           Query.ParamByName('SourceText').AsString := SourceText;
           Query.ParamByName('LangCode').AsString := ALangCode;
-          Query.ParamByName('TranslatedText').AsString := TranslatedText;
+          Query.ParamByName('TranslatedText').AsWideString := TranslatedText;
           Query.ParamByName('LastUsedAt').AsString := NowStr;
           Query.ExecSQL;
 

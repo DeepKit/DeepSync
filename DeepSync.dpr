@@ -171,6 +171,25 @@ end;
 {$ENDIF}
 
 /// <summary>
+/// 命令行开关检测：接受 -switch / --switch /switch 三种写法。
+/// </summary>
+function HasSwitch(const AName: string): Boolean;
+var
+  I: Integer;
+  Arg: string;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    Arg := ParamStr(I);
+    while (Arg <> '') and (Arg[1] in ['-', '/']) do
+      Arg := Copy(Arg, 2, MaxInt);
+    if SameText(Arg, AName) then
+      Exit(True);
+  end;
+end;
+
+/// <summary>
 /// 解析初始语言：优先用户配置，其次系统语言
 /// 配置键：
 ///   UI.LanguageMode = 'auto' | 'fixed'
@@ -238,7 +257,13 @@ begin
 
     // 语言包导入必须在选定语言之前：I18nTexts 缺键时界面会直接显示 T('X.Y') 原文。
     // 以 langs\ 内容指纹幂等，语言包没变时只扫一次元数据、不写库。
-    ImportLanguageFiles;
+    // --force-i18n-import：忽略指纹强行重导。导入通道曾经把 emoji/阿拉伯/泰文按 ANSI
+    // 代码页写成 '?'，指纹又按"语言包没变"跳过导入，结果库里几千条烂数据永远不会自愈，
+    // 只能靠这个开关修。修完删掉开关即可，之后仍按指纹幂等。
+    if HasSwitch('force-i18n-import') then
+      ForceImportLanguageFiles
+    else
+      ImportLanguageFiles;
 
     // 使用 DeepBase 的 i18n，在启动时根据配置和操作系统语言选择界面语言
     // 优先级：用户配置 (fixed) > 系统语言 (auto)

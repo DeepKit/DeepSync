@@ -50,7 +50,8 @@ uses
   uScanCli in 'uScanCli.pas',
   TestScanCli in 'TestScanCli.pas',
   TestTaskContracts in 'TestTaskContracts.pas',
-  TestSyncSchemaUpgrade in 'TestSyncSchemaUpgrade.pas';
+  TestSyncSchemaUpgrade in 'TestSyncSchemaUpgrade.pas',
+  TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas';
 
 {$IFNDEF TESTDeepInsight}
 type
