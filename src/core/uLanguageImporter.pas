@@ -18,6 +18,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Types, System.IOUtils,
+  FireDAC.Stan.Param,
   FireDAC.Comp.Client;
 
 /// <summary>

@@ -1,4 +1,4 @@
-unit TestLanguageImportEncoding;
+﻿unit TestLanguageImportEncoding;
 
 {*******************************************************************************
   DeepSync - 语言包导入的 Unicode 保真契约测试
@@ -27,6 +27,7 @@ interface
 
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
+  Data.DB,
   FireDAC.Comp.Client, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.Param,
   uLanguageImporter;
