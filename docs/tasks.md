@@ -1,7 +1,7 @@
 # DeepSync 当前待办
 
 **版本**: `v1.1.3-dev`
-**更新日期**: `2026-09-24`
+**更新日期**: `2026-09-25`
 **说明**: 已完成工作归档见 `docs/history.md`（含 Phase 113-115：scan CLI 全链、远程同步封版审计修复、DeepBase i18n 深度集成）；已修缺陷见 `docs/bugfix.md`（#178 起）。
 
 ## 当前状态
@@ -13,7 +13,8 @@
 - ✅ file_states 死数据两段式清理：`PreviewExcludedFileStates`（只读）+ `DeleteExcludedFileStates`（`(task_id, file_path)` 双键幂等）
 - ✅ 构建链自包含 + CI 修复（WO-20260922-0276 收尾）：`scripts/env/delphi-13.1.bat` 收进入库，`build.bat`/`run_tests.bat` 位置无关 + fail-fast，CI 重写（见 `docs/bugfix.md` #196-#200）
 - ✅ 测试套件：全量 **406 passed / 0 failed / 0 errored / 4 ignored**
-- 🔶 **待办**：GUI/双端 smoke、发版验证、HB 换脸计划（见下）
+- ✅ v1.1.3 封版准备（2026-09-25，`e0b0ee2`）：三件产物 `FileVersion=1.1.3.0`；新增 `scripts/package.ps1`（白名单打包 + 进程锁 + 版本校验 + HEAD 新鲜度 + 禁止产物扫描）；重写 `scripts/create_release.ps1`（去明文 PAT / tag+repo 派生 / 默认 draft / `-DryRun`，已从 .gitignore 放行）；GUI 补落盘日志通道（`data\gui-runtime.log`）；解压实机冒烟做过一轮（见 `docs/WO-20260925-DeepSync-封版优化工单.md` §6）
+- 🔶 **待办**：修复 bugfix.md #206/#207/#208、双端 smoke（需第二台机）、发版验证、HB 换脸计划（见下）
 
 ## P0 HB 换脸计划（FMX 路线）
 
@@ -35,12 +36,19 @@
 - 📤 **DeepBase FormStateHelper 缺陷**（2026-09-25）— `DeepBase.FMX.FormStateHelper.SetParent` 的 `Value.Root` 对顶层窗体恒为 nil，运行时钩子永不安装（静默失效）。已由 DeepSync 侧 `uFormStateBinder` 绕过，详见 `docs/WO-20260925-DeepBase-集成评估.md` §5 DBX-001。DeepBase 为 30+ 项目共享框架，**不代改**。
 - 📤 **Ruizi 工作流缺陷**（2026-09-25）— `docs/RUIZI-优化工单-20260925.md`，8 项新缺陷（P0×2/P1×3/P2×3）+ 9-23 四项复测未修。**P0：`contracts.py` 缺 `model_identity_matches` 致会议后端整体不可用（自 9-20 起红 5 天，Ruizi 自身 9 个测试文件连收集都过不了）**。属跨线治理资产，**不代改**。
 - ⚠️ **GUI 无落盘日志**（2026-09-25 发现）— `uLogger` 默认 `Targets=[ltDebugOutput]`，GUI 145 处调用点全进内存环，Release 下零落盘。此前"文件子系统是死代码"的说法**是错的**（Agent 与 Scan CLI 都在用）。修复方案见 `docs/WO-20260925-DeepBase-集成评估.md` §3.1.3（I-1）。
+- 🔴 **Agent syncthing 预热失败即硬故障陪葬**（2026-09-25 冒烟发现，bugfix.md #206，P0）— 被 GUI 托管时以 10 秒周期 `exit code 216`（Delphi RTL GPF）退出并被重新拉起，无限重启循环。全程无异常 / 无 WER / 无 unhandled 日志。根因是 syncthing 起不来时 agent 跟着死。**该缺陷被开发环境掩盖**：dev syncthing 自 2026-09-18 起常驻占用 8384，预热逻辑按端口识别已有实例而"假装成功"。详见 `docs/WO-20260925-DeepSync-封版优化工单.md`。
+- 🟠 **Agent TRACE 全量丢失**（bugfix.md #207，P1）— `AppendAgentRuntimeTrace` 绕过 uLogger 直写同一日志、异常被裸吞，4 条 TRACE 一行不落。这是 #206 无法从日志定位故障点的直接原因（缺陷掩盖缺陷）。
+- 🟠 **日志按 CP936 落盘且无 BOM**（bugfix.md #208，P1）— 非中文语言现场日志不可读；与 i18n 写库 ANSI 同病根，建议同批处理。
+- ❓ **睿智工作流使用边界待裁定**（2026-09-25）— 本轮封版准备工作由主模型按"快路径"直做，未走 Pipeline/SPW 发证。是否满足老板"使用睿智工作流完成开发"的指示，需老板裁定哪类发版工程可走快路径。见 `docs/WO-20260925-DeepSync-封版优化工单.md` §5 RUIZI-NEW-2。
 
 ## P1 验证与发版
 
+- [x] 打包：`scripts/package.ps1` 已交付并验证（白名单 / 进程锁 / 版本校验 / HEAD 新鲜度 / 禁止产物扫描），产物 `dist\DeepSync-1.1.3.0-win64.zip` 62.1 MB
+- [x] 解压实机冒烟（单机半边）：干净目录首启，`root.txt` / `*Config.db` / `data\` 自动创建，i18n 导入 20013 条且二次启动按指纹跳过，`gui-runtime.log` 落盘正常
+- [ ] **Syncthing 双端 smoke：需第二台机器，本机无法完成 —— 如实标注为未验证。** 启动外部进程获取设备 ID、刷新设备列表、创建 / 删除共享文件夹；验证远程启动删除 / 暂停状态在第二次进入时的变更行为
 - [ ] 完整 GUI smoke：设置页面、Syncthing 进程管理、启动/关闭等进程；确认 watcher 异常时能自动恢复
-- [ ] Syncthing 双端 smoke：启动外部进程获取设备 ID、刷新设备列表、创建 / 删除共享文件夹；验证远程启动删除 / 暂停状态在第二次进入时的变更行为
-- [ ] 打包最新的测试压缩包，确认"只需 `root.txt` + DeepBase ConfigDB"
+- [ ] 修复 bugfix.md #206/#207/#208 后重打三件产物 + 重跑 `run_tests.bat` 门禁 + 重跑解压冒烟
+- [ ] **PAT 轮换**（旧 `create_release.ps1` 明文 PAT + 两仓 origin 曾内嵌 PAT）— 运维动作，等老板安排
 
 ## 测试分类说明
 
