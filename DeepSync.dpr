@@ -26,6 +26,7 @@ uses
   uStoragePaths in 'src\core\uStoragePaths.pas',
   {$ENDIF}
   uMainForm in 'src\forms\uMainForm.pas' {MainForm},
+  uFormStateBinder in 'src\forms\uFormStateBinder.pas',
   uAppTheme in 'src\core\uAppTheme.pas',
   uFrameDeviceCard in 'src\frames\uFrameDeviceCard.pas' {FrameDeviceCard: TFrame},
   uFrameOverlayBase in 'src\frames\uFrameOverlayBase.pas' {FrameOverlayBase: TFrame},

@@ -10,7 +10,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
   FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl,
-  uAppTheme;
+  uAppTheme, uFormStateBinder;
 
 type
   TSettingsForm = class;
@@ -343,6 +343,10 @@ begin
     UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
     UB.I18n.SubscribeLanguageChange(HandleLanguageChanged);
   end;
+
+  // 记住设置窗口的尺寸/位置（同样落 ConfigDB，不新增配置文件）。
+  // 放在 ConfigureWindowLayout 之后，避免它把面板按默认尺寸排好又被恢复值打断。
+  BindFormState(Self, 'SettingsForm');
 end;
 
 destructor TSettingsForm.Destroy;

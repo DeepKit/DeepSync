@@ -12,6 +12,7 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types, FMX.ListBox, FMX.Platform, FMX.TabControl,
   uAppTheme, uFrameDeviceCard, uFrameQuickTransmit, uTaskManager, uTaskContracts,
+  uFormStateBinder,
   uAddMachineWizardForm,
   uImportRemoteSyncWizardForm,
   uDeviceManagerForm, uSettingsForm, uUpgradeForm,
@@ -882,6 +883,11 @@ begin
   {$IFDEF MSWINDOWS}
   EnsureTrayIcon;
   {$ENDIF}
+
+  // 记住用户拖边框选中的窗口尺寸/位置（存 ConfigDB 的 FormStates 表）。
+  // 必须在 RelayoutAdaptiveControls 之后：恢复会把 SetBounds 打进来触发一次 OnResize，
+  // 而 Constraints 下限正好在那之前设好，能把上一次的极端尺寸夹回可用范围。
+  BindFormState(Self, 'MainForm');
 
   if Assigned(FBtnLocalSync) then
     FBtnLocalSync.OnClick := HandleHeaderLocalSyncClick;

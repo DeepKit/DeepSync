@@ -3,6 +3,12 @@
 {$WARN IMPLICIT_STRING_CAST OFF}
 {$WARN IMPLICIT_STRING_CAST_LOSS OFF}
 
+// 布局契约（WO-20260925-DeepBase-INT-001 决策 D-1）：本窗体 BorderStyle 虽是
+// Sizeable，但 BuildUI 里所有子控件均按绝对坐标摆放，没有 OnResize / Relayout /
+// Anchors 重排逻辑。因此**不得**对本窗体调用 BindFormState —— 那会把用户随手
+// 拖出的任意尺寸持久化下来，下一次启动时内部布局是破裂的。若要纳入 FormState，
+// 先补自适应布局（见该工单 I-7 同类项），再绑定。
+
 interface
 
 uses

@@ -317,6 +317,7 @@
             <Form>MainForm</Form>
             <FormType>fmx</FormType>
         </DCCReference>
+        <DCCReference Include="src\forms\uFormStateBinder.pas"/>
         <DCCReference Include="src\core\uAppTheme.pas"/>
         <DCCReference Include="src\frames\uFrameDeviceCard.pas">
             <Form>FrameDeviceCard</Form>

@@ -30,7 +30,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence
+REM Unit paths must mirror DeepSync.dproj's DCC_UnitSearchPath. They used to omit
+REM DeepBase\FMX (plus VCL and the prebuilt dcu64/dcp64 dirs), so any test unit that
+REM touched a DeepBase.FMX.* helper died with F2613 even though the app build found it.
+set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\VCL;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence;%DEEPBASE_ROOT%\FMX;%DEEPBASE_ROOT%\TestResults\dcu64;%DEEPBASE_ROOT%\TestResults\dcp64
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 

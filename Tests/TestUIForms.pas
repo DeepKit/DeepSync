@@ -4,11 +4,11 @@ interface
 
 uses
   DUnitX.TestFramework, System.SysUtils, System.IOUtils,
-  System.Classes, System.Types, System.Generics.Collections, System.Generics.Defaults,
+  System.Classes, System.Types, System.UITypes, System.Generics.Collections, System.Generics.Defaults,
   System.Math,
   FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms,
-  DeepBase.i18n,
-  uConflictResolveForm, uFilterRulesForm, uAppTheme,
+  DeepBase.i18n, DeepBase.Manager, DeepBase.FormState,
+  uConflictResolveForm, uFilterRulesForm, uAppTheme, uFormStateBinder,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uTaskContracts,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
@@ -157,6 +157,9 @@ type
 
     [Test, Category('FMX'), Ignore('Requires full FMX Application environment')]
     procedure Test_SettingsForm_CreateAndDestroy_WithPendingAsyncLoad;
+
+    [Test]
+    procedure Test_FormStateBinder_InstallsHooksAndRoundTripsGeometry;
   end;
 
 implementation
@@ -167,6 +170,15 @@ type
     procedure RegisterViewerFormBridge(AViewerForm: TScreenViewerForm);
     function ShareHasSyncthingAPIConfigured: Boolean;
     function ShareConfiguredSyncthingBaseURL: string;
+  end;
+
+  // 测试 runner 没有 FMX Application，直接调 TCommonCustomForm.Close 会在
+  // Close 尾部判 Application.MainForm 时对 nil 解引用，所以只触发它内部的
+  // DoShow/DoClose 两个事件分发点。
+  TFormStateProbeForm = class(TForm)
+  public
+    procedure FireOnShow;
+    procedure FireOnClose;
   end;
 
   TScreenViewerFormAccess = class(TScreenViewerForm)
@@ -1508,6 +1520,96 @@ procedure TTestUIForms.Test_SettingsForm_CreateAndDestroy_WithPendingAsyncLoad;
 begin
   // Ignored: requires full FMX Application initialization.
   // Run manually in IDE debugger to verify.
+end;
+
+procedure TFormStateProbeForm.FireOnShow;
+begin
+  DoShow;
+end;
+
+procedure TFormStateProbeForm.FireOnClose;
+var
+  Action: TCloseAction;
+begin
+  Action := TCloseAction.caNone;
+  DoClose(Action);
+end;
+
+procedure TTestUIForms.Test_FormStateBinder_InstallsHooksAndRoundTripsGeometry;
+const
+  StateName = 'BinderProbeForm';
+var
+  Form: TFormStateProbeForm;
+  Saved: TFormStateData;
+  RestoredForm: TFormStateProbeForm;
+  Manager: TDeepBaseManager;
+  OwnedInitialization: Boolean;
+begin
+  Manager := DeepBase.Manager.DeepBase;
+  if not Assigned(Manager) then
+  begin
+    Assert.IsTrue(True, 'SKIPPED: DeepBase manager singleton is unavailable');
+    Exit;
+  end;
+
+  // runner 默认不初始化 DeepBase；这里为本次用例临时拉起，跑完即收回，
+  // 不把全局单例状态漏给后续用例。
+  OwnedInitialization := not Manager.IsInitialized;
+  if OwnedInitialization and not Manager.Initialize then
+  begin
+    Assert.IsTrue(True, 'SKIPPED: DeepBase manager failed to initialize in this runner: '
+      + Manager.LastError);
+    Exit;
+  end;
+
+  Form := TFormStateProbeForm.CreateNew(nil);
+  try
+    Manager.FormState.DeleteState(StateName);
+    BindFormState(Form, StateName);
+
+    // 回归点：DeepBase 的 SetParent 用 Value.Root 判窗体，顶层窗体 Root 恒为 nil，
+    // 钩子永远装不上。BindFormState 必须自己接上 OnShow/OnClose。
+    Assert.IsTrue(Assigned(Form.OnClose),
+      'BindFormState must install OnClose so state is persisted');
+    Assert.IsTrue(Assigned(Form.OnShow),
+      'BindFormState must install OnShow so state is restored');
+
+    Form.SetBounds(233, 149, 901, 617);
+    Form.FireOnClose;
+
+    Assert.IsTrue(Manager.FormState.RestoreState(StateName, Saved),
+      'Closing the form must persist its geometry');
+    Assert.AreEqual(901, Saved.Width, 'Width should round-trip');
+    Assert.AreEqual(617, Saved.Height, 'Height should round-trip');
+    Assert.AreEqual(233, Saved.Left, 'Left should round-trip');
+    Assert.AreEqual(149, Saved.Top, 'Top should round-trip');
+  finally
+    Form.Free;
+  end;
+
+  RestoredForm := TFormStateProbeForm.CreateNew(nil);
+  try
+    BindFormState(RestoredForm, StateName);
+    RestoredForm.FireOnShow;
+
+    Assert.IsTrue(Abs(RestoredForm.Width - 901) < 0.01,
+      'Restored width should match the saved value');
+    Assert.IsTrue(Abs(RestoredForm.Height - 617) < 0.01,
+      'Restored height should match the saved value');
+    Assert.IsTrue(Abs(RestoredForm.Left - 233) < 0.01,
+      'Restored left should match the saved value');
+    Assert.IsTrue(Abs(RestoredForm.Top - 149) < 0.01,
+      'Restored top should match the saved value');
+  finally
+    RestoredForm.Free;
+  end;
+
+  try
+    Manager.FormState.DeleteState(StateName);
+  finally
+    if OwnedInitialization then
+      Manager.Finalize;
+  end;
 end;
 
 initialization
