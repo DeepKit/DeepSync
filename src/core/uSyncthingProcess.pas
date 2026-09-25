@@ -99,6 +99,17 @@ begin
   {$ENDIF}
 end;
 
+// 老板 2026-09-24 裁定：syncthing 只固定使用 <root>\bin\syncthing 那一份，
+// 禁止每次运行解包到新的（带时间戳的）目录。取不到 DeepBase 根时退回 ExeDir\syncthing。
+function GetFixedSyncthingDir: string;
+var
+  RootPath: string;
+begin
+  Result := '';
+  if TryGetDeepBaseRootPath(RootPath, False) then
+    Result := TPath.Combine(RootPath, 'bin\syncthing');
+end;
+
 function GetDefaultSyncthingConfigPath: string;
 begin
   try
@@ -271,6 +282,7 @@ var
   ExeDir: string;
   Path: string;
   ZipPath: string;
+  LFixedDir: string;
   function TryAcceptPath(const ACandidate: string): Boolean;
   begin
     Result := (ACandidate <> '') and TFile.Exists(ACandidate);
@@ -332,6 +344,13 @@ var
 begin
   Result := False;
   FLastError := '';
+
+  // 固定目录优先（老板 2026-09-24）：始终用 <root>\bin\syncthing 那一份，
+  // 不让 ExeDir 变化（调试目录/打包目录）或系统里其它 syncthing 副本抢到解析。
+  LFixedDir := GetFixedSyncthingDir;
+  if (LFixedDir <> '') and
+     TryAcceptPath(TPath.Combine(LFixedDir, GetSyncthingExecutableName)) then
+    Exit(True);
 
   if TryAcceptConfiguredPath(FSyncthingPath) then
     Exit(True);
@@ -907,6 +926,7 @@ function TSyncthingProcess.ExtractSyncthing(const AZipPath: string): Boolean;
 var
   DestDir: string;
   ExeDir: string;
+  LFixedDir: string;
   Zip: TZipFile;
   I: Integer;
   EntryName: string;
@@ -920,7 +940,13 @@ begin
     Exit;
 
   ExeDir := TPath.GetDirectoryName(ParamStr(0));
-  DestDir := TPath.Combine(ExeDir, 'syncthing');
+  // 老板 2026-09-24：解包目标永远是固定目录（<root>\bin\syncthing），
+  // 不允许拼时间戳/每次新建目录；固定目录不可用时才退回 ExeDir\syncthing。
+  LFixedDir := GetFixedSyncthingDir;
+  if LFixedDir <> '' then
+    DestDir := LFixedDir
+  else
+    DestDir := TPath.Combine(ExeDir, 'syncthing');
   ExeName := GetSyncthingExecutableName;
 
   try
