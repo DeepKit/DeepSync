@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$LangsDir = "D:\\_Progs\\02Business\\DeepSync\\langs",
     [string]$OutRoot = "D:\\_Progs\\02Business\\DeepSync\\dist\\langs-packs"
 )

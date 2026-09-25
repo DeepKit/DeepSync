@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory=$true)][string]$SourceIni = "D:\\_Progs\\02Business\\DeepSync\\langs\\zh-CN.ini",
   [string[]]$Targets = @('ar-SA','de-DE','es-ES','fr-FR','hi-IN','id-ID','it-IT','ja-JP','ko-KR','nl-NL','pl-PL','pt-BR','ru-RU','sv-SE','th-TH','tr-TR','vi-VN','zh-TW'),
   [ValidateSet('none','azure','deepl','google')] [string]$Provider = 'none'
