@@ -3001,3 +3001,49 @@ Subprocess 分类里。** 门禁绿着，功能死着。
 DeepSync.Agent 的 8 个用例本机稳定通过，只有 ScreenAgent 的 5 个失败。
 按"能不能在本机跑"而不是"是不是子进程"来分类，失败的用例应当**显式失败**，
 而不是靠排除整个分类来获得绿灯。
+
+### 211 测试 runner 退出码谎报（门禁信号被弱化）
+
+**现象**: 全绿跑完（0 failed / 0 errored）时 `DeepSyncTests.exe` 退出码恒为 1，
+`run_tests.bat` 每次都打一条 `[TEST] WARN: DeepSyncTests.exe exited with 1`。
+退出码本应是"有没有失败"的唯一机器可读信号，恒 1 等于**把它废掉**。
+
+**根因（已实证，非推测）**: `Tests/DeepSyncTests.dpr` 用 `if not results.AllPassed`
+判失败，而 DUnitX 的 `AllPassed` 在**有任一用例被 ignore/skip 时即为 false**，
+与真实失败无关。判定链:
+
+| 运行 | Found | Ignored | Failed | 退出码 |
+|---|---|---|---|---|
+| `-r:TestUIForms` | 41 | 1 | 0 | **1** |
+| `-i:Subprocess` | 13 | 0 | 0 | 0 |
+| `-r:TestScanCli` | 31 | 0 | 0 | 0 |
+| gated 分类 | 415 | 4 | 0 | **1** |
+
+`IRunResults` 同时暴露 `FailureCount` / `ErrorCount` / `IgnoredCount`
+（在 `DUnitX.RunResults.dcu` / `DUnitX.TestFramework.dcu` 符号表中可查），
+说明"失败"与"跳过"本就是两个维度，`AllPassed` 把二者混为一谈。
+
+本套件有 4 个 ignored 用例（`Test_Create100MBFile` / `Test_Create500MBFile` /
+`Test_Create1000SmallFiles` / `Test_SettingsForm_CreateAndDestroy_WithPendingAsyncLoad`，
+取自 NUnit XML 的 `result="Ignored"`），所以**每一次绿灯都是退出码红灯**。
+
+**根治尝试失败（实证）**: 把判据改成 `(FailureCount > 0) or (ErrorCount > 0)`
+之后**退出码仍是 1**。进一步在 `runner.Execute` 之后打印 `System.ExitCode`
+得到 **0**、`IgnoredCount` 得到 **4**——即程序体里给出的判据是对的，退出码
+却仍被写坏。再把 `System.ExitCode := 0` 放到 `Tests/DeepSyncTests.dpr` 的
+**最后一条语句**，进程退出码**依然是 1**。
+
+结论: 退出码由 **DUnitX 在单元 finalization 阶段覆写**（`DUnitX.TestFramework.dcu`
+符号表里就有 `ExitCode`，且写在 initialization/finalization 路径上），
+application 的 `begin..end` 体跑完时它还没写。**dpr 层无解**，只能靠
+在 finalization 之后抢写（需额外单元）或直接用 DUnitX 的 `-exit:` 参数。
+attempt 已 `git checkout --` 回退，未留 workaround。
+
+**实际影响: 零**。CI 调的是 `run_tests.bat`，它按 `av_crash_log` 的
+`=== TESTING ENDS:` 做完整性校验、不依赖退出码，所以门禁最终返回 0。
+但任何**直接调 exe 看退出码**的人/脚本仍会被骗（包括 `-exit:Continue` 下
+拿 `%ERRORLEVEL%` 判绿的场景），这条坑必须留档。
+
+**连带（未改）**: `DeepSync0274Tests.dpr` / `DeepSyncFileStateTests.dpr` /
+`DeepSyncScanMergeTests.dpr` / `DeepSyncScanTests.dpr` 四处同样用 `AllPassed`，
+未进门禁路径，暂按同模式修——若日后接入 CI 会踩同一个坑。
