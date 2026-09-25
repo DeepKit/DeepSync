@@ -32,6 +32,9 @@
 - ~~**DeepBase 私有依赖未 vendored 亦无 submodule**~~ — **2026-09-24 裁定**：保持单一下载 + 契约显式化，不 vendored 不 submodule（30+ 兄弟项目共享，见 `docs/bugfix.md` #201-#205）。
 - ⚠️ **DeepBase/DeepSync `.git/config` 的 origin URL 曾内嵌明文 GitHub PAT** — 已于 2026-09-24 剥离，凭据改由系统 GCM 托管。**该 PAT 仍应轮换**（曾以明文存在，可能已进备份/同步盘）。
 - 📤 **DeepBase 自身缺陷已单独立单**（2026-09-24）— `docs/WO-20260924-DeepBase-优化工单.md`，7 项（P0×3/P1×1/P2×3）+ 2 条失实陈述更正。核心：共享库工作树带 7 个安全/授权单元未提交改动、无有效发布版本（540 commits 无版本）、`upgrade/delphi-13` 是 403 提交死分支却被写进过 DeepSync CI。转交老板 → DeepBase 侧 AI 处置，DeepSync 侧不代改。
+- 📤 **DeepBase FormStateHelper 缺陷**（2026-09-25）— `DeepBase.FMX.FormStateHelper.SetParent` 的 `Value.Root` 对顶层窗体恒为 nil，运行时钩子永不安装（静默失效）。已由 DeepSync 侧 `uFormStateBinder` 绕过，详见 `docs/WO-20260925-DeepBase-集成评估.md` §5 DBX-001。DeepBase 为 30+ 项目共享框架，**不代改**。
+- 📤 **Ruizi 工作流缺陷**（2026-09-25）— `docs/RUIZI-优化工单-20260925.md`，8 项新缺陷（P0×2/P1×3/P2×3）+ 9-23 四项复测未修。**P0：`contracts.py` 缺 `model_identity_matches` 致会议后端整体不可用（自 9-20 起红 5 天，Ruizi 自身 9 个测试文件连收集都过不了）**。属跨线治理资产，**不代改**。
+- ⚠️ **GUI 无落盘日志**（2026-09-25 发现）— `uLogger` 默认 `Targets=[ltDebugOutput]`，GUI 145 处调用点全进内存环，Release 下零落盘。此前"文件子系统是死代码"的说法**是错的**（Agent 与 Scan CLI 都在用）。修复方案见 `docs/WO-20260925-DeepBase-集成评估.md` §3.1.3（I-1）。
 
 ## P1 验证与发版
 
