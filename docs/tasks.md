@@ -1,7 +1,7 @@
 # DeepSync 当前待办
 
 **版本**: `v1.1.3-dev`
-**更新日期**: `2026-09-25`
+**更新日期**: `2026-09-26`
 **说明**: 已完成工作归档见 `docs/history.md`（含 Phase 113-115：scan CLI 全链、远程同步封版审计修复、DeepBase i18n 深度集成）；已修缺陷见 `docs/bugfix.md`（#178 起）。
 
 ## 当前状态
@@ -12,9 +12,15 @@
 - ✅ 任务数据契约下沉（WO-20260922-0276）：`TLocalTaskData`/`TRemoteTaskData`/`TCloudTaskData` 唯一定义于 `src/core/uTaskContracts.pas`，3 个 form 单元零重复定义
 - ✅ file_states 死数据两段式清理：`PreviewExcludedFileStates`（只读）+ `DeleteExcludedFileStates`（`(task_id, file_path)` 双键幂等）
 - ✅ 构建链自包含 + CI 修复（WO-20260922-0276 收尾）：`scripts/env/delphi-13.1.bat` 收进入库，`build.bat`/`run_tests.bat` 位置无关 + fail-fast，CI 重写（见 `docs/bugfix.md` #196-#200）
-- ✅ 测试套件：全量 **406 passed / 0 failed / 0 errored / 4 ignored**
+- ✅ 测试套件（2026-09-26 复跑，**此前 #206-#210 期间的门禁结果是无效的**）：gated 分类 **411 passed / 0 failed / 0 errored / 4 ignored**；`TestAgentIPC` Subprocess **13/13**（Debug 重建后单独复跑）
+  - 注：gated 分类用 `-e:Subprocess,CrossProcess,SlowIntegration` 排除三类；`-e:` 在 DUnitX 里是 **exclude**（`-i:` 才是 include）。三个分类需单独跑，见下方"测试分类说明"
+  - 注：`DeepSyncTests.exe` 在**有 ignored 用例时退出码恒 1**（0 ignored 时退出 0，已实测三种组合验证相关性），`run_tests.bat` 的完整性校验以 `av_crash_log` 的 `TESTING ENDS` 为真相源，不依赖退出码，故门禁最终返回 0
 - ✅ v1.1.3 封版准备（2026-09-25，`e0b0ee2`）：三件产物 `FileVersion=1.1.3.0`；新增 `scripts/package.ps1`（白名单打包 + 进程锁 + 版本校验 + HEAD 新鲜度 + 禁止产物扫描）；重写 `scripts/create_release.ps1`（去明文 PAT / tag+repo 派生 / 默认 draft / `-DryRun`，已从 .gitignore 放行）；GUI 补落盘日志通道（`data\gui-runtime.log`）；解压实机冒烟做过一轮（见 `docs/WO-20260925-DeepSync-封版优化工单.md` §6）
 - 🔶 **待办**：修复 bugfix.md #206/#207/#208、双端 smoke（需第二台机）、发版验证、HB 换脸计划（见下）
+- 🔴 **2026-09-26 发布前架构核查**：发现并修复两个 P0（`docs/bugfix.md` #209/#210）
+  - **#209 ScreenAgent 在 1.1.3 发货包里启动即死**（P0，已修）— `DeepSync.ScreenAgent.dpr` 的 uses 链够不到 FireDAC SQLite 驱动单元，链接器把驱动裁掉，`UB.Initialize` 按驱动 GUID 找不到 object factory 即退出（exit 1），命令管道从未创建。**发货包里的 exe 与 `bin\Win64\Release\` 逐字节相同，屏幕共享在 1.1.3 包里完全不可用。** GUI/Agent 是靠业务单元（`uMainForm` / `uAgentSnapshotStore`）偶然拿到驱动的，只有 ScreenAgent 的 uses 链上没有一个碰数据库的单元。修后 `TestAgentIPC` Subprocess **13/13 通过**（修前 8/13）。
+  - **#210 `run_tests.bat` 门禁自身假绿**（P0，已修）— `bb1515f`（专门为"堵住假绿灯"而写的 DS-006 硬校验提交）在中文 REM 注释里夹带 ASCII 双引号，cmd.exe 引号解析错位，批处理在调用 `DeepSyncTests.exe` 之前就中止：退出码 0、零测试输出、无 `TESTING ENDS`。**那之后所有"全量 406/0/0"的结论都不成立。**
+  - 两者的共同根：门禁 `-e:Subprocess,…` 排除了唯一能在本机抓到 #209 的测试分类（DUnitX `-e:` = exclude）。**门禁绿着，功能死着** — 分类修正与哨兵化见 WO §7.3（未实施）。
 
 ## P0 HB 换脸计划（FMX 路线）
 
@@ -45,6 +51,8 @@
 
 - [x] 打包：`scripts/package.ps1` 已交付并验证（白名单 / 进程锁 / 版本校验 / HEAD 新鲜度 / 禁止产物扫描），产物 `dist\DeepSync-1.1.3.0-win64.zip` 62.1 MB
 - [x] 解压实机冒烟（单机半边）：干净目录首启，`root.txt` / `*Config.db` / `data\` 自动创建，i18n 导入 20013 条且二次启动按指纹跳过，`gui-runtime.log` 落盘正常
+- [x] **2026-09-26 三件产物逐件启动核查**（#209 修复后）：GUI / Agent / **ScreenAgent** 均能启动，三件 `FileVersion=1.1.3.0`。此前只核查了前两件，ScreenAgent 从未被真正启动过
+- [ ] 重新打包 + 重跑解压实机冒烟（#209/#210 修完后的那一轮，尚未做）
 - [ ] **Syncthing 双端 smoke：需第二台机器，本机无法完成 —— 如实标注为未验证。** 启动外部进程获取设备 ID、刷新设备列表、创建 / 删除共享文件夹；验证远程启动删除 / 暂停状态在第二次进入时的变更行为
 - [ ] 完整 GUI smoke：设置页面、Syncthing 进程管理、启动/关闭等进程；确认 watcher 异常时能自动恢复
 - [ ] 修复 bugfix.md #206/#207/#208 后重打三件产物 + 重跑 `run_tests.bat` 门禁 + 重跑解压冒烟

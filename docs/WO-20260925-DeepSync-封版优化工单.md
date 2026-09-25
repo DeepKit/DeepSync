@@ -29,6 +29,30 @@
 
 ---
 
+## 0-b. 发布前架构核查追加结论（2026-09-26）
+
+对 `dist\DeepSync-1.1.3.0-win64.zip` 做**逐件产物启动核查**（不是再跑一遍冒烟），
+又挖出两个 P0。二者共同说明一件事：**"冒烟通过"证明不了产物可用**——冒烟只覆盖了
+GUI/Agent/syncthing 三条路径，**没有人真的启动过 ScreenAgent.exe**。
+
+4. **ScreenAgent 在发货包里启动即死（P0，bugfix.md #209，已修）** ——
+   `DeepSync.ScreenAgent.dpr` 的 uses 链够不到 FireDAC SQLite 驱动单元，链接器把驱动
+   整体裁掉，`UB.Initialize` 按驱动 GUID 找不到 object factory 直接退出，exit code 1，
+   命令管道从未创建。**发货包里的那个 exe 与 `bin\Win64\Release\` 下逐字节相同
+   （SHA256 `c9cc013b…`），屏幕共享在 1.1.3 包里完全不可用。**
+   GUI 与 Agent 是靠业务单元（`uMainForm` / `uAgentSnapshotStore`）**偶然**拿到驱动的，
+   只有 ScreenAgent 的 uses 链上一个碰数据库的单元都没有。
+5. **测试门禁自己在过去 36 小时里根本没跑过测试（P0，bugfix.md #210，已修）** ——
+   `bb1515f`（那个专门为"堵住假绿灯"而写的 DS-006 硬校验提交）在中文 REM 注释里
+   夹带了 ASCII 双引号，cmd.exe 引号解析错位，批处理在调用 `DeepSyncTests.exe`
+   **之前**就中止。退出码 0、零测试输出、无 `TESTING ENDS`。
+   **那之后所有"全量 406/0/0"的结论都不成立。**
+6. **两者是同一枚硬币**：唯一能抓到 #209 的测试在 `TestAgentIPC` 的 Subprocess 分类里，
+   而门禁用 `-e:Subprocess,…` 把整个分类排除了。**门禁绿着，功能死着。**
+   见第 7 节。
+
+---
+
 ## 1. 缺陷清单
 
 | # | 位置 | 缺陷 | 严重度 | 状态 |
@@ -204,3 +228,57 @@ L2、L29、L46、L57、L60（注释）与 L39、L40、L63（控制台文案）�
 - **双端 smoke 需第二台机器，本机无法完成 —— 如实标注为未验证**
 - 206/207/208 的修复效果（尚未修）
 - HB 换脸计划（FMX 路线）整体未启动
+
+## 7. bugfix.md #209 / #210 处置与门禁分类修正（2026-09-26）
+
+### 7.1 #209 ScreenAgent 启动即死 —— 已修
+
+- **改点**: `DeepSync.ScreenAgent.dpr` uses 补
+  `FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
+  FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat`
+  （与 `uSyncDatabase.pas:14-15`、`uAgentSnapshotStore.pas:18-21` 同一配方）。
+- **修前**: exit code 1, stderr = `Object factory for class {3E9B315B-...} is missing`,
+  无管道。
+- **修后**: 进程持续存活, `Host.Start` 正常走到。
+- **根因不在 DeepSync 而在 DeepBase**: `DeepBase\Core\` 无任何单元引用
+  `FireDAC.Phys.SQLite`, 驱动链接职责被推给最终应用。`DeepBase\bugfix-archive.md:1938`
+  记过同一个坑（当时修的是 `DeepBaseIntegrationTests.dpr`）。**同一个坑第三次踩到,
+  说明"靠某个业务单元恰好 uses 了驱动"不是可靠机制** →
+  已登记 DeepBase 侧缺陷。
+
+### 7.2 #210 run_tests.bat 门禁假绿 —— 已修
+
+- **改点**: 6 行中文 REM 全部改纯 ASCII 英文（去掉 ASCII 双引号）。全文件 0 非 ASCII 字节。
+- **规则沉淀**: `.bat` 必须纯 ASCII —— 它比 `.ps1`/`.pas` 更脆弱, 不能靠 BOM 救
+  （BOM 会让 cmd 把首行当命令）。这与 `.ps1`/`.pas` **必须**带 BOM 的要求恰好相反,
+  两侧都不是"默认加/不加"能覆盖的, 属于需要显式记住的那类规则。
+
+### 7.3 门禁分类排除让 #209 得以发货 —— 待办, 未改策略
+
+- 现状: `run_tests.bat` 用 `-e:Subprocess,CrossProcess,SlowIntegration`
+  （DUnitX `-e:` = exclude, `-i:` = include）。这是 `4e3a1af` 有意为之, echo 文案也诚实。
+- 后果: `TestAgentIPC` Subprocess 分类 13 个用例中 **5 个失败**, 且全部是真实的
+  ScreenAgent 启动失败 —— 而整个分类被排除, 门禁因此看不见。
+- **建议改法（本次未实施, 需与测试分类说明一并改）**: 按"能否在本机稳定运行"而非
+  "是否子进程"重新分类。DeepSync.Agent 的 8 个用例本机稳定通过; 失败的 5 个应当
+  **显式失败**, 而不是靠排除整个分类换绿灯。
+- **另一条更硬的教训**: `scripts/check_test_integrity.py` 校验的是"日志里有没有
+  `TESTING ENDS` 且与 console 对账", 它假设自己被调用了。#210 证明批处理可以在
+  调它之前就死。**守卫的成立前提是它自己能跑到** —— 建议在 `run_tests.bat`
+  末尾补一句"必然到达"的哨兵 echo, 由外部再校验一次。
+
+### 7.4 本轮验证边界（如实申报）
+
+| 项 | 状态 |
+|----|------|
+| 三件产物 `FileVersion=1.1.3.0` | ✅ 2026-09-26 01:14 重打，三件均 1.1.3.0 |
+| ScreenAgent 能启动并存活 | ✅ 发货包内实测 `alive`（修前 exit 1） |
+| `run_tests.bat` 真跑出测试 | ✅ 411 passed / 0 failed / 0 errored / 4 ignored，完整性校验通过 |
+| `TestAgentIPC` Subprocess | ✅ **13/13**（修前 8/13，5 个失败全是 `screen-agent pipe did not become ready`） |
+| 干净解压首启 | ✅ `root.txt` 指向 exe 目录、三件 `*Config.db` + `data\` 自动创建、i18n 导入 20013 条 |
+| **DS-206 是否仍触发** | ⚠️ **仍触发，但仅在开发机**：150 秒内观察到 **15 个不同 Agent PID**，同一 10 秒重启节拍；`syncthing.log` 明确记录 `bind: Only one usage of each socket address … 8384`（本机 syncthing 自 2026-09-18 常驻占端）。**8384 空闲的机器上不应复现——这正是外机 smoke 第 4 步要回答的问题。** |
+| 双端 smoke | **仍未验证, 需第二台机器** |
+| 打包产物 | `dist\DeepSync-1.1.3.0-win64.zip`，66,118,136 字节，SHA256 `e5630e2b…`（旧包 `d7a09a72…` 已作废） |
+
+**本轮未做（不可本地完成）**: 双端 smoke。提示词与证据目录已备好：
+`docs/双端smoke-外机提示词.md`。

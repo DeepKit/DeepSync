@@ -62,10 +62,12 @@ set "RUN_ARGS=-e:Subprocess,CrossProcess,SlowIntegration -b -cm:quiet -exit:Cont
 REM DUnitX accepts only "--xmlfile:" or "-xml:" (single-dash "-xmlfile:" is rejected).
 if not "%~1"=="" set "RUN_ARGS=%RUN_ARGS% -xml:%~f1"
 
-REM DS-006: DUnitX 的退出码和控制台摘要都证明不了"这一轮跑完了"——runner 挂死被外部
-REM 杀掉时汇总根本不会出现，退出码也可能不是 0。唯一可靠依据是 av_crash_log.txt 里
-REM 的 "=== TESTING ENDS:"。这个日志是追加写的，所以先复制一份当区间边界，
-REM 稍后只校验本次新增的尾部（否则上一轮的 ENDS 行会把本轮挂死也判成通过）。
+REM DS-006: neither the DUnitX exit code nor its console summary proves that this run
+REM actually finished -- when the runner hangs and gets killed externally, no summary is
+REM ever printed and the exit code may not be 0 either. The only reliable evidence is the
+REM "=== TESTING ENDS:" line in av_crash_log.txt. That log is append-only, so take a
+REM snapshot first as an interval boundary and validate only the newly appended tail
+REM afterwards (otherwise a previous run's ENDS line would pass a hung run too).
 set "CRASH_LOG=%OUT_DIR%\av_crash_log.txt"
 set "CRASH_PREV=%OUT_DIR%\av_crash_log.prev.txt"
 set "CONSOLE_LOG=%OUT_DIR%\_test_console.log"
@@ -83,8 +85,8 @@ python -X utf8 "%~dp0scripts\check_test_integrity.py" "%CRASH_LOG%" "%CRASH_PREV
 if errorlevel 1 (
     echo.
     echo TEST GATE FAILED - see the integrity check above. ^(exit=%TEST_EXIT%^)
-    REM 必须显式 exit /b：上面的 echo 会把 errorlevel 清成 0，
-    REM 那样 CI 会拿到一个假的绿灯。
+    REM An explicit exit /b is required: the echo above resets errorlevel to 0,
+    REM which would hand CI a false green.
     endlocal
     exit /b 1
 )

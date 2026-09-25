@@ -9,6 +9,13 @@ uses
   System.Classes,
   System.IOUtils,
   Winapi.Windows,
+  // DS-209: FireDAC resolves the SQLite driver by an object-factory GUID at runtime.
+  // Without the driver units in the uses chain the linker strips them and
+  // DeepBase init fails with "Object factory for class {3E9B315B-...} is missing",
+  // so the exe dies before it ever creates its command pipe. GUI/Agent reach these
+  // units transitively (uMainForm/uAgentSnapshotStore); this dpr does not.
+  FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
+  FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
   DeepBase.Manager,
   DeepBase.Persistence.Manager.FireDAC,
   DeepBase.Config,

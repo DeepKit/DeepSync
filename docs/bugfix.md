@@ -2885,3 +2885,119 @@ GUI 每 ~3.5s 轮询 → agent.syncthing.warmup
 
 **修复方向**: uLogger 文件目标统一 UTF-8 带 BOM（与 `langs\*.ini` 一致，参见
 《i18n 语言包 ANSI 破坏事故》的处理结论）。
+
+## v1.1.3-dev 封版前架构核查：ScreenAgent 启动即死 / 测试门禁自身假绿（2026-09-26）
+
+> 背景: 对 `dist\DeepSync-1.1.3.0-win64.zip` 做**发布前架构核查**（非冒烟），
+> 逐件验证三件产物能否真正启动。发现两个 **P0**：一个让整块功能在发货包里
+> 直接不可用，一个让测试门禁在过去 36 小时里根本没跑过任何测试。
+> 二者都被同一个设计选择掩护：门禁只跑「非环境依赖」分类，而唯一能在本机
+> 抓到 ScreenAgent 启动失败的测试恰好被排除在外。
+
+### 缺陷清单
+
+| # | 文件 | Bug | 状态 |
+|---|------|-----|------|
+| 209 | `DeepSync.ScreenAgent.dpr` | exe 的 uses 链够不到 FireDAC SQLite 驱动单元，链接器把驱动整体裁掉，运行时 `TFDConnection` 按驱动 GUID 找 object factory 失败 → `DeepBase init failed: DB protection failed ... Object factory for class {3E9B315B-F456-4175-A864-B2573C4A2101} is missing`，进程在 `UB.Initialize` 处退出，exit code 1，**命令管道从未创建**。发货包里的 `DeepSync.ScreenAgent.exe` 与 `bin\Win64\Release\` 下逐字节相同（SHA256 均为 `c9cc013b…`），**屏幕共享在 1.1.3 包里完全不可用** | ✅ 已根治 |
+| 210 | `run_tests.bat` | 中文 REM 注释里夹带 **ASCII 双引号**，cmd.exe 的引号解析器把后续行整段吞掉，注释碎片被当命令执行（`'ING' 不是内部或外部命令`、`'上一轮的' 不是内部或外部命令`），批处理在调用 `DeepSyncTests.exe` **之前**就中止。测试零输出、`av_crash_log.txt` 无 `TESTING ENDS`、退出码 0 | ✅ 已根治 |
+
+### 209 ScreenAgent 启动即死（致命，整块功能不可用）
+
+**现象**: 直接运行 `bin\Win64\Release\DeepSync.ScreenAgent.exe` → exit code 1，
+stdout 空，stderr 一行：
+
+```
+Exception Exception in module DeepSync.ScreenAgent.exe at 0000000000DCDA0F.
+DeepBase init failed: Database connection error: DB protection failed for
+…\DeepSync.ScreenAgentConfig.db: Open failed: Object factory for class
+{3E9B315B-F456-4175-A864-B2573C4A2101} is missing. To register it, you can
+drop component [TFDPhysXXXDriverLink] into your project
+```
+
+**为什么端口/管道没出现**: 进程死在 `UB.Initialize`，还没走到
+`uScreenAgentHost.Start`，所以 `\.\pipe\DeepSync.ScreenAgent.Command`
+（`uOmniIPC.pas:16`）从来没被创建。
+
+**为什么只有 ScreenAgent 中招**（三件 dpr 逐件对照 uses 链）:
+
+| exe | 如何拿到 FireDAC SQLite 驱动 | 结果 |
+|-----|------|------|
+| `DeepSync.exe` (GUI) | `uMainForm.pas:30` 直接 uses `FireDAC.Phys.SQLite` | ✅ 能起 |
+| `DeepSync.Agent.exe` | `uAgentHost` → `uAgentSnapshotStore.pas:18-21` uses `FireDAC.Phys.SQLite` | ✅ 能起 |
+| `DeepSync.ScreenAgent.exe` | **无任何可达路径** | ❌ 启动即死 |
+
+`DeepBase\Core\` 下没有任何单元引用 `FireDAC.Phys.SQLite`
+（`grep FireDAC.Phys.SQLite DeepBase\Core` = 0 命中）——驱动链接职责被
+留给了最终应用。而 GUI 与 Agent 都是**通过业务单元偶然**拿到驱动的，
+只有 ScreenAgent 的 uses 链上没有一个业务单元碰数据库。
+
+**这不是新问题，是已知 bug 类**: `DeepBase\bugfix-archive.md:1938` 记过一模一样的
+`Object factory for class … is missing`，当时修的是 `DeepBaseIntegrationTests.dpr`。
+同一个坑第三次踩到，说明**靠"某个业务单元恰好 uses 了驱动"不是可靠机制**
+——已登记 DeepBase 侧缺陷。
+
+**连带影响**: `TestAgentIPC` 的 Subprocess 分类 13 个用例里 5 个失败
+（`ScreenAgentRespondsToPingInfoAndStop` / `SupportsBroadcastStatusAndSettingCommands` /
+`SupportsViewerStatusAndControlCommands` / `SupportsViewerFrameQueryWhenIdle` /
+`ScreenViewerFormPreserves…`），失败原因全部是 `screen-agent pipe did not become ready`。
+**这些失败是真实缺陷的忠实信号，不是环境噪声。**
+
+**根治**: `DeepSync.ScreenAgent.dpr` uses 补
+`FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
+FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat`
+（与 `uSyncDatabase.pas:14-15`、`uAgentSnapshotStore.pas:18-21` 同一配方）。
+修后 `Host.Start` 正常走到，进程持续存活。
+
+### 210 run_tests.bat 门禁自身假绿（致命，测试根本没跑）
+
+**现象**: `./run_tests.bat` 退出码 0，输出停在调用测试之前：
+
+```
+'ING' 不是内部或外部命令，也不是可运行的程序或批处理文件。
+或批处理文件。
+'上一轮的' 不是内部或外部命令，也不是可运行的程序或批处理文件。
+```
+
+没有 `Tests Found` / `Tests Passed`，没有 `Integrity check` 段，
+`av_crash_log.txt` 无 `TESTING ENDS`。
+
+**根因（逐字节定位，不是"中文不行"）**: `run_tests.bat` 是 UTF-8 无 BOM，
+cmd.exe 按 CP936 读中文注释。单独一条中文 REM 行**无害**（做过对照实验：
+单行中文 REM，UTF-8 与 CP936 两种编码都能正常打印到行尾）。
+致命的是 REM 行里夹带的 **ASCII 双引号**——cmd 的引号解析器遇 `"` 进入配对状态，
+把它后续的字符当引号串处理，中文注释的边界因此错位，注释碎片落进命令位置：
+
+```
+L65: ascii_dquote=2  …证明不了"这一轮跑完了"…
+L67: ascii_dquote=2  …的 "=== TESTING ENDS:"。…
+L66, L68: ascii_dquote=0
+```
+
+**引入提交**: `bb1515f`（2026-09-24 19:20）——**那个专门为了"堵住假绿灯"而写的
+DS-006 硬校验提交，自己制造了一个更大的假绿灯**：从那一刻起直到本次修复，
+`run_tests.bat` 一次测试都没跑过。期间所有基于它得出的"全量 406/0/0"均不成立。
+
+**为什么 `scripts\check_test_integrity.py` 没兜住**: 该脚本校验的是"日志里有没有
+`TESTING ENDS` 且与console 对账一致"，它假设自己被调用了。而批处理在调它之前
+就死了——**守卫的成立前提是它自己能跑到**。
+
+**根治**: 6 行中文 REM 全部改为纯 ASCII 英文，去掉双引号。文件内其它 REM
+（第 4-5、18-26、33-36、53-58、62 行）本来就是英文，此前的处理是对的，
+`bb1515f` 是唯一一次破例。改后全文件 0 个非 ASCII 字节。
+**规则: `.bat` 必须保持纯 ASCII**——它比 `.ps1`/`.pas` 更脆弱，不能靠 BOM 救
+（BOM 会让 cmd 把首行当命令）。
+
+### 顺带: 门禁分类排除让 209 得以发货
+
+`run_tests.bat` 用 `-e:Subprocess,CrossProcess,SlowIntegration` 排除三个分类。
+DUnitX 的 `-e:` 是 **exclude**（`-i:` 才是 include，见 `-h` 输出）。
+这个排除是 `4e3a1af` 有意为之（"everything except the environment-dependent
+categories"），echo 文案也是诚实的。
+
+但后果是：**唯一能在本机抓到 ScreenAgent 启动失败的测试，恰好落在被排除的
+Subprocess 分类里。** 门禁绿着，功能死着。
+
+**根治方向**（本次仅记录，未改策略）: 把 Subprocess 分类拆回去——其中
+DeepSync.Agent 的 8 个用例本机稳定通过，只有 ScreenAgent 的 5 个失败。
+按"能不能在本机跑"而不是"是不是子进程"来分类，失败的用例应当**显式失败**，
+而不是靠排除整个分类来获得绿灯。
