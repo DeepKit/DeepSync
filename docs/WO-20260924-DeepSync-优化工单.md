@@ -1,7 +1,7 @@
 # WO-20260924-DeepSync-OPT-001 — 本机同步停摆 / 进程生命周期 / 界面与 i18n 缺陷处置与遗留项
 
-> 提出：2026-09-24 · 关联提交：`d1251eb`、`1afd404`、`dd07ce4`、`5a3933c`
-> 状态：DS-001 / DS-002 / DS-006 / DS-007 / DS-008 已修并验证，
+> 提出：2026-09-24 · 关联提交：`d1251eb`、`1afd404`、`dd07ce4`、`5a3933c`、`32b6c2e`
+> 状态：DS-001 / DS-002 / DS-006 / DS-007 / DS-008 / DS-008-a 已修并验证，
 > DS-003 / DS-004 / DS-005 / DS-009 待执行
 
 本工单覆盖 DeepSync **自身代码**的缺陷。姊妹工单：
@@ -252,6 +252,33 @@ OverlayRegion / 一个无名矩形）全都是设计期旧值。
 ②`Test_Reimport_RepairsRowsPreviouslyWrittenAsQuestionMarks` —— 先把串写成
 `'?? 局域网同步 ??️ ?? ?????? Sincroniza??o ??ng b?'` 模拟损坏态，再跑 force 导入断言修回。
 
+### **DS-008-a · 契约测试自己差点变成假绿（commit `32b6c2e`）**
+
+写完回归测试后编译报了两条 `W1057 Implicit string cast from 'AnsiString' to 'string'`，
+指向 `PROBE_VALUE` / `DAMAGED_VALUE` 两个常量。根因：**`Tests/TestLanguageImportEncoding.pas`
+没有 UTF-8 BOM**，dcc 按本机代码页（CP936）解析字符串字面量。
+
+**这是本工单要防的那类损坏的镜像，而且更阴**：
+emoji 代理对在字面量阶段就被 CP936 拆成别的字符 → `Ini.SaveToFile(UTF8)`
+把这个坏串写进 ini → 导入读回来还是那个坏串 → 两边相等 → **断言"通过"**。
+一条本该守护 Unicode 保真的契约测试，实际在守护 garbage-in garbage-out。
+
+**判定线索就是那两条 W1057**：只要字符串字面量被推断成 `AnsiString`，
+这个文件里的非 ASCII 就已经不可信了。补 BOM 后字面量变成真 Unicode，
+**测试仍然全绿**——这才证明往返是真的被验证过，而不是两边一起烂。
+
+**BOM 规矩（此前只对 `.ps1` 有 pre-commit 门禁）**：
+
+| 文件类型 | 要求 | 现状 |
+|----------|------|------|
+| `langs/*.ini` | 必须 UTF-8 + BOM | 已有 `scripts/i18n_audit.ps1` 逐包门禁 |
+| `*.ps1` | 必须 UTF-8 + BOM | 已有 pre-commit 门禁 |
+| **`*.pas`（含非 ASCII）** | **必须 UTF-8 + BOM** | **无门禁，本次踩中** |
+
+**建议**：把 `.pas` 也纳入 pre-commit 编码门禁（扫"能 UTF-8 解码且含非 ASCII 但无 BOM"），
+或在 `compile_check.bat` 里对 W1057 设为零容忍。全仓现存 **2 处同类存量债**：
+`src/core/uTaskContracts.pas`、`Tests/TestSyncSchemaUpgrade.pas`。
+
 **注意**：活配置库是**仓库根**的 `DeepSyncConfig.db`（`bin/root.txt` 指向
 `D:\_Progs\02Business\DeepSync\`），**不是** `data/DeepSyncConfig.db`（那是 2026-05-04 的陈旧件）。
 
@@ -283,8 +310,12 @@ OverlayRegion / 一个无名矩形）全都是设计期旧值。
 1. ~~DS-006~~（已完成：`scripts/check_test_integrity.py` + `run_tests.bat` 显式退出码）
 2. ~~DS-007~~（已完成 `dd07ce4`）
 3. ~~DS-008~~（已完成 `5a3933c` + 活库已修复）
-4. DS-009（退出码判据，小改，建议与 DS-003 一起）
-5. DS-003 收尾（有超时的 `WaitFor`，根因定位）
-6. DS-004（强制路径回归测试）
-7. DS-005（AutoResume 可见性）
-8. DS-001 的规则固化（检查单 / CI）
+4. ~~DS-008-a~~（已完成 `32b6c2e`；BOM 门禁推广见下）
+5. **DS-008-a 的门禁推广**：把 `.pas`（含非 ASCII）纳入 pre-commit 编码门禁，
+   或 `compile_check.bat` 对 `W1057` 零容忍。顺带修 `src/core/uTaskContracts.pas`
+   与 `Tests/TestSyncSchemaUpgrade.pas` 两处无 BOM 存量债。
+6. DS-009（退出码判据，小改，建议与 DS-003 一起）
+7. DS-003 收尾（有超时的 `WaitFor`，根因定位）
+8. DS-004（强制路径回归测试）
+9. DS-005（AutoResume 可见性）
+10. DS-001 的规则固化（检查单 / CI）
