@@ -253,6 +253,7 @@ type
     procedure CreateStatusBar;
     procedure ApplyStartupPlaceholders;
     procedure PopulateFeatureIntroPage;
+    procedure RelayoutAdaptiveControls;
     procedure CreateDeviceListBox;
     procedure CreateMachineStatusPanel;
     procedure EnsureMachinePageCreated;
@@ -838,7 +839,10 @@ begin
   {$ENDIF}
 
   Touch.InteractiveGestures := [];
-  BorderStyle := TFmxFormBorderStyle.Single;
+  // 允许用户拖动边框改窗口大小；下限卡在设计基准附近，再小顶部栏和操作按钮会相互叠住。
+  BorderStyle := TFmxFormBorderStyle.Sizeable;
+  Constraints.MinWidth := 720;
+  Constraints.MinHeight := 540;
   WindowState := TWindowState.wsNormal;
   if Assigned(ScrollBoxDeviceFlow) then
   begin
@@ -874,6 +878,7 @@ begin
   ApplyLocalizedText(False);
   LoadDeviceViewMode;
   OnResize := FormResize;
+  RelayoutAdaptiveControls;
   {$IFDEF MSWINDOWS}
   EnsureTrayIcon;
   {$ENDIF}
@@ -1005,8 +1010,82 @@ begin
   if FIsDestroying or FShutdownCloseQueued or FAllowCloseToExit then
     Exit;
 
+  RelayoutAdaptiveControls;
+
   if WindowState = TWindowState.wsMinimized then
     MinimizeToTray(True);
+end;
+
+// 这些控件是绝对定位 + 写死宽度的，Align 帮不上忙：窗口一变宽它们就停在原地留出空白，
+// 一变窄就直接越界或被下一个控件盖住。所以每次尺寸变化后按当前宽度重算一次。
+// 各面板自身是 Align=Client/Top，宽度会自动跟上，这里只用它们的实时宽度做基准。
+procedure TMainForm.RelayoutAdaptiveControls;
+var
+  Card: TRectangle;
+  Child: TControl;
+  SelfStatusWidth: Single;
+  IntroWidth: Single;
+  I, J: Integer;
+begin
+  // 顶栏左段固定 150(Logo)+340(状态)，右段三个按钮固定 356；窄窗口下状态标签必须先让位。
+  SelfStatusWidth := ClientWidth - 550;
+  if SelfStatusWidth > 340 then
+    SelfStatusWidth := 340
+  else if SelfStatusWidth < 160 then
+    SelfStatusWidth := 160;
+  if Assigned(LblSelfStatus) then
+    LblSelfStatus.Width := SelfStatusWidth;
+
+  if Assigned(FTaskPanel) then
+  begin
+    if Assigned(FBtnLocalSync) then
+      FBtnLocalSync.Position.X := FTaskPanel.Width - 14 - FBtnLocalSync.Width;
+    if Assigned(FBtnLocalTaskRefresh) and Assigned(FBtnLocalSync) then
+      FBtnLocalTaskRefresh.Position.X := FBtnLocalSync.Position.X - 8 - FBtnLocalTaskRefresh.Width;
+    if Assigned(FLblTaskSummary) then
+      FLblTaskSummary.Width := FTaskPanel.Width - 36;
+  end;
+
+  if Assigned(FRemoteTaskPanel) then
+  begin
+    if Assigned(FBtnRemoteTaskRefresh) then
+      FBtnRemoteTaskRefresh.Position.X := FRemoteTaskPanel.Width - 14 - FBtnRemoteTaskRefresh.Width;
+    if Assigned(FLblRemoteTaskSummary) then
+      FLblRemoteTaskSummary.Width := FRemoteTaskPanel.Width - 36;
+  end;
+
+  if Assigned(FMachineStatusPanel) and Assigned(FLblMachineStatusSummary) then
+    FLblMachineStatusSummary.Width := FMachineStatusPanel.Width - 32;
+
+  if Assigned(LogPanel) and Assigned(BtnExportLog) then
+  begin
+    BtnExportLog.Position.X := LogPanel.Width - 20 - BtnExportLog.Width;
+    if Assigned(BtnClearLog) then
+      BtnClearLog.Position.X := BtnExportLog.Position.X - 10 - BtnClearLog.Width;
+  end;
+
+  // 引导页卡片建时按当时的页宽生成，窗口变了要连卡片里的标题/正文一起拉宽。
+  if Assigned(FFeatureIntroLayout) and Assigned(FTabFeatureIntro) then
+  begin
+    IntroWidth := FTabFeatureIntro.Width - 24;
+    if IntroWidth < 840 then
+      IntroWidth := 840;
+    FFeatureIntroLayout.Width := IntroWidth;
+    for I := 0 to FFeatureIntroLayout.ControlsCount - 1 do
+    begin
+      if not (FFeatureIntroLayout.Controls[I] is TRectangle) then
+        Continue;
+      Card := TRectangle(FFeatureIntroLayout.Controls[I]);
+      Card.Width := IntroWidth;
+      for J := 0 to Card.ControlsCount - 1 do
+      begin
+        if not (Card.Controls[J] is TLabel) then
+          Continue;
+        Child := TControl(Card.Controls[J]);
+        Child.Width := IntroWidth - 2 * Child.Position.X;
+      end;
+    end;
+  end;
 end;
 
 procedure TMainForm.InitializeLanguage;
@@ -1480,6 +1559,7 @@ begin
     ScrollBoxDeviceFlow.Visible := True;
   end;
   ApplyDeviceViewMode;
+  RelayoutAdaptiveControls;
 end;
 
 procedure TMainForm.EnsureRemoteSyncPageCreated;
@@ -1490,6 +1570,7 @@ begin
     ConfigureTopBar;
     ApplyTheme;
     ApplyLocalizedText;
+    RelayoutAdaptiveControls;
   end;
 end;
 
@@ -1509,6 +1590,7 @@ begin
     end;
     CreateLogTabs;
     ApplyTheme;
+    RelayoutAdaptiveControls;
   end;
 end;
 
@@ -1516,6 +1598,7 @@ procedure TMainForm.EnsureFeatureIntroPageCreated;
 begin
   if not Assigned(FFeatureIntroScroll) then
     CreateFeatureIntroPage;
+  RelayoutAdaptiveControls;
 end;
 
 procedure TMainForm.PopulateFeatureIntroPage;
@@ -8874,6 +8957,10 @@ begin
   // Animate in: start invisible, slide up
   OverlayRegion.Opacity := 0;
   OverlayRegion.Visible := True;
+  // 浮层常驻 LayoutRoot 且不可见期间 FMX 不做 align 计算，尺寸还停在设计期值；
+  // 窗口被拉大后这里必须先重算，否则下面的 Height 就是旧值，面板会偏出可视区。
+  OverlayRegion.Align := TAlignLayout.None;
+  OverlayRegion.Align := TAlignLayout.Client;
   OverlayRegion.BringToFront;
   FQuickTransmitFrame.BringToFront;
   FQuickTransmitFrame.Position.Y := OverlayRegion.Height;  // start below
