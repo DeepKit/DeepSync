@@ -1,7 +1,8 @@
-# WO-20260924-DeepSync-OPT-001 — 本机同步停摆 / 进程生命周期 缺陷处置与遗留项
+# WO-20260924-DeepSync-OPT-001 — 本机同步停摆 / 进程生命周期 / 界面与 i18n 缺陷处置与遗留项
 
-> 提出：2026-09-24 · 关联提交：`d1251eb`、`1afd404` · 状态：DS-001 / DS-002 / DS-006 已修并验证，
-> DS-003 ~ DS-005 待执行
+> 提出：2026-09-24 · 关联提交：`d1251eb`、`1afd404`、`dd07ce4`、`5a3933c`
+> 状态：DS-001 / DS-002 / DS-006 / DS-007 / DS-008 已修并验证，
+> DS-003 / DS-004 / DS-005 / DS-009 待执行
 
 本工单覆盖 DeepSync **自身代码**的缺陷。姊妹工单：
 `WO-20260924-DeepBase-优化工单.md`（依赖库）、`WO-20260924-i18n-优化工单.md`（语言包）、
@@ -155,10 +156,135 @@ DS-006 让这个红灯一定传导到退出码。两者互为兜底，缺一个�
 
 ---
 
+## DS-007 · P1 · **已修** `dd07ce4` · 主窗体不能拖边界缩放，且部分控件不随窗口重排
+
+**现象**：老板 2026-09-24 提问"主窗体我为什么不能拖动边界修正它的大小"。
+查证结果是窗口**根本没有可拖的边框**：`uMainForm.pas` 的 `FormCreate` 里写死了
+`BorderStyle := TFmxFormBorderStyle.Single`。FMX 的 `TFmxFormBorderStyle`
+取值是 `(None, Single, ToolWindow, Sizeable)`，其中 `Single` 就是"固定大小、无
+`WS_THICKFRAME`"，`Sizeable` 才是可缩放。四个边框都被拖不动是**设计写死**，不是 DWM 坏了。
+
+**证据**（探针改前 / 改后各抓一次 `GetWindowLong(GWL_STYLE)`）：
+
+| | style | WS_THICKFRAME | WS_MAXIMIZEBOX |
+|---|---|---|---|
+| 改前 | — | False | False |
+| 改后 | `0x16CF0000` | True | True |
+
+`MoveWindow` 到 1360x900 / 1000x700 / 1280x820 / 780x600 全部精确生效；
+请求 300x200 被 `Constraints.MinWidth/MinHeight` 夹到**正好 720x540**（下限）。
+
+**但单纯改 BorderStyle 会露出第二个问题**：一批控件是绝对定位 + 写死宽度的，
+`Align` 帮不上忙 —— 窗口一变宽它们就停在原地留出空白，一变窄就越界或被下一个控件盖住。
+所以同时做了两件事：
+
+1. `RelayoutAdaptiveControls`：`OnResize` 时按当前宽度重算顶栏状态标签宽度、
+   任务面板三个按钮/摘要、机器状态摘要、日志面板按钮排布，
+   以及功能引导页的整套卡片（卡片是 `CreateFeatureIntroPage` 建时按当时页宽生成的，
+   窗口变了必须连卡片里的标题/正文一起拉宽）。
+2. 在 `EnsureMachinePageCreated` / `EnsureRemoteSyncPageCreated` / `EnsureLogPageCreated` /
+   `EnsureFeatureIntroPageCreated` / `ApplyDeviceViewMode` 之后各补一次调用 ——
+   这些页面是**懒加载**的，建页时的窗口宽度才是当时生效的宽度。
+
+**顺带修掉一个隐藏 bug**：`OverlayRegion`（快速传送浮层）常驻 `LayoutRoot` 且
+不可见期间 **FMX 不做 align 计算**，尺寸还停在设计期值；窗口被拉大后
+`FQuickTransmitFrame.Position.Y := OverlayRegion.Height` 用的就是旧值，
+浮层会偏出可视区。修复是在置 `Visible := True` 时把 `Align` 在 `None`/`Client`
+之间切一次强制重算。
+
+**FMX 语义备忘（探针实证，勿再从代码推断）**：`FMX.Types.pas` 的 `AnchorAlign`
+数组把 `alTop` 映射为 `[akLeft, akTop, akRight]`，所以 `Align=Top/Bottom` 的控件
+**确实**会跟着窗口拉宽 —— 但**仅在可见时**。不可见的控件会被 align 阶段整个跳过。
+本次探针枚举 `LayoutRoot` 全部子控件，可见的（RectBackground / FMainTabs / StatusBar /
+LayoutTopBar）宽度全部正确跟随，不可见的（ScrollBoxDeviceFlow / LayoutLog /
+OverlayRegion / 一个无名矩形）全都是设计期旧值。
+
+---
+
+## DS-008 · P1 · **已修** `5a3933c` · i18n 导入通道按 ANSI 代码页写库，把 emoji/阿拉伯/泰文全写成 `??`
+
+**现象**：界面上成片出现 `??` 之类的文字。
+
+**根因不在语言包**：19 个 ini 包本身完好（UTF-8 BOM、非 ASCII 全在）。
+问题在 `uLanguageImporter.pas` 的**写库通道**：FireDAC 对未声明类型的命名参数会推断
+`DataType = ftString`（**ANSI**），`TFDParam.SetAsString` 会拿 Delphi 的 Unicode 串
+走一遍本机代码页转换（本机 CP936），**每一个无法映射的 UTF-16 码元都被换成 `?`**。
+
+| 文本 | CP936 下结果 |
+|------|------|
+| 中文 | 活着（CP936 覆盖 GBK） |
+| emoji（每对代理项 → 2 个 `?`） | `??` |
+| 阿拉伯 / 泰文 | `??????` |
+| 越南语声调（`Đồng`） | `??ng` |
+| 葡萄牙语 `ç`（`Sincronização`） | `Sincroniza??o` |
+
+**危害面**：20 个语言包里只有 en-US 恰好全 ASCII 逃过；zh-CN 中文能活，
+所以国内环境几乎看不出问题，**但所有非中文用户的界面是残废的**。
+
+**修复**：入库前显式 `Query.ParamByName('TranslatedText').DataType := ftWideString;`
+并改用 `AsWideString` 赋值。
+
+**第二个问题：指纹闸门会挡住自愈**。`ImportLanguageFiles` 会比对 `i18n.LangsHash`
+指纹，指纹不变就跳过导入 —— 也就是库已经被写坏了，重装/重启也修不回来。
+因此新增 `--force-i18n-import` 开关（`DeepSync.dpr`，走 `HasSwitch` 辅助函数），
+强制走导入通道。
+
+**验证**：活库 `DeepSyncConfig.db`（仓库根，经 `bin/root.txt` 解析）跑
+`bin\DeepSync.exe --force-i18n-import`：
+
+| 检查项 | 修复前 | 修复后 |
+|--------|--------|--------|
+| I18nTexts 总行数 | — | 20265 |
+| 含 `?` 的行数 | 7835 | **108** |
+| 含 `??`（成对，即损坏特征） | 大量 | 0 |
+| 💡 emoji（20 包抽样） | 无 | 20/20 在 |
+| `i18n.LangsHash` | `8cb5c0e4…` | `8cb5c0e4…`（未变，符合 force 路径预期） |
+
+残留 108 行逐条核对**全部是合法的疑问句**（如 "确定要删除吗？"），不是损坏。
+
+**还剩一处小翻译缺口**（非本次损坏）：zh-CN 有 2 行译文本身就是英文原文
+（`DeviceManager.ConfirmRemove`、`RemoteCommand.AddDeviceMessageFmt`），
+是漏翻不是被 `?` 吃掉，已记录待补。
+
+回归测试 `Tests/TestLanguageImportEncoding.pas`：①
+`Test_NonAsciiText_SurvivesImport_CharacterForCharacter` —— 用
+`'🏠 局域网同步 ⚠️ 🖥 ทดสอบ مزامنة Sincronização Đồng bộ'` 走一遍导入再逐字符读回；
+②`Test_Reimport_RepairsRowsPreviouslyWrittenAsQuestionMarks` —— 先把串写成
+`'?? 局域网同步 ??️ ?? ?????? Sincroniza??o ??ng b?'` 模拟损坏态，再跑 force 导入断言修回。
+
+**注意**：活配置库是**仓库根**的 `DeepSyncConfig.db`（`bin/root.txt` 指向
+`D:\_Progs\02Business\DeepSync\`），**不是** `data/DeepSyncConfig.db`（那是 2026-05-04 的陈旧件）。
+
+---
+
+## DS-009 · P2 · 未修 · runner 退出码恒为 1（`Warning` 结果类型无计数分支）
+
+**现象**：测试全过（0 failed / 0 errored），`run_tests.bat` 仍返回退出码 1。
+
+**这是既有缺陷，不是本次改动引入的**：把新测试从 `.dpr` 里摘掉重跑，
+仍是 `412 found / 408 passed / 0 failed / 0 errored` + 退出码 1。
+
+**根因**：DUnitX 的 `TTestResultType = (Pass, Failure, Error, Ignored, MemoryLeak, Warning)`，
+`TDUnitXRunResults.RecordResult` 里 `FAllPassed := False` 的判据是
+"结果不在 `[Pass, Ignored]` 内"，而**计数器的 `case` 没有 `Warning` 分支** ——
+于是 Warning 既让 `AllPassed=False`（最终 `System.ExitCode := EXIT_ERRORS`），
+又在控制台摘要里完全不显示，形成了"看不见任何失败却非零退出"。
+
+**影响**：CI 上无法用退出码判绿只能靠解析数字；本地反复确认"是不是我改坏了"。
+
+**建议**：在 `run_tests.bat` 或 `check_test_integrity.py` 里把判据显式改为
+"控制台 `Tests Failed` + `Tests Errored` 均为 0 **且** 有 `=== TESTING ENDS:` ===`"，
+不再看进程退出码；或在计数器 `case` 里补 `Warning` 分支让它显形。
+
+---
+
 ## 建议执行顺序
 
 1. ~~DS-006~~（已完成：`scripts/check_test_integrity.py` + `run_tests.bat` 显式退出码）
-2. DS-003 收尾（有超时的 `WaitFor`，根因定位）
-3. DS-004（强制路径回归测试）
-4. DS-005（AutoResume 可见性）
-5. DS-001 的规则固化（检查单 / CI）
+2. ~~DS-007~~（已完成 `dd07ce4`）
+3. ~~DS-008~~（已完成 `5a3933c` + 活库已修复）
+4. DS-009（退出码判据，小改，建议与 DS-003 一起）
+5. DS-003 收尾（有超时的 `WaitFor`，根因定位）
+6. DS-004（强制路径回归测试）
+7. DS-005（AutoResume 可见性）
+8. DS-001 的规则固化（检查单 / CI）
