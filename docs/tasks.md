@@ -55,6 +55,7 @@
 - [x] 解压实机冒烟（单机半边）：干净目录首启，`root.txt` / `*Config.db` / `data\` 自动创建，i18n 导入 20013 条且二次启动按指纹跳过，`gui-runtime.log` 落盘正常
 - [x] **2026-09-26 三件产物逐件启动核查**（#209 修复后）：GUI / Agent / **ScreenAgent** 均能启动，三件 `FileVersion=1.1.3.0`。此前只核查了前两件，ScreenAgent 从未被真正启动过
 - [ ] 重新打包 + 重跑解压实机冒烟（#209/#210 修完后的那一轮，尚未做）
+  - 🔴 **打包前必读（2026-09-26 新增）**：`bin\DeepSync.exe` / `bin\DeepSync.Agent.exe` 当前是 **Debug 构建**（88 MB / 57 MB，05:36 被 `build_all.bat` Debug 覆盖），而打包器白名单消费的正是这两个路径 → **必须先 `build_all.bat Release Win64` 重建，否则会静默发货体积翻倍的 Debug exe**（见 `docs/bugfix.md` #212）。`scripts/package.ps1` 已加 PE `.debug` 节检测，Debug 产物会被拦下报错。
 - [ ] **Syncthing 双端 smoke：需第二台机器，本机无法完成 —— 如实标注为未验证。** 启动外部进程获取设备 ID、刷新设备列表、创建 / 删除共享文件夹；验证远程启动删除 / 暂停状态在第二次进入时的变更行为
 - [ ] 完整 GUI smoke：设置页面、Syncthing 进程管理、启动/关闭等进程；确认 watcher 异常时能自动恢复
 - [ ] 修复 bugfix.md #206/#207/#208 后重打三件产物 + 重跑 `run_tests.bat` 门禁 + 重跑解压冒烟

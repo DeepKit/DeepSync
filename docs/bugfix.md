@@ -2893,6 +2893,10 @@ GUI 每 ~3.5s 轮询 → agent.syncthing.warmup
 > 直接不可用，一个让测试门禁在过去 36 小时里根本没跑过任何测试。
 > 二者都被同一个设计选择掩护：门禁只跑「非环境依赖」分类，而唯一能在本机
 > 抓到 ScreenAgent 启动失败的测试恰好被排除在外。
+>
+> 同日复跑门禁后的附带核查又发现 **#211（runner 退出码谎报）** 与
+> **#212（打包器不校验构建配置）**。三者的共同形状：**校验器查的是它以为的
+> 那个不变量，不是真正会杀死你的那个**。#211 的根治尝试已失败，按实测机制留档。
 
 ### 缺陷清单
 
@@ -2900,6 +2904,8 @@ GUI 每 ~3.5s 轮询 → agent.syncthing.warmup
 |---|------|-----|------|
 | 209 | `DeepSync.ScreenAgent.dpr` | exe 的 uses 链够不到 FireDAC SQLite 驱动单元，链接器把驱动整体裁掉，运行时 `TFDConnection` 按驱动 GUID 找 object factory 失败 → `DeepBase init failed: DB protection failed ... Object factory for class {3E9B315B-F456-4175-A864-B2573C4A2101} is missing`，进程在 `UB.Initialize` 处退出，exit code 1，**命令管道从未创建**。发货包里的 `DeepSync.ScreenAgent.exe` 与 `bin\Win64\Release\` 下逐字节相同（SHA256 均为 `c9cc013b…`），**屏幕共享在 1.1.3 包里完全不可用** | ✅ 已根治 |
 | 210 | `run_tests.bat` | 中文 REM 注释里夹带 **ASCII 双引号**，cmd.exe 的引号解析器把后续行整段吞掉，注释碎片被当命令执行（`'ING' 不是内部或外部命令`、`'上一轮的' 不是内部或外部命令`），批处理在调用 `DeepSyncTests.exe` **之前**就中止。测试零输出、`av_crash_log.txt` 无 `TESTING ENDS`、退出码 0 | ✅ 已根治 |
+| 211 | `Tests/DeepSyncTests.dpr` | `AllPassed` 把 ignored 与 failed 混为一谈，全绿跑完退出码恒 1；退出码实际由 DUnitX 在**单元 finalization 阶段**覆写，dpr 层三次根治尝试全部失败 | 📄 机制留档，无 live 影响 |
+| 212 | `scripts/package.ps1` | 打包器不校验构建配置。Debug 构建可同时满足 FileVersion 与 mtime 新鲜度检查，`build_all.bat` Debug 的产物又直接写进白名单消费的 `bin\` 根 → 重打包会静默发货体积翻倍的 Debug exe | ✅ 已根治（加 PE `.debug` 节检测） |
 
 ### 209 ScreenAgent 启动即死（致命，整块功能不可用）
 
@@ -3047,3 +3053,42 @@ attempt 已 `git checkout --` 回退，未留 workaround。
 **连带（未改）**: `DeepSync0274Tests.dpr` / `DeepSyncFileStateTests.dpr` /
 `DeepSyncScanMergeTests.dpr` / `DeepSyncScanTests.dpr` 四处同样用 `AllPassed`，
 未进门禁路径，暂按同模式修——若日后接入 CI 会踩同一个坑。
+
+### 212 打包器不校验构建配置 — Debug 产物可同时通过版本与新鲜度检查后被当 Release 发货（P1）
+
+**现象（2026-09-26 复跑门禁后的附带核查）**：对已发货的
+`dist\DeepSync-1.1.3.0-win64.zip` 做"逐件产物 vs 磁盘构建"比对，发现打包器
+消费的两个路径已被 Debug 构建覆盖：
+
+| 产物 | 包内（已发货） | 磁盘当前 | 结论 |
+|---|---|---|---|
+| DeepSync.exe | 43,752,960 B | 92,359,343 B (05:36) | 不一致，磁盘版是 Debug |
+| DeepSync.Agent.exe | 24,263,680 B | 60,312,547 B (05:36) | 不一致，磁盘版是 Debug |
+| DeepSync.ScreenAgent.exe | 23,109,632 B | 23,109,632 B (01:14) | 一致 |
+
+**根因**：`scripts/package.ps1` 有 4 类校验——进程锁、白名单、FileVersion、
+mtime 新鲜度（相对 HEAD）——没有一类校验构建配置。而一个 Debug 构建可以
+**同时**满足后两项：版本资源照样写 `1.1.3.0`，mtime 照样晚于 HEAD。唯一的
+缺口是"配置"这个维度，而它恰好没人管。
+
+覆盖路径的机制：`build_all.bat` 不带参数（或带 Debug）时把产物直接写进
+`bin\` 根，而白名单第 1、2 项取的正是 `bin\DeepSync.exe` 与
+`bin\DeepSync.Agent.exe`。ScreenAgent 的 Debug 落到 `bin\Win64\Debug\`，
+所以只有它幸免。
+
+**判据（可机器判定，不靠猜）**：Release 链接器不生成 `.debug` PE 节，Debug
+链接器会。直接读 COFF 节表即可区分，不依赖文件大小 heuristic。实测：包内
+三件全部无 `.debug` 节；磁盘两件有。
+
+**危害**：若此刻重打包，会发出体积翻倍、带调试信息、且可能在行为上不同的
+两个 exe，而 `package.ps1` 会逐项报 `[ OK ]` 直至 `PACKAGED`。这与 #210 完全
+同构——**校验器查的是它以为的那个不变量，不是真正会杀死你的那个**。
+
+**修复（已实施）**：`scripts/package.ps1` 在版本校验与新鲜度校验之间插入
+2b 节，对三件 exe 读 PE 节表，检出 `.debug` 即 Fail 并指向
+`build_all.bat Release Win64`。实测判据：包内三件 `Release -> accept`，
+磁盘两件 `DEBUG -> REJECT`。
+
+**当前发货包不受影响**（已实证：`e5630e2b…` 内三件均为 Release，FileVersion
+三件 `1.1.3.0`，SHA256 与文档一致）。但磁盘上的 Release GUI/Agent 已被覆盖，
+下次打包前必须先用 `build_all.bat Release Win64` 重建。

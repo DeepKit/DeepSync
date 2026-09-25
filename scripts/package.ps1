@@ -150,6 +150,56 @@ foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe
     }
 }
 
+# ---------------------------------------------------------------- 2b. build configuration
+# The two checks above both pass for a Debug build: the version resource is correct and
+# the mtime is fresh. Build config was the one invariant nobody asserted, and
+# `build_all.bat` with no args (or Debug) writes its output straight into bin\ -- the
+# exact paths the whitelist consumes. Measured 2026-09-26: bin\DeepSync.exe had been
+# overwritten by an 88 MB Debug build (Release is 42 MB) after packaging, and a re-run
+# here would still have reported every check green.
+#
+# Discriminator: the Release linker emits no .debug PE section, the Debug linker does.
+# Read it out of the COFF section table rather than trusting file size.
+function Test-PeHasDebugSection([string]$Path) {
+    $fs = [System.IO.File]::OpenRead($Path)
+    try {
+        $br = New-Object System.IO.BinaryReader($fs)
+        if ($br.ReadUInt16() -ne 0x5A4D) { return $false }              # 'MZ'
+        $fs.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $peOffset = $br.ReadUInt32()
+        $fs.Seek($peOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+        if ($br.ReadUInt32() -ne 0x00004550) { return $false }          # 'PE\0\0'
+        $br.ReadUInt16() | Out-Null                                      # Machine
+        $numberOfSections = $br.ReadUInt16()
+        $br.ReadUInt32() | Out-Null                                      # TimeDateStamp
+        $br.ReadUInt32() | Out-Null                                      # PointerToSymbolTable
+        $br.ReadUInt32() | Out-Null                                      # NumberOfSymbols
+        $sizeOfOptionalHeader = $br.ReadUInt16()
+        $br.ReadUInt16() | Out-Null                                      # Characteristics
+        $fs.Seek($sizeOfOptionalHeader, [System.IO.SeekOrigin]::Current) | Out-Null
+        for ($i = 0; $i -lt $numberOfSections; $i++) {
+            $name = [System.Text.Encoding]::ASCII.GetString($br.ReadBytes(8)).TrimEnd([char]0)
+            if ($name -eq '.debug') { return $true }
+            $fs.Seek(32, [System.IO.SeekOrigin]::Current) | Out-Null    # rest of IMAGE_SECTION_HEADER
+        }
+        return $false
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+Info 'Verifying build configuration (Release, not Debug)...'
+foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+    $path = Join-Path $StagingPath $exe
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    if (Test-PeHasDebugSection $path) {
+        Fail ('{0} carries a .debug PE section - that is a Debug build. Run build_all.bat Release Win64 and repackage.' -f $exe)
+    } else {
+        $mb = [math]::Round(((Get-Item -LiteralPath $path).Length / 1MB), 1)
+        Ok ("{0,-28} Release build ({1} MB)" -f $exe, $mb)
+    }
+}
+
 # ---------------------------------------------------------------- 3. freshness vs HEAD
 if (-not $SkipFreshness) {
     Info 'Checking binary freshness against HEAD...'
