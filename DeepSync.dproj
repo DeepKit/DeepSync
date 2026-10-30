@@ -116,7 +116,7 @@
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;$(DCC_Namespace)</DCC_Namespace>
         <SanitizedProjectName>DeepSync</SanitizedProjectName>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
-        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;..\DeepBase\Core;..\DeepBase\VCL;..\DeepBase\Persistence;..\DeepBase\FMX;..\DeepBase\Features;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\Core;..\DeepBase\VCL;..\DeepBase\Persistence;..\DeepBase\FMX;..\DeepBase\Features;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_Define>SKIA;$(DCC_Define)</DCC_Define>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
         <AUP_ACCESS_COARSE_LOCATION>true</AUP_ACCESS_COARSE_LOCATION>
