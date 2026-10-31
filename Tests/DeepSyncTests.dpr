@@ -26,6 +26,7 @@ uses
   TestScreenShareBridgeProcessHelper in 'TestScreenShareBridgeProcessHelper.pas',
   TestP2PProcessHelper in 'TestP2PProcessHelper.pas',
   TestStoragePaths in 'TestStoragePaths.pas',
+  TestImeGuard in 'TestImeGuard.pas',
   TestNamedPipeJsonTransport in 'TestNamedPipeJsonTransport.pas',
   TestAgentIPC in 'TestAgentIPC.pas',
   TestRemoteProxyTunnel in 'TestRemoteProxyTunnel.pas',

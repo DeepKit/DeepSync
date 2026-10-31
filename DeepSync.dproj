@@ -308,6 +308,7 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="src\core\uSingleInstance.pas"/>
+        <DCCReference Include="src\core\uImeGuard.pas"/>
         <DCCReference Include="src\core\uAutoStart.pas"/>
         <DCCReference Include="src\core\uTrayIcon.pas"/>
         <DCCReference Include="src\core\uDialogUtils.pas"/>

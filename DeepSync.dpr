@@ -1,6 +1,14 @@
 ﻿program DeepSync;
 
 uses
+  // DeepBase.AutoFix is listed FIRST on purpose: a unit's initialization
+  // section runs before any statement in the .dpr's begin block, so this is
+  // the only position from which the crash guard can be installed before FMX
+  // and FireDAC initialize. Anything later leaves that phase on the RTL's
+  // default ExceptProc -> ShowException -> modal MessageBox path, which is the
+  // loader-lock deadlock documented in WO-20261028-CRASH-013.
+  // (The unit self-installs in its own initialization when IsConsole is False.)
+  DeepBase.AutoFix,
   System.SysUtils,
   System.IOUtils,
   System.StartUpCopy,
@@ -15,10 +23,10 @@ uses
   DeepBase.Manager,
   DeepBase.Config,
   DeepBase.Persistence.Manager.FireDAC,
-  DeepBase.AutoFix,
   {$IFDEF MSWINDOWS}
   Winapi.Windows,
   uSingleInstance in 'src\core\uSingleInstance.pas',
+  uImeGuard in 'src\core\uImeGuard.pas',
   uAutoStart in 'src\core\uAutoStart.pas',
   uTrayIcon in 'src\core\uTrayIcon.pas',
   uDialogUtils in 'src\core\uDialogUtils.pas',
@@ -233,6 +241,12 @@ end;
 
 begin
   {$IFDEF MSWINDOWS}
+  // WO-20261031-IME-GUARD：极品输入法(jpTSF.ime) 的 DllMain 空指针会在任何获得
+  // 焦点的窗口创建时杀死本进程（WO-20261028-CRASH-013 结案口径，Delphi GUI 进程
+  // 无一幸免）。检测必须先于一切窗口与 TSF 激活；命中后经进程外通道（事件日志 +
+  // 指引文件 + notepad）提示用户，并以哨兵码退出（uImeGuard.SentinelExitCode，
+  // 未来看护组件读到该码不得重启循环）。
+  uImeGuard.TImeGuard.CheckAndExit;
   // 单实例检测
   if not TSingleInstance.TryLock then
   begin
@@ -243,8 +257,18 @@ begin
   try
   {$ENDIF}
     GlobalUseSkia := True;
-    Application.Initialize;
+    // Belt and braces: for a GUI host the guard is already installed by
+    // DeepBase.AutoFix's initialization section (see the uses clause comment),
+    // because this statement only runs after every unit has initialized.
+    // Install is idempotent, so this call is a no-op on that path and the
+    // cover for console-style hosts that reach here without unit init.
     AutoFix.Install;  // FMX: L2 ExceptProc only, no VclHook
+    Application.Initialize;
+    // 模块清单必须在崩溃发生之前落盘：崩溃处理器只写裸地址（它不能调
+    // GetModuleHandleEx/GetModuleFileNameW，那两个都要 loader lock，正是崩溃
+    // 现场可能持着的锁）。清单在这里写，是安全上下文，且 FMX/FireDAC 已加载完，
+    // 模块集合已稳定。落点与 crash-stacks.jsonl 同目录。
+    AutoFix.WriteModuleManifest;
     FDManager.SilentMode := True;
     FDManager.WaitCursor := gcrNone;
 
@@ -263,8 +287,10 @@ begin
     // 刻意不用 DeepBase.Logging：其 FLogFileDir 固定 EXE 同级 Logs\，且写库失败会回落写文件。
     Logger.SetLogFile(TPath.Combine(EnsureDataDirectory(UB.RootPath), 'gui-runtime.log'));
     Logger.Targets := [ltDebugOutput, ltFile];
-    Logger.LogInfo('Bootstrap', Format('DeepSync GUI 启动 — version=%s, root=%s',
-      [GetExecutableVersion, UB.RootPath]));
+    // guard= 是"崩溃护栏已覆盖单元初始化阶段"的现场凭证：这一行在 .dpr 的 begin
+    // 块里执行，此时所有单元初始化早已跑完，guard=True 说明护栏装在其中任何一个之前。
+    Logger.LogInfo('Bootstrap', Format('DeepSync GUI 启动 — version=%s, root=%s, guard=%s',
+      [GetExecutableVersion, UB.RootPath, BoolToStr(AutoFix.GuardInstalled, True)]));
 
     // 语言包导入必须在选定语言之前：I18nTexts 缺键时界面会直接显示 T('X.Y') 原文。
     // 以 langs\ 内容指纹幂等，语言包没变时只扫一次元数据、不写库。
