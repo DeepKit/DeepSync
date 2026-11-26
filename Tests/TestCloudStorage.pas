@@ -5,7 +5,8 @@ interface
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
   System.Generics.Collections,
-  uCloudStorageInterface, uS3Client, uS3SyncProvider, uCloudStorageFactory;
+  uCloudStorageInterface, uS3Client, uS3SyncProvider, uCloudStorageFactory,
+  DeepBase.Manager;
 
 type
   [TestFixture]
@@ -342,7 +343,8 @@ begin
     Assert.AreEqual(s3pMinIO, Config.Provider);
     Assert.AreEqual('localhost:9000', Config.Endpoint);
     Assert.IsTrue(Config.UsePathStyle);
-    Assert.IsFalse(Config.UseSSL);
+    // WO-002 R2: HTTPS is mandatory by default; HTTP requires an explicit opt-in.
+    Assert.IsTrue(Config.UseSSL);
   finally
     Config.Free;
   end;
@@ -438,7 +440,15 @@ procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_S3;
 var
   JsonConfig: string;
   Storage: ICloudStorage;
+  UB: TDeepBaseManager;
 begin
+  // R2 fail-closed: the S3 secret must be encrypted through DeepBase.Security,
+  // so the fixture has to provide an initialized manager itself.
+  UB := DeepBase.Manager.DeepBase;
+  Assert.IsNotNull(UB, 'DeepBase manager should be available');
+  if not UB.IsInitialized then
+    Assert.IsTrue(UB.Initialize,
+      'DeepBase must initialize for S3 secret storage: ' + UB.LastError);
   JsonConfig := '{"type":"s3","accessKey":"test","secretKey":"test","region":"us-east-1"}';
   Storage := TCloudStorageFactory.CreateFromJSON(JsonConfig);
   Assert.IsNotNull(Storage);

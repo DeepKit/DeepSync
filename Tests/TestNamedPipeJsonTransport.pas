@@ -1,4 +1,4 @@
-unit TestNamedPipeJsonTransport;
+﻿unit TestNamedPipeJsonTransport;
 
 interface
 
@@ -14,6 +14,9 @@ type
 
     [Test]
     procedure HandlerExceptionReturnsJsonErrorAndServerContinuesServing;
+
+    [Test]
+    procedure ServerSecurityDescriptorUsesExplicitCurrentUserAcl;
   end;
 
 implementation
@@ -26,6 +29,19 @@ uses
   uNamedPipeJsonTransport;
 
 type
+  PTokenUserInfoRec = ^TOKEN_USER;
+
+  // Delphi 13.1 RTL does not expose ACCESS_ALLOWED_ACE; this mirrors the
+  // documented Win32 layout so the test can inspect the explicit pipe DACL.
+  TAccessAllowedAce = packed record
+    AceType: Byte;
+    AceFlags: Byte;
+    AceSize: Word;
+    AccessMask: Cardinal;
+    SidStart: Cardinal;
+  end;
+  PAccessAllowedAce = ^TAccessAllowedAce;
+
   TPipeHandlerHost = class
   private
     FRaiseOnFirstCall: Boolean;
@@ -35,6 +51,20 @@ type
     function RaiseOnceThenReply(const ARequestJSON: string): string;
     property RaiseOnFirstCall: Boolean read FRaiseOnFirstCall write FRaiseOnFirstCall;
   end;
+
+function AceSidText(AAce: Pointer): string;
+var
+  SidText: PWChar;
+begin
+  SidText := nil;
+  if not ConvertSidToStringSid(@PAccessAllowedAce(AAce)^.SidStart, SidText) then
+    RaiseLastOSError;
+  try
+    Result := string(SidText);
+  finally
+    LocalFree(HLOCAL(SidText));
+  end;
+end;
 
 function BuildTestPipeName(const ASuffix: string): string;
 begin
@@ -162,6 +192,102 @@ begin
   finally
     Server.Free;
     Host.Free;
+  end;
+end;
+
+procedure TTestNamedPipeJsonTransport.ServerSecurityDescriptorUsesExplicitCurrentUserAcl;
+var
+  SecurityDescriptor: PSECURITY_DESCRIPTOR;
+  DaclPresent: BOOL;
+  DaclDefaulted: BOOL;
+  Dacl: PACL;
+  Token: THandle;
+  Needed: Cardinal;
+  TokenUserInfo: PTokenUserInfoRec;
+  SidString: PWChar;
+  CurrentUserSid: string;
+  Ace: Pointer;
+  AceSid: string;
+  AceCount: Integer;
+  FoundCurrentUser: Boolean;
+  FoundSystem: Boolean;
+  FoundAdministrators: Boolean;
+  I: Integer;
+begin
+  // WO-002 R1: a NULL DACL grants Everyone full control. The pipe server must
+  // build an explicit DACL restricted to the current user (plus SY / BA).
+  SecurityDescriptor := TNamedPipeJsonServer.CreatePipeSecurityDescriptor;
+  try
+    Assert.IsNotNull(SecurityDescriptor,
+      'Pipe security descriptor should be created');
+    Assert.IsTrue(IsValidSecurityDescriptor(SecurityDescriptor),
+      'Pipe security descriptor should be structurally valid');
+
+    DaclPresent := False;
+    DaclDefaulted := False;
+    Dacl := nil;
+    Assert.IsTrue(GetSecurityDescriptorDacl(SecurityDescriptor, DaclPresent,
+      Dacl, DaclDefaulted), 'Pipe DACL should be readable');
+    Assert.IsTrue(DaclPresent, 'Pipe DACL must be present');
+    Assert.IsNotNull(Dacl, 'Pipe DACL must be explicit (NULL DACL is forbidden)');
+
+    Assert.IsTrue(OpenProcessToken(GetCurrentProcess, TOKEN_QUERY, Token),
+      'Current process token should be queryable');
+    try
+      Needed := 0;
+      GetTokenInformation(Token, TokenUser, nil, 0, Needed);
+      Assert.IsTrue(Needed > 0, 'Token user information size should be positive');
+      GetMem(TokenUserInfo, Needed);
+      try
+        Assert.IsTrue(GetTokenInformation(Token, TokenUser, TokenUserInfo, Needed, Needed),
+          'Current user SID should be readable');
+        SidString := nil;
+        Assert.IsTrue(ConvertSidToStringSid(TokenUserInfo^.User.Sid, SidString),
+          'Current user SID should be convertible to text');
+        try
+          CurrentUserSid := string(SidString);
+        finally
+          LocalFree(HLOCAL(SidString));
+        end;
+      finally
+        FreeMem(TokenUserInfo);
+      end;
+    finally
+      CloseHandle(Token);
+    end;
+
+    AceCount := 0;
+    FoundCurrentUser := False;
+    FoundSystem := False;
+    FoundAdministrators := False;
+    for I := 0 to 15 do
+    begin
+      Ace := nil;
+      if not GetAce(Dacl, I, Ace) then
+        Break;
+      Assert.AreEqual(0, Integer(PAccessAllowedAce(Ace)^.AceType),
+        'Pipe DACL should only contain ACCESS_ALLOWED ACEs');
+      AceSid := AceSidText(Ace);
+      if AceSid = CurrentUserSid then
+        FoundCurrentUser := True
+      else if AceSid = 'S-1-5-18' then
+        FoundSystem := True
+      else if AceSid = 'S-1-5-32-544' then
+        FoundAdministrators := True
+      else
+        raise Exception.Create('Unexpected pipe DACL trustee: ' + AceSid);
+      Inc(AceCount);
+    end;
+
+    Assert.AreEqual(3, AceCount,
+      'Pipe DACL should contain exactly current-user/SY/BA grants');
+    Assert.IsTrue(FoundCurrentUser,
+      'Pipe DACL should grant access to the current user SID: ' + CurrentUserSid);
+    Assert.IsTrue(FoundSystem, 'Pipe DACL should include SY for service mode');
+    Assert.IsTrue(FoundAdministrators,
+      'Pipe DACL should include BA for service mode');
+  finally
+    TNamedPipeJsonServer.DestroyPipeSecurityDescriptor(SecurityDescriptor);
   end;
 end;
 

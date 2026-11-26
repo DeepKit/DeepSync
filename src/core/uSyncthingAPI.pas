@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.JSON, System.Net.HttpClient,
   System.Net.URLClient, System.Generics.Collections, System.SyncObjs,
-  Xml.XMLIntf,
+  Xml.XMLIntf, Xml.XMLDom, Xml.OmniXmlDom,
   uSyncthingModels;
 
 type
@@ -21,6 +21,11 @@ type
     FApiKey: string;
     FConfigPath: string;
     FHttpClient: THTTPClient;
+    // 串行化 FHttpClient 的访问：THTTPClient 非线程安全，而暖机/快照/IPC 三线程并发调用
+    FHttpLock: TCriticalSection;
+    // 端口上的实例已拒绝过我们的 API key（极可能是别人的 Syncthing 占着地址）。
+    // 置位后不再向该实例发任何请求，避免 key 外泄与反复触发崩溃路径。
+    FRejectedByInstance: Boolean;
     FConnected: Boolean;
     FSystemStatus: TSTSystemStatus;
     FDevices: TObjectList<TSTDevice>;
@@ -115,10 +120,18 @@ type
     function PauseFolder(const AFolderID: string): Boolean;
     function ResumeFolder(const AFolderID: string): Boolean;
     
-    // 属性
-    property BaseURL: string read FBaseURL write FBaseURL;
-    property ApiKey: string read FApiKey write FApiKey;
-    property ConfigPath: string read FConfigPath write FConfigPath;
+    // 属性。BaseURL/ApiKey/ConfigPath 的读写都走加锁的 getter/setter：
+    // 暖机线程会写（WarmupSyncthing / LoadApiKey / TryAdoptRunningConfiguration），
+    // 快照线程与 IPC 线程会读，无锁并发读写 UnicodeString 会破坏引用计数。
+    function GetBaseURL: string;
+    procedure SetBaseURL(const AValue: string);
+    function GetApiKey: string;
+    procedure SetApiKey(const AValue: string);
+    function GetConfigPathSync: string;
+    procedure SetConfigPath(const AValue: string);
+    property BaseURL: string read GetBaseURL write SetBaseURL;
+    property ApiKey: string read GetApiKey write SetApiKey;
+    property ConfigPath: string read GetConfigPathSync write SetConfigPath;
     property Connected: Boolean read FConnected;
     property SystemStatus: TSTSystemStatus read FSystemStatus;
     property Devices: TObjectList<TSTDevice> read FDevices;
@@ -334,7 +347,7 @@ begin
     Exit;
 
   if DispatchOnMainThread then
-    TThread.Queue(nil,
+    TThread.Queue(Self,
       procedure
       begin
 
@@ -387,7 +400,7 @@ begin
             EventCopy.CopyFrom(Event);
             var QueuedEvent := EventCopy;
 
-            TThread.Queue(nil,
+            TThread.Queue(Self,
               procedure
               var
                 LocalEvent: TSTEvent;
@@ -468,6 +481,7 @@ begin
   FHttpClient := THTTPClient.Create;
   FHttpClient.ConnectionTimeout := 5000;
   FHttpClient.ResponseTimeout := 30000;
+  FHttpLock := TCriticalSection.Create;
   
   FSystemStatus := TSTSystemStatus.Create;
   FDevices := TObjectList<TSTDevice>.Create(True);
@@ -485,6 +499,8 @@ begin
   FreeAndNil(FFolders);
   FreeAndNil(FDevices);
   FreeAndNil(FSystemStatus);
+  // 先释放 HTTP 锁再释放客户端：避免锁内引用已释放对象
+  FreeAndNil(FHttpLock);
   FreeAndNil(FHttpClient);
   inherited;
 end;
@@ -719,21 +735,47 @@ begin
   if FConfigPath = '' then
     Exit;
 
-  OldApiKey := FApiKey;
-  OldBaseURL := FBaseURL;
+  // 与 DoRequest 的读同锁：这三个字段被多线程并发读写，必须整体成 snapshot 使用
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    OldApiKey := FApiKey;
+    OldBaseURL := FBaseURL;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
 
   if not TryLoadRuntimeConfigFromConfigDir(FConfigPath, CandidateKey, CandidateBaseURL) then
     Exit;
 
-  FApiKey := CandidateKey;
-  if CandidateBaseURL <> '' then
-    FBaseURL := CandidateBaseURL;
+  // 候选与当前完全一致时，重试只是把同一把 key 再往同一个 URL 发一遍——
+  // 纯粹的无用功，而且是在把我们的 API key 发给端口上那个（可能是别人的）实例。
+  // 端口被其它 Syncthing 占用时，这条路径会被 IsRunning 的异常分支反复走到，
+  // 实测与进程级 Runtime error 216 直接相关（干净数据根 + 我们自己的
+  // syncthing-config + 8384 被占 → 必崩；去掉 syncthing-config → 90s 不崩）。
+  // 没有可采纳的变化就立刻返回，不再重试。
+  if SameText(CandidateKey, OldApiKey) and
+     ((CandidateBaseURL = '') or SameText(CandidateBaseURL, OldBaseURL)) then
+    Exit;
+
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    FApiKey := CandidateKey;
+    if CandidateBaseURL <> '' then
+      FBaseURL := CandidateBaseURL;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
   try
     DoRequest('GET', '/rest/system/ping');
     Exit(True);
   except
-    FApiKey := OldApiKey;
-    FBaseURL := OldBaseURL;
+    if Assigned(FHttpLock) then FHttpLock.Enter;
+    try
+      FApiKey := OldApiKey;
+      FBaseURL := OldBaseURL;
+    finally
+      if Assigned(FHttpLock) then FHttpLock.Leave;
+    end;
     Result := False;
   end;
 end;
@@ -1082,6 +1124,66 @@ begin
   Result := SaveConfigXml(Doc);
 end;
 
+function TSyncthingAPI.GetBaseURL: string;
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    Result := FBaseURL;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
+procedure TSyncthingAPI.SetBaseURL(const AValue: string);
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    FBaseURL := AValue;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
+function TSyncthingAPI.GetApiKey: string;
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    Result := FApiKey;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
+procedure TSyncthingAPI.SetApiKey(const AValue: string);
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    FApiKey := AValue;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
+function TSyncthingAPI.GetConfigPathSync: string;
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    Result := FConfigPath;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
+procedure TSyncthingAPI.SetConfigPath(const AValue: string);
+begin
+  if Assigned(FHttpLock) then FHttpLock.Enter;
+  try
+    FConfigPath := AValue;
+  finally
+    if Assigned(FHttpLock) then FHttpLock.Leave;
+  end;
+end;
+
 function TSyncthingAPI.DoRequest(const AMethod, APath: string; const ABody: string): string;
 var
   Response: IHTTPResponse;
@@ -1091,15 +1193,40 @@ var
   CookieHeader: string;
   HeaderIdx: Integer;
   IsWriteMethod: Boolean;
+  LocalBaseURL: string;
+  LocalApiKey: string;
+  LocalCSRFToken: string;
 begin
-  URL := FBaseURL + APath;
+  // 已被目标实例拒绝过 key：不再发请求（见下方 401/403 处的说明）
+  if FRejectedByInstance then
+    raise TSyncthingAPIError.Create(
+      'Refusing to talk to the Syncthing instance that rejected our API key. ' +
+      'Another instance is occupying the configured address; stop it or change ' +
+      'Syncthing.BaseURL.');
+
+  // 先在同一把锁内取出本次请求需要的字段快照。这些字段会被暖机线程
+  // （LoadApiKey / TryAdoptRunningConfiguration）并发写入，直接读 FApiKey/FCSRFToken
+  // 属于并发读写同一 UnicodeString —— 引用计数被破坏后旧值被提前释放，
+  // 读者拿着野指针去拼 header，实测表现为进程级 Runtime error 216。
+  if Assigned(FHttpLock) then
+    FHttpLock.Enter;
+  try
+    LocalBaseURL := FBaseURL;
+    LocalApiKey := FApiKey;
+    LocalCSRFToken := FCSRFToken;
+  finally
+    if Assigned(FHttpLock) then
+      FHttpLock.Leave;
+  end;
+
+  URL := LocalBaseURL + APath;
 
   // Syncthing CSRF 防护：写方法(POST/PUT/DELETE)必须附带 X-CSRF-Token。
   // token 来自之前 GET 响应 Set-Cookie 中的 X-CSRF-Token cookie。
   IsWriteMethod := (AMethod = 'POST') or (AMethod = 'PUT') or (AMethod = 'DELETE');
 
   SetLength(Headers, 1);
-  Headers[0] := TNameValuePair.Create('X-API-Key', FApiKey);
+  Headers[0] := TNameValuePair.Create('X-API-Key', LocalApiKey);
 
   HeaderIdx := 1;
   Content := nil;
@@ -1112,41 +1239,93 @@ begin
       Inc(HeaderIdx);
     end;
 
-    if IsWriteMethod and (FCSRFToken <> '') then
+    if IsWriteMethod and (LocalCSRFToken <> '') then
     begin
       SetLength(Headers, HeaderIdx + 1);
-      Headers[HeaderIdx] := TNameValuePair.Create('X-CSRF-Token', FCSRFToken);
+      Headers[HeaderIdx] := TNameValuePair.Create('X-CSRF-Token', LocalCSRFToken);
       Inc(HeaderIdx);
     end;
 
-    if AMethod = 'GET' then
-      Response := FHttpClient.Get(URL, nil, Headers)
-    else if AMethod = 'POST' then
-      Response := FHttpClient.Post(URL, Content, nil, Headers)
-    else if AMethod = 'PUT' then
-      Response := FHttpClient.Put(URL, Content, nil, Headers)
-    else if AMethod = 'DELETE' then
-      Response := FHttpClient.Delete(URL, nil, Headers)
-    else
-      raise TSyncthingAPIError.Create('Unknown HTTP method: ' + AMethod);
+    // FHttpClient 是进程内唯一共享实例，而 THTTPClient 并非线程安全：
+    // Agent 的暖机线程（持 FSyncthingConnectLock 调 IsRunning/Connect）、
+    // 快照线程（1s 轮询 Syncthing 状态）与 IPC 线程会并发进入这里。
+    // 实测并发使用会破坏其内部状态，最终表现为进程级 Runtime error 216
+    // （崩溃点落在 RTL 的 System.@DoneExcept，即异常展开阶段）。
+    // 在这一处统一串行化，调用方无需各自加锁。
+    if Assigned(FHttpLock) then
+      FHttpLock.Enter;
+    try
+      if AMethod = 'GET' then
+        Response := FHttpClient.Get(URL, nil, Headers)
+      else if AMethod = 'POST' then
+        Response := FHttpClient.Post(URL, Content, nil, Headers)
+      else if AMethod = 'PUT' then
+        Response := FHttpClient.Put(URL, Content, nil, Headers)
+      else if AMethod = 'DELETE' then
+        Response := FHttpClient.Delete(URL, nil, Headers)
+      else
+        raise TSyncthingAPIError.Create('Unknown HTTP method: ' + AMethod);
+    finally
+      if Assigned(FHttpLock) then
+        FHttpLock.Leave;
+    end;
+
+    // THTTPClient 在个别失败路径上可能不抛异常而直接返回空接口。此处若不判空，
+    // 后面 Response.HeaderValue / StatusCode / ContentAsString 就是一次裸指针解引用，
+    // 表现为进程级 Runtime error 216（崩溃点落在 RTL 的 System.@DoneExcept）。
+    if not Assigned(Response) then
+      raise TSyncthingAPIError.CreateFmt(
+        'No response from Syncthing at %s (%s %s). The instance may have closed the ' +
+        'connection.', [LocalBaseURL, AMethod, APath]);
 
     // 从响应中捕获 CSRF token（GET/任意响应都可能有 Set-Cookie）。
     // Syncthing 在 Set-Cookie 中下发 X-CSRF-Token=<token>; Path=/; HttpOnly。
-    if FCSRFToken = '' then
-    begin
-      CookieHeader := Response.HeaderValue['Set-Cookie'];
-      if (CookieHeader <> '') and (Pos('X-CSRF-Token=', CookieHeader) > 0) then
+    // 必须与上面同锁：FCSRFToken 是字符串字段，两个线程并发读写同一 UnicodeString
+    // 会破坏引用计数（旧值被提前释放），最终表现为进程级 Runtime error 216。
+    if Assigned(FHttpLock) then
+      FHttpLock.Enter;
+    try
+      if FCSRFToken = '' then
       begin
-        FCSRFToken := CookieHeader;
-        FCSRFToken := Copy(FCSRFToken, Pos('X-CSRF-Token=', FCSRFToken) + Length('X-CSRF-Token='), MaxInt);
-        if Pos(';', FCSRFToken) > 0 then
-          FCSRFToken := Copy(FCSRFToken, 1, Pos(';', FCSRFToken) - 1);
-        FCSRFToken := Trim(FCSRFToken);
+        CookieHeader := Response.HeaderValue['Set-Cookie'];
+        if (CookieHeader <> '') and (Pos('X-CSRF-Token=', CookieHeader) > 0) then
+        begin
+          FCSRFToken := CookieHeader;
+          FCSRFToken := Copy(FCSRFToken, Pos('X-CSRF-Token=', FCSRFToken) + Length('X-CSRF-Token='), MaxInt);
+          if Pos(';', FCSRFToken) > 0 then
+            FCSRFToken := Copy(FCSRFToken, 1, Pos(';', FCSRFToken) - 1);
+          FCSRFToken := Trim(FCSRFToken);
+        end;
       end;
+    finally
+      if Assigned(FHttpLock) then
+        FHttpLock.Leave;
     end;
 
     if Response.StatusCode >= 400 then
+    begin
+      // 401/403 说明端口上那个实例不接受我们的 key —— 它极可能是别人的 Syncthing
+      // （我们配置里的 GUI 地址被外部实例占用）。此时必须立刻停止向它发请求：
+      // 继续发既是把自家 API key 反复外泄给第三方 HTTP 服务，也会让 IsRunning 的
+      // 异常分支被反复走到，实测该路径会触发进程级 Runtime error 216
+      // （干净数据根 + 我们自己的 syncthing-config + 8384 被占 → 必崩）。
+      if (Response.StatusCode = 401) or (Response.StatusCode = 403) then
+      begin
+        if Assigned(FHttpLock) then FHttpLock.Enter;
+        try
+          FRejectedByInstance := True;
+        finally
+          if Assigned(FHttpLock) then FHttpLock.Leave;
+        end;
+        raise TSyncthingAPIError.CreateFmt(
+          'Syncthing at %s rejected our API key (HTTP %d). Another Syncthing instance is ' +
+          'probably occupying this address. Stop it, or point this application at a free ' +
+          'Syncthing.BaseURL. Refusing further requests to that instance.',
+          [LocalBaseURL, Response.StatusCode]);
+      end;
+
       raise TSyncthingAPIError.CreateFmt('HTTP Error %d: %s', [Response.StatusCode, Response.StatusText]);
+    end;
 
     Result := Response.ContentAsString;
   finally
@@ -1346,11 +1525,22 @@ begin
   begin
     if TryLoadApiKeyFromConfigDir(FConfigPath, CandidateKey) then
     begin
-      FApiKey := CandidateKey;
+      // 与 DoRequest 的读同锁：并发写 FApiKey 会破坏引用计数
+      if Assigned(FHttpLock) then FHttpLock.Enter;
+      try
+        FApiKey := CandidateKey;
+      finally
+        if Assigned(FHttpLock) then FHttpLock.Leave;
+      end;
       Exit(True);
     end;
 
-    FApiKey := '';
+    if Assigned(FHttpLock) then FHttpLock.Enter;
+    try
+      FApiKey := '';
+    finally
+      if Assigned(FHttpLock) then FHttpLock.Leave;
+    end;
     Exit(False);
   end;
 
@@ -1358,8 +1548,13 @@ begin
   begin
     if TryLoadApiKeyFromConfigDir(CandidateDir, CandidateKey) then
     begin
-      FConfigPath := CandidateDir;
-      FApiKey := CandidateKey;
+      if Assigned(FHttpLock) then FHttpLock.Enter;
+      try
+        FConfigPath := CandidateDir;
+        FApiKey := CandidateKey;
+      finally
+        if Assigned(FHttpLock) then FHttpLock.Leave;
+      end;
       Exit(True);
     end;
   end;
@@ -1862,5 +2057,20 @@ begin
   else
     EventThread.FreeOnTerminate := True;
 end;
+
+
+initialization
+  // XML 解析改用非 COM 的 Omni XML DOM vendor。
+  // Windows 上 Delphi 默认的 XML DOM vendor 是基于 COM 的 MSXML，要求调用线程先做过
+  // CoInitialize；而本模块的 XML 解析会从 Agent 暖机线程（TThread.CreateAnonymousThread，
+  // 不做 COM 初始化）走到 —— 实测即进程级 Runtime error 216 的根因：
+  // "有 syncthing-config 就解析 XML → 必崩；没有就不解析 → 不崩"。
+  // Omni XML 是纯 Pascal 实现，无 COM/线程归属依赖，从任何线程用都安全。
+  try
+    // DefaultDOMVendor 是字符串（vendor 名），不是 TDOMVendor 对象
+    DefaultDOMVendor := 'Omni XML';
+  except
+    // 取不到就保持原默认；此时后台线程解析 XML 仍可能崩，但不应影响主流程启动
+  end;
 
 end.

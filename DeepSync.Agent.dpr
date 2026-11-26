@@ -1,18 +1,23 @@
-program DeepSync_Agent;
+﻿program DeepSync_Agent;
 
 {$APPTYPE CONSOLE}
 
 {$R DeepSync.Agent.res}
 
 uses
+  DeepBase.AutoFix,
   System.SysUtils,
   System.Classes,
   System.IOUtils,
   Winapi.Windows,
+  FireDAC.Phys,
+  FireDAC.Phys.SQLite,
+  FireDAC.Phys.SQLiteDef,
+  FireDAC.Stan.ExprFuncs,
+  FireDAC.Phys.SQLiteWrapper.Stat,
   DeepBase.Manager,
   DeepBase.Persistence.Manager.FireDAC,
   DeepBase.AIErrorHandler.Bootstrap,
-  DeepBase.AutoFix,
   uLogger in 'src\core\uLogger.pas',
   uAgentHost in 'src\agents\uAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
@@ -25,9 +30,12 @@ var
   UB: TDeepBaseManager;
   InstanceMutex: THandle = 0;
 
-function TryAcquireSingleInstance: Boolean;
+function TryAcquireSingleInstance(const ADataRoot: string): Boolean;
+var
+  MutexName: string;
 begin
-  InstanceMutex := CreateMutex(nil, True, 'DeepSync_Agent_SingleInstance_Mutex');
+  MutexName := BuildAgentMutexName(ADataRoot);
+  InstanceMutex := CreateMutex(nil, True, PChar(MutexName));
   Result := (InstanceMutex <> 0) and (GetLastError <> ERROR_ALREADY_EXISTS);
   if not Result and (InstanceMutex <> 0) then
   begin
@@ -107,14 +115,6 @@ begin
       // smoke: verify AutoFix infrastructure is alive
     end);
   try
-    WriteLn('Agent: Checking single instance...');
-    if not TryAcquireSingleInstance then
-    begin
-      WriteLn('Agent: Another instance already running, exiting');
-      Exit;
-    end;
-    WriteLn('Agent: Single instance acquired');
-
     try
       WriteLn('Agent: Initializing DeepBase...');
       UB := DeepBase.Manager.DeepBase;
@@ -136,6 +136,14 @@ begin
       WriteLn('Agent: Root path = ' + RootPathDir);
       EnsureDataDirectory(RootPathDir);
       WriteLn('Agent: Data directory ensured');
+
+      WriteLn('Agent: Checking single instance for this data root...');
+      if not TryAcquireSingleInstance(RootPathDir) then
+      begin
+        WriteLn('Agent: Another instance for this data root is already running, exiting');
+        Exit;
+      end;
+      WriteLn('Agent: Data-root-scoped instance mutex acquired');
 
       try
         // Headless agent keeps logging simple and synchronous to avoid

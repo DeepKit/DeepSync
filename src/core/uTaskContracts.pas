@@ -1,4 +1,4 @@
-unit uTaskContracts;
+﻿unit uTaskContracts;
 
 {
   任务数据契约层 (WO-20260922-0276)
@@ -20,6 +20,19 @@ uses
   uCloudStorageInterface;
 
 type
+  // WO-002 R4: conflict descriptors live in the core contract layer so that
+  // uTaskManager / headless Agent no longer need to use any FMX form unit.
+  TConflictResolution = (crKeepSource, crKeepTarget, crKeepBoth, crSkip);
+
+  TConflictInfo = record
+    SourcePath: string;
+    TargetPath: string;
+    SourceSize: Int64;
+    TargetSize: Int64;
+    SourceTime: TDateTime;
+    TargetTime: TDateTime;
+  end;
+
   TLocalTaskData = record
     TaskName: string;
     SourcePath: string;

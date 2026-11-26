@@ -12,6 +12,7 @@ uses
   System.IOUtils,
   System.Generics.Collections,
   System.SyncObjs,
+  DeepBase.ManagedWorker,
   uOmniIPC,
   uNamedPipeJsonTransport,
   uAgentSnapshotStore,
@@ -37,8 +38,14 @@ type
     FTaskManager: TTaskManager;
     FSnapshotStore: TAgentSnapshotStore;
     FSnapshotThread: TThread;
+    // WO-002 R3: warmup is owned by TManagedWorker (cancel -> Wait -> free).
+    // A bare TThread that outlived Destroy used to touch freed Self fields and
+    // raised Runtime error 216.
+    FWarmupThread: TManagedWorker;
     FSnapshotWakeEvent: TEvent;
     FStartedAt: TDateTime;
+    // 主线程上解析一次的数据目录，随 sys.get-info 上报给 UI 做同目录校验
+    FDataPath: string;
     FTaskManagerWarmupInFlight: Integer;
     FTaskManagerInitLock: TCriticalSection;
     FTaskManagerAccessLock: TObject;
@@ -52,7 +59,6 @@ type
     procedure AcquireTaskManagerAccess;
     procedure ReleaseTaskManagerAccess;
     function TryAcquireTaskManagerAccess(ATimeoutMs: Cardinal): Boolean;
-    procedure QueueTaskManagerWarmup;
     procedure StartSnapshotWriter;
     procedure StopSnapshotWriter;
     procedure RequestSnapshotRefresh;
@@ -68,6 +74,7 @@ type
       ADevicePayload: TJSONObject): Boolean; static;
     procedure EnsureTaskManager;
     function BuildTaskItem(ATask: TOmniTask): TJSONObject;
+
     function BuildTaskPayload(const ATasks: TArray<TOmniTask>): TJSONObject;
     function BuildDevicePayload: TJSONObject;
     function BuildSyncthingStatusPayload: TJSONObject;
@@ -96,6 +103,9 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    procedure QueueTaskManagerWarmup;
+    // WO-002 R2: single redaction implementation shared by IPC and snapshots.
+    class function BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject; static;
     property StopRequested: Boolean read GetStopRequested;
   end;
 
@@ -110,6 +120,10 @@ uses
   DeepBase.Config,
   uLogger;
 
+const
+  // WO-002 R3: upper bound for joining the captured warmup worker at shutdown.
+  R3_WARMUP_SHUTDOWN_WAIT_MS = 5000;
+
 constructor TAgentHost.Create;
 var
   DataRoot: string;
@@ -118,9 +132,13 @@ begin
   FStopRequested := 0;
   FStartedAt := Now;
   FTaskManager := nil;
+  // 主线程上取一次数据目录并存下来：IPC/快照线程里再取 DeepBase.Manager.DeepBase
+  // 可能拿不到已初始化的实例（实测返回空），导致自报的 dataPath 丢失
   DataRoot := GetDeepBaseDataPath;
+  FDataPath := DataRoot;
   FSnapshotStore := TAgentSnapshotStore.Create(DataRoot);
   FSnapshotThread := nil;
+  FWarmupThread := nil;
   FSnapshotWakeEvent := TEvent.Create(nil, True, False, '');
   FTaskManagerInitLock := TCriticalSection.Create;
   FTaskManagerWarmupInFlight := 0;
@@ -134,13 +152,46 @@ begin
 end;
 
 destructor TAgentHost.Destroy;
+var
+  WarmupWorker: TManagedWorker;
 begin
   Stop;
+  // WO-002 R3: the warmup worker captures Self. Cancel it, then wait until it
+  // has actually finished BEFORE releasing any field it can touch. A timed
+  // wait followed by "inherited" was a use-after-free (Runtime error 216).
+  WarmupWorker := FWarmupThread;
+  FWarmupThread := nil;
+  if Assigned(WarmupWorker) then
+  begin
+    if Assigned(FTaskManager) then
+      FTaskManager.BeginShutdown;
+    WarmupWorker.Cancel;
+    // Bounded wait with the same terminal-state policy as TTaskManager's
+    // FOrchestrationOutlivedShutdown: if the worker is still running, keep the
+    // host (and every object it references) alive instead of freeing state
+    // underneath it. An infinite wait here made Agent shutdown hostage to an
+    // unrelated Syncthing HTTP probe.
+    if not WarmupWorker.Wait(R3_WARMUP_SHUTDOWN_WAIT_MS) then
+    begin
+      try
+        Logger.LogError('AgentWarmup',
+          'Destroy: warmup worker did not finish; leaking host instead of ' +
+          'freeing state under a live thread');
+      except
+      end;
+      Exit;
+    end;
+    FreeAndNil(WarmupWorker);
+  end;
+
   if Assigned(FTaskManager) then
     FTaskManager.BeginShutdown;
   FreeAndNil(FTaskManager);
   FreeAndNil(FTaskManagerAccessLock);
   FreeAndNil(FTaskManagerInitLock);
+  // 顺序不可颠倒：快照线程循环里 WaitFor(FSnapshotWakeEvent)，
+  // 事件对象必须先于线程停止才能释放，否则就是 use-after-free（Runtime error 216）
+  StopSnapshotWriter;
   FreeAndNil(FSnapshotWakeEvent);
   FreeAndNil(FSnapshotStore);
   FreeAndNil(FSnapshotThread);
@@ -224,24 +275,66 @@ end;
 
 procedure TAgentHost.QueueTaskManagerWarmup;
 var
-  Worker: TThread;
+  Worker: TManagedWorker;
+  TaskMgr: TTaskManager;
 begin
   ResetMachineSnapshotFailureBudget;
   if TInterlocked.CompareExchange(FTaskManagerWarmupInFlight, 1, 0) <> 0 then
     Exit;
 
-  Worker := TThread.CreateAnonymousThread(
+  // 上一轮线程已结束则先回收，避免句柄/内存累积
+  if Assigned(FWarmupThread) then
+  begin
+    if FWarmupThread.Finished then
+      FreeAndNil(FWarmupThread)
+    else
+    begin
+      // 仍在跑：放弃本次请求（在飞标记会被它自己清掉）
+      TInterlocked.Exchange(FTaskManagerWarmupInFlight, 0);
+      Exit;
+    end;
+  end;
+
+  // 暖机"已请求"必须在 spawn 之前就对编排线程可见（MASTER-006 §3）：
+  // 开机编排由 UI 在 warmup IPC 之后紧接着发 start-all IPC，管道服务器串行处理，
+  // 因此这里置位后，编排线程起步时一定能看到"暖机未结束"。
+  // 若等到 worker 里再置位，编排线程可能在 worker 被调度前读到"没有暖机"而
+  // 整段跳过等待，与暖机并发无锁写同一批任务集合。
+  TaskMgr := nil;
+  AcquireTaskManagerAccess;
+  try
+    EnsureTaskManager;
+    TaskMgr := FTaskManager;
+  finally
+    ReleaseTaskManagerAccess;
+  end;
+  if Assigned(TaskMgr) then
+    TaskMgr.NoteWarmupRequested;
+
+  Worker := TManagedWorker.Create(
     procedure
+    var
+      TaskMgr: TTaskManager;
     begin
       try
+        // 只在取得实例的短临界区内持锁。WarmupSyncthing 内部会同步等待
+        // Syncthing 启动并做 HTTP 连接（ResponseTimeout=30s），若在持锁期间
+        // 执行，快照线程的 TryAcquireTaskManagerAccess(25ms) 会一直失败，
+        // 心跳停更 -> UI 判定 Agent 离线而反复重启 Agent。
+        TaskMgr := nil;
         AcquireTaskManagerAccess;
         try
           EnsureTaskManager;
-          if Assigned(FTaskManager) then
-            FTaskManager.WarmupSyncthing;
+          TaskMgr := FTaskManager;
         finally
           ReleaseTaskManagerAccess;
         end;
+
+        if Assigned(TaskMgr) then
+        begin
+          TaskMgr.WarmupSyncthing;
+        end;
+
         RequestSnapshotRefresh;
       except
         on E: Exception do
@@ -254,7 +347,8 @@ begin
       end;
       TInterlocked.Exchange(FTaskManagerWarmupInFlight, 0);
     end);
-  Worker.FreeOnTerminate := True;
+  // TManagedWorker owns cancel -> Wait -> free in TAgentHost.Destroy.
+  FWarmupThread := Worker;
   Worker.Start;
 end;
 
@@ -310,8 +404,7 @@ begin
           if FSnapshotWakeEvent.WaitFor(WAIT_SLICE_MS) = wrSignaled then
           begin
             FSnapshotWakeEvent.ResetEvent;
-            LastLightTick := 0;
-            LastHeavyTick := 0;
+            LastLightTick := 0;            LastHeavyTick := 0;
           end;
         end
         else
@@ -503,6 +596,16 @@ begin
   Result.AddPair('startedAt', DateToISO8601(FStartedAt, True));
   Result.AddPair('commandPipe', OMNI_PIPE_AGENT_COMMAND);
   Result.AddPair('eventPipe', OMNI_PIPE_AGENT_EVENTS);
+  // 上报本进程的数据目录：UI 与 Agent 若解析出不同的 data 目录，就会各读写各的
+  // 快照/数据库，UI 永远读不到 Agent 写的快照（症状是"Agent 一直离线"），
+  // 且重启/暖机竞态曾导致进程级 Runtime error 216。让 UI 能自己发现这个不匹配，
+  // 而不是静默误判成离线。
+  try
+    if FDataPath <> '' then
+      Result.AddPair('dataPath', FDataPath);
+  except
+    // 取不到就不上报该字段，UI 侧按"未知"处理，不影响其它信息
+  end;
 end;
 
 function TAgentHost.BuildHeartbeatPayload: TJSONObject;
@@ -676,6 +779,11 @@ begin
 end;
 
 function TAgentHost.BuildTaskItem(ATask: TOmniTask): TJSONObject;
+begin
+  Result := BuildTaskItemForSnapshot(ATask);
+end;
+
+class function TAgentHost.BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject;
 var
   DeviceIDs: TJSONArray;
   DeviceID: string;
@@ -727,21 +835,27 @@ begin
         Result.AddPair('conflictStrategy',
           CloudConflictStrategyToString(ATask.CloudTaskData.ConflictStrategy));
         Result.AddPair('clientId', ATask.CloudTaskData.ClientId);
-        Result.AddPair('accessToken', ATask.CloudTaskData.AccessToken);
-        Result.AddPair('refreshToken', ATask.CloudTaskData.RefreshToken);
+        Result.AddPair('hasAccessToken',
+          TJSONBool.Create(ATask.CloudTaskData.AccessToken <> ''));
+        Result.AddPair('hasRefreshToken',
+          TJSONBool.Create(ATask.CloudTaskData.RefreshToken <> ''));
         Result.AddPair('tokenExpiresAtIso',
           DateToISO8601(ATask.CloudTaskData.TokenExpiresAt, True));
         Result.AddPair('domainId', ATask.CloudTaskData.DomainId);
-        Result.AddPair('s3AccessKey', ATask.CloudTaskData.S3AccessKey);
-        Result.AddPair('s3SecretKey', ATask.CloudTaskData.S3SecretKey);
+        Result.AddPair('hasS3AccessKey',
+          TJSONBool.Create(ATask.CloudTaskData.S3AccessKey <> ''));
+        Result.AddPair('hasS3SecretKey',
+          TJSONBool.Create(ATask.CloudTaskData.S3SecretKey <> ''));
         Result.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
         Result.AddPair('s3Region', ATask.CloudTaskData.S3Region);
         Result.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
         Result.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
-        Result.AddPair('googleDriveClientSecret', ATask.CloudTaskData.GoogleDriveClientSecret);
+        Result.AddPair('hasGoogleDriveClientSecret',
+          TJSONBool.Create(ATask.CloudTaskData.GoogleDriveClientSecret <> ''));
         Result.AddPair('googleDriveRedirectUri', ATask.CloudTaskData.GoogleDriveRedirectUri);
         Result.AddPair('baiduPanAppKey', ATask.CloudTaskData.BaiduPanAppKey);
-        Result.AddPair('baiduPanSecretKey', ATask.CloudTaskData.BaiduPanSecretKey);
+        Result.AddPair('hasBaiduPanSecretKey',
+          TJSONBool.Create(ATask.CloudTaskData.BaiduPanSecretKey <> ''));
         Result.AddPair('baiduPanRemotePath', ATask.CloudTaskData.BaiduPanRemotePath);
       end;
   end;
@@ -998,22 +1112,30 @@ begin
 
   AData.DomainId := TOmniIPC.GetString(APayload, 'domainId', '');
   AData.ClientId := TOmniIPC.GetString(APayload, 'clientId', '');
-  AData.AccessToken := TOmniIPC.GetString(APayload, 'accessToken', '');
-  AData.RefreshToken := TOmniIPC.GetString(APayload, 'refreshToken', '');
+  // Secrets are only accepted when the client explicitly submits them (i.e.
+  // the user re-entered a credential). Missing keys preserve the stored value.
+  if APayload.GetValue('accessToken') <> nil then
+    AData.AccessToken := TOmniIPC.GetString(APayload, 'accessToken', '');
+  if APayload.GetValue('refreshToken') <> nil then
+    AData.RefreshToken := TOmniIPC.GetString(APayload, 'refreshToken', '');
   if not TryISO8601ToDate(TOmniIPC.GetString(APayload, 'tokenExpiresAtIso', ''), AData.TokenExpiresAt, True) then
     AData.TokenExpiresAt := APayload.GetValue<Double>('tokenExpiresAt', 0);
 
-  AData.S3AccessKey := TOmniIPC.GetString(APayload, 's3AccessKey', '');
-  AData.S3SecretKey := TOmniIPC.GetString(APayload, 's3SecretKey', '');
+  if APayload.GetValue('s3AccessKey') <> nil then
+    AData.S3AccessKey := TOmniIPC.GetString(APayload, 's3AccessKey', '');
+  if APayload.GetValue('s3SecretKey') <> nil then
+    AData.S3SecretKey := TOmniIPC.GetString(APayload, 's3SecretKey', '');
   AData.S3Endpoint := TOmniIPC.GetString(APayload, 's3Endpoint', '');
   AData.S3Region := TOmniIPC.GetString(APayload, 's3Region', '');
 
   AData.OneDriveClientId := TOmniIPC.GetString(APayload, 'oneDriveClientId', '');
   AData.OneDriveRedirectUri := TOmniIPC.GetString(APayload, 'oneDriveRedirectUri', '');
-  AData.GoogleDriveClientSecret := TOmniIPC.GetString(APayload, 'googleDriveClientSecret', '');
+  if APayload.GetValue('googleDriveClientSecret') <> nil then
+    AData.GoogleDriveClientSecret := TOmniIPC.GetString(APayload, 'googleDriveClientSecret', '');
   AData.GoogleDriveRedirectUri := TOmniIPC.GetString(APayload, 'googleDriveRedirectUri', '');
   AData.BaiduPanAppKey := TOmniIPC.GetString(APayload, 'baiduPanAppKey', '');
-  AData.BaiduPanSecretKey := TOmniIPC.GetString(APayload, 'baiduPanSecretKey', '');
+  if APayload.GetValue('baiduPanSecretKey') <> nil then
+    AData.BaiduPanSecretKey := TOmniIPC.GetString(APayload, 'baiduPanSecretKey', '');
   AData.BaiduPanRemotePath := TOmniIPC.GetString(APayload, 'baiduPanRemotePath', '');
   Result := True;
 end;
@@ -1186,6 +1308,9 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create local task'));
       Payload := BuildTaskItem(Task);
       try
+        // 立即补写快照：否则 UI 侧后台刷新读到的是最多 1 秒前的旧快照，
+        // 新建的任务会被旧快照整体覆盖而闪断（D2 的缓存回写竞态）。
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1205,6 +1330,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated local task not found'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1221,6 +1347,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create remote task'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1240,6 +1367,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated remote task not found'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1256,6 +1384,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create cloud task'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1266,7 +1395,13 @@ begin
     begin
       EnsureTaskManager;
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
-      if (TaskID = '') or not ParseCloudTaskData(RequestPayload, CloudTaskData) then
+      Task := FTaskManager.GetTaskByID(TaskID);
+      if not Assigned(Task) or (Task.TaskType <> ottCloud) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Cloud task not found'));
+      // Redacted IPC payloads omit credentials; start from the stored data so
+      // omitted secrets survive an unrelated edit.
+      CloudTaskData := Task.CloudTaskData;
+      if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task update payload'));
       if not FTaskManager.UpdateCloudTask(TaskID, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to update cloud task'));
@@ -1275,6 +1410,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated cloud task not found'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
         Payload.Free;
@@ -1300,6 +1436,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after start'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         if Task.Status <> otsRunning then
           Exit(TOmniIPC.BuildResponse(RequestID, False, Payload,
             'Task did not enter running state'));
@@ -1328,6 +1465,7 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after stop'));
       Payload := BuildTaskItem(Task);
       try
+        RequestSnapshotRefresh;
         if Task.Status = otsRunning then
           Exit(TOmniIPC.BuildResponse(RequestID, False, Payload,
             'Task is still running'));
@@ -1348,8 +1486,16 @@ begin
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found'));
       case TaskType of
         ottLocal:
+          // DeleteLocalTask 返回 False 的两种含义：DB 删除失败，或后台同步线程
+          // 仍在退出（此时删除会让旧线程在已释放对象上继续跑）。后者必须明说，
+          // 调用方才知道可以重试，而不是误以为任务已经删掉
           if not FTaskManager.DeleteLocalTask(TaskID) then
-            Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete local task'));
+          begin
+            if FTaskManager.IsTaskRunning(TaskID) then
+              Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task is still stopping; retry'))
+            else
+              Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete local task'));
+          end;
         ottRemote:
           if not FTaskManager.DeleteRemoteTask(TaskID) then
             Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete remote task'));
@@ -1357,6 +1503,7 @@ begin
           if not FTaskManager.DeleteCloudTask(TaskID) then
             Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete cloud task'));
       end;
+      RequestSnapshotRefresh;
       Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
     end;
 
@@ -1415,6 +1562,18 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_SYNCTHING_WARMUP) then
     begin
       QueueTaskManagerWarmup;
+      Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
+    end;
+
+    if SameText(Action, OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER) then
+    begin
+      // 开机三步编排。StartAllTasksInOrder 只派发线程就返回（内部先等暖机收尾，
+      // 再按 局域网→远程→网盘 顺序启动，每步有超时），不会占住管道服务器。
+      EnsureTaskManager;
+      FTaskManager.StartAllTasksInOrder;
+      // 与其它任务类 action 保持同一惯例：立刻补写快照，编排进度不必等自然刷新
+      // （MASTER-006 §4.3）。
+      RequestSnapshotRefresh;
       Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
     end;
 

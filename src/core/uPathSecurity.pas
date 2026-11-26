@@ -24,6 +24,7 @@ type
   private
     class function DecodeUrlEncoding(const APath: string): string;
     class function HasUrlEncodedTraversal(const APath: string): Boolean;
+    class function IsReservedDeviceName(const AFileName: string): Boolean;
   public
     class function ValidatePath(const APath: string; const ARootPath: string = ''): TPathValidationResult;
     class function IsPathTraversalAttempt(const APath: string): Boolean;
@@ -31,6 +32,9 @@ type
     class function IsSymbolicLink(const APath: string): Boolean;
     class function NormalizePath(const APath: string): string;
     class function IsPathWithinRoot(const APath: string; const ARootPath: string): Boolean;
+    // WO-002 R5: fail-closed write-boundary resolver for external file names.
+    class function ResolveFileName(const ARootDir, AExternalName: string;
+      out ASafePath: string): Boolean;
     class function GetValidationErrorMessage(AResult: TPathValidationResult): string;
     class function SanitizePath(const APath: string): string;
   end;
@@ -200,6 +204,94 @@ begin
   // Remove leading/trailing path separators for relative paths
   while Result.StartsWith('\') do
     Result := Result.Remove(0, 1);
+end;
+
+class function TPathSecurity.IsReservedDeviceName(const AFileName: string): Boolean;
+var
+  BaseName: string;
+  DotPos: Integer;
+  I: Integer;
+begin
+  BaseName := AFileName;
+  DotPos := BaseName.IndexOf('.');
+  if DotPos > 0 then
+    BaseName := Copy(BaseName, 1, DotPos - 1);
+
+  Result := SameText(BaseName, 'CON') or SameText(BaseName, 'PRN') or
+    SameText(BaseName, 'AUX') or SameText(BaseName, 'NUL');
+  if Result then
+    Exit;
+
+  for I := 1 to 9 do
+    if SameText(BaseName, 'COM' + I.ToString) or
+       SameText(BaseName, 'LPT' + I.ToString) then
+      Exit(True);
+end;
+
+class function TPathSecurity.ResolveFileName(const ARootDir, AExternalName: string;
+  out ASafePath: string): Boolean;
+var
+  RootFull: string;
+  FileName: string;
+  Candidate: string;
+  RelativePath: string;
+  Current: string;
+  Parts: TArray<string>;
+  I: Integer;
+begin
+  Result := False;
+  ASafePath := '';
+
+  if ARootDir.Trim.IsEmpty or AExternalName.Trim.IsEmpty then
+    Exit;
+  if IsPathTraversalAttempt(AExternalName) or
+     HasUrlEncodedTraversal(AExternalName) then
+    Exit;
+  if ContainsInvalidPathChars(AExternalName) then
+    Exit;
+
+  // Only a bare file name is accepted: no separators, dot-dot, ADS, wildcard
+  // or query-like characters from external/untrusted input.
+  if AExternalName.Contains('..') or AExternalName.Contains(':') or
+     AExternalName.Contains('*') or AExternalName.Contains('?') or
+     AExternalName.Contains('\') or AExternalName.Contains('/') then
+    Exit;
+
+  FileName := ExtractFileName(AExternalName);
+  if FileName <> AExternalName then
+    Exit;
+  if IsReservedDeviceName(FileName) then
+    Exit;
+
+  try
+    RootFull := TPath.GetFullPath(ARootDir);
+    Candidate := TPath.GetFullPath(TPath.Combine(RootFull, FileName));
+  except
+    Exit;
+  end;
+
+  if RootFull.IsEmpty or (not IsPathWithinRoot(Candidate, RootFull)) then
+    Exit;
+  if IsSymbolicLink(RootFull) or IsSymbolicLink(Candidate) then
+    Exit;
+
+  // Walk every existing ancestor below the root: a reparse point anywhere in
+  // the chain would let the final path escape the root after this check.
+  RelativePath := Copy(Candidate,
+    Length(IncludeTrailingPathDelimiter(RootFull)) + 1, MaxInt);
+  Parts := RelativePath.Split([PathDelim]);
+  Current := RootFull;
+  for I := 0 to High(Parts) do
+  begin
+    if IsSymbolicLink(Current) then
+      Exit;
+    Current := TPath.Combine(Current, Parts[I]);
+  end;
+  if IsSymbolicLink(Current) then
+    Exit;
+
+  ASafePath := Candidate;
+  Result := True;
 end;
 
 end.

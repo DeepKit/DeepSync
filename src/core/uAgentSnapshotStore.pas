@@ -82,7 +82,6 @@ type
       out ADateTime: TDateTime): Boolean; static;
     class function ParseTaskType(const AValue: string): TOmniTaskType; static;
     class function ParseTaskStatus(const AValue: string): TOmniTaskStatus; static;
-    class function ParseRuntimePhase(const AValue: string): TOmniTaskRuntimePhase; static;
     class function ParseConnectionState(const AValue: string): TSTConnectionState; static;
     class function ParseCloudDirection(const AValue: string): TCloudTaskDirection; static;
     class function ParseCloudConflictStrategy(
@@ -100,6 +99,8 @@ type
       out AStatus: TOmniAgentSyncthingStatus): Boolean; static;
   public
     constructor Create(const ADataRoot: string = '');
+    // 供 UI 快照兜底路径复用：runtimePhase 的字符串契约只有这一份解析实现
+    class function ParseRuntimePhase(const AValue: string): TOmniTaskRuntimePhase; static;
     function GetDatabasePath: string;
     function WriteSnapshot(AKind: TAgentSnapshotKind;
       APayload: TJSONObject): Boolean; overload;
@@ -243,31 +244,27 @@ function TAgentSnapshotStore.WriteSnapshotJSON(AKind: TAgentSnapshotKind;
 var
   Attempt: Integer;
   Connection: TFDConnection;
-  Context: TUniQueryContext;
-  Root: TJSONObject;
-  ParamsJSON: string;
+  Query: TFDQuery;
 begin
   Result := False;
   for Attempt := 1 to AGENT_SNAPSHOT_LOCK_RETRY_COUNT do
   begin
     Connection := nil;
+    Query := nil;
     try
       try
         Connection := CreateConnection(True);
-        Context := UniDbMakeContext(Connection, udbSQLite, 30, UniDbNewCorrelationId);
-        Root := TJSONObject.Create;
-        try
-          Root.AddPair('kind', KindToName(AKind));
-          Root.AddPair('payload_json', APayloadJSON);
-          Root.AddPair('updated_at_utc', DateToISO8601(Now, True));
-          ParamsJSON := Root.ToJSON;
-        finally
-          Root.Free;
-        end;
-        UniDbExec(
+        Query := TFDQuery.Create(nil);
+        Query.Connection := Connection;
+        Query.SQL.Text :=
           'REPLACE INTO agent_snapshots(kind, payload_json, updated_at_utc) ' +
-          'VALUES (:kind, :payload_json, :updated_at_utc)',
-          ParamsJSON, Context);
+          'VALUES (:kind, :payload_json, :updated_at_utc)';
+        Query.ParamByName('kind').AsString := KindToName(AKind);
+        Query.ParamByName('payload_json').AsString := APayloadJSON;
+        Query.ParamByName('updated_at_utc').AsString := DateToISO8601(Now, True);
+        Query.ExecSQL;
+        Query.Free;
+        Query := nil;
         Exit(True);
       except
         on E: Exception do
@@ -279,6 +276,7 @@ begin
         end;
       end;
     finally
+      Query.Free;
       Connection.Free;
     end;
   end;
@@ -297,10 +295,8 @@ function TAgentSnapshotStore.TryReadSnapshotInternal(AConnection: TFDConnection;
   AKind: TAgentSnapshotKind; out APayload: TJSONObject;
   out AUpdatedAt: TDateTime): Boolean;
 var
-  Context: TUniQueryContext;
-  Data: TFDMemTable;
+  Query: TFDQuery;
   PayloadText: string;
-  Root: TJSONObject;
 begin
   Result := False;
   APayload := nil;
@@ -308,35 +304,33 @@ begin
   if not Assigned(AConnection) then
     Exit(False);
 
-  Data := nil;
+  // 裸 TFDQuery 读取：不经过 DeepBase DoQry。DoQry 的预编译语句池与
+  // GDirectSQLAllowed 是进程级全局状态，被快照线程与同步引擎线程并发访问会
+  // 破坏内存（实测进程级 Runtime error 216，崩溃点落在 RTL 异常收尾）。
+  Query := nil;
   try
-    Context := UniDbMakeContext(AConnection, udbSQLite, 30, UniDbNewCorrelationId);
-    Root := TJSONObject.Create;
-    try
-      Root.AddPair('kind', KindToName(AKind));
-      UniDbSelect(
-        'SELECT payload_json, updated_at_utc FROM agent_snapshots WHERE kind = :kind',
-        Root.ToJSON, Data, Context);
-    finally
-      Root.Free;
-    end;
+    Query := TFDQuery.Create(nil);
+    Query.Connection := AConnection;
+    Query.SQL.Text :=
+      'SELECT payload_json, updated_at_utc FROM agent_snapshots WHERE kind = :kind';
+    Query.ParamByName('kind').AsString := KindToName(AKind);
+    Query.Open;
 
-    if not Assigned(Data) or Data.IsEmpty then
+    if Query.IsEmpty then
       Exit(False);
 
-    Data.First;
-    PayloadText := Trim(Data.FieldByName('payload_json').AsString);
+    PayloadText := Trim(Query.FieldByName('payload_json').AsString);
     if PayloadText = '' then
       Exit(False);
     if not TOmniIPC.TryParseObject(PayloadText, APayload) then
       Exit(False);
 
-    TryParseIsoDateTime(Trim(Data.FieldByName('updated_at_utc').AsString), AUpdatedAt);
+    TryParseIsoDateTime(Trim(Query.FieldByName('updated_at_utc').AsString), AUpdatedAt);
     Result := Assigned(APayload);
   finally
     if not Result and Assigned(APayload) then
       APayload.Free;
-    Data.Free;
+    Query.Free;
   end;
 end;
 

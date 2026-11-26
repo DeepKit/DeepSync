@@ -90,6 +90,9 @@ type
       "DB->TaskManager->Engine->Agent IPC" 最后一段 (REQ-003) }
     class procedure FillTaskFromJSON(ATask: TOmniTask; AItem: TJSONObject); static;
     class function BuildTaskListFromPayload(APayload: TJSONObject): TObjectList<TOmniTask>; static;
+    // WO-002 R6: detect a child that died before its IPC pipe came up.
+    class function HasProcessExitedEarly(AProcessHandle: THandle;
+      out AExitCode: Cardinal): Boolean; static;
 
     function EnsureAgentRunning: Boolean;
     function TryPingAgent: Boolean;
@@ -397,10 +400,23 @@ begin
   Result := TPath.Combine(ExtractFilePath(ParamStr(0)), ExeName);
 end;
 
+class function TOmniAgentSupervisor.HasProcessExitedEarly(
+  AProcessHandle: THandle; out AExitCode: Cardinal): Boolean;
+begin
+  Result := False;
+  AExitCode := 0;
+  if AProcessHandle = 0 then
+    Exit;
+  Result := WaitForSingleObject(AProcessHandle, 0) = WAIT_OBJECT_0;
+  if Result and (not GetExitCodeProcess(AProcessHandle, AExitCode)) then
+    AExitCode := 0;
+end;
+
 function TOmniAgentSupervisor.StartProcess(AKind: TOmniAgentKind): Boolean;
 var
   StartupInfo: TStartupInfo;
   ProcessInfo: TProcessInformation;
+  ExitCode: Cardinal;
   CommandLine: string;
   WorkDir: string;
   ExePath: string;
@@ -428,6 +444,15 @@ begin
     nil, PChar(WorkDir), StartupInfo, ProcessInfo) then
   begin
     FLastError := SysErrorMessage(GetLastError);
+    Exit;
+  end;
+
+  if HasProcessExitedEarly(ProcessInfo.hProcess, ExitCode) then
+  begin
+    FLastError := Format('%s exited immediately (code %d)',
+      [GetDisplayName(AKind), ExitCode]);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
     Exit;
   end;
 

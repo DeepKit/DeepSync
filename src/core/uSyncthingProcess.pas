@@ -36,6 +36,12 @@ type
     procedure SetState(AState: TSyncthingProcessState);
     procedure MonitorProcess;
     function FindSyncthingProcess(const AExpectedExePath: string = ''): TSyncthingProcessID;
+    { 探测 GUI 地址上是否已有 Syncthing 在服务（与 exe 路径无关）。
+      Start 用它避免"已有实例还在跑，却又拉一个"的重复启动。 }
+    function IsGuiAddressServed: Boolean;
+    { 用我们自己的 API key 验证端口上的实例是否属于我们（见实现）。 }
+    function IsOurSyncthingInstance: Boolean;
+    function TryReadGuiApiKey(out AApiKey: string): Boolean;
     function GetProcessImagePath(APID: TSyncthingProcessID): string;
     procedure ResolveConfigPath;
     function GetDefaultSyncthingPath: string;
@@ -78,11 +84,10 @@ uses
   uStoragePaths,
   System.Zip, System.Generics.Collections
   {$IFDEF MSWINDOWS}
-  , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI
+  , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI, Winapi.Winsock
   {$ENDIF};
 
-function GetSyncthingExecutableName: string;
-begin
+function GetSyncthingExecutableName: string;begin
   {$IFDEF MSWINDOWS}
   Result := 'syncthing.exe';
   {$ELSE}
@@ -467,9 +472,14 @@ begin
       repeat
         if SameText(ProcessEntry.szExeFile, 'syncthing.exe') then
         begin
+          // 期望路径为空时绝不能"抓第一个 syncthing.exe 就算数"：那会把用户自己装的、
+          // 用别的 --home 的实例当成我们的，后续拿着我们的 key 去请求它、把文件夹操作
+          // 写进它的配置，实测还会触发进程级 Runtime error 216。
+          // 没有期望路径就无法证明归属，一律按"没找到"处理，让调用方走明确路径
+          // （启动自己的实例，或报错说明端口被占）。
           if ExpectedPath = '' then
           begin
-            Result := ProcessEntry.th32ProcessID;
+            Result := 0;
             Break;
           end;
 
@@ -480,8 +490,10 @@ begin
             Break;
           end;
 
+          // 读不到镜像路径（多为权限不足）时也按"无法证明归属"处理：
+          // 早先的 FallbackPID 会抓一个来历不明的进程，风险同上。
           if (ProcessPath = '') and (FallbackPID = 0) then
-            FallbackPID := ProcessEntry.th32ProcessID;
+            FallbackPID := 0;
         end;
       until not Process32Next(Snapshot, ProcessEntry);
     end;
@@ -495,6 +507,136 @@ end;
 {$ELSE}
 begin
   Result := 0;
+end;
+{$ENDIF}
+
+{ 探测"我们的 GUI 地址上是否已经有一个 Syncthing 在服务"。
+  原来的判据只有"按 exe 路径找进程"：一旦实际运行中的 Syncthing 来自别的安装路径
+  （例如用户自己装的 D:\Programs\Syncthing\...），路径对不上就认为没在跑，
+  于是每次启动都再拉一个——两个实例抢同一个 8384 端口，行为混乱且浪费资源。
+  端口能接受连接即说明已有人在该地址服务，此时应接管而不是新拉进程。 }
+function TSyncthingProcess.IsGuiAddressServed: Boolean;
+var
+  BaseUrl: string;
+  Uri: TUri;
+  Host: string;
+  Port: Integer;
+  Sock: TSocket;
+  Addr: TSockAddrIn;
+  HostEnt: PHostEnt;
+begin
+  Result := False;
+  BaseUrl := Trim(GetEffectiveGuiAddress);
+  if BaseUrl = '' then
+    Exit;
+
+  try
+    Uri := TUri.Create(BaseUrl);
+    Host := Uri.Host;
+    Port := Uri.Port;
+    if Port <= 0 then
+      Port := 8384;
+  except
+    Exit;
+  end;
+
+  if (Host = '') or (Port <= 0) then
+    Exit;
+
+  Sock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if Sock = INVALID_SOCKET then
+    Exit;
+  try
+    HostEnt := gethostbyname(PAnsiChar(AnsiString(Host)));
+    if HostEnt = nil then
+      Exit;
+
+    FillChar(Addr, SizeOf(Addr), 0);
+    Addr.sin_family := AF_INET;
+    Addr.sin_port := htons(Port);
+    Addr.sin_addr.S_addr := PCardinal(HostEnt^.h_addr_list^)^;
+
+    Result := connect(Sock, TSockAddr(Addr), SizeOf(Addr)) = 0;
+  finally
+    CloseSocket(Sock);
+  end;
+end;
+
+{ 从我们自己的配置目录里读 GUI API key。
+   仅用于"端口上那个 Syncthing 是不是我们的"这一判断，不参与其它逻辑。 }
+function TSyncthingProcess.TryReadGuiApiKey(out AApiKey: string): Boolean;
+var
+  ConfigFile: string;
+  Content: string;
+  StartIdx, EndIdx: Integer;
+begin
+  Result := False;
+  AApiKey := '';
+  if Trim(FConfigPath) = '' then
+    Exit;
+
+  ConfigFile := TPath.Combine(FConfigPath, 'config.xml');
+  if not TFile.Exists(ConfigFile) then
+    Exit;
+
+  try
+    Content := TFile.ReadAllText(ConfigFile, TEncoding.UTF8);
+  except
+    Exit;
+  end;
+
+  StartIdx := Content.IndexOf('<apikey>');
+  if StartIdx < 0 then
+    Exit;
+  Inc(StartIdx, Length('<apikey>'));
+  EndIdx := Content.IndexOf('</apikey>', StartIdx);
+  if EndIdx < 0 then
+    Exit;
+
+  AApiKey := Content.Substring(StartIdx, EndIdx - StartIdx).Trim;
+  Result := AApiKey <> '';
+end;
+
+{ 用我们自己的 API key 去问端口上那个实例要身份。返回 True 表示它接受我们的 key
+   （基本可确定就是我们自己的实例，或至少是愿意让我们操作的实例）；
+   返回 False 表示它是别人的实例 —— 此时绝不能接管，否则后续 AddFolder/PauseFolder
+   会写进别人的配置，把用户的同步目录改掉。 }
+function TSyncthingProcess.IsOurSyncthingInstance: Boolean;
+{$IFDEF MSWINDOWS}
+var
+  ApiKey: string;
+  Client: THTTPClient;
+  Response: IHTTPResponse;
+  Headers: TArray<TNameValuePair>;
+  Url: string;
+begin
+  Result := False;
+  if not TryReadGuiApiKey(ApiKey) then
+    Exit;  // 拿不到自己的 key 就无法证明归属，按"不是我们的"处理
+
+  Url := GetEffectiveGuiAddress + '/rest/system/status';
+  Client := THTTPClient.Create;
+  try
+    Client.ConnectionTimeout := 3000;
+    Client.ResponseTimeout := 5000;
+    SetLength(Headers, 1);
+    Headers[0] := TNameValuePair.Create('X-API-Key', ApiKey);
+    try
+      Response := Client.Get(Url, nil, Headers);
+      Result := (Response <> nil) and (Response.StatusCode = 200);
+    except
+      on E: Exception do
+      begin
+        Result := False;
+      end;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+{$ELSE}
+begin
+  Result := False;
 end;
 {$ENDIF}
 
@@ -523,6 +665,31 @@ begin
       SetState(spsRunning);
       StartMonitorThread;
       Exit(True);
+    end;
+
+    // 按路径没找到，但我们的 GUI 地址已经在服务：可能是我们自己的实例换了安装路径，
+    // 也可能是用户/其它程序跑着一个占着 8384 的 Syncthing。必须先用我们自己的
+    // API key 验明归属：接受才接管，拒绝就明确报错，绝不静默新拉一个
+    // （两个实例抢同一端口），也不接管别人的实例（会把文件夹操作写进别人配置）。
+    if IsGuiAddressServed then
+    begin
+      if IsOurSyncthingInstance then
+      begin
+        FLastError := '';
+        FOwnsProcess := False;
+        DetachProcessHandle;
+        SetState(spsRunning);
+        StartMonitorThread;
+        Exit(True);
+      end;
+
+      FLastError := Format(
+        'Another Syncthing is already serving %s and does not accept this application''s ' +
+        'API key (config: %s). Refusing to start a second instance and refusing to adopt ' +
+        'a foreign one. Stop that Syncthing or change its GUI port / this application''s ' +
+        'Syncthing.BaseURL.', [GetEffectiveGuiAddress, FConfigPath]);
+      SetState(spsError);
+      Exit(False);
     end;
 
     if not TFile.Exists(FSyncthingPath) then

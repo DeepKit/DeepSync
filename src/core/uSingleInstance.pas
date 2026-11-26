@@ -7,7 +7,7 @@ interface
 
 {$IFDEF MSWINDOWS}
 uses
-  Winapi.Windows, Winapi.Messages, TlHelp32, System.SysUtils;
+  Winapi.Windows, Winapi.Messages, Winapi.TlHelp32, System.SysUtils;
 
 const
   MUTEX_NAME = 'DeepSync_SingleInstance_Mutex';
@@ -19,6 +19,8 @@ type
     class var FMutexHandle: THandle;
     class function FindMainWindow: HWND;
     class function FindExistingProcessId: DWORD; static;
+    class function QueryImagePath(AHandle: THandle; var ABuf: array of Char;
+      var ASize: DWORD): Boolean; static;
   public
     class function TryLock: Boolean;
     class procedure Unlock;
@@ -32,6 +34,12 @@ implementation
 
 var
   GFoundMainWindow: HWND = 0;
+
+// Winapi.Windows 在 Studio 37.0 里只声明到 QueryFullProcessImageNameA/W 的
+// 部分重载组合，直接调用会 E2003，这里显式绑定 kernel32 导出。
+function QueryFullProcessImageNameW(hProcess: THandle; dwFlags: DWORD;
+  lpExeName: PWideChar; var lpdwSize: DWORD): BOOL; stdcall;
+  external 'kernel32.dll' name 'QueryFullProcessImageNameW';
 
 function EnumFindMainWindowProc(Wnd: HWND; lParam: LPARAM): BOOL; stdcall;
 var
@@ -56,26 +64,63 @@ begin
   end;
 end;
 
+class function TSingleInstance.QueryImagePath(AHandle: THandle;
+  var ABuf: array of Char; var ASize: DWORD): Boolean;
+begin
+  Result := QueryFullProcessImageNameW(AHandle, 0, @ABuf[0], ASize);
+end;
+
+/// <summary>
+/// 按最终可执行文件路径而不是 Process32 的 szExeFile 来判定"同一程序"。
+/// szExeFile 只有 15 个字符：'DeepSyncTests.exe'(16) 会被截成 'DeepSyncTests.e'，
+/// 'DeepSync.ScreenAgent.exe'(23) 被截成 'DeepSync.Screen'。
+/// 一旦用前缀/截断名做比较，DeepSyncTests.exe（测试宿主）就会被当成
+/// 已经在跑的 DeepSync.exe，新实例直接走 BroadcastShowMessage 分支退出——
+/// 用户看到的是"双击没反应"，取证时看到的是启动路径根本没跑。
+/// 这里改用 QueryFullProcessImageNameW 的全路径做严格比较。
+/// </summary>
 class function TSingleInstance.FindExistingProcessId: DWORD;
+const
+  PROCESS_QUERY_LIMITED_INFORMATION = $1000;
 var
   Snapshot: THandle;
   Entry: TProcessEntry32;
-  CurrentExeName: string;
+  CurrentPath: string;
+  ProcPath: string;
+  Buf: array[0..MAX_PATH - 1] of Char;
+  Size: DWORD;
+  H: THandle;
 begin
   Result := 0;
   Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if Snapshot = INVALID_HANDLE_VALUE then
     Exit;
   try
-    CurrentExeName := ExtractFileName(ParamStr(0));
+    CurrentPath := ExpandFileName(ParamStr(0));
     Entry.dwSize := SizeOf(Entry);
     if not Process32First(Snapshot, Entry) then
       Exit;
 
     repeat
       if (Entry.th32ProcessID <> GetCurrentProcessId) and
-         SameText(Entry.szExeFile, CurrentExeName) then
-        Exit(Entry.th32ProcessID);
+         SameText(ExtractFileName(string(Entry.szExeFile)), ExtractFileName(CurrentPath)) then
+      begin
+        H := OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, Entry.th32ProcessID);
+        if H <> 0 then
+        begin
+          try
+            Size := MAX_PATH;
+            if TSingleInstance.QueryImagePath(H, Buf, Size) then
+            begin
+              SetString(ProcPath, Buf, Size);
+              if SameText(ExpandFileName(ProcPath), CurrentPath) then
+                Exit(Entry.th32ProcessID);
+            end;
+          finally
+            CloseHandle(H);
+          end;
+        end;
+      end;
     until not Process32Next(Snapshot, Entry);
   finally
     CloseHandle(Snapshot);

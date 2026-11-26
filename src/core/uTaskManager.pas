@@ -57,6 +57,18 @@ type
   TTaskChangeEvent = procedure(Sender: TObject; Task: TOmniTask) of object;
   TTaskProgressEvent = procedure(Sender: TObject; Task: TOmniTask; Progress: Single; const CurrentFile: string) of object;
   TLogEvent = procedure(Sender: TObject; const Message: string; Level: Integer) of object;
+
+  // WO-002 R4: UI / IPC subscribers decide conflicts asynchronously. The
+  // core layer never shows a modal dialog itself.
+  TTaskCloudConflictEvent = procedure(Sender: TObject; const ATaskID: string;
+    const AConflict: TConflictInfo; var AResolution: TConflictResolution;
+    var AApplyToAll: Boolean; var AHandled: Boolean) of object;
+
+  TPendingTaskConflict = record
+    TaskID: string;
+    Info: TConflictInfo;
+    DetectedAt: TDateTime;
+  end;
   
   // 进度回调辅助类 - 用于将匿名过程包装为 TSyncProgressEvent
   TSyncProgressHelper = class
@@ -165,13 +177,15 @@ type
     FOnTaskUpdated: TTaskChangeEvent;
     FOnTaskProgress: TTaskProgressEvent;
     FOnLog: TLogEvent;
-    
+    FOnCloudConflict: TTaskCloudConflictEvent;
+    FPendingConflicts: TList<TPendingTaskConflict>;
+    FPendingConflictsLock: TCriticalSection;
+
     procedure LoadLocalTasks;                // 从 DataDB 加载
     procedure SaveLocalTasks;                // 兼容旧调用，现为 no-op（任务持久化由 DataDB 负责）
     procedure LoadRemoteTasks;               // 从 Syncthing 配置/API 还原
     procedure LoadCloudTasks;                // 从 DataDB 加载
     procedure SaveCloudTasks;                // 持久化到 DataDB
-    function BuildCloudTaskPayloadJSON(const ATask: TOmniTask): string;
     function TryApplyCloudTaskPayloadJSON(ATask: TOmniTask; const APayloadJSON: string): Boolean;
     function BuildCloudTaskRecord(const ATask: TOmniTask): uSyncDatabase.TCloudTaskRecord;
     function GenerateTaskID: string;
@@ -273,6 +287,24 @@ type
     function GetSyncthingPath: string;
     function GetSyncthingStatusDetail: string;
 
+    // Returns True when an asynchronous subscriber supplied the decision.
+    // Without one, the conflict is queued for the UI process and the item is
+    // skipped so a headless Agent can never block on a modal dialog.
+    function BuildCloudTaskPayloadJSON(const ATask: TOmniTask): string;
+    function HandleCloudConflict(const ATaskID: string;
+      const AConflict: TConflictInfo; out AResolution: TConflictResolution;
+      out AApplyToAll: Boolean): Boolean;
+    function GetPendingConflicts: TArray<TPendingTaskConflict>;
+
+    class function BuildCloudSecretName(const ATaskID,
+      AField: string): string; static;
+    class procedure StoreCloudSecret(const AName, APlainValue: string); static;
+    class function LoadCloudSecret(const AName: string): string; static;
+    class function StoreCloudCredential(const ATaskID, AField,
+      APlainValue: string): string; static;
+
+    property OnCloudConflict: TTaskCloudConflictEvent read FOnCloudConflict
+      write FOnCloudConflict;
     property OnTaskAdded: TTaskChangeEvent read FOnTaskAdded write FOnTaskAdded;
     property OnTaskRemoved: TTaskChangeEvent read FOnTaskRemoved write FOnTaskRemoved;
     property OnTaskUpdated: TTaskChangeEvent read FOnTaskUpdated write FOnTaskUpdated;
@@ -302,13 +334,10 @@ uses
 
 
 
-
   uCloudStorageFactory,
   uS3Client,
   uS3SyncProvider,
-  uConflictResolveForm,
   uStoragePaths;
-
 
 const
   DATA_SUBDIR = 'data';
@@ -508,39 +537,64 @@ begin
   Result := AnsiLowerCase(Result);
 end;
 
-// 加密字符串并返回 Base64 编码
-function EncryptCredential(const APlainText: string): string;
+// WO-002 R2: all cloud credentials go through DeepBase.Security (DPAPI).
+// No plaintext fallback and no "encrypted" flag when the store is unavailable.
+class function TTaskManager.BuildCloudSecretName(const ATaskID,
+  AField: string): string;
 var
-  EncBytes: TBytes;
+  I: Integer;
 begin
-  if APlainText = '' then
-    Exit('');
-  try
-    EncBytes := ProtectStringDpapi(APlainText);
-    Result := TNetEncoding.Base64.EncodeBytesToString(EncBytes);
-  except
-    Result := APlainText;  // 加密失败则保留原文
-  end;
+  if Trim(ATaskID) = '' then
+    raise Exception.Create('Cannot build a cloud secret name without a task id');
+  if Trim(AField) = '' then
+    raise Exception.Create('Cannot build a cloud secret name without a field');
+  Result := 'DeepSync.CloudTask.' + LowerCase(Trim(ATaskID)) + '.' +
+    LowerCase(Trim(AField));
+  // DeepBase.Security 只接受 [A-Za-z0-9_.-]；任务 ID 可能来自 GUID（含 { }），
+  // 直接透传会让 SaveSecret 抛 EArgumentException('Invalid secret name format')。
+  for I := 1 to Length(Result) do
+    if not CharInSet(Result[I], ['a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.']) then
+      Result[I] := '_';
 end;
 
-// 解密 Base64 编码的字符串
-function DecryptCredential(const AEncrypted: string): string;
+class procedure TTaskManager.StoreCloudSecret(const AName,
+  APlainValue: string);
 var
-  EncBytes: TBytes;
+  UB: TDeepBaseManager;
 begin
-  if AEncrypted = '' then
-    Exit('');
-  try
-    // 尝试 Base64 解码
-    EncBytes := TNetEncoding.Base64.DecodeStringToBytes(AEncrypted);
-    if Length(EncBytes) > 0 then
-      Result := UnprotectStringDpapi(EncBytes)
-    else
-      Result := AEncrypted;  // 不是有效 Base64，可能是旧版明文
-  except
-    // 解密失败或不是 DPAPI 格式，假定为旧版明文存储
-    Result := AEncrypted;
-  end;
+  if Trim(AName) = '' then
+    raise Exception.Create('Cloud secret name is empty');
+
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise Exception.Create('DeepBase.Security is unavailable; refusing to persist credential');
+
+  DeepBase.Security.SaveSecret(AName, APlainValue,
+    'DeepSync cloud task credential');
+  if DeepBase.Security.LoadSecret(AName) <> APlainValue then
+    raise Exception.Create('DeepBase.Security secret verification failed');
+end;
+
+class function TTaskManager.StoreCloudCredential(const ATaskID, AField,
+  APlainValue: string): string;
+begin
+  Result := '';
+  if APlainValue = '' then
+    Exit;
+  Result := BuildCloudSecretName(ATaskID, AField);
+  StoreCloudSecret(Result, APlainValue);
+end;
+
+class function TTaskManager.LoadCloudSecret(const AName: string): string;
+var
+  UB: TDeepBaseManager;
+begin
+  if Trim(AName) = '' then
+    raise Exception.Create('Cloud secret name is empty');
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise Exception.Create('DeepBase.Security is unavailable; refusing to read credential');
+  Result := DeepBase.Security.LoadSecret(AName);
 end;
 
 // 检查字符串是否是加密格式（Base64 编码的 DPAPI 数据）
@@ -549,6 +603,46 @@ begin
   // DPAPI 加密后的 Base64 通常以特定模式开头，但最可靠的是尝试解密
   // 简单检查：如果符合 Base64 格式且较长，可能是加密的
   Result := (Length(AValue) > 100) and TRegEx.IsMatch(AValue, '^[A-Za-z0-9+/=]+$');
+end;
+
+// One-time migration: read an old in-DB value (DPAPI base64 or legacy
+// plaintext), write it into DeepBase.Security and return the plaintext.
+// Any failure propagates so the caller cannot silently keep storing plaintext.
+function MigrateLegacyCredential(AJSON: TJSONObject; const AField,
+  ASecretName: string): string;
+var
+  LegacyValue: string;
+  EncBytes: TBytes;
+begin
+  Result := '';
+  if not Assigned(AJSON) then
+    Exit;
+  LegacyValue := AJSON.GetValue<string>(AField, '');
+  if LegacyValue = '' then
+    Exit;
+
+  if IsEncryptedCredential(LegacyValue) then
+  begin
+    EncBytes := TNetEncoding.Base64.DecodeStringToBytes(LegacyValue);
+    Result := UnprotectStringDpapi(EncBytes);
+  end
+  else
+    Result := LegacyValue;
+
+  TTaskManager.StoreCloudSecret(ASecretName, Result);
+end;
+
+function LoadCredentialRef(AJSON: TJSONObject; const ARefField: string): string;
+var
+  RefName: string;
+begin
+  Result := '';
+  if not Assigned(AJSON) then
+    Exit;
+  RefName := AJSON.GetValue<string>(ARefField, '');
+  if RefName = '' then
+    Exit;
+  Result := TTaskManager.LoadCloudSecret(RefName);
 end;
 
 // 计算文件 MD5 哈希（用于与 S3 ETag 比对）
@@ -688,6 +782,9 @@ begin
     FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
     FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
     FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
+    FPendingConflicts := TList<TPendingTaskConflict>.Create;
+    FPendingConflictsLock := TCriticalSection.Create;
+    FOnCloudConflict := nil;
     FStartAllTasksThread := nil;
     FStartAllTasksCancel := nil;
     FStartAllTasksRunning := 0;
@@ -1596,6 +1693,7 @@ begin
     end;
 
     DestroyStage := 'mark-destroying';
+
     FIsDestroying := True;
 
     // 编排线程可能正在等暖机线程或步间等待，必须先取消并回收它：否则它继续
@@ -1622,6 +1720,7 @@ begin
     end;
 
     DestroyStage := 'wait-syncthing-warmup';
+
     ReleaseSyncthingWarmupThread;
 
     // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
@@ -1649,6 +1748,7 @@ begin
     end;
 
     DestroyStage := 'wait-local-workers';
+
     if Assigned(FLocalWorkerThreads) then
     begin
       var WorkerPairs := FLocalWorkerThreads.ToArray;
@@ -1658,6 +1758,7 @@ begin
     end;
 
     DestroyStage := 'flush-queued-events';
+
     try
       CheckSynchronize(50);
       CheckSynchronize(50);
@@ -1798,12 +1899,14 @@ begin
     end;
 
     DestroyStage := 'log-realtime-resources-freed';
+
     try
       UBLogger.Info(Format('Destroy step: Realtime resources freed (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
     except
     end;
 
     DestroyStage := 'save-local-tasks';
+
     SaveLocalTasks;
     DestroyStage := 'save-cloud-tasks';
     SaveCloudTasks;
@@ -1830,6 +1933,9 @@ begin
     FreeAndNil(FRemoteTasks);
     DestroyStage := 'free-cloud-tasks';
     FreeAndNil(FCloudTasks);
+    DestroyStage := 'free-pending-conflicts';
+    FreeAndNil(FPendingConflicts);
+    FreeAndNil(FPendingConflictsLock);
 
     DestroyStage := 'log-end';
     try
@@ -1846,6 +1952,77 @@ begin
   end;
 
   inherited;
+end;
+
+function TTaskManager.HandleCloudConflict(const ATaskID: string;
+  const AConflict: TConflictInfo; out AResolution: TConflictResolution;
+  out AApplyToAll: Boolean): Boolean;
+var
+  Pending: TPendingTaskConflict;
+  Handled: Boolean;
+begin
+  AResolution := crSkip;
+  AApplyToAll := False;
+  Result := False;
+  if FIsDestroying then
+    Exit;
+
+  Handled := False;
+  if Assigned(FOnCloudConflict) then
+  begin
+    try
+      FOnCloudConflict(Self, ATaskID, AConflict, AResolution, AApplyToAll,
+        Handled);
+    except
+      on E: Exception do
+      begin
+        DoLog(Format('Cloud conflict handler failed: %s', [E.Message]), 2);
+        Handled := False;
+        AResolution := crSkip;
+        AApplyToAll := False;
+      end;
+    end;
+  end;
+
+  Result := Handled;
+  if Handled then
+    Exit;
+
+  // Headless Agent: record the conflict and skip the item. The UI process
+  // reads GetPendingConflicts through IPC and posts the user decision back.
+  Pending.TaskID := ATaskID;
+  Pending.Info := AConflict;
+  Pending.DetectedAt := Now;
+  if Assigned(FPendingConflictsLock) then
+    FPendingConflictsLock.Enter;
+  try
+    if Assigned(FPendingConflicts) then
+      FPendingConflicts.Add(Pending);
+  finally
+    if Assigned(FPendingConflictsLock) then
+      FPendingConflictsLock.Leave;
+  end;
+  DoLog(Format('Cloud conflict queued for task %s (%s vs %s); skipping item',
+    [ATaskID, AConflict.SourcePath, AConflict.TargetPath]), 1);
+end;
+
+function TTaskManager.GetPendingConflicts: TArray<TPendingTaskConflict>;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if not Assigned(FPendingConflicts) then
+    Exit;
+  if Assigned(FPendingConflictsLock) then
+    FPendingConflictsLock.Enter;
+  try
+    SetLength(Result, FPendingConflicts.Count);
+    for I := 0 to FPendingConflicts.Count - 1 do
+      Result[I] := FPendingConflicts[I];
+  finally
+    if Assigned(FPendingConflictsLock) then
+      FPendingConflictsLock.Leave;
+  end;
 end;
 
 function TTaskManager.WaitForCancelableDelay(const ACancelEvent: TEvent;
@@ -2892,27 +3069,34 @@ begin
 
     JSONObj.AddPair('domainId', ATask.CloudTaskData.DomainId);
     JSONObj.AddPair('clientId', ATask.CloudTaskData.ClientId);
-    JSONObj.AddPair('accessToken', EncryptCredential(ATask.CloudTaskData.AccessToken));
-    JSONObj.AddPair('refreshToken', EncryptCredential(ATask.CloudTaskData.RefreshToken));
+    JSONObj.AddPair('accessTokenRef',
+      StoreCloudCredential(ATask.ID, 'accessToken', ATask.CloudTaskData.AccessToken));
+    JSONObj.AddPair('refreshTokenRef',
+      StoreCloudCredential(ATask.ID, 'refreshToken', ATask.CloudTaskData.RefreshToken));
     JSONObj.AddPair('tokenExpiresAt', TJSONNumber.Create(ATask.CloudTaskData.TokenExpiresAt));
 
     JSONObj.AddPair('s3AccessKey', ATask.CloudTaskData.S3AccessKey);
-    JSONObj.AddPair('s3SecretKey', EncryptCredential(ATask.CloudTaskData.S3SecretKey));
+    JSONObj.AddPair('s3SecretKeyRef',
+      StoreCloudCredential(ATask.ID, 's3SecretKey', ATask.CloudTaskData.S3SecretKey));
     JSONObj.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
     JSONObj.AddPair('s3Region', ATask.CloudTaskData.S3Region);
 
     JSONObj.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
     JSONObj.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
 
-    JSONObj.AddPair('clientSecret', EncryptCredential(ATask.CloudTaskData.GoogleDriveClientSecret));
-    JSONObj.AddPair('googleDriveClientSecret', EncryptCredential(ATask.CloudTaskData.GoogleDriveClientSecret));
+    JSONObj.AddPair('googleDriveClientSecretRef',
+      StoreCloudCredential(ATask.ID, 'googleDriveClientSecret',
+        ATask.CloudTaskData.GoogleDriveClientSecret));
     JSONObj.AddPair('googleDriveRedirectUri', ATask.CloudTaskData.GoogleDriveRedirectUri);
 
     JSONObj.AddPair('baiduPanAppKey', ATask.CloudTaskData.BaiduPanAppKey);
-    JSONObj.AddPair('baiduPanSecretKey', EncryptCredential(ATask.CloudTaskData.BaiduPanSecretKey));
+    JSONObj.AddPair('baiduPanSecretKeyRef',
+      StoreCloudCredential(ATask.ID, 'baiduPanSecretKey',
+        ATask.CloudTaskData.BaiduPanSecretKey));
     JSONObj.AddPair('baiduPanRemotePath', ATask.CloudTaskData.BaiduPanRemotePath);
 
     JSONObj.AddPair('credentialsEncrypted', TJSONBool.Create(True));
+    JSONObj.AddPair('secretStoreVersion', TJSONNumber.Create(2));
     Result := JSONObj.ToJSON;
   finally
     JSONObj.Free;
@@ -2926,7 +3110,8 @@ var
   TypeStr: string;
   DirInt: Integer;
   ConflictInt: Integer;
-  IsEncrypted: Boolean;
+  SecretStoreVersion: Integer;
+  SecretTaskID: string;
   RemoteRoot: string;
 begin
   Result := False;
@@ -2983,47 +3168,57 @@ begin
       ATask.FCloudTaskData.ConflictStrategy := ccsNewerWins;
     end;
 
-    IsEncrypted := JSONObj.GetValue<Boolean>('credentialsEncrypted', False);
+    SecretStoreVersion := JSONObj.GetValue<Integer>('secretStoreVersion', 1);
+    SecretTaskID := JSONObj.GetValue<string>('id', ATask.FID);
+    if SecretTaskID = '' then
+      SecretTaskID := ATask.FID;
 
     ATask.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
     ATask.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
-    if IsEncrypted then
+    if SecretStoreVersion >= 2 then
     begin
-      ATask.FCloudTaskData.AccessToken := DecryptCredential(JSONObj.GetValue<string>('accessToken', ''));
-      ATask.FCloudTaskData.RefreshToken := DecryptCredential(JSONObj.GetValue<string>('refreshToken', ''));
+      ATask.FCloudTaskData.AccessToken := LoadCredentialRef(JSONObj, 'accessTokenRef');
+      ATask.FCloudTaskData.RefreshToken := LoadCredentialRef(JSONObj, 'refreshTokenRef');
     end
     else
     begin
-      ATask.FCloudTaskData.AccessToken := JSONObj.GetValue<string>('accessToken', '');
-      ATask.FCloudTaskData.RefreshToken := JSONObj.GetValue<string>('refreshToken', '');
+      // One-time migration of legacy in-DB credentials. Failures propagate.
+      ATask.FCloudTaskData.AccessToken := MigrateLegacyCredential(JSONObj,
+        'accessToken', TTaskManager.BuildCloudSecretName(SecretTaskID, 'accessToken'));
+      ATask.FCloudTaskData.RefreshToken := MigrateLegacyCredential(JSONObj,
+        'refreshToken', TTaskManager.BuildCloudSecretName(SecretTaskID, 'refreshToken'));
     end;
     ATask.FCloudTaskData.TokenExpiresAt := JSONObj.GetValue<Double>('tokenExpiresAt', 0);
 
     ATask.FCloudTaskData.S3AccessKey := JSONObj.GetValue<string>('s3AccessKey', '');
-    if IsEncrypted then
-      ATask.FCloudTaskData.S3SecretKey := DecryptCredential(JSONObj.GetValue<string>('s3SecretKey', ''))
+    if SecretStoreVersion >= 2 then
+      ATask.FCloudTaskData.S3SecretKey := LoadCredentialRef(JSONObj, 's3SecretKeyRef')
     else
-      ATask.FCloudTaskData.S3SecretKey := JSONObj.GetValue<string>('s3SecretKey', '');
+      ATask.FCloudTaskData.S3SecretKey := MigrateLegacyCredential(JSONObj,
+        's3SecretKey', TTaskManager.BuildCloudSecretName(SecretTaskID, 's3SecretKey'));
     ATask.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
     ATask.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
 
     ATask.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
     ATask.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
 
-    if IsEncrypted then
-      ATask.FCloudTaskData.GoogleDriveClientSecret := DecryptCredential(
-        JSONObj.GetValue<string>('googleDriveClientSecret',
-          JSONObj.GetValue<string>('clientSecret', '')))
+    if SecretStoreVersion >= 2 then
+      ATask.FCloudTaskData.GoogleDriveClientSecret :=
+        LoadCredentialRef(JSONObj, 'googleDriveClientSecretRef')
     else
-      ATask.FCloudTaskData.GoogleDriveClientSecret := JSONObj.GetValue<string>(
-        'googleDriveClientSecret', JSONObj.GetValue<string>('clientSecret', ''));
+      ATask.FCloudTaskData.GoogleDriveClientSecret := MigrateLegacyCredential(
+        JSONObj, 'googleDriveClientSecret',
+        TTaskManager.BuildCloudSecretName(SecretTaskID, 'googleDriveClientSecret'));
     ATask.FCloudTaskData.GoogleDriveRedirectUri := JSONObj.GetValue<string>('googleDriveRedirectUri', 'http://localhost');
 
     ATask.FCloudTaskData.BaiduPanAppKey := JSONObj.GetValue<string>('baiduPanAppKey', '');
-    if IsEncrypted then
-      ATask.FCloudTaskData.BaiduPanSecretKey := DecryptCredential(JSONObj.GetValue<string>('baiduPanSecretKey', ''))
+    if SecretStoreVersion >= 2 then
+      ATask.FCloudTaskData.BaiduPanSecretKey :=
+        LoadCredentialRef(JSONObj, 'baiduPanSecretKeyRef')
     else
-      ATask.FCloudTaskData.BaiduPanSecretKey := JSONObj.GetValue<string>('baiduPanSecretKey', '');
+      ATask.FCloudTaskData.BaiduPanSecretKey := MigrateLegacyCredential(
+        JSONObj, 'baiduPanSecretKey',
+        TTaskManager.BuildCloudSecretName(SecretTaskID, 'baiduPanSecretKey'));
     ATask.FCloudTaskData.BaiduPanRemotePath := JSONObj.GetValue<string>('baiduPanRemotePath', '');
 
     if RemoteRoot <> '' then
@@ -4497,7 +4692,6 @@ begin
   TaskS3Region := Task.CloudTaskData.S3Region;
   TaskConflictStrategy := Task.CloudTaskData.ConflictStrategy;
 
-
   TThread.CreateAnonymousThread(
     procedure
     var
@@ -4594,12 +4788,12 @@ begin
                 ConflictInfo: TConflictInfo;
                 Resolution: TConflictResolution;
                 UserApplyToAll: Boolean;
-                DialogResult: Boolean;
+                Decided: Boolean;
               begin
                 Result := scrSkip;
                 UserApplyToAll := False;
 
-                // 构建 UI 冲突信息
+                // 构建冲突信息（不弹窗；Headless Agent 不得被模态框阻塞）
                 ConflictInfo.SourcePath := AConflict.LocalPath;
                 ConflictInfo.TargetPath := AConflict.RemoteKey;
                 ConflictInfo.SourceSize := AConflict.LocalSize;
@@ -4607,14 +4801,12 @@ begin
                 ConflictInfo.SourceTime := AConflict.LocalModified;
                 ConflictInfo.TargetTime := AConflict.RemoteModified;
 
-                // 同步到主线程显示对话框
-                TThread.Synchronize(nil,
-                  procedure
-                  begin
-                    DialogResult := ShowConflictResolveDialog(ConflictInfo, Resolution, UserApplyToAll);
-                  end);
+                // UI / IPC subscribers decide asynchronously. With no
+                // subscriber the conflict is queued and this item is skipped.
+                Decided := HandleCloudConflict(TaskID, ConflictInfo,
+                  Resolution, UserApplyToAll);
 
-                if DialogResult then
+                if Decided then
                 begin
                   AApplyToAll := UserApplyToAll;
                   case Resolution of

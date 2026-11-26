@@ -21,12 +21,16 @@ function ResolveOptionalPathFromRoot(const APath: string;
 function GetManagedSyncthingConfigPath(
   const AAutoInitialize: Boolean = True): string;
 function GetStandardSyncthingConfigDirs: TArray<string>;
+// WO-002 R6: the agent single-instance mutex must be scoped to one data root.
+function BuildAgentMutexName(const ADataRoot: string): string;
+
 procedure MoveFileToDataDirectory(const ASourcePath, ATargetPath: string);
 
 implementation
 
 uses
-  DeepBase.Manager;
+  DeepBase.Manager,
+  DeepBase.Crypto.Hash;
 
 function NormalizeDirectoryPath(const APath: string): string;
 begin
@@ -35,6 +39,31 @@ begin
     Exit('');
 
   Result := IncludeTrailingPathDelimiter(TPath.GetFullPath(Value));
+end;
+
+function BuildAgentMutexName(const ADataRoot: string): string;
+var
+  NormalizedRoot: string;
+  Hash: string;
+begin
+  if Trim(ADataRoot) = '' then
+    raise Exception.Create('Agent mutex data root is empty');
+
+  try
+    NormalizedRoot := TPath.GetFullPath(ADataRoot).ToLowerInvariant;
+  except
+    on E: Exception do
+      raise Exception.CreateFmt('Cannot normalize agent mutex data root: %s',
+        [E.Message]);
+  end;
+
+  if NormalizedRoot = '' then
+    raise Exception.Create('Agent mutex data root normalized to empty');
+
+  Hash := THashUtils.SHA256(NormalizedRoot);
+  if Length(Hash) < 16 then
+    raise Exception.Create('Agent mutex hash is too short');
+  Result := 'DeepSync_Agent_Mutex_' + Copy(Hash, 1, 16);
 end;
 
 function TryGetDeepBaseRootPath(out ARootPath: string;

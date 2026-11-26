@@ -14,7 +14,6 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Net.HttpClient,
   System.Net.URLClient, System.NetEncoding, System.Generics.Collections,
   System.Hash, System.DateUtils, Xml.XMLIntf, Xml.XMLDoc, Winapi.Windows,
-  DeepBase.Crypto.AES, DeepBase.Crypto.Hash, DeepBase.Crypto.Encoding, DeepBase.Crypto.Random, DeepBase.Config,
   uCloudStorageInterface, uLogger;
 
 type
@@ -33,18 +32,15 @@ type
   private
     FProvider: TS3Provider;
     FAccessKeyId: string;
-    FSecretAccessKeyEnc: TBytes;
+    FSecretName: string;
     FEndpoint: string;
     FRegion: string;
     FUseSSL: Boolean;
     FUsePathStyle: Boolean;
     FSignatureVersion: Integer;
-    FUsePortableEncryption: Boolean;
-    FEncryptionKey: string;
 
     function GetSecretAccessKey: string;
     procedure SetSecretAccessKey(const Value: string);
-    function GetEncryptionKey: string;
   public
     constructor Create; reintroduce;
     
@@ -58,8 +54,6 @@ type
     property UseSSL: Boolean read FUseSSL write FUseSSL;
     property UsePathStyle: Boolean read FUsePathStyle write FUsePathStyle;
     property SignatureVersion: Integer read FSignatureVersion write FSignatureVersion;
-    property UsePortableEncryption: Boolean read FUsePortableEncryption write FUsePortableEncryption;
-    property EncryptionKey: string read GetEncryptionKey write FEncryptionKey;
   end;
 
   /// <summary>S3 客户端</summary>
@@ -152,7 +146,7 @@ implementation
 
 uses
   System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults,
-  DeepBase.Security;
+  DeepBase.Manager, DeepBase.Security;
 
 const
   AWS_ALGORITHM = 'AWS4-HMAC-SHA256';
@@ -201,61 +195,6 @@ begin
   end;
 end;
 
-{ AES-256 portable encryption helpers using DeepBase.Crypto }
-
-function AesEncryptString(const APlaintext, AKey: string): TBytes;
-var
-  AES: TAESCrypto;
-  KeyBytes, IV: TBytes;
-  Encrypted: TBytes;
-begin
-  SetLength(Result, 0);
-  if APlaintext.IsEmpty or AKey.IsEmpty then Exit;
-  
-  AES := TAESCrypto.Create(aes256, aesCBC);
-  try
-    KeyBytes := THashSHA2.GetHashBytes(AKey, THashSHA2.TSHA2Version.SHA256);
-    AES.SetKey(KeyBytes);
-    AES.GenerateIV;
-    IV := AES.IV;
-    
-    Encrypted := AES.Encrypt(TEncoding.UTF8.GetBytes(APlaintext));
-    
-    SetLength(Result, 16 + Length(Encrypted));
-    Move(IV[0], Result[0], 16);
-    Move(Encrypted[0], Result[16], Length(Encrypted));
-  finally
-    AES.Free;
-  end;
-end;
-
-function AesDecryptString(const ACiphertext: TBytes; const AKey: string): string;
-var
-  AES: TAESCrypto;
-  KeyBytes, IV, Encrypted, Decrypted: TBytes;
-begin
-  Result := '';
-  if Length(ACiphertext) < 17 then Exit;
-  
-  AES := TAESCrypto.Create(aes256, aesCBC);
-  try
-    KeyBytes := THashSHA2.GetHashBytes(AKey, THashSHA2.TSHA2Version.SHA256);
-    AES.SetKey(KeyBytes);
-    
-    SetLength(IV, 16);
-    Move(ACiphertext[0], IV[0], 16);
-    AES.SetIV(IV);
-    
-    SetLength(Encrypted, Length(ACiphertext) - 16);
-    Move(ACiphertext[16], Encrypted[0], Length(Encrypted));
-    
-    Decrypted := AES.Decrypt(Encrypted);
-    Result := TEncoding.UTF8.GetString(Decrypted);
-  finally
-    AES.Free;
-  end;
-end;
-
 { TS3Config }
 
 constructor TS3Config.Create;
@@ -263,21 +202,19 @@ begin
   inherited Create(cstS3);
   FProvider := s3pAWS;
   FAccessKeyId := '';
-  SetLength(FSecretAccessKeyEnc, 0);
+  FSecretName := '';
   FEndpoint := '';
   FRegion := 'us-east-1';
   FUseSSL := True;
   FUsePathStyle := False;
   FSignatureVersion := 4;
-  FUsePortableEncryption := False;
-  FEncryptionKey := '';
 end;
 
 class function TS3Config.CreateForProvider(AProvider: TS3Provider; const ARegion: string): TS3Config;
 begin
   Result := TS3Config.Create;
   Result.Provider := AProvider;
-  
+
   case AProvider of
     s3pAWS:
       begin
@@ -302,7 +239,8 @@ begin
         Result.Region := 'us-east-1';
         Result.Endpoint := 'localhost:9000';
         Result.UsePathStyle := True;
-        Result.UseSSL := False;
+        // WO-002 R2: HTTPS is the default; HTTP needs an explicit opt-in.
+        Result.UseSSL := True;
       end;
     s3pHuaweiOBS:
       begin
@@ -313,48 +251,47 @@ begin
   end;
 end;
 
-function TS3Config.GetEncryptionKey: string;
-begin
-  if FEncryptionKey.IsEmpty then
-    FEncryptionKey := GetConfig('S3.EncryptionKey', '');
-  Result := FEncryptionKey;
-end;
-
 function TS3Config.GetSecretAccessKey: string;
 var
-  Key: string;
+  UB: TDeepBaseManager;
 begin
   Result := '';
-  if Length(FSecretAccessKeyEnc) = 0 then Exit;
-  
-  if FUsePortableEncryption then
-  begin
-    Key := EncryptionKey;
-    if Key.IsEmpty then
-      raise ECloudStorageException.Create('NO_KEY', 'AES encryption key not configured');
-    Result := AesDecryptString(FSecretAccessKeyEnc, Key);
-  end
-  else
-    Result := UnprotectStringDpapi(FSecretAccessKeyEnc);
+  if FSecretName = '' then
+    Exit;
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise ECloudStorageException.Create('NO_SECURE_STORE',
+      'DeepBase.Security is unavailable; refusing to read S3 secret key');
+  Result := DeepBase.Security.LoadSecret(FSecretName);
 end;
 
 procedure TS3Config.SetSecretAccessKey(const Value: string);
 var
-  Key: string;
+  UB: TDeepBaseManager;
 begin
-  if FUsePortableEncryption then
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise ECloudStorageException.Create('NO_SECURE_STORE',
+      'DeepBase.Security is unavailable; refusing to persist S3 secret key');
+
+  if Value = '' then
   begin
-    Key := EncryptionKey;
-    if Key.IsEmpty then
-    begin
-      Key := TGUID.NewGuid.ToString;
-      SetConfig('S3.EncryptionKey', Key);
-      FEncryptionKey := Key;
-    end;
-    FSecretAccessKeyEnc := AesEncryptString(Value, Key);
-  end
-  else
-    FSecretAccessKeyEnc := ProtectStringDpapi(Value);
+    if FSecretName <> '' then
+      UB.Security.DeleteSecret(FSecretName);
+    FSecretName := '';
+    Exit;
+  end;
+
+  if FSecretName = '' then
+    // DeepBase.Security 的密钥名只接受字母/数字/下划线/连字符/点，GUID 的
+    // { } 会触发 EArgumentException('Invalid secret name format')，必须剥掉。
+    FSecretName := 'DeepSync.S3.' +
+      TGUID.NewGuid.ToString.Trim(['{', '}']);
+  DeepBase.Security.SaveSecret(FSecretName, Value,
+    'DeepSync S3 secret access key');
+  if DeepBase.Security.LoadSecret(FSecretName) <> Value then
+    raise ECloudStorageException.Create('SECRET_VERIFY_FAILED',
+      'DeepBase.Security secret verification failed');
 end;
 
 { TS3Client }

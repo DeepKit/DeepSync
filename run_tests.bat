@@ -69,7 +69,7 @@ REM Unit paths must mirror DeepSync.dproj's DCC_UnitSearchPath. They used to omi
 REM DeepBase\FMX (plus the prebuilt dcu64/dcp64 dirs), so any test unit that touched a
 REM DeepBase.FMX.* helper died with F2613 even though the app build found it. VCL is
 REM deliberately absent: this is an FMX project (00.quickstart section 3).
-set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence;%DEEPBASE_ROOT%\FMX;%DEEPBASE_ROOT%\TestResults\dcu64;%DEEPBASE_ROOT%\TestResults\dcp64
+set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\agents;%ROOT%\src\frames;%ROOT%\src\forms;%DEEPBASE_ROOT%\Core;%DEEPBASE_ROOT%\Features;%DEEPBASE_ROOT%\Persistence;%DEEPBASE_ROOT%\FMX;%DEEPBASE_ROOT%\TestResults\dcu64;%DEEPBASE_ROOT%\TestResults\dcp64
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
@@ -77,64 +77,55 @@ echo Building DeepSyncTests...
 dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%OUT_DIR%" -N0"%OUT_DIR%" -DDEBUG "%TESTS_DIR%\DeepSyncTests.dpr"
 
 if %ERRORLEVEL% NEQ 0 (
-    echo.
-    echo TEST BUILD FAILED
-    goto :end
-)
-
-echo.
-echo ========================================
-echo Core fixtures: everything except the environment-dependent categories.
-echo.
-echo NOTE: do NOT reintroduce a fixture-name allow-list (-r:) here. The previous
-echo one listed 20 names of which 8 no longer exist (TestStress/TestCompatibility/
-echo TestCloudStorage were split into sub-fixtures) while silently skipping 41
-echo registered fixtures -- including TestScanCli (the spec contract tests) and
-echo TestQuickShareManager. New fixtures must be picked up automatically, so gate
-echo by category (-e:) instead of by hand-maintained fixture names.
-echo ========================================
-
-set "RUN_ARGS=-e:Subprocess,CrossProcess,SlowIntegration -b -cm:quiet -exit:Continue"
-REM DUnitX accepts only "--xmlfile:" or "-xml:" (single-dash "-xmlfile:" is rejected).
-if not "%~1"=="" set "RUN_ARGS=%RUN_ARGS% -xml:%~f1"
-
-REM DS-006: neither the DUnitX exit code nor its console summary proves that this run
-REM actually finished -- when the runner hangs and gets killed externally, no summary is
-REM ever printed and the exit code may not be 0 either. The only reliable evidence is the
-REM "=== TESTING ENDS:" line in av_crash_log.txt. That log is append-only, so take a
-REM snapshot first as an interval boundary and validate only the newly appended tail
-REM afterwards (otherwise a previous run's ENDS line would pass a hung run too).
-set "CRASH_LOG=%OUT_DIR%\av_crash_log.txt"
-set "CRASH_PREV=%OUT_DIR%\av_crash_log.prev.txt"
-set "CONSOLE_LOG=%OUT_DIR%\_test_console.log"
-if exist "%CRASH_LOG%" copy /y "%CRASH_LOG%" "%CRASH_PREV%" >nul
-
-cd /d "%OUT_DIR%"
-.\DeepSyncTests.exe %RUN_ARGS% > "%CONSOLE_LOG%" 2>&1
-set "TEST_EXIT=%ERRORLEVEL%"
-type "%CONSOLE_LOG%"
-
-echo.
-echo ========================================
-echo Integrity check (WO-20260924-DeepSync-OPT-001 / DS-006)...
-python -X utf8 "%~dp0scripts\check_test_integrity.py" "%CRASH_LOG%" "%CRASH_PREV%" "%CONSOLE_LOG%"
-if errorlevel 1 (
-    echo.
-    echo TEST GATE FAILED - see the integrity check above. ^(exit=%TEST_EXIT%^)
-    REM An explicit exit /b is required: the echo above resets errorlevel to 0,
-    REM which would hand CI a false green.
-    endlocal
+    echo ========================================
+    echo [TEST] FATAL: DeepSyncTests compile failed - refusing to run stale binaries.
+    echo ========================================
     exit /b 1
 )
-if %TEST_EXIT% NEQ 0 echo [TEST] WARN: DeepSyncTests.exe exited with %TEST_EXIT% ^(integrity check passed^)
+
+echo WO-002 R6 gate: Fast fixtures, then full TestAgentIPC.
+echo Both phases must finish with 0 failed / 0 errored and a valid
+echo "=== TESTING ENDS:" sentinel in the newly appended crash log.
+echo ========================================
+
+call :run_phase Fast "-e:Subprocess,CrossProcess,SlowIntegration -b -cm:quiet -exit:Continue"
+if errorlevel 1 goto :end_fail
+
+call :run_phase AgentIPC "-i:Subprocess -b -cm:quiet -exit:Continue"
+if errorlevel 1 goto :end_fail
 
 echo.
-echo ========================================
-echo To run slow integration tests separately:
-echo   DeepSyncTests.exe -i:Subprocess -b -cm:quiet -exit:Continue
-echo   DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
-echo   DeepSyncTests.exe -i:SlowIntegration -b -cm:quiet -exit:Continue
-echo ========================================
+echo [TEST] Both gate phases passed.
+goto :end
+
+:run_phase
+set "PHASE=%~1"
+set "PHASE_ARGS=%~2"
+set "CRASH_LOG=%OUT_DIR%\av_crash_log.txt"
+set "CRASH_PREV=%OUT_DIR%\av_crash_log.%PHASE%.prev.txt"
+set "CONSOLE_LOG=%OUT_DIR%\_test_console_%PHASE%.log"
+set "XML_LOG=%OUT_DIR%\dunitx-%PHASE%.xml"
+if exist "%CRASH_LOG%" copy /y "%CRASH_LOG%" "%CRASH_PREV%" >nul
+cd /d "%OUT_DIR%"
+.\DeepSyncTests.exe %PHASE_ARGS% -xml:"%XML_LOG%" > "%CONSOLE_LOG%" 2>&1
+set "TEST_EXIT=%ERRORLEVEL%"
+type "%CONSOLE_LOG%"
+echo.
+echo Integrity check [%PHASE%]...
+python -X utf8 "%~dp0scripts\check_test_integrity.py" "%CRASH_LOG%" "%CRASH_PREV%" "%CONSOLE_LOG%"
+if errorlevel 1 (
+    echo TEST GATE FAILED INTEGRITY [%PHASE%] ^(exit=%TEST_EXIT%^)
+    exit /b 1
+)
+if %TEST_EXIT% NEQ 0 (
+    echo TEST GATE FAILED EXIT [%PHASE%]: %TEST_EXIT%
+    exit /b 1
+)
+exit /b 0
+
+:end_fail
+endlocal
+exit /b 1
 
 :end
 endlocal

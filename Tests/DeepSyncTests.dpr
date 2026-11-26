@@ -22,6 +22,7 @@ uses
   // FireDAC console mode - prevents VCL dialog popups in console test runner
   FireDAC.ConsoleUI.Wait,
   DeepBase.AIErrorHandler.Bootstrap,
+  DeepBase.Persistence.Manager.FireDAC,
   TestStoragePaths in 'TestStoragePaths.pas',
   TestImeGuard in 'TestImeGuard.pas',
   TestNamedPipeJsonTransport in 'TestNamedPipeJsonTransport.pas',

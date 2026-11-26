@@ -13,6 +13,10 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections,
   uCloudStorageInterface, uS3Client;
 
+const
+  // WO-002 R2: MinIO must not silently fall back to plaintext HTTP.
+  MINIO_DEFAULT_USE_SSL = True;
+
 type
   /// <summary>云存储工厂</summary>
   TCloudStorageFactory = class
@@ -36,8 +40,8 @@ type
     class function CreateTencentCOS(const AAccessKey, ASecretKey, ARegion: string): ICloudStorage;
     
     /// <summary>创建 MinIO 客户端</summary>
-    class function CreateMinIO(const AAccessKey, ASecretKey, AEndpoint: string; 
-      AUseSSL: Boolean = False): ICloudStorage;
+    class function CreateMinIO(const AAccessKey, ASecretKey, AEndpoint: string;
+      AUseSSL: Boolean = MINIO_DEFAULT_USE_SSL): ICloudStorage;
     
     /// <summary>创建华为云 OBS 客户端</summary>
     class function CreateHuaweiOBS(const AAccessKey, ASecretKey, ARegion: string): ICloudStorage;

@@ -9,20 +9,9 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Controls.Presentation, FMX.Effects,
-  uAppTheme;
+  uAppTheme, uTaskContracts;
 
 type
-  TConflictResolution = (crKeepSource, crKeepTarget, crKeepBoth, crSkip);
-  
-  TConflictInfo = record
-    SourcePath: string;
-    TargetPath: string;
-    SourceSize: Int64;
-    TargetSize: Int64;
-    SourceTime: TDateTime;
-    TargetTime: TDateTime;
-  end;
-
   TConflictResolveForm = class(TForm)
   private
     FConflictInfo: TConflictInfo;

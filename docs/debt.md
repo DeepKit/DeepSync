@@ -7,7 +7,7 @@
 
 来源：`.tmp/fixrun/full2.xml`（`Tests Found : 493` / `Tests Passed : 485` / `Tests Failed : 4`）。
 
-### A. Agent IPC 4 条：`[agent pipe did not become ready]` — 已定位为环境缺陷，非代码缺陷
+### A. Agent IPC 4 条：`[agent pipe did not become ready]` — 已由 WO-002 R6 关闭（2026-11-27）
 
 - `TestAgentIPC.TTestAgentIPC.AgentRespondsToPingInfoAndStop`
 - `TestAgentIPC.TTestAgentIPC.AgentSupportsLocalTaskWriteCommands`
@@ -27,12 +27,13 @@
 管道无监听者——三者互证。停止该孤儿进程后 13/13 全部通过
 （`.tmp/fixrun/ipc2.xml`）。处置记录见 `.tmp/stale_agent_stop_*.txt`。
 
-**待办（测试自身缺陷，未修）**：
-1. `WaitForEndpointReady`（`Tests/TestAgentIPC.pas:257`）只报告"管道没就绪"，
-   不区分子进程是否已退出。应在子进程退出时立即失败并带上子进程的 stdout/stderr，
-   否则每次残留 Agent 都表现为 10s 无信息超时。
-2. 单实例互斥体名应带构建/实例标识（或测试用独立名），使测试 Agent 与用户/CI 环境
-   残留的 Agent 互不阻塞。
+**关闭记录（WO-002 R6）**：互斥体已改为按数据目录哈希派生的
+`DeepSync_Agent_Mutex_<Hash>`（实现见 `src/core/uStoragePaths.pas:BuildAgentMutexName`
+与 `DeepSync.Agent.dpr:TryAcquireSingleInstance`），残留 Agent 只阻塞同数据目录的
+实例；`Tests/TestAgentIPC.pas` 的 `WaitForEndpointReady` 已补充子进程提前退出检测。
+`run_tests.bat` 已把 `TestAgentIPC` 全量恢复为必跑门禁阶段。
+证据见 `.tmp/wo-v2-002/run_tests_final.log` 与
+`docs/WO-20261125-DeepSync-V2-002-开发甲-完工报告.md`。
 
 ### B. ScreenShare 桥接用例：并非"批次争用"，独立批次同样失败（未修）
 
@@ -162,4 +163,12 @@ dproj 搜索路径改序 hunk 已验证并暂存（`git diff --cached` 仅 1 hun
 - **顺带记录**：`TRegistry.GetValueNames`（Delphi 13.1，本机实测）枚举长值名（≥69 字符的
   `0804:{CLSID}{CLSID}`）会静默漏项，同键 .NET/reg query 可见全部值——读该键必须走
   WinAPI 直接枚举（`uImeGuard.pas` 已是此写法）。
+
+## 2026-10-31 `TestSyncthingManagement` 集成测试等待无超时（范围外，未修）
+
+来源：`docs/WO-20261031-DeepSync-IME-GUARD-开发甲-请求审核报告.md` §6.5。该测试拉起真实
+syncthing 等 REST API 就绪，等待**无超时兜底**；环境异常时无限挂起，看门狗按设计终止 runner
+（无 TESTING ENDS → 完整性检查正确拒绝放行），表现为全量门禁偶发整轮挂死（10-31 当日 4 轮中 2 挂 2 过，
+清孤儿 syncthing 后复绿）。与本日两工单改动零接触。**待办**：为该等待补超时（一个独立小改动，
+顺带审视同族集成测试的等待模式）。
 

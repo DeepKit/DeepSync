@@ -21,6 +21,9 @@ type
 
     [Test, Category('Subprocess')]
     procedure AgentSupportsCloudTaskWriteCommands;
+
+    [Test, Category('Subprocess')]
+    procedure SpawnedProcess_EarlyExit_IsDetected;
   end;
 
 implementation
@@ -815,6 +818,33 @@ begin
     CloseChildProcess(ProcessRef);
     if TDirectory.Exists(TempRoot) then
       TDirectory.Delete(TempRoot, True);
+  end;
+end;
+
+procedure TTestAgentIPC.SpawnedProcess_EarlyExit_IsDetected;
+var
+  StartupInfo: TStartupInfo;
+  ProcessInfo: TProcessInformation;
+  CommandLine: string;
+  ExitCode: Cardinal;
+begin
+  FillChar(StartupInfo, SizeOf(StartupInfo), 0);
+  StartupInfo.cb := SizeOf(StartupInfo);
+  FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
+  CommandLine := 'cmd.exe /c exit /b 7';
+  UniqueString(CommandLine);
+  Assert.IsTrue(CreateProcess(nil, PChar(CommandLine), nil, nil, False,
+    CREATE_NO_WINDOW, nil, nil, StartupInfo, ProcessInfo),
+    'Child process should start');
+  try
+    Assert.IsTrue(WaitForSingleObject(ProcessInfo.hProcess, 5000) = WAIT_OBJECT_0,
+      'Child process should exit');
+    Assert.IsTrue(TOmniAgentSupervisor.HasProcessExitedEarly(
+      ProcessInfo.hProcess, ExitCode), 'Early exit must be detected');
+    Assert.AreEqual(7, Integer(ExitCode), 'Exit code should be propagated');
+  finally
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
   end;
 end;
 

@@ -29,6 +29,13 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    {$IFDEF MSWINDOWS}
+    // WO-002 R1: build / release the explicit DACL attached to CreateNamedPipe.
+    // Both methods fail closed; a NULL DACL is never returned.
+    class function CreatePipeSecurityDescriptor: PSECURITY_DESCRIPTOR; static;
+    class procedure DestroyPipeSecurityDescriptor(
+      ASecurityDescriptor: PSECURITY_DESCRIPTOR); static;
+    {$ENDIF}
     property PipeName: string read FPipeName;
   end;
 
@@ -42,6 +49,9 @@ implementation
 
 uses
   System.JSON,
+  Winapi.AccCtrl,
+  Winapi.AclAPI,
+  uLogger,
   uOmniIPC;
 
 {$IFNDEF MSWINDOWS}
@@ -83,6 +93,152 @@ begin
 end;
 
 {$ELSE}
+
+type
+  PTokenUserRec = ^TOKEN_USER;
+
+function AllocateWellKnownSid(const ASidText: string): PSID;
+begin
+  Result := nil;
+  if not ConvertStringSidToSidW(PWideChar(ASidText), Result) then
+    RaiseLastOSError;
+end;
+
+class function TNamedPipeJsonServer.CreatePipeSecurityDescriptor: PSECURITY_DESCRIPTOR;
+var
+  Token: THandle;
+  Needed: Cardinal;
+  TokenUserBuf: Pointer;
+  SystemSid: PSID;
+  AdminSid: PSID;
+  Entries: array[0..2] of EXPLICIT_ACCESS_W;
+  NewAcl: PACL;
+  Status: DWORD;
+  DaclPresent: BOOL;
+  DaclDefaulted: BOOL;
+  Dacl: PACL;
+begin
+  TokenUserBuf := nil;
+  SystemSid := nil;
+  AdminSid := nil;
+  NewAcl := nil;
+  Result := nil;
+  try
+    // Fail closed: if the current user SID or the explicit ACL cannot be
+    // built, raise instead of handing CreateNamedPipe a NULL DACL.
+    if not OpenProcessToken(GetCurrentProcess, TOKEN_QUERY, Token) then
+      RaiseLastOSError;
+    try
+      Needed := 0;
+      GetTokenInformation(Token, TokenUser, nil, 0, Needed);
+      if Needed = 0 then
+        RaiseLastOSError;
+      GetMem(TokenUserBuf, Needed);
+      if not GetTokenInformation(Token, TokenUser, TokenUserBuf, Needed, Needed) then
+        RaiseLastOSError;
+    finally
+      CloseHandle(Token);
+    end;
+
+    // SY / BA are future service-mode compatibility only. WD (Everyone) and
+    // the Users group are deliberately absent.
+    SystemSid := AllocateWellKnownSid('S-1-5-18');
+    AdminSid := AllocateWellKnownSid('S-1-5-32-544');
+
+    FillChar(Entries, SizeOf(Entries), 0);
+    Entries[0].grfAccessPermissions := GENERIC_ALL;
+    Entries[0].grfAccessMode := GRANT_ACCESS;
+    Entries[0].grfInheritance := NO_INHERITANCE;
+    Entries[0].Trustee.TrusteeForm := TRUSTEE_IS_SID;
+    Entries[0].Trustee.TrusteeType := TRUSTEE_IS_USER;
+    Entries[0].Trustee.ptstrName := PWChar(PTokenUserRec(TokenUserBuf)^.User.Sid);
+
+    Entries[1].grfAccessPermissions := GENERIC_ALL;
+    Entries[1].grfAccessMode := GRANT_ACCESS;
+    Entries[1].grfInheritance := NO_INHERITANCE;
+    Entries[1].Trustee.TrusteeForm := TRUSTEE_IS_SID;
+    Entries[1].Trustee.TrusteeType := TRUSTEE_IS_WELL_KNOWN_GROUP;
+    Entries[1].Trustee.ptstrName := PWChar(SystemSid);
+
+    Entries[2].grfAccessPermissions := GENERIC_ALL;
+    Entries[2].grfAccessMode := GRANT_ACCESS;
+    Entries[2].grfInheritance := NO_INHERITANCE;
+    Entries[2].Trustee.TrusteeForm := TRUSTEE_IS_SID;
+    Entries[2].Trustee.TrusteeType := TRUSTEE_IS_WELL_KNOWN_GROUP;
+    Entries[2].Trustee.ptstrName := PWChar(AdminSid);
+
+    Status := SetEntriesInAclW(Length(Entries), @Entries[0], nil, NewAcl);
+    if (Status <> ERROR_SUCCESS) or (NewAcl = nil) then
+      raise Exception.CreateFmt('SetEntriesInAclW failed with %d', [Status]);
+
+    Result := PSECURITY_DESCRIPTOR(LocalAlloc(LMEM_FIXED, SizeOf(SECURITY_DESCRIPTOR)));
+    if Result = nil then
+      RaiseLastOSError;
+    FillChar(Result^, SizeOf(SECURITY_DESCRIPTOR), 0);
+    if not InitializeSecurityDescriptor(Result, SECURITY_DESCRIPTOR_REVISION) then
+      RaiseLastOSError;
+    if not SetSecurityDescriptorDacl(Result, True, NewAcl, False) then
+      RaiseLastOSError;
+    NewAcl := nil; // the descriptor owns the ACL from here on
+
+    DaclPresent := False;
+    DaclDefaulted := False;
+    Dacl := nil;
+    if (not GetSecurityDescriptorDacl(Result, DaclPresent, Dacl, DaclDefaulted))
+      or (not DaclPresent) or (not Assigned(Dacl)) then
+      raise Exception.Create('Pipe security descriptor has no explicit DACL');
+  except
+    on E: Exception do
+    begin
+      Logger.LogError('NamedPipeSecurity',
+        'Failed to build explicit pipe DACL (fail-closed): ' + E.Message);
+      if Result <> nil then
+      begin
+        DaclPresent := False;
+        DaclDefaulted := False;
+        Dacl := nil;
+        if GetSecurityDescriptorDacl(Result, DaclPresent, Dacl, DaclDefaulted)
+          and Assigned(Dacl) then
+          LocalFree(HLOCAL(Dacl));
+        LocalFree(HLOCAL(Result));
+      end;
+      if NewAcl <> nil then
+        LocalFree(HLOCAL(NewAcl));
+      if SystemSid <> nil then
+        LocalFree(HLOCAL(SystemSid));
+      if AdminSid <> nil then
+        LocalFree(HLOCAL(AdminSid));
+      if TokenUserBuf <> nil then
+        FreeMem(TokenUserBuf);
+      raise;
+    end;
+  end;
+
+  if SystemSid <> nil then
+    LocalFree(HLOCAL(SystemSid));
+  if AdminSid <> nil then
+    LocalFree(HLOCAL(AdminSid));
+  if TokenUserBuf <> nil then
+    FreeMem(TokenUserBuf);
+end;
+
+class procedure TNamedPipeJsonServer.DestroyPipeSecurityDescriptor(
+  ASecurityDescriptor: PSECURITY_DESCRIPTOR);
+var
+  DaclPresent: BOOL;
+  DaclDefaulted: BOOL;
+  Dacl: PACL;
+begin
+  if ASecurityDescriptor = nil then
+    Exit;
+  DaclPresent := False;
+  DaclDefaulted := False;
+  Dacl := nil;
+  if GetSecurityDescriptorDacl(ASecurityDescriptor, DaclPresent, Dacl,
+    DaclDefaulted) and Assigned(Dacl) then
+    LocalFree(HLOCAL(Dacl));
+  LocalFree(HLOCAL(ASecurityDescriptor));
+end;
 
 type
   TPipeServerThread = class(TThread)
@@ -195,34 +351,35 @@ var
   Connected: Boolean;
   RequestJSON: string;
   ResponseJSON: string;
-  SecurityDescriptor: SECURITY_DESCRIPTOR;
+  SecurityDescriptor: PSECURITY_DESCRIPTOR;
   SecurityAttributes: SECURITY_ATTRIBUTES;
 begin
   while not IsStopping do
   begin
     try
-      FillChar(SecurityAttributes, SizeOf(SecurityAttributes), 0);
-      FillChar(SecurityDescriptor, SizeOf(SecurityDescriptor), 0);
-      if not InitializeSecurityDescriptor(@SecurityDescriptor, SECURITY_DESCRIPTOR_REVISION) then
-        RaiseLastOSError;
-      if not SetSecurityDescriptorDacl(@SecurityDescriptor, True, nil, False) then
-        RaiseLastOSError;
-      SecurityAttributes.nLength := SizeOf(SecurityAttributes);
-      SecurityAttributes.lpSecurityDescriptor := @SecurityDescriptor;
-      SecurityAttributes.bInheritHandle := False;
+      SecurityDescriptor := TNamedPipeJsonServer.CreatePipeSecurityDescriptor;
+      try
+        FillChar(SecurityAttributes, SizeOf(SecurityAttributes), 0);
+        SecurityAttributes.nLength := SizeOf(SecurityAttributes);
+        SecurityAttributes.lpSecurityDescriptor := SecurityDescriptor;
+        SecurityAttributes.bInheritHandle := False;
 
-      PipeHandle := CreateNamedPipe(
-        PChar(FPipeName),
-        PIPE_ACCESS_DUPLEX,
-        PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE or PIPE_WAIT,
-        1,
-        64 * 1024,
-        64 * 1024,
-        500,
-        @SecurityAttributes);
+        PipeHandle := CreateNamedPipe(
+          PChar(FPipeName),
+          PIPE_ACCESS_DUPLEX,
+          PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE or PIPE_WAIT,
+          1,
+          64 * 1024,
+          64 * 1024,
+          500,
+          @SecurityAttributes);
 
-      if PipeHandle = INVALID_HANDLE_VALUE then
-        RaiseLastOSError;
+        if PipeHandle = INVALID_HANDLE_VALUE then
+          RaiseLastOSError;
+      finally
+        // CreateNamedPipe copies the descriptor; it is safe to release now.
+        TNamedPipeJsonServer.DestroyPipeSecurityDescriptor(SecurityDescriptor);
+      end;
 
       try
         Connected := ConnectNamedPipe(PipeHandle, nil) or (GetLastError = ERROR_PIPE_CONNECTED);
@@ -251,8 +408,10 @@ begin
         CloseHandle(PipeHandle);
       end;
     except
-      on Exception do
+      on E: Exception do
       begin
+        if not IsStopping then
+          Logger.LogError('NamedPipeJsonTransport', E.Message);
         if IsStopping then
           Break;
         Sleep(25);
