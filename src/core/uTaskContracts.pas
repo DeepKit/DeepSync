@@ -97,6 +97,15 @@ type
     BaiduPanAppKey: string;
     BaiduPanSecretKey: string;
     BaiduPanRemotePath: string;
+    // WO-002 R2 返工：IPC/快照不再传明文密钥，改用"是否已存有密钥"标志。
+    // 编辑已有任务时 UI 据此允许密钥框留空（= 保持原密钥），提交时省略该键，
+    // Agent 侧 ParseCloudTaskData 见到键缺失就保留已存值，绝不用空串覆盖。
+    HasAccessToken: Boolean;
+    HasRefreshToken: Boolean;
+    HasS3AccessKey: Boolean;
+    HasS3SecretKey: Boolean;
+    HasGoogleDriveClientSecret: Boolean;
+    HasBaiduPanSecretKey: Boolean;
   end;
 
 implementation

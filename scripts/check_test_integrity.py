@@ -101,6 +101,12 @@ def main(argv):
     print("[TEST-INTEGRITY] av_crash_log ENDS: %d passed, %d failed, %d errored"
           % (log_passed, log_failed, log_errored))
 
+    # 0 passed 不是"全绿"，是"根本没跑"：过滤条件写错、用例被裁空、
+    # runner 起不来却照常打 ENDS 行，都会落到这里。必须先于 failed/errored 判断。
+    if log_passed <= 0:
+        return fail("本轮 ENDS 报 %d passed —— 一条用例都没跑，不能作为通过依据"
+                    % log_passed)
+
     # 第三项: 与控制台汇总对账。控制台文件缺失时只警告不阻断（
     # 重定向失败不该把一次真实的绿灯判成红灯）。
     if not os.path.isfile(console_log):

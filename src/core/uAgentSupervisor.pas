@@ -90,6 +90,12 @@ type
       "DB->TaskManager->Engine->Agent IPC" 最后一段 (REQ-003) }
     class procedure FillTaskFromJSON(ATask: TOmniTask; AItem: TJSONObject); static;
     class function BuildTaskListFromPayload(APayload: TJSONObject): TObjectList<TOmniTask>; static;
+    /// <summary>
+    /// 构造发给 Agent 的云任务 payload。凭据为空时省略对应键——Agent 侧以
+    /// "键缺失"表达"保持已存密钥"，发空串会把用户原密钥擦成空值。
+    /// </summary>
+    class function BuildCloudTaskPayload(const AData: TCloudTaskData;
+      const ATaskID: string = ''): TJSONObject; static;
     // WO-002 R6: detect a child that died before its IPC pipe came up.
     class function HasProcessExitedEarly(AProcessHandle: THandle;
       out AExitCode: Cardinal): Boolean; static;
@@ -205,8 +211,16 @@ begin
   Result.AddPair('deviceIds', DeviceIDs);
 end;
 
-function BuildCloudTaskPayload(const AData: TCloudTaskData;
-  const ATaskID: string = ''): TJSONObject;
+/// <summary>凭据为空就不发这个键：Agent 侧以"键缺失"表达"保持已存密钥"。</summary>
+procedure AddSecretIfPresent(ATarget: TJSONObject; const AName,
+  AValue: string);
+begin
+  if Trim(AValue) <> '' then
+    ATarget.AddPair(AName, AValue);
+end;
+
+class function TOmniAgentSupervisor.BuildCloudTaskPayload(
+  const AData: TCloudTaskData; const ATaskID: string): TJSONObject;
 begin
   Result := TJSONObject.Create;
   if ATaskID <> '' then
@@ -240,19 +254,22 @@ begin
   Result.AddPair('enabled', TJSONBool.Create(AData.Enabled));
   Result.AddPair('domainId', AData.DomainId);
   Result.AddPair('clientId', AData.ClientId);
-  Result.AddPair('accessToken', AData.AccessToken);
-  Result.AddPair('refreshToken', AData.RefreshToken);
+  // WO-002 R2 返工：空凭据一律省略键，绝不发 's3SecretKey': ''。
+  // Agent 侧 ParseCloudTaskData 见到键缺失就保留已存密钥；若发空串，
+  // 编辑一个只改了路径的任务就会把用户原密钥擦成空值。
+  AddSecretIfPresent(Result, 'accessToken', AData.AccessToken);
+  AddSecretIfPresent(Result, 'refreshToken', AData.RefreshToken);
   Result.AddPair('tokenExpiresAt', TJSONNumber.Create(AData.TokenExpiresAt));
-  Result.AddPair('s3AccessKey', AData.S3AccessKey);
-  Result.AddPair('s3SecretKey', AData.S3SecretKey);
+  AddSecretIfPresent(Result, 's3AccessKey', AData.S3AccessKey);
+  AddSecretIfPresent(Result, 's3SecretKey', AData.S3SecretKey);
   Result.AddPair('s3Endpoint', AData.S3Endpoint);
   Result.AddPair('s3Region', AData.S3Region);
   Result.AddPair('oneDriveClientId', AData.OneDriveClientId);
   Result.AddPair('oneDriveRedirectUri', AData.OneDriveRedirectUri);
-  Result.AddPair('googleDriveClientSecret', AData.GoogleDriveClientSecret);
+  AddSecretIfPresent(Result, 'googleDriveClientSecret', AData.GoogleDriveClientSecret);
   Result.AddPair('googleDriveRedirectUri', AData.GoogleDriveRedirectUri);
   Result.AddPair('baiduPanAppKey', AData.BaiduPanAppKey);
-  Result.AddPair('baiduPanSecretKey', AData.BaiduPanSecretKey);
+  AddSecretIfPresent(Result, 'baiduPanSecretKey', AData.BaiduPanSecretKey);
   Result.AddPair('baiduPanRemotePath', AData.BaiduPanRemotePath);
 end;
 
@@ -868,6 +885,14 @@ begin
         CloudData.BaiduPanAppKey := TOmniIPC.GetString(AItem, 'baiduPanAppKey', '');
         CloudData.BaiduPanSecretKey := TOmniIPC.GetString(AItem, 'baiduPanSecretKey', '');
         CloudData.BaiduPanRemotePath := TOmniIPC.GetString(AItem, 'baiduPanRemotePath', '');
+        // WO-002 R2 返工：payload 只带"是否已存有密钥"标志，明文不出 Agent。
+        CloudData.HasAccessToken := AItem.GetValue<Boolean>('hasAccessToken', False);
+        CloudData.HasRefreshToken := AItem.GetValue<Boolean>('hasRefreshToken', False);
+        CloudData.HasS3AccessKey := AItem.GetValue<Boolean>('hasS3AccessKey', False);
+        CloudData.HasS3SecretKey := AItem.GetValue<Boolean>('hasS3SecretKey', False);
+        CloudData.HasGoogleDriveClientSecret :=
+          AItem.GetValue<Boolean>('hasGoogleDriveClientSecret', False);
+        CloudData.HasBaiduPanSecretKey := AItem.GetValue<Boolean>('hasBaiduPanSecretKey', False);
         ATask.CloudTaskData := CloudData;
       end;
   end;

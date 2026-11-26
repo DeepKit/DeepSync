@@ -8,6 +8,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.Generics.Defaults, System.IOUtils,
   System.JSON, System.SyncObjs,
+  DeepBase.ManagedWorker,
   uTaskContracts, uSyncthingModels, uSyncthingAPI,
   uSyncthingProcess, uSyncEngine, uSyncDatabase, uCloudStorageInterface,
   uLogger;
@@ -130,7 +131,10 @@ type
     FSyncDatabase: TSyncDatabase;
     FSyncthingProcess: TSyncthingProcess;
     FSyncthingAPI: TSyncthingAPI;
-    FSyncthingWarmupThread: TThread;
+    // WO-002 R3 返工：暖机线程用 TManagedWorker 托管，取消 -> 有界等待 -> 释放
+    // （超时则 Evacuate）三步内聚，避免裸 TThread 的无界 WaitFor 把关闭流程
+    // 交给一次不可中断的 Syncthing HTTP 探测。
+    FSyncthingWarmupThread: TManagedWorker;
     // 开机三步编排线程（局域网 → Syncthing 远程 → 网盘）及其取消事件
     FStartAllTasksThread: TThread;
     FStartAllTasksCancel: TEvent;
@@ -186,8 +190,16 @@ type
     procedure LoadRemoteTasks;               // 从 Syncthing 配置/API 还原
     procedure LoadCloudTasks;                // 从 DataDB 加载
     procedure SaveCloudTasks;                // 持久化到 DataDB
-    function TryApplyCloudTaskPayloadJSON(ATask: TOmniTask; const APayloadJSON: string): Boolean;
+    // AMigrated = 本次解析把 legacy(v1) 明文凭据迁成了引用名，调用方据此回写库。
+    function TryApplyCloudTaskPayloadJSON(ATask: TOmniTask;
+      const APayloadJSON: string; out AMigrated: Boolean): Boolean;
     function BuildCloudTaskRecord(const ATask: TOmniTask): uSyncDatabase.TCloudTaskRecord;
+    /// <summary>
+    /// 更新任务时以库内已存凭据为基线：入参里为空的凭据字段一律视为"保持原值"。
+    /// 编辑路径收到的常常是脱敏后的 payload（凭据键缺失 -> 解析成空串），
+    /// 若直接落库就会把 s3SecretKeyRef 之类的引用抹成空串，任务下次加载就丢了密钥。
+    /// </summary>
+    function PreserveStoredSecrets(const AStored, AIncoming: TCloudTaskData): TCloudTaskData;
     function GenerateTaskID: string;
     procedure DoLog(const AMessage: string; ALevel: Integer = 0);
     procedure DoLogSync(const AMessage: string; ALevel: Integer);
@@ -231,6 +243,10 @@ type
     constructor Create(const ADataPath: string;
       ADeferSyncthingBootstrap: Boolean = False);
     destructor Destroy; override;
+    // WO-002 R3 返工：Delphi 的 destructor 即使 Exit 跳过 inherited，编译器仍会在
+    // 尾声调用 FreeInstance -> FreeMem(Self)。Destroy 里"编排线程还在跑就不释放"
+    // 的分支必须同时阻断 FreeMem，否则后台线程写回的就是已回收内存（UAF）。
+    procedure FreeInstance; override;
     // 由 Agent 的 QueueTaskManagerWarmup 在 spawn 之前调用：把"暖机已请求"这个
     // 事实立刻置位，编排线程才能覆盖"worker 还没被调度"的窗口（MASTER-006 §3）。
     // NOTE(WO-20261028-CRASH-013): 原本声明在 private 段，但 uAgentHost 需要从
@@ -299,6 +315,8 @@ type
     class function BuildCloudSecretName(const ATaskID,
       AField: string): string; static;
     class procedure StoreCloudSecret(const AName, APlainValue: string); static;
+    /// <summary>删除任务时连带清掉 DeepSync.CloudTask.&lt;id&gt;.* 的密钥行。</summary>
+    procedure DeleteCloudTaskSecrets(const ATaskID: string);
     class function LoadCloudSecret(const AName: string): string; static;
     class function StoreCloudCredential(const ATaskID, AField,
       APlainValue: string): string; static;
@@ -1053,11 +1071,9 @@ begin
   if Assigned(FSyncthingWarmupThread) then
   begin
     try
-      FSyncthingWarmupThread.Terminate;
-    except
-    end;
-    try
-      TThread.RemoveQueuedEvents(FSyncthingWarmupThread);
+      // Cancel = 置 CancelEvent + Terminate；工作体在入口与关键步之间检查
+      // CancelEvent，因此这里不需要（也不能）用无界 WaitFor 去等它。
+      FSyncthingWarmupThread.Cancel;
     except
     end;
     // 保留线程对象所有权到析构阶段，避免后台暖机线程仍访问 Self 时，
@@ -1232,38 +1248,43 @@ begin
 end;
 
 procedure TTaskManager.ReleaseSyncthingWarmupThread;
+const
+  // 暖机线程可能在一次 Syncthing HTTP 连接里（单次响应超时 30s）。给它的
+  // 关闭窗口与编排线程同一量级，超过就隔离，绝不无界等待。
+  WARMUP_RELEASE_TIMEOUT_MS = 20000;
 var
-  Thread: TThread;
+  Worker: TManagedWorker;
 begin
   // 锁内摘除对象：编排线程可能正在 IsWarmupInProgress 里读它，
   // 先摘再等再释放，避免它拿到已释放的线程对象。
   FSyncthingWarmupLock.Enter;
   try
-    Thread := FSyncthingWarmupThread;
+    Worker := FSyncthingWarmupThread;
     FSyncthingWarmupThread := nil;
   finally
     FSyncthingWarmupLock.Leave;
   end;
 
-  if not Assigned(Thread) then
+  if not Assigned(Worker) then
     Exit;
 
-  try
-    Thread.Terminate;
-  except
+  Worker.Cancel;
+  // 有界等待：暖机内部可能正卡在 Syncthing 的 HTTP 连接（单次响应超时 30s），
+  // 原来的无界 WaitFor 让 Destroy 完全受制于一个与关闭无关的网络探测。
+  if Worker.Wait(WARMUP_RELEASE_TIMEOUT_MS) then
+    FreeAndNil(Worker)
+  else
+  begin
+    // 唯一合法出口：交给 TManagedWorker 隔离区，由看护线程在其结束后回收。
+    // 本实例仍然存活（FreeInstance 会阻断 FreeMem），暖机线程访问 Self 不会 UAF。
+    try
+      UBLogger.Warn(Format('Syncthing warmup thread still running after %dms; ' +
+        'evacuating it instead of blocking shutdown', [WARMUP_RELEASE_TIMEOUT_MS]),
+        'DeepSync.TaskManager');
+    except
+    end;
+    Worker.Evacuate;
   end;
-
-  try
-    TThread.RemoveQueuedEvents(Thread);
-  except
-  end;
-
-  try
-    Thread.WaitFor;
-  except
-  end;
-
-  Thread.Free;
 end;
 
 procedure TTaskManager.NoteWarmupRequested;
@@ -1672,6 +1693,25 @@ begin
     DoLog(Format('Restored %d local task(s) from previous session', [RestoredCount]), 0);
 end;
 
+procedure TTaskManager.FreeInstance;
+begin
+  if FOrchestrationOutlivedShutdown then
+  begin
+    // 编排线程仍在访问本实例。这里刻意不调用 inherited（即不 FreeMem）：
+    // 实例与其共享状态保持有效，线程跑完后自然退出，进程退出时由 OS 回收。
+    // 若像原来那样只在 Destroy 里 Exit，编译器尾声照样 FreeMem(Self)，
+    // 后台线程随后的每一次字段访问都是 UAF。
+    try
+      UBLogger.Warn('FreeInstance: instance retained because the start-all ' +
+        'orchestration thread outlived shutdown; FreeMem suppressed to avoid ' +
+        'use-after-free (MASTER-006 §2)', 'DeepSync.TaskManager');
+    except
+    end;
+    Exit;
+  end;
+  inherited;
+end;
+
 destructor TTaskManager.Destroy;
 var
   CancelEvent: TEvent;
@@ -1706,6 +1746,8 @@ begin
     // 覆盖不了最坏情况（步内 HTTP 单次响应超时 30s，且可串多次）。
     // 取舍（方案 B）：整块跳过释放——连 inherited 一起跳过，让实例与共享状态继续
     // 有效，编排线程跑完后自然退出；代价是进程退出前这块内存不回收。
+    // 注意：光在这里 Exit 不够——destructor 尾声仍会 FreeInstance -> FreeMem(Self)，
+    // 所以内存回收的阻断由 FreeInstance 覆写承担（见 TTaskManager.FreeInstance）。
     // 一次性、有日志、仅"关闭恰好撞上在途编排"这一条路径，优于必然 UAF。
     if FOrchestrationOutlivedShutdown then
     begin
@@ -1957,9 +1999,14 @@ end;
 function TTaskManager.HandleCloudConflict(const ATaskID: string;
   const AConflict: TConflictInfo; out AResolution: TConflictResolution;
   out AApplyToAll: Boolean): Boolean;
+const
+  // 待决冲突队列的硬上限。数量级选 1000：一条冲突约 200 字节路径，1000 条
+  // 也就是几百 KB，足够覆盖一次大批量同步里人工介入前的积压。
+  MAX_PENDING_CONFLICTS = 1000;
 var
   Pending: TPendingTaskConflict;
   Handled: Boolean;
+  Evicted: Boolean;
 begin
   AResolution := crSkip;
   AApplyToAll := False;
@@ -1993,15 +2040,29 @@ begin
   Pending.TaskID := ATaskID;
   Pending.Info := AConflict;
   Pending.DetectedAt := Now;
+  Evicted := False;
   if Assigned(FPendingConflictsLock) then
     FPendingConflictsLock.Enter;
   try
     if Assigned(FPendingConflicts) then
+    begin
+      // WO-002 R4 返工：队列必须有界。无人值守的 Agent 上每条冲突都带两个路径
+      // 字符串，长时间运行会无限增长；超限淘汰最旧的一条，保证内存有界且最新
+      // 冲突仍然可见。
+      while FPendingConflicts.Count >= MAX_PENDING_CONFLICTS do
+      begin
+        FPendingConflicts.Delete(0);
+        Evicted := True;
+      end;
       FPendingConflicts.Add(Pending);
+    end;
   finally
     if Assigned(FPendingConflictsLock) then
       FPendingConflictsLock.Leave;
   end;
+  if Evicted then
+    DoLog(Format('Pending conflict queue is full (%d entries); oldest conflicts dropped',
+      [MAX_PENDING_CONFLICTS]), 1);
   DoLog(Format('Cloud conflict queued for task %s (%s vs %s); skipping item',
     [ATaskID, AConflict.SourcePath, AConflict.TargetPath]), 1);
 end;
@@ -2640,6 +2701,8 @@ var
   ConfiguredSyncthingConfigPath: string;
   ConfiguredSyncthingBaseURL: string;
   Coalesced: Boolean;
+  // 闭包可见的取消探针：匿名方法按引用捕获局部变量，Start 之前必已赋值。
+  WorkerRef: TManagedWorker;
 begin
   if FIsDestroying then
     Exit;
@@ -2683,7 +2746,8 @@ begin
 
   FSyncthingWarmupLock.Enter;
   try
-    FSyncthingWarmupThread := TThread.CreateAnonymousThread(
+    WorkerRef := nil;
+    FSyncthingWarmupThread := TManagedWorker.Create(
       procedure
       begin
         // 注意：本线程会经 EnsureSyncthingConnected -> TryAdoptRunningConfiguration ->
@@ -2693,6 +2757,11 @@ begin
         // （+5s exit 216）、没有就不崩"正是由此触发。修法见 docs/debt.md：
         // 在本线程入口 CoInitialize/出口 CoUninitialize，或改用非 COM 的 DOM vendor。
         try
+          // 协作取消入口检查：Cancel 置 CancelEvent 后，正在排队的暖机不再启动
+          // Syncthing、不再改任务集合。WorkerRef 在 Start 之前必定已赋值。
+          if Assigned(WorkerRef) and
+             (WorkerRef.CancelEvent.WaitFor(0) = wrSignaled) then
+            Exit;
           try
             if not FIsDestroying then
             begin
@@ -2738,8 +2807,8 @@ begin
             FSyncthingWarmupLock.Leave;
           end;
         end;
-      end);
-    FSyncthingWarmupThread.FreeOnTerminate := False;
+      end, 'SyncthingWarmup');
+    WorkerRef := FSyncthingWarmupThread;
   finally
     FSyncthingWarmupLock.Leave;
   end;
@@ -3104,7 +3173,7 @@ begin
 end;
 
 function TTaskManager.TryApplyCloudTaskPayloadJSON(ATask: TOmniTask;
-  const APayloadJSON: string): Boolean;
+  const APayloadJSON: string; out AMigrated: Boolean): Boolean;
 var
   JSONObj: TJSONObject;
   TypeStr: string;
@@ -3115,6 +3184,7 @@ var
   RemoteRoot: string;
 begin
   Result := False;
+  AMigrated := False;
   if not Assigned(ATask) then
     Exit;
   if Trim(APayloadJSON) = '' then
@@ -3175,6 +3245,9 @@ begin
 
     ATask.FCloudTaskData.DomainId := JSONObj.GetValue<string>('domainId', '');
     ATask.FCloudTaskData.ClientId := JSONObj.GetValue<string>('clientId', '');
+    if SecretStoreVersion < 2 then
+      // 只要走到 legacy 分支就说明库里的 payload 还是 v1，需要回写成引用格式。
+      AMigrated := True;
     if SecretStoreVersion >= 2 then
     begin
       ATask.FCloudTaskData.AccessToken := LoadCredentialRef(JSONObj, 'accessTokenRef');
@@ -3262,33 +3335,73 @@ var
   DbTasks: TArray<uSyncDatabase.TCloudTaskRecord>;
   DbTask: uSyncDatabase.TCloudTaskRecord;
   Task: TOmniTask;
+  Migrated: Boolean;
+  AnyMigrated: Boolean;
 begin
   FCloudTasks.Clear;
+  AnyMigrated := False;
 
   try
     DbTasks := FSyncDatabase.GetAllCloudTasks;
     for DbTask in DbTasks do
     begin
       Task := TOmniTask.Create;
-      Task.FID := DbTask.TaskID;
-      Task.FTaskType := ottCloud;
-      Task.FName := DbTask.Name;
-      Task.FSourcePath := DbTask.LocalPath;
-      Task.FTargetPath := DbTask.RemotePath;
-      Task.FEnabled := DbTask.IsEnabled;
-      Task.FStatus := otsIdle;
-      if not TryApplyCloudTaskPayloadJSON(Task, DbTask.PayloadJSON) then
-      begin
-        Task.FCloudTaskData.TaskName := Task.FName;
-        Task.FCloudTaskData.LocalPath := Task.FSourcePath;
-        Task.FCloudTaskData.RemotePath := DbTask.RemotePath;
-        Task.FCloudTaskData.Enabled := Task.FEnabled;
+      try
+        Task.FID := DbTask.TaskID;
+        Task.FTaskType := ottCloud;
+        Task.FName := DbTask.Name;
+        Task.FSourcePath := DbTask.LocalPath;
+        Task.FTargetPath := DbTask.RemotePath;
+        Task.FEnabled := DbTask.IsEnabled;
+        Task.FStatus := otsIdle;
+        Migrated := False;
+        // WO-002 R2 返工：单条迁移/解析失败必须独立隔离。原来整段 for 只包一层
+        // try，任何一条任务抛异常（例如密钥存储不可用）都会让后面的任务全部
+        // 加载不到——用户看到的是"任务列表少了一半"，而不是一条任务有问题。
+        try
+          if not TryApplyCloudTaskPayloadJSON(Task, DbTask.PayloadJSON, Migrated) then
+          begin
+            Task.FCloudTaskData.TaskName := Task.FName;
+            Task.FCloudTaskData.LocalPath := Task.FSourcePath;
+            Task.FCloudTaskData.RemotePath := DbTask.RemotePath;
+            Task.FCloudTaskData.Enabled := Task.FEnabled;
+          end;
+        except
+          on E: Exception do
+          begin
+            DoLog(Format('Cloud task %s failed to load and was skipped: %s',
+              [DbTask.TaskID, E.Message]), 1);
+            Migrated := False;
+            Task.FCloudTaskData.TaskName := Task.FName;
+            Task.FCloudTaskData.LocalPath := Task.FSourcePath;
+            Task.FCloudTaskData.RemotePath := DbTask.RemotePath;
+            Task.FCloudTaskData.Enabled := Task.FEnabled;
+          end;
+        end;
+        FCloudTasks.Add(Task);
+        if Migrated then
+          AnyMigrated := True;
+      except
+        on E: Exception do
+        begin
+          // 连兜底填充都失败：这条任务无法安全加入集合，释放后继续下一条。
+          Task.Free;
+          DoLog(Format('Cloud task %s could not be constructed: %s',
+            [DbTask.TaskID, E.Message]), 1);
+        end;
       end;
-      FCloudTasks.Add(Task);
     end;
 
     if FCloudTasks.Count > 0 then
       DoLog(TFmt('TaskManager.Core.LoadedCloudTasks', [FCloudTasks.Count]), 0);
+
+    // 有任务从 v1 明文格式迁到引用格式：立刻回写，把 deepsync.db 升级为 v2。
+    // 否则每次启动都要重新迁移一遍，且库里长期留着明文凭据。
+    if AnyMigrated then
+    begin
+      SaveCloudTasks;
+      DoLog('Cloud task payloads migrated to secret-reference format and persisted', 0);
+    end;
   except
     on E: Exception do
       DoLog(TFmt('TaskManager.Core.LoadCloudTasksFailed', [E.Message]), 2);
@@ -4592,23 +4705,57 @@ begin
     FOnTaskAdded(Self, Result);
 end;
 
+function TTaskManager.PreserveStoredSecrets(const AStored,
+  AIncoming: TCloudTaskData): TCloudTaskData;
+begin
+  Result := AIncoming;
+  // 逐个字段判断：只补空值，用户真正重填的新凭据原样保留。
+  if Result.AccessToken = '' then
+    Result.AccessToken := AStored.AccessToken;
+  if Result.RefreshToken = '' then
+    Result.RefreshToken := AStored.RefreshToken;
+  if Result.S3AccessKey = '' then
+    Result.S3AccessKey := AStored.S3AccessKey;
+  if Result.S3SecretKey = '' then
+    Result.S3SecretKey := AStored.S3SecretKey;
+  if Result.GoogleDriveClientSecret = '' then
+    Result.GoogleDriveClientSecret := AStored.GoogleDriveClientSecret;
+  if Result.BaiduPanSecretKey = '' then
+    Result.BaiduPanSecretKey := AStored.BaiduPanSecretKey;
+  // 凭据标志位跟随合并结果，避免 UI 拿到"有密钥"的旧标志却对应空值。
+  Result.HasAccessToken := (Result.AccessToken <> '') or AStored.HasAccessToken;
+  Result.HasRefreshToken := (Result.RefreshToken <> '') or AStored.HasRefreshToken;
+  Result.HasS3AccessKey := (Result.S3AccessKey <> '') or AStored.HasS3AccessKey;
+  Result.HasS3SecretKey := (Result.S3SecretKey <> '') or AStored.HasS3SecretKey;
+  Result.HasGoogleDriveClientSecret :=
+    (Result.GoogleDriveClientSecret <> '') or AStored.HasGoogleDriveClientSecret;
+  Result.HasBaiduPanSecretKey :=
+    (Result.BaiduPanSecretKey <> '') or AStored.HasBaiduPanSecretKey;
+end;
+
 function TTaskManager.UpdateCloudTask(const TaskID: string; const Data: TCloudTaskData): Boolean;
 var
   Task: TOmniTask;
+  MergedData: TCloudTaskData;
 begin
   Result := False;
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
 
-  Task.FName := Data.TaskName;
-  Task.FSourcePath := Data.LocalPath;
-  Task.FTargetPath := Data.RemoteBucketOrDrive + '/' + Data.RemotePath;
-  Task.FEnabled := Data.Enabled;
-  Task.FCloudTaskData := Data;
+  // WO-002 R2 返工：编辑态的 payload 不带明文凭据，空串必须理解为"保持原值"。
+  // 合并放在持久化层而不是只放在 IPC handler，是为了让"编辑不擦密钥"成为
+  // TaskManager 自身的不变量——任何调用方传脱敏数据都擦不掉已存密钥。
+  MergedData := PreserveStoredSecrets(Task.CloudTaskData, Data);
+
+  Task.FName := MergedData.TaskName;
+  Task.FSourcePath := MergedData.LocalPath;
+  Task.FTargetPath := MergedData.RemoteBucketOrDrive + '/' + MergedData.RemotePath;
+  Task.FEnabled := MergedData.Enabled;
+  Task.FCloudTaskData := MergedData;
 
   Result := True;
   SaveCloudTasks;  // 持久化
-  DoLog(TFmt('TaskManager.Core.UpdatedCloudTask', [Data.TaskName]), 0);
+  DoLog(TFmt('TaskManager.Core.UpdatedCloudTask', [MergedData.TaskName]), 0);
 
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -4631,6 +4778,9 @@ begin
         on E: Exception do
           DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
       end;
+      // WO-002 R2 返工：任务没了，它名下的密钥必须一起清掉，否则
+      // DeepSync.AgentConfig.db 会永久留下无法再被任何任务引用的密钥行。
+      DeleteCloudTaskSecrets(TaskID);
       DoLog(TFmt('TaskManager.Core.DeletedCloudTask', [Task.Name]), 0);
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
@@ -4638,6 +4788,35 @@ begin
       SaveCloudTasks;  // 持久化
       Result := True;
       Break;
+    end;
+  end;
+end;
+
+procedure TTaskManager.DeleteCloudTaskSecrets(const ATaskID: string);
+const
+  // 与 BuildCloudTaskItem 写引用名时使用的字段一一对应。
+  SECRET_FIELDS: array[0..4] of string = (
+    'accessToken', 'refreshToken', 's3SecretKey',
+    'googleDriveClientSecret', 'baiduPanSecretKey');
+var
+  Field: string;
+  SecretName: string;
+  UB: TDeepBaseManager;
+begin
+  if Trim(ATaskID) = '' then
+    Exit;
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    Exit;   // 没有安全存储就没有本任务名下的密钥，无需清理
+  for Field in SECRET_FIELDS do
+  begin
+    SecretName := BuildCloudSecretName(ATaskID, Field);
+    try
+      UB.Security.DeleteSecret(SecretName);
+    except
+      on E: Exception do
+        DoLog(Format('Failed to delete cloud secret %s: %s',
+          [SecretName, E.Message]), 1);
     end;
   end;
 end;

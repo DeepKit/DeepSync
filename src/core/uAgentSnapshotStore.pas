@@ -697,6 +697,14 @@ begin
         CloudData.BaiduPanAppKey := TOmniIPC.GetString(AItem, 'baiduPanAppKey', '');
         CloudData.BaiduPanSecretKey := TOmniIPC.GetString(AItem, 'baiduPanSecretKey', '');
         CloudData.BaiduPanRemotePath := TOmniIPC.GetString(AItem, 'baiduPanRemotePath', '');
+        // WO-002 R2 返工：payload 只带"是否已存有密钥"标志，明文不出 Agent。
+        CloudData.HasAccessToken := AItem.GetValue<Boolean>('hasAccessToken', False);
+        CloudData.HasRefreshToken := AItem.GetValue<Boolean>('hasRefreshToken', False);
+        CloudData.HasS3AccessKey := AItem.GetValue<Boolean>('hasS3AccessKey', False);
+        CloudData.HasS3SecretKey := AItem.GetValue<Boolean>('hasS3SecretKey', False);
+        CloudData.HasGoogleDriveClientSecret :=
+          AItem.GetValue<Boolean>('hasGoogleDriveClientSecret', False);
+        CloudData.HasBaiduPanSecretKey := AItem.GetValue<Boolean>('hasBaiduPanSecretKey', False);
         ATask.CloudTaskData := CloudData;
       end;
   end;

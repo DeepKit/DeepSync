@@ -46,16 +46,25 @@ var
   NormalizedRoot: string;
   Hash: string;
 begin
+  // Trim 放在 GetFullPath 之前：调用方常把配置里的路径原样传进来，前后带空格
+  // 会派生出一个"看起来一样、实际不同"的 Mutex，等于单实例保护失效。
   if Trim(ADataRoot) = '' then
     raise Exception.Create('Agent mutex data root is empty');
 
   try
-    NormalizedRoot := TPath.GetFullPath(ADataRoot).ToLowerInvariant;
+    NormalizedRoot := IncludeTrailingPathDelimiter(TPath.GetFullPath(Trim(ADataRoot)));
   except
     on E: Exception do
       raise Exception.CreateFmt('Cannot normalize agent mutex data root: %s',
         [E.Message]);
   end;
+
+  // 尾部斜杠归一化：C:\Root 与 C:\Root\ 必须派生同一个 Mutex，否则同一个数据
+  // 目录能被拉起两个 Agent。盘符根（C:\）本身保留，ExcludeTrailingPathDelimiter
+  // 会把 "C:\" 削成 "C:"，那是另一个语义。
+  if Length(NormalizedRoot) > 3 then
+    NormalizedRoot := ExcludeTrailingPathDelimiter(NormalizedRoot);
+  NormalizedRoot := NormalizedRoot.ToLowerInvariant;
 
   if NormalizedRoot = '' then
     raise Exception.Create('Agent mutex data root normalized to empty');

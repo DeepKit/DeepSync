@@ -24,6 +24,9 @@ type
 
     [Test, Category('Subprocess')]
     procedure SpawnedProcess_EarlyExit_IsDetected;
+
+    [Test, Category('Subprocess')]
+    procedure WaitForEndpointReady_DetectsEarlyExit;
   end;
 
 implementation
@@ -227,20 +230,38 @@ begin
   end;
 end;
 
-function WaitForEndpointReady(const APipeName: string): Boolean;
+/// <summary>
+/// 等待管道就绪。子进程早退（单实例互斥体冲突、参数错误、启动即崩）时立刻
+/// 判失败并带上退出码——继续等 10 秒只会得到一句"pipe did not become ready"，
+/// 把真实原因埋掉。探测复用生产侧的 TOmniAgentSupervisor.HasProcessExitedEarly。
+/// </summary>
+function WaitForEndpointReady(const APipeName: string;
+  const AProcess: TChildProcess; out AReason: string): Boolean;
 var
   Attempt: Integer;
   Response: TJSONObject;
+  ExitCode: Cardinal;
 begin
   Result := False;
+  AReason := 'endpoint never answered ping within 10s';
   for Attempt := 1 to 40 do
   begin
+    // 先探子进程：已退出就不必再耗满 10 秒，且把退出码写进失败原因。
+    if TOmniAgentSupervisor.HasProcessExitedEarly(AProcess.ProcessHandle, ExitCode) then
+    begin
+      AReason := Format('child process exited early with code %d (pid %d)',
+        [ExitCode, AProcess.ProcessID]);
+      Exit(False);
+    end;
     Response := nil;
     try
       try
         Response := CallPipeAndParse(APipeName, OMNI_IPC_ACTION_PING);
         if Assigned(Response) and Response.GetValue<Boolean>('success', False) then
+        begin
+          AReason := '';
           Exit(True);
+        end;
       except
         on Exception do
         begin
@@ -253,9 +274,9 @@ begin
   end;
 end;
 
-function WaitForAgentReady: Boolean;
+function WaitForAgentReady(const AProcess: TChildProcess; out AReason: string): Boolean;
 begin
-  Result := WaitForEndpointReady(OMNI_PIPE_AGENT_COMMAND);
+  Result := WaitForEndpointReady(OMNI_PIPE_AGENT_COMMAND, AProcess, AReason);
 end;
 
 function WaitForEndpointStopped(const APipeName: string;
@@ -281,13 +302,15 @@ var
   Response: TJSONObject;
   Payload: TJSONObject;
   WaitResult: Cardinal;
+  ReadyReason: string;
 begin
   ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), AExeName);
   Assert.IsTrue(TFile.Exists(ExePath), AExeName + ' must exist beside DeepSyncTests.exe');
 
   ProcessRef := StartChildProcess(ExePath);
   try
-    Assert.IsTrue(WaitForEndpointReady(APipeName), ARole + ' pipe did not become ready');
+    Assert.IsTrue(WaitForEndpointReady(APipeName, ProcessRef, ReadyReason),
+      ARole + ' pipe did not become ready: ' + ReadyReason);
 
     Response := CallPipeAndParse(APipeName, OMNI_IPC_ACTION_PING);
     try
@@ -346,6 +369,7 @@ var
   TargetDir: string;
   UpdatedName: string;
   WaitResult: Cardinal;
+  ReadyReason: string;
 begin
   ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
   Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
@@ -362,7 +386,8 @@ begin
   ProcessRef := StartChildProcess(ExePath, TempRoot);
   TaskID := '';
   try
-    Assert.IsTrue(WaitForAgentReady, 'Agent pipe did not become ready');
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
 
     RequestPayload := TJSONObject.Create;
     try
@@ -523,6 +548,7 @@ var
   RuntimePhase: string;
   StatusText: string;
   WaitResult: Cardinal;
+  ReadyReason: string;
 begin
   ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
   Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
@@ -542,7 +568,8 @@ begin
   RuntimePhase := '';
   StatusText := '';
   try
-    Assert.IsTrue(WaitForAgentReady, 'Agent pipe did not become ready');
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
 
     RequestPayload := TJSONObject.Create;
     try
@@ -705,6 +732,7 @@ var
   LocalDir: string;
   UpdatedName: string;
   WaitResult: Cardinal;
+  ReadyReason: string;
 begin
   ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
   Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
@@ -719,7 +747,8 @@ begin
   ProcessRef := StartChildProcess(ExePath);
   TaskID := '';
   try
-    Assert.IsTrue(WaitForAgentReady, 'Agent pipe did not become ready');
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
 
     RequestPayload := TJSONObject.Create;
     try
@@ -848,7 +877,55 @@ begin
   end;
 end;
 
+procedure TTestAgentIPC.WaitForEndpointReady_DetectsEarlyExit;
+var
+  StartupInfo: TStartupInfo;
+  ProcessInfo: TProcessInformation;
+  Child: TChildProcess;
+  CommandLine: string;
+  ReadyReason: string;
+  StartedAt: UInt64;
+  ElapsedMs: UInt64;
+begin
+  // WO-002 R6 返工：只测 HasProcessExitedEarly 这个纯函数不够——必须证明
+  // WaitForEndpointReady 真的调了它。否则子进程早退时仍然干等 10 秒，
+  // 报出来的还是那句无信息的 "pipe did not become ready"。
+  FillChar(StartupInfo, SizeOf(StartupInfo), 0);
+  StartupInfo.cb := SizeOf(StartupInfo);
+  StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
+  StartupInfo.wShowWindow := SW_HIDE;
+  FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
+  CommandLine := 'cmd.exe /c exit /b 7';
+  UniqueString(CommandLine);
+  Assert.IsTrue(CreateProcess(nil, PChar(CommandLine), nil, nil, False,
+    CREATE_NO_WINDOW, nil, nil, StartupInfo, ProcessInfo),
+    'Child process should start');
+
+  // 手工装一个 TChildProcess：这条用例只关心等待逻辑，不需要 root.txt 重定向。
+  Child.ProcessHandle := ProcessInfo.hProcess;
+  Child.ThreadHandle := ProcessInfo.hThread;
+  Child.ProcessID := ProcessInfo.dwProcessId;
+  Child.RootTxtPath := '';
+  Child.RootTxtOriginalContent := '';
+  Child.RootTxtHadOriginal := False;
+  Child.ProcessRoot := '';
+  Child.CleanupProcessRoot := False;
+  try
+    StartedAt := GetTickCount64;
+    Assert.IsFalse(
+      WaitForEndpointReady('\\.\pipe\DeepSyncTests.NoSuchEndpoint', Child, ReadyReason),
+      'An endpoint whose child process already exited must not be reported ready');
+    ElapsedMs := GetTickCount64 - StartedAt;
+    Assert.IsTrue(ElapsedMs < 5000,
+      Format('Early exit must be detected without burning the full 10s window, ' +
+        'took %d ms', [ElapsedMs]));
+    Assert.IsTrue(Pos('exited early', ReadyReason) > 0,
+      'Failure reason must name the early exit, got: ' + ReadyReason);
+  finally
+    CloseChildProcess(Child);
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestAgentIPC);
-
 end.

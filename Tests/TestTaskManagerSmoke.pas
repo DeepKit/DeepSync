@@ -7,7 +7,8 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.JSON,
   uTaskManager, uNewLocalTaskForm, uTaskContracts, uLogger,
   uAgentHost, uAgentSnapshotStore, uCloudStorageFactory,
-  uCloudStorageInterface, uStoragePaths, DeepBase.Manager, DeepBase.Config;
+  uCloudStorageInterface, uStoragePaths, DeepBase.Manager, DeepBase.Config,
+  DeepBase.ManagedWorker, uAgentSupervisor, uS3Client;
 
 type
   [TestFixture]
@@ -32,6 +33,8 @@ type
     procedure Test_HeadlessConflict_NoHandler_QueuesAndSkips;
     [Test]
     procedure Test_HeadlessConflict_WithHandler_UsesDecision;
+    [Test]
+    procedure Test_HeadlessConflict_QueueIsBounded;
   private
     FHandlerCalls: Integer;
     procedure ResolveConflict(Sender: TObject; const ATaskID: string;
@@ -52,6 +55,12 @@ type
     procedure Test_StoreCloudSecret_FailsClosedOnEmptyName;
     [Test]
     procedure Test_MinIODefaultsToSSL;
+    [Test]
+    procedure Test_BuildCloudTaskPayload_OmitsEmptySecrets;
+    [Test]
+    procedure Test_DeleteCloudTask_ClearsSecrets;
+    [Test]
+    procedure Test_UpdateCloudTask_EmptySecretKeepsStoredKey;
   end;
 
   [TestFixture]
@@ -61,6 +70,12 @@ type
     procedure Test_AgentHost_Destroy50Cycles_NoAV;
     [Test]
     procedure Test_AgentHost_DestroyWhileWarmupInFlight_NoAV;
+    [Test]
+    procedure Test_AgentHost_DestroyTimeout_EvacuatesWithoutUAF;
+    [Test]
+    procedure Test_ManagedWorker_EvacuateReclaimsAfterFinish;
+    [Test]
+    procedure Test_SharedState_SurvivesHostRelease;
   end;
 
 implementation
@@ -449,6 +464,49 @@ begin
   end;
 end;
 
+procedure TTestTaskManagerSmoke.Test_HeadlessConflict_QueueIsBounded;
+const
+  // 上限是 1000（TTaskManager.HandleCloudConflict 内的 MAX_PENDING_CONFLICTS）。
+  OVERFLOW_COUNT = 1200;
+var
+  DataPath: string;
+  Manager: TTaskManager;
+  Resolution: TConflictResolution;
+  ApplyToAll: Boolean;
+  Info: TConflictInfo;
+  Conflicts: TArray<TPendingTaskConflict>;
+  I: Integer;
+begin
+  // WO-002 R4 返工：无人值守的 Agent 上冲突队列必须有界，否则长时间运行会
+  // 无限堆积（每条冲突带两个路径字符串）。超限淘汰最旧、保留最新。
+  ConfigureQuietLogger;
+  DataPath := TPath.Combine(TPath.GetTempPath, 'TaskManagerConflictBounded_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataPath);
+  Manager := TTaskManager.Create(DataPath, True);
+  try
+    for I := 1 to OVERFLOW_COUNT do
+    begin
+      Info := MakeConflictInfo;
+      Info.SourcePath := 'local\' + IntToStr(I) + '.txt';
+      Manager.HandleCloudConflict('task-' + IntToStr(I), Info, Resolution, ApplyToAll);
+    end;
+
+    Conflicts := Manager.GetPendingConflicts;
+    Assert.IsTrue(Length(Conflicts) = 1000,
+      Format('Pending conflict queue must be capped at 1000 entries, got %d',
+        [Length(Conflicts)]));
+    Assert.AreEqual('task-' + IntToStr(OVERFLOW_COUNT), Conflicts[High(Conflicts)].TaskID,
+      'The newest conflict must be retained');
+    Assert.AreEqual('task-' + IntToStr(OVERFLOW_COUNT - 999), Conflicts[0].TaskID,
+      'The oldest conflicts must be evicted first');
+  finally
+    Manager.Free;
+    TDirectory.Delete(DataPath, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
 function ContainsUtf8Bytes(const AData: TBytes; const AText: string): Boolean;
 var
   Needle: TBytes;
@@ -615,9 +673,69 @@ begin
 end;
 
 procedure TTestSecretHygiene.Test_MinIODefaultsToSSL;
+var
+  Storage: ICloudStorage;
+  Client: TS3Client;
 begin
-  Assert.IsTrue(MINIO_DEFAULT_USE_SSL,
-    'MinIO factory must default to HTTPS; HTTP requires an explicit opt-in');
+  // WO-002 R2 返工：真实走工厂的默认参数路径，而不是断言一个常量。
+  // 只断言常量等于"没验证实现"，常量改成 False 而工厂另写死 False 也照样过。
+  Storage := TCloudStorageFactory.CreateMinIO('ak', 'sk', 'https://127.0.0.1:9000');
+  Assert.IsNotNull(Storage, 'CreateMinIO must return a client');
+  Client := Storage as TS3Client;
+  Assert.IsNotNull(Client, 'CreateMinIO must return an S3 client');
+  Assert.IsTrue(Client.Config.UseSSL,
+    'CreateMinIO must default to HTTPS; HTTP requires an explicit opt-in');
+  Assert.IsTrue(Client.Config.UsePathStyle, 'MinIO requires path-style addressing');
+end;
+
+procedure TTestSecretHygiene.Test_BuildCloudTaskPayload_OmitsEmptySecrets;
+var
+  Data: TCloudTaskData;
+  Payload: TJSONObject;
+begin
+  // WO-002 R2 返工：编辑已有任务时用户不回填密钥，payload 必须省略该键。
+  // 若发 's3SecretKey': ''，Agent 侧 ParseCloudTaskData 见到键存在就会把
+  // 已存密钥覆盖成空串——改个路径就把凭据擦没了。
+  Data := Default(TCloudTaskData);
+  Data.TaskName := 'edit-without-secret';
+  Data.StorageType := cstS3;
+  Data.LocalPath := 'D:\data';
+  Data.RemoteBucketOrDrive := 'bucket';
+  Data.S3Endpoint := 'https://s3.example.com';
+  Data.S3Region := 'us-east-1';
+  // 所有凭据字段留空 = 用户没有重填
+  Payload := TOmniAgentSupervisor.BuildCloudTaskPayload(Data, 'task-1');
+  try
+    Assert.IsNull(Payload.GetValue('s3SecretKey'),
+      'empty s3SecretKey must be omitted, never sent as an empty string');
+    Assert.IsNull(Payload.GetValue('s3AccessKey'),
+      'empty s3AccessKey must be omitted');
+    Assert.IsNull(Payload.GetValue('accessToken'),
+      'empty accessToken must be omitted');
+    Assert.IsNull(Payload.GetValue('refreshToken'),
+      'empty refreshToken must be omitted');
+    Assert.IsNull(Payload.GetValue('googleDriveClientSecret'),
+      'empty googleDriveClientSecret must be omitted');
+    Assert.IsNull(Payload.GetValue('baiduPanSecretKey'),
+      'empty baiduPanSecretKey must be omitted');
+    // 非凭据字段照常发送，不能因为省略逻辑漏字段
+    Assert.IsNotNull(Payload.GetValue('taskName'), 'taskName must still be sent');
+    Assert.IsNotNull(Payload.GetValue('s3Endpoint'), 's3Endpoint must still be sent');
+    Assert.AreEqual('task-1', Payload.GetValue<string>('taskId'));
+  finally
+    Payload.Free;
+  end;
+
+  // 用户确实重填了密钥：必须原样发送（否则新密钥永远存不进去）
+  Data.S3SecretKey := 'new-secret';
+  Data.S3AccessKey := 'new-access';
+  Payload := TOmniAgentSupervisor.BuildCloudTaskPayload(Data, 'task-1');
+  try
+    Assert.AreEqual('new-secret', Payload.GetValue<string>('s3SecretKey'));
+    Assert.AreEqual('new-access', Payload.GetValue<string>('s3AccessKey'));
+  finally
+    Payload.Free;
+  end;
 end;
 
 procedure PrepareAgentHostTestConfig(const ADataRoot: string);
@@ -693,6 +811,257 @@ begin
     Host.QueueTaskManagerWarmup;
     Host.Free;
   finally
+    ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
+    TDirectory.Delete(DataRoot, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestAgentHostShutdown.Test_AgentHost_DestroyTimeout_EvacuatesWithoutUAF;
+var
+  DataRoot: string;
+  UB: TDeepBaseManager;
+  Host: TAgentHost;
+  InitializedHere: Boolean;
+  OriginalDBPath: string;
+  StartedAt: UInt64;
+  ElapsedMs: UInt64;
+  WaitedMs: Integer;
+begin
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'AgentHostEvacuate_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  UB := EnsureDeepBaseForTest(TPath.Combine(DataRoot, 'deepbase.db'),
+    InitializedHere, OriginalDBPath);
+  PrepareAgentHostTestConfig(DataRoot);
+  try
+    // WO-002 R3 返工：关闭预算设为 0，Destroy 必须立刻放行，绝不等一个可能卡在
+    // Syncthing 网络探测里的 worker。原来的实现是 Exit 跳过 inherited，但编译器
+    // 尾声照样 FreeInstance -> FreeMem(Self)，暖机闭包随后写的就是已回收内存。
+    Host := TAgentHost.Create(0);
+    Host.QueueTaskManagerWarmup;
+    TThread.Sleep(100);
+
+    StartedAt := TThread.GetTickCount;
+    Host.Free;
+    ElapsedMs := UInt64(TThread.GetTickCount) - StartedAt;
+    // 上界只用来排除"被 worker 劫持"：Destroy 自身还有 BeginShutdown 与快照线程
+    // 收尾等固定开销，真正要排除的是去等一个不可中断的暖机线程。
+    Assert.IsTrue(ElapsedMs < 10000,
+      Format('Destroy with 0ms budget must not wait for the warmup worker, ' +
+        'took %d ms', [ElapsedMs]));
+
+    // 若确实走到超时分支（worker 在飞），它必须进了隔离区而不是被就地释放；
+    // 且跑完后由看护线程回收，共享状态随之销毁（零永久泄漏）。
+    // 超时分支本身的确定性覆盖见 Test_ManagedWorker_EvacuateReclaimsAfterFinish
+    // 与 Test_SharedState_SurvivesHostRelease：暖机 worker 的第一条语句就是
+    // 上报"已启动"，正常路径下它总能先看到关闭标志，因此这里不断言必然隔离。
+    if TManagedWorker.QuarantinedWorkerCount > 0 then
+    begin
+      WaitedMs := 0;
+      while (TManagedWorker.QuarantinedWorkerCount > 0) and (WaitedMs < 60000) do
+      begin
+        TThread.Sleep(50);
+        Inc(WaitedMs, 50);
+      end;
+      Assert.AreEqual(0, TManagedWorker.QuarantinedWorkerCount,
+        'Evacuated warmup worker must be reclaimed after it finishes ' +
+        '(no permanent leak of the shared state)');
+    end;
+  finally
+    ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
+    TDirectory.Delete(DataRoot, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestAgentHostShutdown.Test_ManagedWorker_EvacuateReclaimsAfterFinish;
+var
+  Worker: TManagedWorker;
+  WaitedMs: Integer;
+begin
+  // TAgentHost.Destroy 超时分支依赖的组件契约：Evacuate 之后 worker 不会被就地
+  // 释放，而是在跑完后由看护线程回收。这里直接验证该契约，不依赖任何时序巧合。
+  Worker := TManagedWorker.Create(
+    procedure
+    begin
+      TThread.Sleep(300);
+    end, 'EvacuateProbe');
+  try
+    Worker.Start;
+    TThread.Sleep(50);   // 确保线程已进入工作体（避免"首次调度前被取消"的退化情形）
+    Worker.Evacuate;
+    Worker := nil;       // 所有权已移交隔离区，调用方不得再引用
+    Assert.IsTrue(TManagedWorker.QuarantinedWorkerCount >= 1,
+      'Evacuated worker must be registered in the quarantine');
+
+    WaitedMs := 0;
+    while (TManagedWorker.QuarantinedWorkerCount > 0) and (WaitedMs < 30000) do
+    begin
+      TThread.Sleep(50);
+      Inc(WaitedMs, 50);
+    end;
+    Assert.AreEqual(0, TManagedWorker.QuarantinedWorkerCount,
+      'Quarantined worker must be reclaimed once it finishes');
+  finally
+    // Worker 已移交隔离区；若上面断言前就异常，这里也不再释放（所有权已让渡）。
+  end;
+end;
+
+procedure TTestAgentHostShutdown.Test_SharedState_SurvivesHostRelease;
+var
+  DataRoot: string;
+  First, Second: IAgentHostSharedState;
+  Events: TArray<TAgentEventItem>;
+begin
+  // WO-002 R3 返工的核心机制：暖机 worker 只持有 IAgentHostSharedState。
+  // 宿主丢引用之后，只要 worker 还持有引用，共享状态（含 TaskManager、锁、
+  // 唤醒事件）就必须继续有效——这正是"超时后照常 Free 宿主"不会 UAF 的原因。
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'AgentSharedState_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  try
+    First := TAgentHostSharedState.Create(DataRoot);
+    Second := First;
+    First := nil;   // 模拟宿主释放自己的引用
+
+    // 仍有引用：共享状态必须可正常使用（不 AV、不返回空）
+    Second.AddEvent('test', 'still alive', 0);
+    Events := Second.SnapshotEvents(0);
+    Assert.IsTrue(Length(Events) = 1, 'Shared state must survive host release');
+    Assert.AreEqual('still alive', Events[0].Message);
+    Assert.IsFalse(Second.IsShuttingDown);
+
+    // 最后一个引用释放 → 销毁（无异常即通过；若提前释放，上面已 AV）
+    Second := nil;
+  finally
+    TDirectory.Delete(DataRoot, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestSecretHygiene.Test_DeleteCloudTask_ClearsSecrets;
+var
+  DataRoot: string;
+  UB: TDeepBaseManager;
+  Manager: TTaskManager;
+  Data: TCloudTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SecretName: string;
+  InitializedHere: Boolean;
+  OriginalDBPath: string;
+begin
+  // WO-002 R2 返工：任务删除后它名下的密钥必须一起清掉，否则密钥库会永久
+  // 留下无法再被任何任务引用的行（ConfigDB 无限膨胀）。
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'DeleteCloudSecret_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  UB := EnsureDeepBaseForTest(TPath.Combine(DataRoot, 'deepbase.db'),
+    InitializedHere, OriginalDBPath);
+  Manager := nil;
+  try
+    Manager := TTaskManager.Create(DataRoot, True);
+    Data := Default(TCloudTaskData);
+    Data.TaskName := 'delete-secret-probe';
+    Data.StorageType := cstS3;
+    Data.LocalPath := TPath.Combine(DataRoot, 'local');
+    Data.RemoteBucketOrDrive := 'bucket';
+    Data.S3AccessKey := 'ak-probe';
+    Data.S3SecretKey := 'sk-probe';
+    Task := Manager.AddCloudTask(Data);
+    Assert.IsNotNull(Task, 'AddCloudTask must return the created task');
+    TaskID := Task.ID;
+    Assert.IsTrue(TaskID <> '', 'created cloud task must have an id');
+
+    // 用生产侧的名字构造器取名字，而不是在测试里手抄一遍格式：
+    // BuildCloudSecretName 会把整串小写化（DeepBase.Security 的 Name 列是
+    // 大小写敏感的 SQLite 文本比较），手抄的 'DeepSync.CloudTask.<id>.s3SecretKey'
+    // 永远查不到，测试会变成"断言一个不存在的键"而不是验证真实行为。
+    SecretName := TTaskManager.BuildCloudSecretName(TaskID, 's3SecretKey');
+    Assert.AreEqual('sk-probe', UB.Security.LoadSecret(SecretName),
+      'AddCloudTask must persist the S3 secret through DeepBase.Security');
+
+    Assert.IsTrue(Manager.DeleteCloudTask(TaskID), 'DeleteCloudTask must succeed');
+    Assert.AreEqual('', UB.Security.LoadSecret(SecretName),
+      'Deleting a cloud task must clear its stored secrets');
+  finally
+    Manager.Free;
+    ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
+    TDirectory.Delete(DataRoot, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestSecretHygiene.Test_UpdateCloudTask_EmptySecretKeepsStoredKey;
+var
+  DataRoot: string;
+  UB: TDeepBaseManager;
+  Manager: TTaskManager;
+  Reloaded: TTaskManager;
+  Data: TCloudTaskData;
+  Edited: TCloudTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SecretName: string;
+  InitializedHere: Boolean;
+  OriginalDBPath: string;
+begin
+  // WO-002 R2 返工：编辑已有 S3 任务时凭据框留空（IPC payload 里凭据键缺失），
+  // 既不能删掉已存密钥，也不能把 payload 里的引用抹成空串——否则用户只改个
+  // 路径，任务下次启动就没密钥了。
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'UpdateCloudSecret_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  UB := EnsureDeepBaseForTest(TPath.Combine(DataRoot, 'deepbase.db'),
+    InitializedHere, OriginalDBPath);
+  Manager := nil;
+  Reloaded := nil;
+  try
+    Manager := TTaskManager.Create(DataRoot, True);
+    Data := Default(TCloudTaskData);
+    Data.TaskName := 'update-secret-probe';
+    Data.StorageType := cstS3;
+    Data.LocalPath := TPath.Combine(DataRoot, 'local');
+    Data.RemoteBucketOrDrive := 'bucket';
+    Data.S3AccessKey := 'ak-probe';
+    Data.S3SecretKey := 'sk-probe';
+    Task := Manager.AddCloudTask(Data);
+    Assert.IsNotNull(Task, 'AddCloudTask must return the created task');
+    TaskID := Task.ID;
+    SecretName := TTaskManager.BuildCloudSecretName(TaskID, 's3SecretKey');
+    Assert.AreEqual('sk-probe', UB.Security.LoadSecret(SecretName),
+      'AddCloudTask must persist the S3 secret through DeepBase.Security');
+
+    // 模拟 UI 编辑：只改名字，凭据框留空（脱敏 payload 解析出来的就是空串）。
+    Edited := Task.CloudTaskData;
+    Edited.TaskName := 'update-secret-probe-renamed';
+    Edited.S3AccessKey := '';
+    Edited.S3SecretKey := '';
+    Edited.HasS3AccessKey := False;
+    Edited.HasS3SecretKey := False;
+    Assert.IsTrue(Manager.UpdateCloudTask(TaskID, Edited),
+      'UpdateCloudTask must succeed for an existing cloud task');
+
+    Assert.AreEqual('sk-probe', UB.Security.LoadSecret(SecretName),
+      'editing a task with empty credential fields must not delete the stored secret');
+
+    FreeAndNil(Manager);
+    // 重新从库里加载：断言持久化下来的引用没被抹掉，密钥在重启后依然可用。
+    Reloaded := TTaskManager.Create(DataRoot, True);
+    Task := Reloaded.GetTaskByID(TaskID);
+    Assert.IsNotNull(Task, 'reloaded manager must still see the edited task');
+    Assert.AreEqual('update-secret-probe-renamed', Task.Name,
+      'the rename must be persisted');
+    Assert.AreEqual('sk-probe', Task.CloudTaskData.S3SecretKey,
+      'the persisted secret reference must survive an edit that omitted the credential');
+  finally
+    Reloaded.Free;
+    Manager.Free;
     ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
     TDirectory.Delete(DataRoot, True);
     ConfigureQuietLogger;

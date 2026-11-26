@@ -24,8 +24,12 @@ type
   private
     class function DecodeUrlEncoding(const APath: string): string;
     class function HasUrlEncodedTraversal(const APath: string): Boolean;
-    class function IsReservedDeviceName(const AFileName: string): Boolean;
   public
+    /// <summary>
+    /// Windows 设备名判定。公开出来是为了让调用方与测试能直接断言
+    /// "CON.log" / "CON .txt" / "CONIN$" 这类等价形态，而不必走完整解析。
+    /// </summary>
+    class function IsReservedDeviceName(const AFileName: string): Boolean;
     class function ValidatePath(const APath: string; const ARootPath: string = ''): TPathValidationResult;
     class function IsPathTraversalAttempt(const APath: string): Boolean;
     class function ContainsInvalidPathChars(const APath: string): Boolean;
@@ -107,10 +111,15 @@ var
   FileAttr: DWORD;
 begin
   Result := False;
-  if not TFile.Exists(APath) and not TDirectory.Exists(APath) then
+  if APath.Trim.IsEmpty then
     Exit;
-  
-  FileAttr := GetFileAttributes(PChar(APath));
+
+  // WO-002 R5 返工：这里刻意不先用 TFile.Exists/TDirectory.Exists 过滤。
+  // 悬空符号链接（目标已被删除）两个 Exists 都返回 False，但它依然是
+  // 重解析点——正是"看起来不存在、写入时却落到根之外"的绕过形态。
+  // GetFileAttributesW 对悬空链接仍返回 FILE_ATTRIBUTE_REPARSE_POINT；
+  // 用 W 版本而不是 ANSI 版本，避免中文路径被代码页转换截断。
+  FileAttr := GetFileAttributesW(PChar(APath));
   if FileAttr <> INVALID_FILE_ATTRIBUTES then
     Result := (FileAttr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0;
 end;
@@ -165,9 +174,9 @@ begin
     Exit(pvrContainsInvalidChars);
   
   // Check for symbolic links
-  if TFile.Exists(DecodedPath) or TDirectory.Exists(DecodedPath) then
-    if IsSymbolicLink(DecodedPath) then
-      Exit(pvrSymlinkDetected);
+  // 不能先用 Exists 过滤：悬空链接也要判出来（见 IsSymbolicLink 的说明）。
+  if IsSymbolicLink(DecodedPath) then
+    Exit(pvrSymlinkDetected);
   
   // Check if within root
   if not ARootPath.IsEmpty then
@@ -212,13 +221,22 @@ var
   DotPos: Integer;
   I: Integer;
 begin
-  BaseName := AFileName;
+  // Win32 在解析设备名时会忽略尾随的空格与点号，所以 "CON "、"CON." 与 "CON"
+  // 是同一个设备；先归一化再比较，否则多一个空格就能绕过。
+  BaseName := AFileName.TrimRight([' ', '.']);
+
+  // IndexOf 是 0-based：第一个点落在下标 DotPos，点之前的名字部分正好是
+  // 前 DotPos 个字符。原来写 Copy(BaseName, 1, DotPos - 1) 会把 "CON.log"
+  // 截成 "CO"，设备名判断整体失效。
   DotPos := BaseName.IndexOf('.');
   if DotPos > 0 then
-    BaseName := Copy(BaseName, 1, DotPos - 1);
+    BaseName := Copy(BaseName, 1, DotPos);
+  BaseName := BaseName.TrimRight([' ', '.']);
 
   Result := SameText(BaseName, 'CON') or SameText(BaseName, 'PRN') or
-    SameText(BaseName, 'AUX') or SameText(BaseName, 'NUL');
+    SameText(BaseName, 'AUX') or SameText(BaseName, 'NUL') or
+    // 控制台输入/输出设备，Windows 同样按保留名处理（CONIN$ / CONOUT$）。
+    SameText(BaseName, 'CONIN$') or SameText(BaseName, 'CONOUT$');
   if Result then
     Exit;
 
@@ -236,6 +254,7 @@ var
   Candidate: string;
   RelativePath: string;
   Current: string;
+  Parent: string;
   Parts: TArray<string>;
   I: Integer;
 begin
@@ -248,6 +267,13 @@ begin
      HasUrlEncodedTraversal(AExternalName) then
     Exit;
   if ContainsInvalidPathChars(AExternalName) then
+    Exit;
+
+  // 只有"."或". "这种名字会被 TPath.Combine 当成"根目录本身"，写下去等于覆盖
+  // 目录；而 Win32 又会静默去掉尾随空格与点号，使 "evil.dll " 与 "evil.dll"
+  // 命中同一个文件。两种形态都必须拒绝。
+  if (AExternalName.TrimRight([' ', '.']) <> AExternalName) or
+     (AExternalName.TrimRight([' ', '.']) = '') then
     Exit;
 
   // Only a bare file name is accepted: no separators, dot-dot, ADS, wildcard
@@ -272,8 +298,26 @@ begin
 
   if RootFull.IsEmpty or (not IsPathWithinRoot(Candidate, RootFull)) then
     Exit;
-  if IsSymbolicLink(RootFull) or IsSymbolicLink(Candidate) then
+  // 解析结果等于根目录本身：无论文件名写成 "." 还是被 Win32 归一化成了目录，
+  // 都不能把"根目录"当成一个可写文件交给调用方。
+  if SameText(ExcludeTrailingPathDelimiter(Candidate),
+              ExcludeTrailingPathDelimiter(RootFull)) then
     Exit;
+  if IsSymbolicLink(Candidate) then
+    Exit;
+
+  // 根目录及其祖先都可能是联结点/符号链接：链路上任何一环是重解析点，
+  // 最终路径就可能落在真实根之外，一律拒绝（fail-closed）。
+  Current := ExcludeTrailingPathDelimiter(RootFull);
+  while Current <> '' do
+  begin
+    if IsSymbolicLink(Current) then
+      Exit;
+    Parent := ExtractFileDir(Current);
+    if (Parent = '') or SameText(Parent, Current) then
+      Break;
+    Current := Parent;
+  end;
 
   // Walk every existing ancestor below the root: a reparse point anywhere in
   // the chain would let the final path escape the root after this check.

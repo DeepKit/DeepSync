@@ -32,7 +32,8 @@
 与 `DeepSync.Agent.dpr:TryAcquireSingleInstance`），残留 Agent 只阻塞同数据目录的
 实例；`Tests/TestAgentIPC.pas` 的 `WaitForEndpointReady` 已补充子进程提前退出检测。
 `run_tests.bat` 已把 `TestAgentIPC` 全量恢复为必跑门禁阶段。
-证据见 `.tmp/wo-v2-002/run_tests_final.log` 与
+证据见 `.tmp/wo-v2-002/rework_run_tests_final.log`（返工后最新全绿门禁：
+Fast 302 passed / AgentIPC 6 passed，`TEST_GATE_EXIT=0`）与
 `docs/WO-20261125-DeepSync-V2-002-开发甲-完工报告.md`。
 
 ### B. ScreenShare 桥接用例：并非"批次争用"，独立批次同样失败（未修）
@@ -163,6 +164,22 @@ dproj 搜索路径改序 hunk 已验证并暂存（`git diff --cached` 仅 1 hun
 - **顺带记录**：`TRegistry.GetValueNames`（Delphi 13.1，本机实测）枚举长值名（≥69 字符的
   `0804:{CLSID}{CLSID}`）会静默漏项，同键 .NET/reg query 可见全部值——读该键必须走
   WinAPI 直接枚举（`uImeGuard.pas` 已是此写法）。
+
+## 2026-11-27 待决冲突队列：容量已有界，但决策通道仍未接线（WO-002 R4 登记）
+
+`TTaskManager.FPendingConflicts` 现在有 1000 条硬上限（超限淘汰最旧并记 Warning，
+见 `uTaskManager.pas` 的 `HandleCloudConflict` / `MAX_PENDING_CONFLICTS`），内存不再
+无界增长。但**队列只进不出**：
+
+- 无头 Agent 把冲突记进队列并跳过该项，注释里写的是"UI 进程通过 IPC 读取
+  `GetPendingConflicts` 并把用户决定回传"，而 IPC 协议里**没有**读取待决冲突的
+  action，也没有提交决定的 action；UI 侧同样没有对应的面板。
+- 结果是：配置为 `ccsManual` 的任务在无头 Agent 上遇到冲突会一直跳过，用户看不到
+  也处理不了；队列满 1000 条后开始静默丢最旧（有 Warning 日志，但无人消费）。
+
+**待办（独立工单）**：补 `conflict.list` / `conflict.resolve` 两个 IPC action，
+UI 侧加待决冲突面板，并把"跳过"与"待用户决策"两种状态在任务详情里区分开。
+在此之前不要对外宣称"支持人工冲突处理"。
 
 ## 2026-10-31 `TestSyncthingManagement` 集成测试等待无超时（范围外，未修）
 

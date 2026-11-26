@@ -42,6 +42,12 @@ type
   end;
   PAccessAllowedAce = ^TAccessAllowedAce;
 
+const
+  // ACE 继承标志的 SDK 值。Winapi.Windows 不导出这几个名字，本用例只用来断言
+  // "没有继承标志"，直接写常量比引一个额外单元更清楚。
+  ACE_INHERITANCE_FLAGS = $0B;  // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE
+
+type
   TPipeHandlerHost = class
   private
     FRaiseOnFirstCall: Boolean;
@@ -268,6 +274,13 @@ begin
       Assert.AreEqual(0, Integer(PAccessAllowedAce(Ace)^.AceType),
         'Pipe DACL should only contain ACCESS_ALLOWED ACEs');
       AceSid := AceSidText(Ace);
+      // WO-002 R1 返工：只有"受托人是当前用户"不够，掩码也得对。掩码为 0 的
+      // ACE 同样能通过受托人检查，却等于没授权；这里逐条钉住 GENERIC_ALL。
+      Assert.AreEqual(DWORD(GENERIC_ALL), PAccessAllowedAce(Ace)^.AccessMask,
+        'Pipe DACL must grant GENERIC_ALL to ' + AceSid);
+      Assert.AreEqual(0, Integer(PAccessAllowedAce(Ace)^.AceFlags and
+        ACE_INHERITANCE_FLAGS),
+        'Pipe DACL ACEs must not carry inheritance flags: ' + AceSid);
       if AceSid = CurrentUserSid then
         FoundCurrentUser := True
       else if AceSid = 'S-1-5-18' then

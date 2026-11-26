@@ -22,6 +22,14 @@ uses
   uTaskContracts,
   uCloudStorageInterface;
 
+const
+  // 暖机 worker 在关闭时的等待上界：超过就 Evacuate，绝不无界等待一次不可中断的
+  // Syncthing HTTP 探测。测试用 0 强制走超时分支（见 Test_AgentHost_...）。
+  R3_WARMUP_SHUTDOWN_WAIT_MS = 5000;
+  // 等暖机 worker 报告"已进入工作体"的上界。worker 的第一条语句就是上报，
+  // 正常在微秒级；给 500ms 是为了容忍极端调度延迟。
+  R3_WORKER_START_ACK_MS = 500;
+
 type
   TAgentEventItem = record
     Sequence: Int64;
@@ -31,30 +39,110 @@ type
     Level: Integer;
   end;
 
+  /// <summary>
+  /// WO-002 R3 返工：暖机 worker 在宿主析构后仍可能存活（Syncthing HTTP 探测不可中断），
+  /// 因此它触碰的每一个共享对象都必须由引用计数接口持有，闭包严禁捕获 TAgentHost。
+  /// 宿主析构时只释放自己的接口引用；worker 结束后引用归零，共享状态才真正销毁。
+  /// </summary>
+  IAgentHostSharedState = interface
+    ['{6F2A5C71-3D84-4E19-9B6A-7C1E8D40B5A2}']
+    function GetTaskManager: TTaskManager;
+    function GetWakeEvent: TEvent;
+    function TryBeginWarmup: Boolean;
+    procedure EndWarmup;
+    /// <summary>worker 进入工作体的第一件事：向宿主确认"我已在执行"。</summary>
+    procedure NoteWorkerStarted;
+    /// <summary>
+    /// 等 worker 确认已进入工作体。必要性：RTL 的 ThreadProc 在 Terminated 已置位时
+    /// 会整段跳过 Execute，而 TManagedWorker 的 Finished 只在 Execute 内发布；若取消
+    /// 信号赶在首次调度之前到达，该 worker 会永久滞留在隔离区（连带泄漏共享状态）。
+    /// 先确认再取消，把这个窗口彻底消掉。
+    /// </summary>
+    function WaitWorkerStarted(ATimeoutMs: Cardinal): Boolean;
+    procedure AcquireAccess;
+    procedure ReleaseAccess;
+    function TryAcquireAccess(ATimeoutMs: Cardinal): Boolean;
+    procedure EnsureTaskManager;
+    procedure RequestSnapshotRefresh;
+    procedure AddEvent(const AEventName, AMessage: string; ALevel: Integer);
+    function SnapshotEvents(ASinceSequence: Int64): TArray<TAgentEventItem>;
+    function IsShuttingDown: Boolean;
+    procedure BeginShutdown;
+    property TaskManager: TTaskManager read GetTaskManager;
+    property WakeEvent: TEvent read GetWakeEvent;
+  end;
+
+  /// <summary>暖机 worker 唯一可触达的共享状态实现；生命周期由接口引用计数决定。</summary>
+  TAgentHostSharedState = class(TInterfacedObject, IAgentHostSharedState)
+  private
+    FDataPath: string;
+    FTaskManager: TTaskManager;
+    FTaskManagerInitLock: TCriticalSection;
+    FTaskManagerAccessLock: TObject;
+    FWakeEvent: TEvent;
+    FWarmupInFlight: Integer;
+    FWarmupStarted: TEvent;
+    FShuttingDown: Integer;
+    FEventLock: TCriticalSection;
+    FEventItems: TList<TAgentEventItem>;
+    FNextEventSequence: Int64;
+    procedure HandleTaskManagerLog(Sender: TObject; const Message: string; Level: Integer);
+    procedure HandleTaskManagerChanged(Sender: TObject; Task: TOmniTask);
+    procedure HandleTaskManagerProgress(Sender: TObject; Task: TOmniTask;
+      Progress: Single; const CurrentFile: string);
+  public
+    constructor Create(const ADataPath: string);
+    destructor Destroy; override;
+    function GetTaskManager: TTaskManager;
+    function GetWakeEvent: TEvent;
+    function TryBeginWarmup: Boolean;
+    procedure EndWarmup;
+    /// <summary>worker 进入工作体的第一件事：向宿主确认"我已在执行"。</summary>
+    procedure NoteWorkerStarted;
+    /// <summary>
+    /// 等 worker 确认已进入工作体。必要性：RTL 的 ThreadProc 在 Terminated 已置位时
+    /// 会整段跳过 Execute，而 TManagedWorker 的 Finished 只在 Execute 内发布；若取消
+    /// 信号赶在首次调度之前到达，该 worker 会永久滞留在隔离区（连带泄漏共享状态）。
+    /// 先确认再取消，把这个窗口彻底消掉。
+    /// </summary>
+    function WaitWorkerStarted(ATimeoutMs: Cardinal): Boolean;
+    procedure AcquireAccess;
+    procedure ReleaseAccess;
+    function TryAcquireAccess(ATimeoutMs: Cardinal): Boolean;
+    procedure EnsureTaskManager;
+    procedure RequestSnapshotRefresh;
+    procedure AddEvent(const AEventName, AMessage: string; ALevel: Integer);
+    function SnapshotEvents(ASinceSequence: Int64): TArray<TAgentEventItem>;
+    function IsShuttingDown: Boolean;
+    procedure BeginShutdown;
+    property TaskManager: TTaskManager read GetTaskManager;
+    property WakeEvent: TEvent read GetWakeEvent;
+  end;
+
   TAgentHost = class
   private
     FCommandServer: TNamedPipeJsonServer;
     FStopRequested: Integer;
-    FTaskManager: TTaskManager;
+    // 暖机 worker 触碰的全部状态都在这一个接口里；宿主只持有引用，不持有对象。
+    FShared: IAgentHostSharedState;
     FSnapshotStore: TAgentSnapshotStore;
     FSnapshotThread: TThread;
     // WO-002 R3: warmup is owned by TManagedWorker (cancel -> Wait -> free).
     // A bare TThread that outlived Destroy used to touch freed Self fields and
     // raised Runtime error 216.
     FWarmupThread: TManagedWorker;
-    FSnapshotWakeEvent: TEvent;
+    // 关闭时等待暖机 worker 的上界；默认 R3_WARMUP_SHUTDOWN_WAIT_MS。
+    // 抽成可注入值是为了让测试能确定性地走"超时 -> Evacuate"分支（传 0），
+    // 而不是靠赌一次真实的 Syncthing HTTP 耗时。
+    FWarmupShutdownWaitMs: Cardinal;
     FStartedAt: TDateTime;
     // 主线程上解析一次的数据目录，随 sys.get-info 上报给 UI 做同目录校验
     FDataPath: string;
-    FTaskManagerWarmupInFlight: Integer;
-    FTaskManagerInitLock: TCriticalSection;
-    FTaskManagerAccessLock: TObject;
-    FEventLock: TCriticalSection;
-    FEventItems: TList<TAgentEventItem>;
-    FNextEventSequence: Int64;
     FMachineSnapshotFailureCount: Integer;
     FMachineSnapshotAutoRefreshStopped: Integer;
     function GetStopRequested: Boolean;
+    function GetTaskManager: TTaskManager;
+    function GetSharedWakeEvent: TEvent;
     procedure RequestStop;
     procedure AcquireTaskManagerAccess;
     procedure ReleaseTaskManagerAccess;
@@ -63,10 +151,6 @@ type
     procedure StopSnapshotWriter;
     procedure RequestSnapshotRefresh;
     procedure AddEvent(const AEventName, AMessage: string; ALevel: Integer = 0);
-    procedure HandleTaskManagerLog(Sender: TObject; const Message: string; Level: Integer);
-    procedure HandleTaskManagerChanged(Sender: TObject; Task: TOmniTask);
-    procedure HandleTaskManagerProgress(Sender: TObject; Task: TOmniTask;
-      Progress: Single; const CurrentFile: string);
     procedure ResetMachineSnapshotFailureBudget;
     function CanAutoRefreshMachineSnapshots: Boolean;
     procedure RecordMachineSnapshotAttempt(ASucceeded: Boolean);
@@ -98,8 +182,11 @@ type
     class function CommandNeedsTaskManagerLock(const AAction: string): Boolean; static;
     function HandleCommand(const ARequestJSON: string): string;
     function BuildInfoPayload: TJSONObject;
+    // 任务管理器实例的唯一持有者是 FShared；宿主只读引用。
+    property TaskManager: TTaskManager read GetTaskManager;
+    property SharedWakeEvent: TEvent read GetSharedWakeEvent;
   public
-    constructor Create;
+    constructor Create(AWarmupShutdownWaitMs: Cardinal = R3_WARMUP_SHUTDOWN_WAIT_MS);
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
@@ -120,129 +207,93 @@ uses
   DeepBase.Config,
   uLogger;
 
-const
-  // WO-002 R3: upper bound for joining the captured warmup worker at shutdown.
-  R3_WARMUP_SHUTDOWN_WAIT_MS = 5000;
+{ TAgentHostSharedState }
 
-constructor TAgentHost.Create;
-var
-  DataRoot: string;
+constructor TAgentHostSharedState.Create(const ADataPath: string);
 begin
   inherited Create;
-  FStopRequested := 0;
-  FStartedAt := Now;
+  FDataPath := ADataPath;
   FTaskManager := nil;
-  // 主线程上取一次数据目录并存下来：IPC/快照线程里再取 DeepBase.Manager.DeepBase
-  // 可能拿不到已初始化的实例（实测返回空），导致自报的 dataPath 丢失
-  DataRoot := GetDeepBaseDataPath;
-  FDataPath := DataRoot;
-  FSnapshotStore := TAgentSnapshotStore.Create(DataRoot);
-  FSnapshotThread := nil;
-  FWarmupThread := nil;
-  FSnapshotWakeEvent := TEvent.Create(nil, True, False, '');
   FTaskManagerInitLock := TCriticalSection.Create;
-  FTaskManagerWarmupInFlight := 0;
   FTaskManagerAccessLock := TObject.Create;
+  FWakeEvent := TEvent.Create(nil, True, False, '');
+  FWarmupInFlight := 0;
+  FWarmupStarted := TEvent.Create(nil, True, False, '');
+  FShuttingDown := 0;
   FEventLock := TCriticalSection.Create;
   FEventItems := TList<TAgentEventItem>.Create;
   FNextEventSequence := 1;
-  FMachineSnapshotFailureCount := 0;
-  FMachineSnapshotAutoRefreshStopped := 0;
-  FCommandServer := TNamedPipeJsonServer.Create(OMNI_PIPE_AGENT_COMMAND, HandleCommand);
 end;
 
-destructor TAgentHost.Destroy;
-var
-  WarmupWorker: TManagedWorker;
+destructor TAgentHostSharedState.Destroy;
 begin
-  Stop;
-  // WO-002 R3: the warmup worker captures Self. Cancel it, then wait until it
-  // has actually finished BEFORE releasing any field it can touch. A timed
-  // wait followed by "inherited" was a use-after-free (Runtime error 216).
-  WarmupWorker := FWarmupThread;
-  FWarmupThread := nil;
-  if Assigned(WarmupWorker) then
-  begin
-    if Assigned(FTaskManager) then
-      FTaskManager.BeginShutdown;
-    WarmupWorker.Cancel;
-    // Bounded wait with the same terminal-state policy as TTaskManager's
-    // FOrchestrationOutlivedShutdown: if the worker is still running, keep the
-    // host (and every object it references) alive instead of freeing state
-    // underneath it. An infinite wait here made Agent shutdown hostage to an
-    // unrelated Syncthing HTTP probe.
-    if not WarmupWorker.Wait(R3_WARMUP_SHUTDOWN_WAIT_MS) then
-    begin
-      try
-        Logger.LogError('AgentWarmup',
-          'Destroy: warmup worker did not finish; leaking host instead of ' +
-          'freeing state under a live thread');
-      except
-      end;
-      Exit;
-    end;
-    FreeAndNil(WarmupWorker);
-  end;
-
-  if Assigned(FTaskManager) then
-    FTaskManager.BeginShutdown;
+  // 能走到这里说明宿主已丢引用、且没有任何暖机 worker 还持有本接口，
+  // 因此这里的每一次释放都不会被后台线程踩到。
+  BeginShutdown;
   FreeAndNil(FTaskManager);
   FreeAndNil(FTaskManagerAccessLock);
   FreeAndNil(FTaskManagerInitLock);
-  // 顺序不可颠倒：快照线程循环里 WaitFor(FSnapshotWakeEvent)，
-  // 事件对象必须先于线程停止才能释放，否则就是 use-after-free（Runtime error 216）
-  StopSnapshotWriter;
-  FreeAndNil(FSnapshotWakeEvent);
-  FreeAndNil(FSnapshotStore);
-  FreeAndNil(FSnapshotThread);
-  FreeAndNil(FCommandServer);
   FreeAndNil(FEventItems);
   FreeAndNil(FEventLock);
+  FreeAndNil(FWarmupStarted);
+  FreeAndNil(FWakeEvent);
   inherited;
 end;
 
-procedure TAgentHost.Start;
+function TAgentHostSharedState.GetTaskManager: TTaskManager;
 begin
-  TInterlocked.Exchange(FStopRequested, 0);
-  StartSnapshotWriter;
-  AddEvent('service', 'Agent service ready', 0);
-  FCommandServer.Start;
-  RequestSnapshotRefresh;
+  Result := FTaskManager;
 end;
 
-procedure TAgentHost.Stop;
+function TAgentHostSharedState.GetWakeEvent: TEvent;
 begin
-  RequestStop;
-  StopSnapshotWriter;
-  if Assigned(FCommandServer) then
-    FCommandServer.Stop;
+  Result := FWakeEvent;
 end;
 
-function TAgentHost.GetStopRequested: Boolean;
+function TAgentHostSharedState.IsShuttingDown: Boolean;
 begin
-  Result := TInterlocked.CompareExchange(FStopRequested, 0, 0) <> 0;
+  Result := TInterlocked.CompareExchange(FShuttingDown, 0, 0) <> 0;
 end;
 
-procedure TAgentHost.RequestStop;
+function TAgentHostSharedState.TryBeginWarmup: Boolean;
 begin
-  TInterlocked.Exchange(FStopRequested, 1);
-  if Assigned(FSnapshotWakeEvent) then
-    FSnapshotWakeEvent.SetEvent;
+  Result := TInterlocked.CompareExchange(FWarmupInFlight, 1, 0) = 0;
+  // 每一代 worker 单独计时：上一代的 ack 不得让本代的"已启动"判断失真。
+  if Result and Assigned(FWarmupStarted) then
+    FWarmupStarted.ResetEvent;
 end;
 
-procedure TAgentHost.AcquireTaskManagerAccess;
+procedure TAgentHostSharedState.NoteWorkerStarted;
+begin
+  if Assigned(FWarmupStarted) then
+    FWarmupStarted.SetEvent;
+end;
+
+function TAgentHostSharedState.WaitWorkerStarted(ATimeoutMs: Cardinal): Boolean;
+begin
+  if not Assigned(FWarmupStarted) then
+    Exit(True);
+  Result := FWarmupStarted.WaitFor(ATimeoutMs) = wrSignaled;
+end;
+
+procedure TAgentHostSharedState.EndWarmup;
+begin
+  TInterlocked.Exchange(FWarmupInFlight, 0);
+end;
+
+procedure TAgentHostSharedState.AcquireAccess;
 begin
   if Assigned(FTaskManagerAccessLock) then
     TMonitor.Enter(FTaskManagerAccessLock);
 end;
 
-procedure TAgentHost.ReleaseTaskManagerAccess;
+procedure TAgentHostSharedState.ReleaseAccess;
 begin
   if Assigned(FTaskManagerAccessLock) then
     TMonitor.Exit(FTaskManagerAccessLock);
 end;
 
-function TAgentHost.TryAcquireTaskManagerAccess(ATimeoutMs: Cardinal): Boolean;
+function TAgentHostSharedState.TryAcquireAccess(ATimeoutMs: Cardinal): Boolean;
 var
   CurrentTick: UInt64;
   DeadlineTick: UInt64;
@@ -273,13 +324,315 @@ begin
   end;
 end;
 
+procedure TAgentHostSharedState.BeginShutdown;
+var
+  Mgr: TTaskManager;
+begin
+  TInterlocked.Exchange(FShuttingDown, 1);
+  // 先叫醒快照线程，让它尽快看到 StopRequested
+  RequestSnapshotRefresh;
+  AcquireAccess;
+  try
+    Mgr := FTaskManager;
+  finally
+    ReleaseAccess;
+  end;
+  if Assigned(Mgr) then
+    Mgr.BeginShutdown;
+end;
+
+procedure TAgentHostSharedState.RequestSnapshotRefresh;
+begin
+  if Assigned(FWakeEvent) then
+    FWakeEvent.SetEvent;
+end;
+
+procedure TAgentHostSharedState.AddEvent(const AEventName, AMessage: string;
+  ALevel: Integer);
+var
+  Item: TAgentEventItem;
+begin
+  if not Assigned(FEventLock) or not Assigned(FEventItems) then
+    Exit;
+  FEventLock.Acquire;
+  try
+    Item.Sequence := FNextEventSequence;
+    Inc(FNextEventSequence);
+    Item.EventName := AEventName;
+    Item.Message := AMessage;
+    Item.LoggedAt := Now;
+    Item.Level := ALevel;
+    FEventItems.Add(Item);
+    while FEventItems.Count > 300 do
+      FEventItems.Delete(0);
+  finally
+    FEventLock.Release;
+  end;
+  RequestSnapshotRefresh;
+end;
+
+function TAgentHostSharedState.SnapshotEvents(
+  ASinceSequence: Int64): TArray<TAgentEventItem>;
+var
+  Item: TAgentEventItem;
+  Count: Integer;
+begin
+  SetLength(Result, 0);
+  if not Assigned(FEventLock) or not Assigned(FEventItems) then
+    Exit;
+  FEventLock.Acquire;
+  try
+    Count := 0;
+    SetLength(Result, FEventItems.Count);
+    for Item in FEventItems do
+      if Item.Sequence > ASinceSequence then
+      begin
+        Result[Count] := Item;
+        Inc(Count);
+      end;
+    SetLength(Result, Count);
+  finally
+    FEventLock.Release;
+  end;
+end;
+
+procedure TAgentHostSharedState.HandleTaskManagerLog(Sender: TObject;
+  const Message: string; Level: Integer);
+begin
+  AddEvent('log', Message, Level);
+end;
+
+procedure TAgentHostSharedState.HandleTaskManagerChanged(Sender: TObject;
+  Task: TOmniTask);
+begin
+  RequestSnapshotRefresh;
+end;
+
+procedure TAgentHostSharedState.HandleTaskManagerProgress(Sender: TObject;
+  Task: TOmniTask; Progress: Single; const CurrentFile: string);
+begin
+  // 快照线程本来就按固定节奏跑，不为每次进度回调唤醒它，避免刷爆 IPC/UI。
+end;
+
+procedure TAgentHostSharedState.EnsureTaskManager;
+var
+  DataRoot: string;
+  UB: TDeepBaseManager;
+  LangMode: string;
+  Lang: string;
+begin
+  if Assigned(FTaskManager) then
+    Exit;
+
+  FTaskManagerInitLock.Acquire;
+  try
+    if Assigned(FTaskManager) then
+      Exit;
+
+    UB := DeepBase.Manager.DeepBase;
+    if Assigned(UB) and not UB.IsInitialized then
+    begin
+      if UB.Initialize then
+      begin
+        LangMode := Trim(GetConfig('UI.LanguageMode', 'auto'));
+        Lang := Trim(UB.I18n.CurrentLanguage);
+        if Lang = '' then
+          Lang := Trim(GetConfig('App.Language', ''));
+        if Lang = '' then
+          Lang := Trim(GetConfig('UI.Language', ''));
+        if (Lang = '') and SameText(LangMode, 'auto') then
+          Lang := 'zh-CN';
+        if Lang = '' then
+          Lang := 'zh-CN';
+
+        UB.I18n.CurrentLanguage := Lang;
+        SetConfig('UI.Language', Lang);
+        SetConfig('App.Language', Lang);
+      end;
+    end;
+
+    DataRoot := FDataPath;
+    if DataRoot = '' then
+      DataRoot := GetDeepBaseDataPath;
+    FTaskManager := TTaskManager.Create(DataRoot, True);
+    FTaskManager.DispatchLogOnMainThread := False;
+    FTaskManager.OnTaskAdded := HandleTaskManagerChanged;
+    FTaskManager.OnTaskRemoved := HandleTaskManagerChanged;
+    FTaskManager.OnTaskUpdated := HandleTaskManagerChanged;
+    FTaskManager.OnTaskProgress := HandleTaskManagerProgress;
+    if Assigned(FTaskManager.SyncthingAPI) then
+    begin
+      FTaskManager.SyncthingAPI.DispatchCallbacksOnMainThread := False;
+      // Headless agent should not start the Syncthing event listener thread
+      // implicitly during warmup; the UI polls status/events explicitly.
+      FTaskManager.SyncthingAPI.AutoStartEventListener := False;
+    end;
+    FTaskManager.OnLog := HandleTaskManagerLog;
+    // Agent stays passive during the mixed-runtime phase. Do not auto-restore
+    // local tasks here, otherwise startup spawns worker threads before any IPC
+    // request and can race with the UI/runtime owner during shutdown.
+    AddEvent('service', 'Agent runtime attached on demand', 0);
+    RequestSnapshotRefresh;
+  finally
+    FTaskManagerInitLock.Release;
+  end;
+end;
+
+constructor TAgentHost.Create(AWarmupShutdownWaitMs: Cardinal);
+var
+  DataRoot: string;
+begin
+  inherited Create;
+  FStopRequested := 0;
+  FWarmupShutdownWaitMs := AWarmupShutdownWaitMs;
+  FStartedAt := Now;
+  // 主线程上取一次数据目录并存下来：IPC/快照线程里再取 DeepBase.Manager.DeepBase
+  // 可能拿不到已初始化的实例（实测返回空），导致自报的 dataPath 丢失
+  DataRoot := GetDeepBaseDataPath;
+  FDataPath := DataRoot;
+  // 任务管理器、访问锁、快照唤醒事件、在飞标志、事件队列全部归 FShared 所有。
+  // 宿主析构时只丢引用：暖机 worker 若仍在跑，它持有的接口会让这些对象继续有效。
+  FShared := TAgentHostSharedState.Create(DataRoot);
+  FSnapshotStore := TAgentSnapshotStore.Create(DataRoot);
+  FSnapshotThread := nil;
+  FWarmupThread := nil;
+  FMachineSnapshotFailureCount := 0;
+  FMachineSnapshotAutoRefreshStopped := 0;
+  FCommandServer := TNamedPipeJsonServer.Create(OMNI_PIPE_AGENT_COMMAND, HandleCommand);
+end;
+
+destructor TAgentHost.Destroy;
+var
+  WarmupWorker: TManagedWorker;
+begin
+  Stop;
+  // WO-002 R3 返工：Delphi 的 destructor 即使 Exit 跳过 inherited，编译器仍会在
+  // 尾声调用 FreeInstance -> FreeMem(Self)。所以"超时就不释放宿主"并不成立：
+  // 原来那句 Exit 之后内存照样被回收，而暖机闭包捕获的是 Self，写
+  // FTaskManagerWarmupInFlight 就是 UAF。现在闭包只捕获 IAgentHostSharedState，
+  // 超时后 Evacuate 把 worker 交给隔离区，宿主照常走完 inherited。
+  WarmupWorker := FWarmupThread;
+  FWarmupThread := nil;
+  if Assigned(WarmupWorker) then
+  begin
+    FShared.BeginShutdown;
+    // 先等 worker 确认进入工作体（首次调度窗口），再发取消。
+    if not FShared.WaitWorkerStarted(R3_WORKER_START_ACK_MS) then
+    begin
+      try
+        Logger.LogError('AgentWarmup',
+          'Destroy: warmup worker did not acknowledge start within ' +
+          IntToStr(R3_WORKER_START_ACK_MS) + 'ms');
+      except
+      end;
+    end;
+    WarmupWorker.Cancel;
+    if WarmupWorker.Wait(FWarmupShutdownWaitMs) then
+      FreeAndNil(WarmupWorker)
+    else
+    begin
+      try
+        Logger.LogError('AgentWarmup',
+          'Destroy: warmup worker still running after ' +
+          IntToStr(FWarmupShutdownWaitMs) + 'ms; evacuating it. ' +
+          'Shared state stays alive through the worker''s interface reference.');
+      except
+      end;
+      // 唯一合法出口：worker 由隔离区看护线程在其结束后回收；它捕获的
+      // IAgentHostSharedState 引用同时保证共享状态在它退出前不会被销毁。
+      WarmupWorker.Evacuate;
+    end;
+  end
+  else
+    FShared.BeginShutdown;
+
+  // 顺序不可颠倒：快照线程循环里 WaitFor(SharedWakeEvent)，
+  // 事件对象必须先于线程停止才能释放，否则就是 use-after-free（Runtime error 216）
+  StopSnapshotWriter;
+  FreeAndNil(FSnapshotStore);
+  FreeAndNil(FSnapshotThread);
+  FreeAndNil(FCommandServer);
+  // 丢掉宿主的接口引用：没有暖机 worker 在跑时，这里就销毁共享状态（含 TaskManager）；
+  // 若 worker 仍持有引用，真正的销毁延后到它退出，绝不会提前释放。
+  FShared := nil;
+  inherited;
+end;
+
+procedure TAgentHost.Start;
+begin
+  TInterlocked.Exchange(FStopRequested, 0);
+  StartSnapshotWriter;
+  AddEvent('service', 'Agent service ready', 0);
+  FCommandServer.Start;
+  RequestSnapshotRefresh;
+end;
+
+procedure TAgentHost.Stop;
+begin
+  RequestStop;
+  StopSnapshotWriter;
+  if Assigned(FCommandServer) then
+    FCommandServer.Stop;
+end;
+
+function TAgentHost.GetStopRequested: Boolean;
+begin
+  Result := TInterlocked.CompareExchange(FStopRequested, 0, 0) <> 0;
+end;
+
+procedure TAgentHost.RequestStop;
+begin
+  TInterlocked.Exchange(FStopRequested, 1);
+  RequestSnapshotRefresh;
+end;
+
+function TAgentHost.GetTaskManager: TTaskManager;
+begin
+  if Assigned(FShared) then
+    Result := FShared.TaskManager
+  else
+    Result := nil;
+end;
+
+function TAgentHost.GetSharedWakeEvent: TEvent;
+begin
+  if Assigned(FShared) then
+    Result := FShared.WakeEvent
+  else
+    Result := nil;
+end;
+
+procedure TAgentHost.AcquireTaskManagerAccess;
+begin
+  if Assigned(FShared) then
+    FShared.AcquireAccess;
+end;
+
+procedure TAgentHost.ReleaseTaskManagerAccess;
+begin
+  if Assigned(FShared) then
+    FShared.ReleaseAccess;
+end;
+
+function TAgentHost.TryAcquireTaskManagerAccess(ATimeoutMs: Cardinal): Boolean;
+begin
+  if Assigned(FShared) then
+    Result := FShared.TryAcquireAccess(ATimeoutMs)
+  else
+    Result := True;
+end;
+
 procedure TAgentHost.QueueTaskManagerWarmup;
 var
   Worker: TManagedWorker;
+  WorkerRef: TManagedWorker;
+  Shared: IAgentHostSharedState;
   TaskMgr: TTaskManager;
 begin
   ResetMachineSnapshotFailureBudget;
-  if TInterlocked.CompareExchange(FTaskManagerWarmupInFlight, 1, 0) <> 0 then
+  if not Assigned(FShared) then
+    Exit;
+  if not FShared.TryBeginWarmup then
     Exit;
 
   // 上一轮线程已结束则先回收，避免句柄/内存累积
@@ -290,7 +643,7 @@ begin
     else
     begin
       // 仍在跑：放弃本次请求（在飞标记会被它自己清掉）
-      TInterlocked.Exchange(FTaskManagerWarmupInFlight, 0);
+      FShared.EndWarmup;
       Exit;
     end;
   end;
@@ -301,53 +654,69 @@ begin
   // 若等到 worker 里再置位，编排线程可能在 worker 被调度前读到"没有暖机"而
   // 整段跳过等待，与暖机并发无锁写同一批任务集合。
   TaskMgr := nil;
-  AcquireTaskManagerAccess;
+  FShared.AcquireAccess;
   try
-    EnsureTaskManager;
-    TaskMgr := FTaskManager;
+    FShared.EnsureTaskManager;
+    TaskMgr := FShared.TaskManager;
   finally
-    ReleaseTaskManagerAccess;
+    FShared.ReleaseAccess;
   end;
   if Assigned(TaskMgr) then
     TaskMgr.NoteWarmupRequested;
 
+  // 闭包只捕获接口引用（Shared）与取消探针（WorkerRef），绝不捕获 Self：
+  // 宿主析构后 worker 可能仍在跑，它写的每一个字节都必须属于仍然有效的对象。
+  Shared := FShared;
+  WorkerRef := nil;
   Worker := TManagedWorker.Create(
     procedure
     var
       TaskMgr: TTaskManager;
     begin
+      // 第一件事：确认"已在执行"。宿主据此再发取消，避免 RTL 因 Terminated 早到
+      // 而整段跳过 Execute，使本 worker 永远不发布 Finished 并滞留隔离区。
+      Shared.NoteWorkerStarted;
       try
-        // 只在取得实例的短临界区内持锁。WarmupSyncthing 内部会同步等待
-        // Syncthing 启动并做 HTTP 连接（ResponseTimeout=30s），若在持锁期间
-        // 执行，快照线程的 TryAcquireTaskManagerAccess(25ms) 会一直失败，
-        // 心跳停更 -> UI 判定 Agent 离线而反复重启 Agent。
-        TaskMgr := nil;
-        AcquireTaskManagerAccess;
+        // 协作取消：Cancel 会置 CancelEvent 并 Terminate。WorkerRef 在 Start 之前
+        // 必定已赋值；闭包按引用捕获局部变量，故这里读到的是本 worker 自身。
+        if Assigned(WorkerRef) and
+           (WorkerRef.CancelEvent.WaitFor(0) = wrSignaled) then
+          Exit;
+        if Shared.IsShuttingDown then
+          Exit;
         try
-          EnsureTaskManager;
-          TaskMgr := FTaskManager;
-        finally
-          ReleaseTaskManagerAccess;
-        end;
-
-        if Assigned(TaskMgr) then
-        begin
-          TaskMgr.WarmupSyncthing;
-        end;
-
-        RequestSnapshotRefresh;
-      except
-        on E: Exception do
-        begin
+          // 只在取得实例的短临界区内持锁。WarmupSyncthing 内部会同步等待
+          // Syncthing 启动并做 HTTP 连接（ResponseTimeout=30s），若在持锁期间
+          // 执行，快照线程的 TryAcquireAccess(25ms) 会一直失败，
+          // 心跳停更 -> UI 判定 Agent 离线而反复重启 Agent。
+          TaskMgr := nil;
+          Shared.AcquireAccess;
           try
-            Logger.LogError('AgentWarmup', E.ClassName + ': ' + E.Message);
-          except
+            Shared.EnsureTaskManager;
+            TaskMgr := Shared.TaskManager;
+          finally
+            Shared.ReleaseAccess;
+          end;
+
+          if Assigned(TaskMgr) then
+            TaskMgr.WarmupSyncthing;
+
+          Shared.RequestSnapshotRefresh;
+        except
+          on E: Exception do
+          begin
+            try
+              Logger.LogError('AgentWarmup', E.ClassName + ': ' + E.Message);
+            except
+            end;
           end;
         end;
+      finally
+        Shared.EndWarmup;
       end;
-      TInterlocked.Exchange(FTaskManagerWarmupInFlight, 0);
-    end);
-  // TManagedWorker owns cancel -> Wait -> free in TAgentHost.Destroy.
+    end, 'AgentWarmup');
+  // TManagedWorker owns cancel -> Wait -> free (or Evacuate) in TAgentHost.Destroy.
+  WorkerRef := Worker;
   FWarmupThread := Worker;
   Worker.Start;
 end;
@@ -399,11 +768,11 @@ begin
           end;
         end;
 
-        if Assigned(FSnapshotWakeEvent) then
+        if Assigned(SharedWakeEvent) then
         begin
-          if FSnapshotWakeEvent.WaitFor(WAIT_SLICE_MS) = wrSignaled then
+          if SharedWakeEvent.WaitFor(WAIT_SLICE_MS) = wrSignaled then
           begin
-            FSnapshotWakeEvent.ResetEvent;
+            SharedWakeEvent.ResetEvent;
             LastLightTick := 0;            LastHeavyTick := 0;
           end;
         end
@@ -420,8 +789,7 @@ begin
   if not Assigned(FSnapshotThread) then
     Exit;
 
-  if Assigned(FSnapshotWakeEvent) then
-    FSnapshotWakeEvent.SetEvent;
+  RequestSnapshotRefresh;
   try
     FSnapshotThread.WaitFor;
   except
@@ -431,47 +799,14 @@ end;
 
 procedure TAgentHost.RequestSnapshotRefresh;
 begin
-  if Assigned(FSnapshotWakeEvent) then
-    FSnapshotWakeEvent.SetEvent;
+  if Assigned(FShared) then
+    FShared.RequestSnapshotRefresh;
 end;
 
 procedure TAgentHost.AddEvent(const AEventName, AMessage: string; ALevel: Integer);
-var
-  Item: TAgentEventItem;
 begin
-  FEventLock.Acquire;
-  try
-    Item.Sequence := FNextEventSequence;
-    Inc(FNextEventSequence);
-    Item.EventName := AEventName;
-    Item.Message := AMessage;
-    Item.LoggedAt := Now;
-    Item.Level := ALevel;
-    FEventItems.Add(Item);
-    while FEventItems.Count > 300 do
-      FEventItems.Delete(0);
-  finally
-    FEventLock.Release;
-  end;
-  RequestSnapshotRefresh;
-end;
-
-procedure TAgentHost.HandleTaskManagerLog(Sender: TObject; const Message: string;
-  Level: Integer);
-begin
-  AddEvent('log', Message, Level);
-end;
-
-procedure TAgentHost.HandleTaskManagerChanged(Sender: TObject; Task: TOmniTask);
-begin
-  RequestSnapshotRefresh;
-end;
-
-procedure TAgentHost.HandleTaskManagerProgress(Sender: TObject; Task: TOmniTask;
-  Progress: Single; const CurrentFile: string);
-begin
-  // The snapshot writer already runs on a cadence. Avoid waking it for every
-  // progress callback, which can flood IPC/UI refresh during active syncs.
+  if Assigned(FShared) then
+    FShared.AddEvent(AEventName, AMessage, ALevel);
 end;
 
 procedure TAgentHost.ResetMachineSnapshotFailureBudget;
@@ -524,65 +859,10 @@ begin
 end;
 
 procedure TAgentHost.EnsureTaskManager;
-var
-  DataRoot: string;
-  UB: TDeepBaseManager;
-  LangMode: string;
-  Lang: string;
 begin
-  if Assigned(FTaskManager) then
-    Exit;
-
-  FTaskManagerInitLock.Acquire;
-  try
-    if Assigned(FTaskManager) then
-      Exit;
-
-    UB := DeepBase.Manager.DeepBase;
-    if Assigned(UB) and not UB.IsInitialized then
-    begin
-      if UB.Initialize then
-      begin
-        LangMode := Trim(GetConfig('UI.LanguageMode', 'auto'));
-        Lang := Trim(UB.I18n.CurrentLanguage);
-        if Lang = '' then
-          Lang := Trim(GetConfig('App.Language', ''));
-        if Lang = '' then
-          Lang := Trim(GetConfig('UI.Language', ''));
-        if (Lang = '') and SameText(LangMode, 'auto') then
-          Lang := 'zh-CN';
-        if Lang = '' then
-          Lang := 'zh-CN';
-
-        UB.I18n.CurrentLanguage := Lang;
-        SetConfig('UI.Language', Lang);
-        SetConfig('App.Language', Lang);
-      end;
-    end;
-
-    DataRoot := GetDeepBaseDataPath;
-    FTaskManager := TTaskManager.Create(DataRoot, True);
-    FTaskManager.DispatchLogOnMainThread := False;
-    FTaskManager.OnTaskAdded := HandleTaskManagerChanged;
-    FTaskManager.OnTaskRemoved := HandleTaskManagerChanged;
-    FTaskManager.OnTaskUpdated := HandleTaskManagerChanged;
-    FTaskManager.OnTaskProgress := HandleTaskManagerProgress;
-    if Assigned(FTaskManager.SyncthingAPI) then
-    begin
-      FTaskManager.SyncthingAPI.DispatchCallbacksOnMainThread := False;
-      // Headless agent should not start the Syncthing event listener thread
-      // implicitly during warmup; the UI polls status/events explicitly.
-      FTaskManager.SyncthingAPI.AutoStartEventListener := False;
-    end;
-    FTaskManager.OnLog := HandleTaskManagerLog;
-    // Agent stays passive during the mixed-runtime phase. Do not auto-restore
-    // local tasks here, otherwise startup spawns worker threads before any IPC
-    // request and can race with the UI/runtime owner during shutdown.
-    AddEvent('service', 'Agent runtime attached on demand', 0);
-    RequestSnapshotRefresh;
-  finally
-    FTaskManagerInitLock.Release;
-  end;
+  // 实例化逻辑在 FShared 内：它才是 TaskManager 的持有者，暖机 worker 也只认它。
+  if Assigned(FShared) then
+    FShared.EnsureTaskManager;
 end;
 
 function TAgentHost.BuildInfoPayload: TJSONObject;
@@ -624,21 +904,21 @@ begin
   Items := TJSONArray.Create;
   Result.AddPair('items', Items);
 
-  FEventLock.Acquire;
-  try
-    for EventItem in FEventItems do
-      if EventItem.Sequence > ASinceSequence then
-      begin
-        Entry := TJSONObject.Create;
-        Entry.AddPair('sequence', TJSONNumber.Create(EventItem.Sequence));
-        Entry.AddPair('event', EventItem.EventName);
-        Entry.AddPair('message', EventItem.Message);
-        Entry.AddPair('loggedAt', DateToISO8601(EventItem.LoggedAt, True));
-        Entry.AddPair('level', TJSONNumber.Create(EventItem.Level));
-        Items.AddElement(Entry);
-      end;
-  finally
-    FEventLock.Release;
+  if not Assigned(FShared) then
+  begin
+    Result.AddPair('count', TJSONNumber.Create(0));
+    Exit;
+  end;
+
+  for EventItem in FShared.SnapshotEvents(ASinceSequence) do
+  begin
+    Entry := TJSONObject.Create;
+    Entry.AddPair('sequence', TJSONNumber.Create(EventItem.Sequence));
+    Entry.AddPair('event', EventItem.EventName);
+    Entry.AddPair('message', EventItem.Message);
+    Entry.AddPair('loggedAt', DateToISO8601(EventItem.LoggedAt, True));
+    Entry.AddPair('level', TJSONNumber.Create(EventItem.Level));
+    Items.AddElement(Entry);
   end;
 
   Result.AddPair('count', TJSONNumber.Create(Items.Count));
@@ -892,13 +1172,13 @@ begin
   Root := TJSONObject.Create;
   Items := TJSONArray.Create;
   Root.AddPair('items', Items);
-  if not Assigned(FTaskManager) then
+  if not Assigned(TaskManager) then
   begin
     Root.AddPair('count', TJSONNumber.Create(0));
     Exit(Root);
   end;
 
-  Devices := FTaskManager.GetSyncthingDeviceSnapshot;
+  Devices := TaskManager.GetSyncthingDeviceSnapshot;
   if Assigned(Devices) then
     Root.AddPair('count', TJSONNumber.Create(Devices.Count))
   else
@@ -937,13 +1217,13 @@ var
   Root: TJSONObject;
 begin
   Root := TJSONObject.Create;
-  Root.AddPair('installed', TJSONBool.Create(FTaskManager.IsSyncthingInstalled));
-  Root.AddPair('path', FTaskManager.GetSyncthingPath);
-  Root.AddPair('localDeviceId', FTaskManager.GetSyncthingLocalDeviceID);
-  Root.AddPair('detail', FTaskManager.GetSyncthingStatusDetail);
+  Root.AddPair('installed', TJSONBool.Create(TaskManager.IsSyncthingInstalled));
+  Root.AddPair('path', TaskManager.GetSyncthingPath);
+  Root.AddPair('localDeviceId', TaskManager.GetSyncthingLocalDeviceID);
+  Root.AddPair('detail', TaskManager.GetSyncthingStatusDetail);
   Root.AddPair('connected', TJSONBool.Create(
-    Assigned(FTaskManager.SyncthingAPI) and FTaskManager.SyncthingAPI.Connected));
-  Root.AddPair('running', TJSONBool.Create(FTaskManager.IsSyncthingProcessRunning));
+    Assigned(TaskManager.SyncthingAPI) and TaskManager.SyncthingAPI.Connected));
+  Root.AddPair('running', TJSONBool.Create(TaskManager.IsSyncthingProcessRunning));
   Result := Root;
 end;
 
@@ -968,16 +1248,16 @@ begin
   WriteSnapshotPayload(askHeartbeat, BuildHeartbeatPayload);
   WriteSnapshotPayload(askEvents, BuildEventPollPayload(0));
 
-  if not Assigned(FTaskManager) then
+  if not Assigned(TaskManager) then
     Exit;
   if not TryAcquireTaskManagerAccess(25) then
     Exit;
   try
-    if not Assigned(FTaskManager) then
+    if not Assigned(TaskManager) then
       Exit;
 
-    WriteSnapshotPayload(askLocalTasks, BuildTaskPayload(FTaskManager.GetLocalTasks));
-    WriteSnapshotPayload(askCloudTasks, BuildTaskPayload(FTaskManager.GetCloudTasks));
+    WriteSnapshotPayload(askLocalTasks, BuildTaskPayload(TaskManager.GetLocalTasks));
+    WriteSnapshotPayload(askCloudTasks, BuildTaskPayload(TaskManager.GetCloudTasks));
     if AIncludeHeavy then
     begin
       if CanAutoRefreshMachineSnapshots then
@@ -990,8 +1270,8 @@ begin
         // a diagnostic detail string (e.g. "syncthing.exe not found" while
         // the user runs syncthing from a different path).
         if (StatusDetail <> '') and
-           (not (Assigned(FTaskManager.SyncthingAPI) and
-                 FTaskManager.SyncthingAPI.Connected)) then
+           (not (Assigned(TaskManager.SyncthingAPI) and
+                 TaskManager.SyncthingAPI.Connected)) then
         begin
           DevicePayload := TJSONObject.Create;
           DevicePayload.AddPair('items', TJSONArray.Create);
@@ -1012,7 +1292,7 @@ begin
           DevicePayload.Free;
         end;
       end;
-      WriteSnapshotPayload(askRemoteTasks, BuildTaskPayload(FTaskManager.GetRemoteTasksSnapshot));
+      WriteSnapshotPayload(askRemoteTasks, BuildTaskPayload(TaskManager.GetRemoteTasksSnapshot));
     end;
   finally
     ReleaseTaskManagerAccess;
@@ -1245,8 +1525,8 @@ begin
 
     if SameText(Action, OMNI_IPC_ACTION_STOP) then
     begin
-      if Assigned(FTaskManager) then
-        FTaskManager.BeginShutdown;
+      if Assigned(TaskManager) then
+        TaskManager.BeginShutdown;
       RequestStop;
       Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
     end;
@@ -1268,7 +1548,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_LOCAL) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(FTaskManager.GetLocalTasks);
+      Payload := BuildTaskPayload(TaskManager.GetLocalTasks);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1279,7 +1559,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_REMOTE) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(FTaskManager.GetRemoteTasksSnapshot);
+      Payload := BuildTaskPayload(TaskManager.GetRemoteTasksSnapshot);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1290,7 +1570,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_CLOUD) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(FTaskManager.GetCloudTasks);
+      Payload := BuildTaskPayload(TaskManager.GetCloudTasks);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1303,7 +1583,7 @@ begin
       EnsureTaskManager;
       if not ParseLocalTaskData(RequestPayload, LocalTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing local-task payload'));
-      Task := FTaskManager.AddLocalTask(LocalTaskData);
+      Task := TaskManager.AddLocalTask(LocalTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create local task'));
       Payload := BuildTaskItem(Task);
@@ -1323,9 +1603,9 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
       if (TaskID = '') or not ParseLocalTaskData(RequestPayload, LocalTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing local-task update payload'));
-      if not FTaskManager.UpdateLocalTask(TaskID, LocalTaskData) then
+      if not TaskManager.UpdateLocalTask(TaskID, LocalTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to update local task'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated local task not found'));
       Payload := BuildTaskItem(Task);
@@ -1342,7 +1622,7 @@ begin
       EnsureTaskManager;
       if not ParseRemoteTaskData(RequestPayload, RemoteTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing remote-task payload'));
-      Task := FTaskManager.AddRemoteTask(RemoteTaskData);
+      Task := TaskManager.AddRemoteTask(RemoteTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create remote task'));
       Payload := BuildTaskItem(Task);
@@ -1360,9 +1640,9 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
       if (TaskID = '') or not ParseRemoteTaskData(RequestPayload, RemoteTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing remote-task update payload'));
-      if not FTaskManager.UpdateRemoteTask(TaskID, RemoteTaskData) then
+      if not TaskManager.UpdateRemoteTask(TaskID, RemoteTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to update remote task'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated remote task not found'));
       Payload := BuildTaskItem(Task);
@@ -1379,7 +1659,7 @@ begin
       EnsureTaskManager;
       if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task payload'));
-      Task := FTaskManager.AddCloudTask(CloudTaskData);
+      Task := TaskManager.AddCloudTask(CloudTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create cloud task'));
       Payload := BuildTaskItem(Task);
@@ -1395,7 +1675,7 @@ begin
     begin
       EnsureTaskManager;
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) or (Task.TaskType <> ottCloud) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Cloud task not found'));
       // Redacted IPC payloads omit credentials; start from the stored data so
@@ -1403,9 +1683,9 @@ begin
       CloudTaskData := Task.CloudTaskData;
       if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task update payload'));
-      if not FTaskManager.UpdateCloudTask(TaskID, CloudTaskData) then
+      if not TaskManager.UpdateCloudTask(TaskID, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to update cloud task'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated cloud task not found'));
       Payload := BuildTaskItem(Task);
@@ -1423,15 +1703,15 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
       if not TryParseTaskType(TOmniIPC.GetString(RequestPayload, 'taskType', ''), TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Unsupported task type'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) or (Task.TaskType <> TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found'));
       case TaskType of
-        ottLocal: FTaskManager.StartLocalTask(TaskID);
-        ottRemote: FTaskManager.StartRemoteTask(TaskID);
-        ottCloud: FTaskManager.StartCloudTask(TaskID);
+        ottLocal: TaskManager.StartLocalTask(TaskID);
+        ottRemote: TaskManager.StartRemoteTask(TaskID);
+        ottCloud: TaskManager.StartCloudTask(TaskID);
       end;
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after start'));
       Payload := BuildTaskItem(Task);
@@ -1452,15 +1732,15 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
       if not TryParseTaskType(TOmniIPC.GetString(RequestPayload, 'taskType', ''), TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Unsupported task type'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) or (Task.TaskType <> TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found'));
       case TaskType of
-        ottLocal: FTaskManager.StopLocalTask(TaskID);
-        ottRemote: FTaskManager.StopRemoteTask(TaskID);
-        ottCloud: FTaskManager.StopCloudTask(TaskID);
+        ottLocal: TaskManager.StopLocalTask(TaskID);
+        ottRemote: TaskManager.StopRemoteTask(TaskID);
+        ottCloud: TaskManager.StopCloudTask(TaskID);
       end;
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after stop'));
       Payload := BuildTaskItem(Task);
@@ -1481,7 +1761,7 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'taskId', '');
       if not TryParseTaskType(TOmniIPC.GetString(RequestPayload, 'taskType', ''), TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Unsupported task type'));
-      Task := FTaskManager.GetTaskByID(TaskID);
+      Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) or (Task.TaskType <> TaskType) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found'));
       case TaskType of
@@ -1489,18 +1769,18 @@ begin
           // DeleteLocalTask 返回 False 的两种含义：DB 删除失败，或后台同步线程
           // 仍在退出（此时删除会让旧线程在已释放对象上继续跑）。后者必须明说，
           // 调用方才知道可以重试，而不是误以为任务已经删掉
-          if not FTaskManager.DeleteLocalTask(TaskID) then
+          if not TaskManager.DeleteLocalTask(TaskID) then
           begin
-            if FTaskManager.IsTaskRunning(TaskID) then
+            if TaskManager.IsTaskRunning(TaskID) then
               Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task is still stopping; retry'))
             else
               Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete local task'));
           end;
         ottRemote:
-          if not FTaskManager.DeleteRemoteTask(TaskID) then
+          if not TaskManager.DeleteRemoteTask(TaskID) then
             Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete remote task'));
         ottCloud:
-          if not FTaskManager.DeleteCloudTask(TaskID) then
+          if not TaskManager.DeleteCloudTask(TaskID) then
             Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete cloud task'));
       end;
       RequestSnapshotRefresh;
@@ -1525,7 +1805,7 @@ begin
       if not ParseDevice(RequestPayload, Device) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing device payload'));
       try
-        if not FTaskManager.AddSyncthingDevice(Device) then
+        if not TaskManager.AddSyncthingDevice(Device) then
           Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to add device'));
       finally
         Device.Free;
@@ -1540,7 +1820,7 @@ begin
       TaskID := TOmniIPC.GetString(RequestPayload, 'deviceId', '');
       if TaskID = '' then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing device id'));
-      if not FTaskManager.RemoveSyncthingDevice(TaskID) then
+      if not TaskManager.RemoveSyncthingDevice(TaskID) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to remove device'));
       RequestSnapshotRefresh;
       Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
@@ -1570,7 +1850,7 @@ begin
       // 开机三步编排。StartAllTasksInOrder 只派发线程就返回（内部先等暖机收尾，
       // 再按 局域网→远程→网盘 顺序启动，每步有超时），不会占住管道服务器。
       EnsureTaskManager;
-      FTaskManager.StartAllTasksInOrder;
+      TaskManager.StartAllTasksInOrder;
       // 与其它任务类 action 保持同一惯例：立刻补写快照，编排进度不必等自然刷新
       // （MASTER-006 §4.3）。
       RequestSnapshotRefresh;

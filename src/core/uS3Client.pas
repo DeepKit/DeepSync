@@ -32,7 +32,11 @@ type
   private
     FProvider: TS3Provider;
     FAccessKeyId: string;
-    FSecretName: string;
+    // WO-002 R2 返工：TS3Config 是纯内存配置对象，密钥只在内存里存活。
+    // 之前每次 SetSecretAccessKey 都用 NewGuid 造一个新密钥名写进
+    // DeepBase.Security 且从不删除，导致每次同步/OnTestClick 都往
+    // DeepSync.AgentConfig.db 里永久塞一行垃圾。
+    FSecretAccessKey: string;
     FEndpoint: string;
     FRegion: string;
     FUseSSL: Boolean;
@@ -202,7 +206,7 @@ begin
   inherited Create(cstS3);
   FProvider := s3pAWS;
   FAccessKeyId := '';
-  FSecretName := '';
+  FSecretAccessKey := '';
   FEndpoint := '';
   FRegion := 'us-east-1';
   FUseSSL := True;
@@ -252,46 +256,15 @@ begin
 end;
 
 function TS3Config.GetSecretAccessKey: string;
-var
-  UB: TDeepBaseManager;
 begin
-  Result := '';
-  if FSecretName = '' then
-    Exit;
-  UB := DeepBase.Manager.DeepBase;
-  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
-    raise ECloudStorageException.Create('NO_SECURE_STORE',
-      'DeepBase.Security is unavailable; refusing to read S3 secret key');
-  Result := DeepBase.Security.LoadSecret(FSecretName);
+  Result := FSecretAccessKey;
 end;
 
 procedure TS3Config.SetSecretAccessKey(const Value: string);
-var
-  UB: TDeepBaseManager;
 begin
-  UB := DeepBase.Manager.DeepBase;
-  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
-    raise ECloudStorageException.Create('NO_SECURE_STORE',
-      'DeepBase.Security is unavailable; refusing to persist S3 secret key');
-
-  if Value = '' then
-  begin
-    if FSecretName <> '' then
-      UB.Security.DeleteSecret(FSecretName);
-    FSecretName := '';
-    Exit;
-  end;
-
-  if FSecretName = '' then
-    // DeepBase.Security 的密钥名只接受字母/数字/下划线/连字符/点，GUID 的
-    // { } 会触发 EArgumentException('Invalid secret name format')，必须剥掉。
-    FSecretName := 'DeepSync.S3.' +
-      TGUID.NewGuid.ToString.Trim(['{', '}']);
-  DeepBase.Security.SaveSecret(FSecretName, Value,
-    'DeepSync S3 secret access key');
-  if DeepBase.Security.LoadSecret(FSecretName) <> Value then
-    raise ECloudStorageException.Create('SECRET_VERIFY_FAILED',
-      'DeepBase.Security secret verification failed');
+  // 不落库：本对象是内存配置，持久化由 TTaskManager 用
+  // DeepSync.CloudTask.<id>.s3SecretKey 统一负责（见字段注释）。
+  FSecretAccessKey := Value;
 end;
 
 { TS3Client }

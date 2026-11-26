@@ -70,6 +70,11 @@ type
     procedure OnBrowseRemoteClick(Sender: TObject);
     procedure OnDirectionChange(Sender: TObject);
     function GetHasAuthorization: Boolean;
+    /// <summary>
+    /// 编辑已有任务且 Agent 侧确认已存有 S3 凭据时，密钥框允许留空（= 保持原密钥）。
+    /// 新建任务或原本没有凭据时仍强制填写。
+    /// </summary>
+    function SecretFieldMayBeEmpty: Boolean;
   public
     constructor Create(AOwner: TComponent); override;
     property TaskData: TCloudTaskData read FTaskData;
@@ -83,6 +88,11 @@ type
 implementation
 
 { TNewCloudTaskForm }
+
+function TNewCloudTaskForm.SecretFieldMayBeEmpty: Boolean;
+begin
+  Result := FIsEdit and FTaskData.HasS3SecretKey and FTaskData.HasS3AccessKey;
+end;
 
 function Tr(const AKey, ADefault: string): string;
 begin
@@ -422,8 +432,12 @@ begin
   else if Trim(EditLocalPath.Text) = '' then
     ValidationError := Tr('CloudTask.ValidationLocalPath', '请选择本地目录')
   else
-    if (Trim(EditS3AccessKey.Text) = '') or (Trim(EditS3SecretKey.Text) = '') then
-      ValidationError := Tr('CloudTask.ValidationS3Keys', '请填写 S3 的 AccessKey 与 SecretKey');
+    // WO-002 R2 返工：编辑已有任务时，密钥框留空表示"保持原密钥"。
+    // IPC/快照不再回传明文，所以回填时框里本来就是空的；若仍按"必填"校验，
+    // 用户只改路径就会被拦下，或者被迫重填导致密钥被覆盖。
+    if not SecretFieldMayBeEmpty then
+      if (Trim(EditS3AccessKey.Text) = '') or (Trim(EditS3SecretKey.Text) = '') then
+        ValidationError := Tr('CloudTask.ValidationS3Keys', '请填写 S3 的 AccessKey 与 SecretKey');
 
   if ValidationError <> '' then
   begin
