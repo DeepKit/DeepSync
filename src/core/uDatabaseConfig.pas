@@ -20,11 +20,6 @@ type
     class function GetDatabasePath: string;
     
     /// <summary>
-    /// 判断当前程序是否为 syncLocal
-    /// </summary>
-    class function IsSyncLocalProgram: Boolean;
-    
-    /// <summary>
     /// 获取当前程序的完整路径
     /// </summary>
     class function GetProgramPath: string;
@@ -45,14 +40,6 @@ end;
 class function TDatabaseConfig.GetProgramDir: string;
 begin
   Result := TPath.GetDirectoryName(GetProgramPath);
-end;
-
-class function TDatabaseConfig.IsSyncLocalProgram: Boolean;
-var
-  ExeName: string;
-begin
-  ExeName := TPath.GetFileName(GetProgramPath).ToLower;
-  Result := (ExeName = 'synclocal.exe');
 end;
 
 class function TDatabaseConfig.GetDatabasePath: string;

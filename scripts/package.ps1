@@ -60,7 +60,7 @@ function Info([string]$msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
 # F2039 ("Could not create output file") is what a locked exe looks like from the
 # compiler's side and is useless to whoever hits it. Check it up front instead.
 Info 'Checking for running DeepSync processes...'
-$lockedNames = 'DeepSync', 'DeepSync.Agent', 'DeepSync.ScreenAgent', 'DeepSync.Scan'
+$lockedNames = 'DeepSync', 'DeepSync.Agent', 'DeepSync.Scan'
 $running = Get-Process -Name $lockedNames -ErrorAction SilentlyContinue
 if ($running) {
     foreach ($p in $running) {
@@ -82,7 +82,6 @@ New-Item -ItemType Directory -Path $StagingPath -Force | Out-Null
 $whitelist = [ordered]@{
     'bin\DeepSync.exe'                           = 'DeepSync.exe'
     'bin\DeepSync.Agent.exe'                     = 'DeepSync.Agent.exe'
-    'bin\Win64\Release\DeepSync.ScreenAgent.exe' = 'DeepSync.ScreenAgent.exe'
     'bin\sk4d.dll'                               = 'sk4d.dll'
     'bin\syncthing\syncthing.exe'                = 'syncthing\syncthing.exe'
 }
@@ -138,7 +137,7 @@ if ($failures.Count -gt 0) {
 # A wrong version resource mis-attributes every Sentry crash report, because
 # GetExecutableVersion (uSentryClient) reads it straight off the exe.
 Info 'Verifying version resources...'
-foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe') {
     $path = Join-Path $StagingPath $exe
     if (-not (Test-Path -LiteralPath $path)) { continue }
     $vi = (Get-Item -LiteralPath $path).VersionInfo
@@ -189,7 +188,7 @@ function Test-PeHasDebugSection([string]$Path) {
 }
 
 Info 'Verifying build configuration (Release, not Debug)...'
-foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe') {
     $path = Join-Path $StagingPath $exe
     if (-not (Test-Path -LiteralPath $path)) { continue }
     if (Test-PeHasDebugSection $path) {
@@ -211,7 +210,7 @@ if (-not $SkipFreshness) {
         # StrictMode: use the full type name, [datetimeoffset] accelerator is not bound.
         $headTime = [System.DateTimeOffset]::Parse($headRaw, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime
         Info ('HEAD committed {0:yyyy-MM-dd HH:mm:ss}' -f $headTime)
-        foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepSync.ScreenAgent.exe') {
+        foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe') {
             $path = Join-Path $StagingPath $exe
             if (-not (Test-Path -LiteralPath $path)) { continue }
             $mtime = (Get-Item -LiteralPath $path).LastWriteTime

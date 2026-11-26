@@ -21,7 +21,7 @@ uses
   uCloudStorageInterface;
 
 type
-  TOmniAgentKind = (oakTask, oakScreen);
+  TOmniAgentKind = (oakTask);
 
   TOmniAgentSyncthingStatus = record
     Installed: Boolean;
@@ -31,72 +31,6 @@ type
     Connected: Boolean;
     Running: Boolean;
     Valid: Boolean;
-  end;
-
-  TOmniScreenBroadcastSettings = record
-    Port: Word;
-    FrameRate: Integer;
-    JPEGQuality: Integer;
-    AudioEnabled: Boolean;
-    CursorEnabled: Boolean;
-    CaptureSourceType: string;
-    CaptureSourceValue: NativeInt;
-  end;
-
-  TOmniScreenBroadcastStatus = record
-    Running: Boolean;
-    Connected: Boolean;
-    Port: Word;
-    FrameRate: Integer;
-    JPEGQuality: Integer;
-    AudioEnabled: Boolean;
-    CursorEnabled: Boolean;
-    CaptureSourceType: string;
-    CaptureSourceValue: NativeInt;
-    CurrentFPS: Double;
-    CurrentBitrate: Integer;
-    Valid: Boolean;
-  end;
-
-  TOmniScreenViewerStatus = record
-    Running: Boolean;
-    Connected: Boolean;
-    DeviceID: string;
-    Port: Word;
-    CurrentFPS: Double;
-    CurrentBitrate: Integer;
-    LastError: string;
-    Valid: Boolean;
-  end;
-
-  TOmniScreenViewerCursorInfo = record
-    DeviceID: string;
-    Nickname: string;
-    XNorm: Single;
-    YNorm: Single;
-  end;
-
-  TOmniScreenViewerFrame = record
-    Running: Boolean;
-    Connected: Boolean;
-    DeviceID: string;
-    Port: Word;
-    FrameSequence: Int64;
-    CursorSequence: Int64;
-    Width: Integer;
-    Height: Integer;
-    HasFrame: Boolean;
-    ImageBase64: string;
-    LastError: string;
-    Cursors: TArray<TOmniScreenViewerCursorInfo>;
-    Valid: Boolean;
-  end;
-
-  TOmniScreenAgentEvent = record
-    Sequence: Int64;
-    EventName: string;
-    Message: string;
-    LoggedAt: string;
   end;
 
   TOmniAgentEvent = record
@@ -113,6 +47,8 @@ type
     FEndpointReadyTick: array[TOmniAgentKind] of UInt64;
     FEndpointInfoTick: array[TOmniAgentKind] of UInt64;
     FEndpointInfoSummary: array[TOmniAgentKind] of string;
+    // Agent 自报的数据目录（sys.get-info 的 dataPath 字段），用于检测双方不同目录
+    FAgentDataPath: string;
     function GetCommandPipeName(AKind: TOmniAgentKind): string;
     function GetExeFileName(AKind: TOmniAgentKind): string;
     function GetDisplayName(AKind: TOmniAgentKind): string;
@@ -156,10 +92,15 @@ type
     class function BuildTaskListFromPayload(APayload: TJSONObject): TObjectList<TOmniTask>; static;
 
     function EnsureAgentRunning: Boolean;
-    function EnsureScreenAgentRunning: Boolean;
     function TryPingAgent: Boolean;
     function TryGetAgentInfo(out AInfoSummary: string): Boolean;
-    function TryGetScreenAgentInfo(out AInfoSummary: string): Boolean;
+    { 检测 Agent 自报的数据根与 UI 自己的根是否一致。不一致时返回 True 并给出
+      可读原因——否则 UI 只会看到"Agent 离线"（读不到对方写的快照），
+      而真实原因是 GetExePath 向上多层搜索把另一个目录树里的 Agent 拉了起来，
+      双方各读写各的 data 目录。该状态曾伴随进程级 Runtime error 216。 }
+    function AgentDataRootMismatch(const AUiDataRoot: string;
+      out AReason: string): Boolean;
+    property AgentDataPath: string read FAgentDataPath;
     function TryGetLocalTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean;
     function TryGetLocalTasks(out ATasks: TObjectList<TOmniTask>): Boolean;
     function TryGetRemoteTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean;
@@ -172,36 +113,11 @@ type
       out AStatus: TOmniAgentSyncthingStatus): Boolean;
     function TryGetSyncthingStatus(out AStatus: TOmniAgentSyncthingStatus): Boolean;
     function TryWarmupSyncthing: Boolean;
+    function TryStartAllTasksInOrder: Boolean;
     function TryPollAgentEventsIfRunning(ASinceSequence: Int64;
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
     function TryPollAgentEvents(ASinceSequence: Int64;
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
-    function TryStartScreenBroadcast(const ASettings: TOmniScreenBroadcastSettings;
-      out AStatus: TOmniScreenBroadcastStatus): Boolean;
-    function TryUpdateScreenBroadcastSettings(
-      const ASettings: TOmniScreenBroadcastSettings;
-      out AStatus: TOmniScreenBroadcastStatus): Boolean;
-    function TryGetScreenBroadcastStatusIfRunning(
-      out AStatus: TOmniScreenBroadcastStatus): Boolean;
-    function TryGetScreenBroadcastStatus(
-      out AStatus: TOmniScreenBroadcastStatus): Boolean;
-    function TryStopScreenBroadcast(
-      out AStatus: TOmniScreenBroadcastStatus): Boolean;
-    function TryStartScreenViewer(const ADeviceID: string; APort: Word;
-      out AStatus: TOmniScreenViewerStatus): Boolean;
-    function TryGetScreenViewerStatusIfRunning(
-      out AStatus: TOmniScreenViewerStatus; const ADeviceID: string = ''): Boolean;
-    function TryGetScreenViewerStatus(
-      out AStatus: TOmniScreenViewerStatus; const ADeviceID: string = ''): Boolean;
-    function TryStopScreenViewer(
-      out AStatus: TOmniScreenViewerStatus; const ADeviceID: string = ''): Boolean;
-    function TryGetScreenViewerFrameIfRunning(const ADeviceID: string;
-      ASinceFrameSequence, ASinceCursorSequence: Int64;
-      out AFrame: TOmniScreenViewerFrame): Boolean;
-    function TryPollScreenEventsIfRunning(ASinceSequence: Int64;
-      out AEvents: TArray<TOmniScreenAgentEvent>): Boolean;
-    function TryPollScreenEvents(ASinceSequence: Int64;
-      out AEvents: TArray<TOmniScreenAgentEvent>): Boolean;
     function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask): Boolean;
     function TryUpdateLocalTask(const ATaskID: string; const AData: TLocalTaskData;
       out ATask: TOmniTask): Boolean;
@@ -228,9 +144,15 @@ const
   OMNI_AGENT_INFO_CACHE_MS = 1000;
   OMNI_AGENT_STATUS_TIMEOUT_MS = 4000;
   OMNI_AGENT_WARMUP_TIMEOUT_MS = 8000;
+  // start-all-in-order 在 Agent 侧只派发线程就返回，超时只需覆盖 EnsureAgentRunning
+  // 与一次管道往返
+  OMNI_AGENT_TASK_ACTION_TIMEOUT_MS = 5000;
   OMNI_AGENT_REMOTE_TASK_START_TIMEOUT_MS = 15000;
   OMNI_AGENT_REMOTE_TASK_STOP_TIMEOUT_MS = 8000;
   OMNI_AGENT_DEFAULT_TASK_TIMEOUT_MS = 5000;
+  // 局域网任务的删除/更新会先停止旧引擎（有界等待，典型 <1s，最坏 ~10s），
+  // 1500ms 会在合法慢停时误报失败，与远端停止超时对齐
+  OMNI_AGENT_LOCAL_TASK_STOP_TIMEOUT_MS = 8000;
 
 function BuildTaskActionPayload(ATaskType: TOmniTaskType;
   const ATaskID: string): TJSONObject;
@@ -353,41 +275,6 @@ begin
   Result.AddPair('deviceId', ADeviceID);
 end;
 
-function BuildScreenBroadcastPayload(
-  const ASettings: TOmniScreenBroadcastSettings): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.AddPair('port', TJSONNumber.Create(ASettings.Port));
-  Result.AddPair('frameRate', TJSONNumber.Create(ASettings.FrameRate));
-  Result.AddPair('jpegQuality', TJSONNumber.Create(ASettings.JPEGQuality));
-  Result.AddPair('audioEnabled', TJSONBool.Create(ASettings.AudioEnabled));
-  Result.AddPair('cursorEnabled', TJSONBool.Create(ASettings.CursorEnabled));
-  Result.AddPair('captureSourceType', ASettings.CaptureSourceType);
-  Result.AddPair('captureSourceValue', TJSONNumber.Create(Int64(ASettings.CaptureSourceValue)));
-end;
-
-function BuildScreenViewerStartPayload(const ADeviceID: string; APort: Word): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.AddPair('deviceId', ADeviceID);
-  Result.AddPair('port', TJSONNumber.Create(APort));
-end;
-
-function BuildScreenViewerTargetPayload(const ADeviceID: string): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.AddPair('deviceId', ADeviceID);
-end;
-
-function BuildScreenViewerFrameRequestPayload(const ADeviceID: string;
-  ASinceFrameSequence, ASinceCursorSequence: Int64): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.AddPair('deviceId', ADeviceID);
-  Result.AddPair('sinceFrameSequence', TJSONNumber.Create(ASinceFrameSequence));
-  Result.AddPair('sinceCursorSequence', TJSONNumber.Create(ASinceCursorSequence));
-end;
-
 function BuildTaskFromPayload(APayload: TJSONObject): TOmniTask;
 begin
   Result := nil;
@@ -397,102 +284,18 @@ begin
   TOmniAgentSupervisor.FillTaskFromJSON(Result, APayload);
 end;
 
-procedure FillScreenViewerStatusFromPayload(APayload: TJSONObject;
-  out AStatus: TOmniScreenViewerStatus);
-begin
-  AStatus := Default(TOmniScreenViewerStatus);
-  if not Assigned(APayload) then
-    Exit;
-
-  AStatus.Running := APayload.GetValue<Boolean>('running', False);
-  AStatus.Connected := APayload.GetValue<Boolean>('connected', False);
-  AStatus.DeviceID := TOmniIPC.GetString(APayload, 'deviceId', '');
-  AStatus.Port := Word(APayload.GetValue<Integer>('port', 9528));
-  AStatus.CurrentFPS := APayload.GetValue<Double>('currentFps', 0);
-  AStatus.CurrentBitrate := APayload.GetValue<Integer>('currentBitrate', 0);
-  AStatus.LastError := TOmniIPC.GetString(APayload, 'lastError', '');
-  AStatus.Valid := True;
-end;
-
-procedure FillScreenViewerFrameFromPayload(APayload: TJSONObject;
-  out AFrame: TOmniScreenViewerFrame);
-var
-  CursorItems: TJSONArray;
-  CursorItem: TJSONObject;
-  I: Integer;
-begin
-  AFrame := Default(TOmniScreenViewerFrame);
-  if not Assigned(APayload) then
-    Exit;
-
-  AFrame.Running := APayload.GetValue<Boolean>('running', False);
-  AFrame.Connected := APayload.GetValue<Boolean>('connected', False);
-  AFrame.DeviceID := TOmniIPC.GetString(APayload, 'deviceId', '');
-  AFrame.Port := Word(APayload.GetValue<Integer>('port', 9528));
-  AFrame.FrameSequence := APayload.GetValue<Int64>('frameSequence', 0);
-  AFrame.CursorSequence := APayload.GetValue<Int64>('cursorSequence', 0);
-  AFrame.Width := APayload.GetValue<Integer>('width', 0);
-  AFrame.Height := APayload.GetValue<Integer>('height', 0);
-  AFrame.HasFrame := APayload.GetValue<Boolean>('hasFrame', False);
-  AFrame.ImageBase64 := TOmniIPC.GetString(APayload, 'imageBase64', '');
-  AFrame.LastError := TOmniIPC.GetString(APayload, 'lastError', '');
-
-  CursorItems := APayload.GetValue<TJSONArray>('cursors');
-  if Assigned(CursorItems) then
-  begin
-    SetLength(AFrame.Cursors, CursorItems.Count);
-    for I := 0 to CursorItems.Count - 1 do
-      if CursorItems.Items[I] is TJSONObject then
-      begin
-        CursorItem := TJSONObject(CursorItems.Items[I]);
-        AFrame.Cursors[I].DeviceID := TOmniIPC.GetString(CursorItem, 'deviceId', '');
-        AFrame.Cursors[I].Nickname := TOmniIPC.GetString(CursorItem, 'nickname', '');
-        AFrame.Cursors[I].XNorm := CursorItem.GetValue<Double>('xNorm', 0);
-        AFrame.Cursors[I].YNorm := CursorItem.GetValue<Double>('yNorm', 0);
-      end;
-  end
-  else
-    SetLength(AFrame.Cursors, 0);
-
-  AFrame.Valid := True;
-end;
-
 function TOmniAgentSupervisor.GetCommandPipeName(AKind: TOmniAgentKind): string;
 begin
-  case AKind of
-    oakTask:
-      Result := OMNI_PIPE_AGENT_COMMAND;
-    oakScreen:
-      Result := OMNI_PIPE_SCREEN_COMMAND;
-  else
-    Result := OMNI_PIPE_AGENT_COMMAND;
-  end;
+  Result := OMNI_PIPE_AGENT_COMMAND;
 end;
-
 function TOmniAgentSupervisor.GetExeFileName(AKind: TOmniAgentKind): string;
 begin
-  case AKind of
-    oakTask:
-      Result := 'DeepSync.Agent.exe';
-    oakScreen:
-      Result := 'DeepSync.ScreenAgent.exe';
-  else
-    Result := 'DeepSync.Agent.exe';
-  end;
+  Result := 'DeepSync.Agent.exe';
 end;
-
 function TOmniAgentSupervisor.GetDisplayName(AKind: TOmniAgentKind): string;
 begin
-  case AKind of
-    oakTask:
-      Result := 'Agent';
-    oakScreen:
-      Result := 'ScreenAgent';
-  else
-    Result := 'Agent';
-  end;
+  Result := 'Agent';
 end;
-
 class function TOmniAgentSupervisor.GetSupervisorTickCount: UInt64;
 begin
   Result := TThread.GetTickCount;
@@ -563,10 +366,13 @@ begin
     for Depth := 0 to 4 do
     begin
       AddCandidateDir(BaseDir);
-      AddCandidateDir(TPath.Combine(BaseDir, 'bin\Win64\Release'));
+      // Debug 优先于 Release：开发机上两者常同时存在，若 Release 在前，UI 会静默
+      // 拉起几个月前的旧 Agent（实测抢占了本该使用的当前 Debug 构建），
+      // 于是"改了 Agent 却没生效"。生产布局（UI 与 Agent 同在 bin\）走上一层即中，不受影响。
       AddCandidateDir(TPath.Combine(BaseDir, 'bin\Win64\Debug'));
-      AddCandidateDir(TPath.Combine(BaseDir, 'bin\Release'));
+      AddCandidateDir(TPath.Combine(BaseDir, 'bin\Win64\Release'));
       AddCandidateDir(TPath.Combine(BaseDir, 'bin\Debug'));
+      AddCandidateDir(TPath.Combine(BaseDir, 'bin\Release'));
 
       BaseDir := TPath.GetDirectoryName(ExcludeTrailingPathDelimiter(BaseDir));
       if Trim(BaseDir) = '' then
@@ -575,8 +381,8 @@ begin
 
     CurrentDir := GetCurrentDir;
     AddCandidateDir(CurrentDir);
-    AddCandidateDir(TPath.Combine(CurrentDir, 'bin\Win64\Release'));
     AddCandidateDir(TPath.Combine(CurrentDir, 'bin\Win64\Debug'));
+    AddCandidateDir(TPath.Combine(CurrentDir, 'bin\Win64\Release'));
 
     for Candidate in SearchDirs do
     begin
@@ -767,6 +573,9 @@ begin
     Version := TOmniIPC.GetString(Payload, 'version', 'unknown');
     Pid := Payload.GetValue<Integer>('pid', 0);
     AInfoSummary := Format('%s pid=%d version=%s', [Role, Pid, Version]);
+    // 记住 Agent 自报的数据目录，供 UI 校验双方是否同目录（见 AgentDataRootMismatch）
+    if AKind = oakTask then
+      FAgentDataPath := Trim(TOmniIPC.GetString(Payload, 'dataPath', ''));
     CacheEndpointInfo(AKind, AInfoSummary);
     Result := True;
   finally
@@ -779,9 +588,38 @@ begin
   Result := EnsureEndpointRunning(oakTask);
 end;
 
-function TOmniAgentSupervisor.EnsureScreenAgentRunning: Boolean;
+function TOmniAgentSupervisor.AgentDataRootMismatch(const AUiDataRoot: string;
+  out AReason: string): Boolean;
+var
+  UiRoot: string;
+  AgentRoot: string;
 begin
-  Result := EnsureEndpointRunning(oakScreen);
+  AReason := '';
+  Result := False;
+
+  UiRoot := Trim(AUiDataRoot);
+  AgentRoot := Trim(FAgentDataPath);
+  if (UiRoot = '') or (AgentRoot = '') then
+    Exit;  // 任一侧未知就不判定，避免误报
+
+  // 先规范化再比较：大小写不敏感（Windows），并统一结尾分隔符
+  try
+    UiRoot := IncludeTrailingPathDelimiter(TPath.GetFullPath(UiRoot));
+    AgentRoot := IncludeTrailingPathDelimiter(TPath.GetFullPath(AgentRoot));
+  except
+    Exit;  // 路径非法时不当成不匹配
+  end;
+
+  if SameFileName(UiRoot, AgentRoot) then
+    Exit;
+
+  Result := True;
+  AReason := Format('Agent data root mismatch: UI=%s Agent=%s. ' +
+    'The UI and the Agent are reading/writing different data directories, ' +
+    'so the UI can never see the Agent''s snapshots (it reports the Agent as offline) ' +
+    'and the restart/warmup race can crash the Agent (Runtime error 216). ' +
+    'Make sure DeepSync.exe and DeepSync.Agent.exe live in the same directory tree.',
+    [UiRoot, AgentRoot]);
 end;
 
 function TOmniAgentSupervisor.TryPingAgent: Boolean;
@@ -803,12 +641,6 @@ end;
 function TOmniAgentSupervisor.TryGetAgentInfo(out AInfoSummary: string): Boolean;
 begin
   Result := TryGetEndpointInfo(oakTask, AInfoSummary);
-end;
-
-function TOmniAgentSupervisor.TryGetScreenAgentInfo(
-  out AInfoSummary: string): Boolean;
-begin
-  Result := TryGetEndpointInfo(oakScreen, AInfoSummary);
 end;
 
 class function TOmniAgentSupervisor.TryParseIsoDateTime(const AValue: string;
@@ -1251,6 +1083,25 @@ begin
   end;
 end;
 
+function TOmniAgentSupervisor.TryStartAllTasksInOrder: Boolean;
+var
+  Response: TJSONObject;
+begin
+  // Agent 侧只派发编排线程就返回，超时给到 EnsureAgentRunning + 管道往返即可
+  Result := False;
+  Response := nil;
+  try
+    if not EnsureAgentRunning then
+      Exit;
+    if not TryCall(oakTask, OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER, Response, nil,
+      OMNI_AGENT_TASK_ACTION_TIMEOUT_MS) then
+      Exit;
+    Result := True;
+  finally
+    Response.Free;
+  end;
+end;
+
 function TOmniAgentSupervisor.TryPollAgentEventsIfRunning(
   ASinceSequence: Int64; out AEvents: TArray<TOmniAgentEvent>): Boolean;
 var
@@ -1305,334 +1156,6 @@ begin
   Result := TryPollAgentEventsIfRunning(ASinceSequence, AEvents);
 end;
 
-function TOmniAgentSupervisor.TryStartScreenBroadcast(
-  const ASettings: TOmniScreenBroadcastSettings;
-  out AStatus: TOmniScreenBroadcastStatus): Boolean;
-var
-  Payload: TJSONObject;
-  ResponsePayload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenBroadcastStatus);
-  Payload := BuildScreenBroadcastPayload(ASettings);
-  ResponsePayload := nil;
-  try
-    if not EnsureScreenAgentRunning then
-      Exit;
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_BROADCAST_START,
-      ResponsePayload, Payload, 2000) then
-      Exit;
-    Result := TryGetScreenBroadcastStatus(AStatus);
-    if not Result and Assigned(ResponsePayload) then
-    begin
-      AStatus.Running := ResponsePayload.GetValue<Boolean>('running', False);
-      AStatus.Connected := ResponsePayload.GetValue<Boolean>('connected', False);
-      AStatus.Port := ResponsePayload.GetValue<Integer>('port', 9528);
-      AStatus.FrameRate := ResponsePayload.GetValue<Integer>('frameRate', 15);
-      AStatus.JPEGQuality := ResponsePayload.GetValue<Integer>('jpegQuality', 60);
-      AStatus.AudioEnabled := ResponsePayload.GetValue<Boolean>('audioEnabled', False);
-      AStatus.CursorEnabled := ResponsePayload.GetValue<Boolean>('cursorEnabled', True);
-      AStatus.CaptureSourceType := TOmniIPC.GetString(ResponsePayload, 'captureSourceType', '');
-      AStatus.CaptureSourceValue := NativeInt(ResponsePayload.GetValue<Int64>('captureSourceValue', 0));
-      AStatus.CurrentFPS := ResponsePayload.GetValue<Double>('currentFps', 0);
-      AStatus.CurrentBitrate := ResponsePayload.GetValue<Integer>('currentBitrate', 0);
-      AStatus.Valid := True;
-      Result := True;
-    end;
-  finally
-    ResponsePayload.Free;
-    Payload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryUpdateScreenBroadcastSettings(
-  const ASettings: TOmniScreenBroadcastSettings;
-  out AStatus: TOmniScreenBroadcastStatus): Boolean;
-var
-  Payload: TJSONObject;
-  ResponsePayload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenBroadcastStatus);
-  Payload := BuildScreenBroadcastPayload(ASettings);
-  ResponsePayload := nil;
-  try
-    if not EnsureScreenAgentRunning then
-      Exit;
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_BROADCAST_UPDATE_SETTINGS,
-      ResponsePayload, Payload, 1500) then
-      Exit;
-    Result := TryGetScreenBroadcastStatus(AStatus);
-    if not Result and Assigned(ResponsePayload) then
-    begin
-      AStatus.Running := ResponsePayload.GetValue<Boolean>('running', False);
-      AStatus.Connected := ResponsePayload.GetValue<Boolean>('connected', False);
-      AStatus.Port := ResponsePayload.GetValue<Integer>('port', 9528);
-      AStatus.FrameRate := ResponsePayload.GetValue<Integer>('frameRate', 15);
-      AStatus.JPEGQuality := ResponsePayload.GetValue<Integer>('jpegQuality', 60);
-      AStatus.AudioEnabled := ResponsePayload.GetValue<Boolean>('audioEnabled', False);
-      AStatus.CursorEnabled := ResponsePayload.GetValue<Boolean>('cursorEnabled', True);
-      AStatus.CaptureSourceType := TOmniIPC.GetString(ResponsePayload, 'captureSourceType', '');
-      AStatus.CaptureSourceValue := NativeInt(ResponsePayload.GetValue<Int64>('captureSourceValue', 0));
-      AStatus.CurrentFPS := ResponsePayload.GetValue<Double>('currentFps', 0);
-      AStatus.CurrentBitrate := ResponsePayload.GetValue<Integer>('currentBitrate', 0);
-      AStatus.Valid := True;
-      Result := True;
-    end;
-  finally
-    ResponsePayload.Free;
-    Payload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryGetScreenBroadcastStatusIfRunning(
-  out AStatus: TOmniScreenBroadcastStatus): Boolean;
-var
-  Payload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenBroadcastStatus);
-  Payload := nil;
-  try
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_BROADCAST_GET_STATUS,
-      Payload, nil, 350) then
-      Exit;
-    AStatus.Running := Payload.GetValue<Boolean>('running', False);
-    AStatus.Connected := Payload.GetValue<Boolean>('connected', False);
-    AStatus.Port := Payload.GetValue<Integer>('port', 9528);
-    AStatus.FrameRate := Payload.GetValue<Integer>('frameRate', 15);
-    AStatus.JPEGQuality := Payload.GetValue<Integer>('jpegQuality', 60);
-    AStatus.AudioEnabled := Payload.GetValue<Boolean>('audioEnabled', False);
-    AStatus.CursorEnabled := Payload.GetValue<Boolean>('cursorEnabled', True);
-    AStatus.CaptureSourceType := TOmniIPC.GetString(Payload, 'captureSourceType', '');
-    AStatus.CaptureSourceValue := NativeInt(Payload.GetValue<Int64>('captureSourceValue', 0));
-    AStatus.CurrentFPS := Payload.GetValue<Double>('currentFps', 0);
-    AStatus.CurrentBitrate := Payload.GetValue<Integer>('currentBitrate', 0);
-    AStatus.Valid := True;
-    Result := True;
-  finally
-    Payload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryGetScreenBroadcastStatus(
-  out AStatus: TOmniScreenBroadcastStatus): Boolean;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenBroadcastStatus);
-  if not EnsureScreenAgentRunning then
-    Exit;
-  if not TryGetScreenBroadcastStatusIfRunning(AStatus) then
-    Exit;
-  Result := True;
-end;
-
-function TOmniAgentSupervisor.TryStopScreenBroadcast(
-  out AStatus: TOmniScreenBroadcastStatus): Boolean;
-var
-  Response: TJSONObject;
-  Payload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenBroadcastStatus);
-  Response := nil;
-  try
-    if not EnsureScreenAgentRunning then
-      Exit;
-    if not TryCall(oakScreen, OMNI_IPC_ACTION_SCREEN_BROADCAST_STOP, Response, nil, 1500) then
-      Exit;
-    if not ExtractResponsePayload(Response, Payload) then
-      Exit;
-    Result := TryGetScreenBroadcastStatus(AStatus);
-    if not Result then
-    begin
-      AStatus.Running := False;
-      AStatus.Valid := True;
-      Result := True;
-    end;
-  finally
-    Response.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryStartScreenViewer(const ADeviceID: string;
-  APort: Word; out AStatus: TOmniScreenViewerStatus): Boolean;
-var
-  Payload: TJSONObject;
-  ResponsePayload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenViewerStatus);
-  Payload := BuildScreenViewerStartPayload(ADeviceID, APort);
-  ResponsePayload := nil;
-  try
-    if not EnsureScreenAgentRunning then
-      Exit;
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_VIEWER_START,
-      ResponsePayload, Payload, 2000) then
-      Exit;
-    Result := TryGetScreenViewerStatus(AStatus);
-    if not Result and Assigned(ResponsePayload) then
-    begin
-      FillScreenViewerStatusFromPayload(ResponsePayload, AStatus);
-      Result := AStatus.Valid;
-    end;
-  finally
-    ResponsePayload.Free;
-    Payload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryGetScreenViewerStatusIfRunning(
-  out AStatus: TOmniScreenViewerStatus; const ADeviceID: string): Boolean;
-var
-  RequestPayload: TJSONObject;
-  Payload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenViewerStatus);
-  RequestPayload := nil;
-  Payload := nil;
-  try
-    if Trim(ADeviceID) <> '' then
-      RequestPayload := BuildScreenViewerTargetPayload(ADeviceID);
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_VIEWER_GET_STATUS,
-      Payload, RequestPayload, 350) then
-      Exit;
-    FillScreenViewerStatusFromPayload(Payload, AStatus);
-    Result := AStatus.Valid;
-  finally
-    Payload.Free;
-    RequestPayload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryGetScreenViewerStatus(
-  out AStatus: TOmniScreenViewerStatus; const ADeviceID: string): Boolean;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenViewerStatus);
-  if not EnsureScreenAgentRunning then
-    Exit;
-  if not TryGetScreenViewerStatusIfRunning(AStatus, ADeviceID) then
-    Exit;
-  Result := True;
-end;
-
-function TOmniAgentSupervisor.TryStopScreenViewer(
-  out AStatus: TOmniScreenViewerStatus; const ADeviceID: string): Boolean;
-var
-  Response: TJSONObject;
-  RequestPayload: TJSONObject;
-  Payload: TJSONObject;
-begin
-  Result := False;
-  AStatus := Default(TOmniScreenViewerStatus);
-  Response := nil;
-  RequestPayload := nil;
-  try
-    if not EnsureScreenAgentRunning then
-      Exit;
-    if Trim(ADeviceID) <> '' then
-      RequestPayload := BuildScreenViewerTargetPayload(ADeviceID);
-    if not TryCall(oakScreen, OMNI_IPC_ACTION_SCREEN_VIEWER_STOP, Response, RequestPayload, 1500) then
-      Exit;
-    if not ExtractResponsePayload(Response, Payload) then
-      Exit;
-    Result := TryGetScreenViewerStatus(AStatus, ADeviceID);
-    if not Result then
-    begin
-      FillScreenViewerStatusFromPayload(Payload, AStatus);
-      if not AStatus.Valid then
-      begin
-        AStatus.Running := False;
-        AStatus.Valid := True;
-      end;
-      Result := True;
-    end;
-  finally
-    Response.Free;
-    RequestPayload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryGetScreenViewerFrameIfRunning(
-  const ADeviceID: string; ASinceFrameSequence, ASinceCursorSequence: Int64;
-  out AFrame: TOmniScreenViewerFrame): Boolean;
-var
-  RequestPayload: TJSONObject;
-  Payload: TJSONObject;
-begin
-  Result := False;
-  AFrame := Default(TOmniScreenViewerFrame);
-  RequestPayload := BuildScreenViewerFrameRequestPayload(ADeviceID,
-    ASinceFrameSequence, ASinceCursorSequence);
-  Payload := nil;
-  try
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_VIEWER_GET_FRAME,
-      Payload, RequestPayload, 350) then
-      Exit;
-    FillScreenViewerFrameFromPayload(Payload, AFrame);
-    Result := AFrame.Valid;
-  finally
-    Payload.Free;
-    RequestPayload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryPollScreenEventsIfRunning(ASinceSequence: Int64;
-  out AEvents: TArray<TOmniScreenAgentEvent>): Boolean;
-var
-  RequestPayload: TJSONObject;
-  Payload: TJSONObject;
-  Items: TJSONArray;
-  Item: TJSONObject;
-  I: Integer;
-begin
-  Result := False;
-  SetLength(AEvents, 0);
-  RequestPayload := TJSONObject.Create;
-  Payload := nil;
-  try
-    RequestPayload.AddPair('sinceSequence', TJSONNumber.Create(ASinceSequence));
-    if not TryCallWithPayload(oakScreen, OMNI_IPC_ACTION_SCREEN_EVENTS_POLL,
-      Payload, RequestPayload, 350) then
-      Exit;
-
-    Items := Payload.GetValue<TJSONArray>('items');
-    if Assigned(Items) then
-    begin
-      SetLength(AEvents, Items.Count);
-      for I := 0 to Items.Count - 1 do
-      begin
-        if Items.Items[I] is TJSONObject then
-          Item := TJSONObject(Items.Items[I])
-        else
-          Item := nil;
-        if Assigned(Item) then
-        begin
-          AEvents[I].Sequence := Item.GetValue<Int64>('sequence', 0);
-          AEvents[I].EventName := TOmniIPC.GetString(Item, 'event', '');
-          AEvents[I].Message := TOmniIPC.GetString(Item, 'message', '');
-          AEvents[I].LoggedAt := TOmniIPC.GetString(Item, 'loggedAt', '');
-        end;
-      end;
-    end;
-    Result := True;
-  finally
-    Payload.Free;
-    RequestPayload.Free;
-  end;
-end;
-
-function TOmniAgentSupervisor.TryPollScreenEvents(ASinceSequence: Int64;
-  out AEvents: TArray<TOmniScreenAgentEvent>): Boolean;
-begin
-  if not EnsureScreenAgentRunning then
-    Exit(False);
-  Result := TryPollScreenEventsIfRunning(ASinceSequence, AEvents);
-end;
-
 function TOmniAgentSupervisor.TryAddLocalTask(const AData: TLocalTaskData;
   out ATask: TOmniTask): Boolean;
 var
@@ -1669,7 +1192,8 @@ begin
   try
     if not EnsureAgentRunning then
       Exit;
-    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_UPDATE_LOCAL, ResponsePayload, Payload, 1500) then
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_UPDATE_LOCAL, ResponsePayload, Payload,
+      OMNI_AGENT_LOCAL_TASK_STOP_TIMEOUT_MS) then
       Exit;
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
@@ -1840,7 +1364,8 @@ begin
   try
     if not EnsureAgentRunning then
       Exit;
-    if not TryCall(oakTask, OMNI_IPC_ACTION_TASK_DELETE, Response, Payload, 1500) then
+    if not TryCall(oakTask, OMNI_IPC_ACTION_TASK_DELETE, Response, Payload,
+      OMNI_AGENT_LOCAL_TASK_STOP_TIMEOUT_MS) then
       Exit;
     Result := ExtractResponsePayload(Response, ResponsePayload);
   finally

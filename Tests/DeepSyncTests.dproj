@@ -40,7 +40,7 @@
         <VerInfo_Locale>2052</VerInfo_Locale>
         <VerInfo_Keys>CompanyName=;FileDescription=;FileVersion=1.0.0.0;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProductName=;ProductVersion=1.0.0.0;Comments=;CFBundleName=</VerInfo_Keys>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;FMX;System.Net;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\frames;D:\_Progs\02Business\DeepSync\src\forms;..\..\DeepBase\Core;..\..\DeepBase\FMX;..\..\DeepBase\Persistence;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>D:\_Progs\02Business\DeepSync;D:\_Progs\02Business\DeepSync\src\core;D:\_Progs\02Business\DeepSync\src\frames;D:\_Progs\02Business\DeepSync\src\forms;..\..\DeepBase\Core;..\..\DeepBase\FMX;..\..\DeepBase\Persistence;..\..\DeepBase\Features;..\..\DeepBase\AI;..\..\DeepBase\CloudServices;..\..\DeepBase\Governance;..\..\DeepBase\Libs;..\..\DeepBase\include;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
     </PropertyGroup>
@@ -67,26 +67,15 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
-        <DCCReference Include="TestRelayAcceptanceHelper.pas"/>
-        <DCCReference Include="TestScreenShareBridgeProcessHelper.pas"/>
-        <DCCReference Include="TestP2PProcessHelper.pas"/>
         <DCCReference Include="TestStoragePaths.pas"/>
         <DCCReference Include="TestNamedPipeJsonTransport.pas"/>
         <DCCReference Include="TestAgentIPC.pas"/>
-        <DCCReference Include="TestRemoteProxyTunnel.pas"/>
         <DCCReference Include="TestTaskManager.pas"/>
         <DCCReference Include="TestTaskManagerSmoke.pas"/>
         <DCCReference Include="TestSyncthingManagement.pas"/>
         <DCCReference Include="TestAtomicWrite.pas"/>
         <DCCReference Include="TestAsyncLogger.pas"/>
-        <DCCReference Include="TestQuickShareManager.pas"/>
-        <DCCReference Include="TestScreenViewerRuntime.pas"/>
         <DCCReference Include="TestUIForms.pas"/>
-        <DCCReference Include="TestScreenShare.pas"/>
-        <DCCReference Include="TestTCPTransfer.pas"/>
-        <DCCReference Include="TestThumbnailGenerator.pas"/>
-        <DCCReference Include="TestScreenCapture.pas"/>
-        <DCCReference Include="TestParallelTransfer.pas"/>
         <DCCReference Include="TestStress.pas"/>
         <DCCReference Include="TestCompatibility.pas"/>
         <DCCReference Include="TestCloudStorage.pas"/>

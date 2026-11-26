@@ -108,34 +108,6 @@ type
     FLblWebRTCSignalingURL: TLabel;
     FEditWebRTCSignalingURL: TEdit;
     FLblRemoteHint: TLabel;
-    FLblRemoteProxyTitle: TLabel;
-    FLblRemoteProxyShareEnabled: TLabel;
-    FSwitchRemoteProxyShareEnabled: TSwitch;
-    FLblRemoteProxyShareTarget: TLabel;
-    FEditRemoteProxyShareHost: TEdit;
-    FEditRemoteProxySharePort: TEdit;
-    FLblRemoteProxyClientEnabled: TLabel;
-    FSwitchRemoteProxyClientEnabled: TSwitch;
-    FLblRemoteProxyClientDeviceID: TLabel;
-    FEditRemoteProxyClientDeviceID: TEdit;
-    FLblRemoteProxyListen: TLabel;
-    FEditRemoteProxyListenHost: TEdit;
-    FEditRemoteProxyListenPort: TEdit;
-    FLblRemoteProxyTunnelPort: TLabel;
-    FEditRemoteProxyTunnelPort: TEdit;
-    FLblRemoteProxyHint: TLabel;
-    // 快传设置
-    FLayoutQuickShare: TLayout;
-    FLblQuickShareTitle: TLabel;
-    FLblSoundNotification: TLabel;
-    FSwitchSoundNotification: TSwitch;
-    FLblE2EEncryption: TLabel;
-    FSwitchE2EEncryption: TSwitch;
-    FLblE2EKey: TLabel;
-    FEditE2EKey: TEdit;
-    FBtnGenerateKey: TRectangle;
-    FLblBtnGenerateKey: TLabel;
-    FLblE2EHint: TLabel;
     // 语言设置
     FLayoutLanguage: TLayout;
     FLblLanguageTitle: TLabel;
@@ -157,7 +129,6 @@ type
     procedure CreateStartupControls;
     {$ENDIF}
     procedure CreateRemoteControls;
-    procedure CreateQuickShareControls;
     procedure CreateLanguageControls;
     procedure CreateThemeControls;
     procedure CreateDisplayControls;
@@ -165,7 +136,6 @@ type
     procedure BtnShowQRClick(Sender: TObject);
     procedure BtnBrowseSyncthingClick(Sender: TObject);
     procedure BtnRunSyncthingClick(Sender: TObject);
-    procedure BtnGenerateKeyClick(Sender: TObject);
     procedure SwitchFollowSystemSwitch(Sender: TObject);
     procedure LoadMyDeviceID;
     procedure LoadMyDeviceIDAsync(const APreferredSyncthingPath: string = '');
@@ -199,12 +169,11 @@ implementation
 {$R *.fmx}
 
 uses
-  uAppConfig, uSyncthingAPI, uSyncthingModels, uSyncthingProcess, uQRCode, uQuickShareCrypto,
-  uRemoteProxyTunnel
+  uAppConfig, uSyncthingAPI, uSyncthingModels, uSyncthingProcess, uQRCode,
   {$IFDEF MSWINDOWS}
-  , uAutoStart
+  uAutoStart,
   {$ENDIF}
-  , FMX.Platform, System.Rtti, DeepBase.i18n, DeepBase.Config, DeepBase.Manager,
+  FMX.Platform, System.Rtti, DeepBase.i18n, DeepBase.Config, DeepBase.Manager,
   FMX.DialogService;
 
 type
@@ -328,7 +297,6 @@ begin
   CreateStartupControls;
   {$ENDIF}
   CreateRemoteControls;
-  CreateQuickShareControls;
   CreateLanguageControls;
   CreateThemeControls;
   CreateDisplayControls;
@@ -639,250 +607,6 @@ begin
   FLblRemoteHint.TextSettings.FontColor := TAppTheme.TextMuted;
   FLblRemoteHint.Text := T('Settings.RemoteHint');
 
-  FLblRemoteProxyTitle := TLabel.Create(Self);
-  FLblRemoteProxyTitle.Parent := FLayoutRemote;
-  FLblRemoteProxyTitle.Position.X := 10;
-  FLblRemoteProxyTitle.Position.Y := 246;
-  FLblRemoteProxyTitle.Width := 320;
-  FLblRemoteProxyTitle.Height := 24;
-  FLblRemoteProxyTitle.StyledSettings := [];
-  FLblRemoteProxyTitle.TextSettings.FontColor := TAppTheme.Primary;
-  FLblRemoteProxyTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
-  FLblRemoteProxyTitle.Text := Tr('Settings.RemoteProxySection', 'Remote proxy tunnel (preview)');
-
-  FLblRemoteProxyShareEnabled := TLabel.Create(Self);
-  FLblRemoteProxyShareEnabled.Parent := FLayoutRemote;
-  FLblRemoteProxyShareEnabled.Position.X := 10;
-  FLblRemoteProxyShareEnabled.Position.Y := 276;
-  FLblRemoteProxyShareEnabled.Width := 210;
-  FLblRemoteProxyShareEnabled.Text := Tr('Settings.RemoteProxyShareEnabled', 'Share this computer proxy');
-  FLblRemoteProxyShareEnabled.StyledSettings := [];
-  FLblRemoteProxyShareEnabled.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FSwitchRemoteProxyShareEnabled := TSwitch.Create(Self);
-  FSwitchRemoteProxyShareEnabled.Parent := FLayoutRemote;
-  FSwitchRemoteProxyShareEnabled.Position.X := 220;
-  FSwitchRemoteProxyShareEnabled.Position.Y := 276;
-
-  FLblRemoteProxyShareTarget := TLabel.Create(Self);
-  FLblRemoteProxyShareTarget.Parent := FLayoutRemote;
-  FLblRemoteProxyShareTarget.Position.X := 10;
-  FLblRemoteProxyShareTarget.Position.Y := 306;
-  FLblRemoteProxyShareTarget.Width := 240;
-  FLblRemoteProxyShareTarget.Text := Tr('Settings.RemoteProxyShareTarget', 'Local proxy on this PC');
-  FLblRemoteProxyShareTarget.StyledSettings := [];
-  FLblRemoteProxyShareTarget.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FEditRemoteProxyShareHost := TEdit.Create(Self);
-  FEditRemoteProxyShareHost.Parent := FLayoutRemote;
-  FEditRemoteProxyShareHost.Position.X := 10;
-  FEditRemoteProxyShareHost.Position.Y := 326;
-  FEditRemoteProxyShareHost.Width := 320;
-  FEditRemoteProxyShareHost.Height := 28;
-  FEditRemoteProxyShareHost.TextPrompt := Tr('Settings.RemoteProxyHostHint', '127.0.0.1');
-
-  FEditRemoteProxySharePort := TEdit.Create(Self);
-  FEditRemoteProxySharePort.Parent := FLayoutRemote;
-  FEditRemoteProxySharePort.Position.X := 338;
-  FEditRemoteProxySharePort.Position.Y := 326;
-  FEditRemoteProxySharePort.Width := 72;
-  FEditRemoteProxySharePort.Height := 28;
-  FEditRemoteProxySharePort.TextPrompt := TRemoteProxySettings.DefaultShareTargetPort.ToString;
-
-  FLblRemoteProxyClientEnabled := TLabel.Create(Self);
-  FLblRemoteProxyClientEnabled.Parent := FLayoutRemote;
-  FLblRemoteProxyClientEnabled.Position.X := 10;
-  FLblRemoteProxyClientEnabled.Position.Y := 362;
-  FLblRemoteProxyClientEnabled.Width := 210;
-  FLblRemoteProxyClientEnabled.Text := Tr('Settings.RemoteProxyClientEnabled', 'Use another computer proxy');
-  FLblRemoteProxyClientEnabled.StyledSettings := [];
-  FLblRemoteProxyClientEnabled.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FSwitchRemoteProxyClientEnabled := TSwitch.Create(Self);
-  FSwitchRemoteProxyClientEnabled.Parent := FLayoutRemote;
-  FSwitchRemoteProxyClientEnabled.Position.X := 220;
-  FSwitchRemoteProxyClientEnabled.Position.Y := 362;
-
-  FLblRemoteProxyClientDeviceID := TLabel.Create(Self);
-  FLblRemoteProxyClientDeviceID.Parent := FLayoutRemote;
-  FLblRemoteProxyClientDeviceID.Position.X := 10;
-  FLblRemoteProxyClientDeviceID.Position.Y := 392;
-  FLblRemoteProxyClientDeviceID.Width := 240;
-  FLblRemoteProxyClientDeviceID.Text := Tr('Settings.RemoteProxyClientDeviceID', 'Target device ID');
-  FLblRemoteProxyClientDeviceID.StyledSettings := [];
-  FLblRemoteProxyClientDeviceID.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FEditRemoteProxyClientDeviceID := TEdit.Create(Self);
-  FEditRemoteProxyClientDeviceID.Parent := FLayoutRemote;
-  FEditRemoteProxyClientDeviceID.Position.X := 10;
-  FEditRemoteProxyClientDeviceID.Position.Y := 412;
-  FEditRemoteProxyClientDeviceID.Width := 400;
-  FEditRemoteProxyClientDeviceID.Height := 28;
-  FEditRemoteProxyClientDeviceID.TextPrompt := Tr('Settings.RemoteProxyDeviceIDHint', 'Paste the device ID of the proxy host');
-
-  FLblRemoteProxyListen := TLabel.Create(Self);
-  FLblRemoteProxyListen.Parent := FLayoutRemote;
-  FLblRemoteProxyListen.Position.X := 10;
-  FLblRemoteProxyListen.Position.Y := 446;
-  FLblRemoteProxyListen.Width := 280;
-  FLblRemoteProxyListen.Text := Tr('Settings.RemoteProxyListen', 'Local expose address on this PC');
-  FLblRemoteProxyListen.StyledSettings := [];
-  FLblRemoteProxyListen.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FEditRemoteProxyListenHost := TEdit.Create(Self);
-  FEditRemoteProxyListenHost.Parent := FLayoutRemote;
-  FEditRemoteProxyListenHost.Position.X := 10;
-  FEditRemoteProxyListenHost.Position.Y := 466;
-  FEditRemoteProxyListenHost.Width := 180;
-  FEditRemoteProxyListenHost.Height := 28;
-  FEditRemoteProxyListenHost.TextPrompt := Tr('Settings.RemoteProxyHostHint', '127.0.0.1');
-
-  FEditRemoteProxyListenPort := TEdit.Create(Self);
-  FEditRemoteProxyListenPort.Parent := FLayoutRemote;
-  FEditRemoteProxyListenPort.Position.X := 198;
-  FEditRemoteProxyListenPort.Position.Y := 466;
-  FEditRemoteProxyListenPort.Width := 72;
-  FEditRemoteProxyListenPort.Height := 28;
-  FEditRemoteProxyListenPort.TextPrompt := TRemoteProxySettings.DefaultClientListenPort.ToString;
-
-  FLblRemoteProxyTunnelPort := TLabel.Create(Self);
-  FLblRemoteProxyTunnelPort.Parent := FLayoutRemote;
-  FLblRemoteProxyTunnelPort.Position.X := 278;
-  FLblRemoteProxyTunnelPort.Position.Y := 446;
-  FLblRemoteProxyTunnelPort.Width := 132;
-  FLblRemoteProxyTunnelPort.Text := Tr('Settings.RemoteProxyTunnelPort', 'Tunnel port');
-  FLblRemoteProxyTunnelPort.StyledSettings := [];
-  FLblRemoteProxyTunnelPort.TextSettings.FontColor := TAppTheme.TextPrimary;
-
-  FEditRemoteProxyTunnelPort := TEdit.Create(Self);
-  FEditRemoteProxyTunnelPort.Parent := FLayoutRemote;
-  FEditRemoteProxyTunnelPort.Position.X := 278;
-  FEditRemoteProxyTunnelPort.Position.Y := 466;
-  FEditRemoteProxyTunnelPort.Width := 72;
-  FEditRemoteProxyTunnelPort.Height := 28;
-  FEditRemoteProxyTunnelPort.TextPrompt := TRemoteProxySettings.DefaultTunnelPort.ToString;
-
-  FLblRemoteProxyHint := TLabel.Create(Self);
-  FLblRemoteProxyHint.Parent := FLayoutRemote;
-  FLblRemoteProxyHint.Position.X := 10;
-  FLblRemoteProxyHint.Position.Y := 498;
-  FLblRemoteProxyHint.Width := 470;
-  FLblRemoteProxyHint.Height := 42;
-  FLblRemoteProxyHint.WordWrap := True;
-  FLblRemoteProxyHint.StyledSettings := [];
-  FLblRemoteProxyHint.TextSettings.Font.Size := 11;
-  FLblRemoteProxyHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblRemoteProxyHint.Text := Tr('Settings.RemoteProxyHint',
-    'The proxy host shares its local proxy, and the consumer host exposes a local TCP port for your split-routing proxy app. v1 only forwards TCP and is not a VPN.');
-end;
-
-procedure TSettingsForm.CreateQuickShareControls;
-begin
-  // 创建快传设置布局
-  FLayoutQuickShare := TLayout.Create(Self);
-  if Assigned(FRemoteScroll) then
-    FLayoutQuickShare.Parent := FRemoteScroll
-  else
-    FLayoutQuickShare.Parent := ScrollContent;
-  FLayoutQuickShare.Align := TAlignLayout.Top;
-  FLayoutQuickShare.Height := 180;  // 增加高度以容纳 E2E 设置
-  FLayoutQuickShare.Margins.Bottom := 12;
-  
-  // 分组标题
-  FLblQuickShareTitle := TLabel.Create(Self);
-  FLblQuickShareTitle.Parent := FLayoutQuickShare;
-  FLblQuickShareTitle.Align := TAlignLayout.Top;
-  FLblQuickShareTitle.Height := 30;
-  FLblQuickShareTitle.Text := '⚡ ' + T('Settings.QuickShareSection');
-  FLblQuickShareTitle.StyledSettings := [];
-  FLblQuickShareTitle.TextSettings.FontColor := TAppTheme.Primary;
-  FLblQuickShareTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
-  
-  // 声音提示标签
-  FLblSoundNotification := TLabel.Create(Self);
-  FLblSoundNotification.Parent := FLayoutQuickShare;
-  FLblSoundNotification.Position.X := 10;
-  FLblSoundNotification.Position.Y := 40;
-  FLblSoundNotification.Width := 200;
-  FLblSoundNotification.Text := T('Settings.SoundNotification');
-  FLblSoundNotification.StyledSettings := [];
-  FLblSoundNotification.TextSettings.FontColor := TAppTheme.TextPrimary;
-  
-  // 声音提示开关
-  FSwitchSoundNotification := TSwitch.Create(Self);
-  FSwitchSoundNotification.Parent := FLayoutQuickShare;
-  FSwitchSoundNotification.Position.X := 220;
-  FSwitchSoundNotification.Position.Y := 40;
-  
-  // E2E 加密标签
-  FLblE2EEncryption := TLabel.Create(Self);
-  FLblE2EEncryption.Parent := FLayoutQuickShare;
-  FLblE2EEncryption.Position.X := 10;
-  FLblE2EEncryption.Position.Y := 70;
-  FLblE2EEncryption.Width := 200;
-  FLblE2EEncryption.Text := T('Settings.E2EEncryption');
-  FLblE2EEncryption.StyledSettings := [];
-  FLblE2EEncryption.TextSettings.FontColor := TAppTheme.TextPrimary;
-  
-  // E2E 加密开关
-  FSwitchE2EEncryption := TSwitch.Create(Self);
-  FSwitchE2EEncryption.Parent := FLayoutQuickShare;
-  FSwitchE2EEncryption.Position.X := 220;
-  FSwitchE2EEncryption.Position.Y := 70;
-  
-  // 共享密钥标签
-  FLblE2EKey := TLabel.Create(Self);
-  FLblE2EKey.Parent := FLayoutQuickShare;
-  FLblE2EKey.Position.X := 10;
-  FLblE2EKey.Position.Y := 105;
-  FLblE2EKey.Width := 200;
-  FLblE2EKey.Text := T('Settings.E2ESharedKey');
-  FLblE2EKey.StyledSettings := [];
-  FLblE2EKey.TextSettings.FontColor := TAppTheme.TextPrimary;
-  
-  // 共享密钥输入框
-  FEditE2EKey := TEdit.Create(Self);
-  FEditE2EKey.Parent := FLayoutQuickShare;
-  FEditE2EKey.Position.X := 10;
-  FEditE2EKey.Position.Y := 125;
-  FEditE2EKey.Width := 300;
-  FEditE2EKey.Height := 28;
-  FEditE2EKey.Password := True;  // 密码模式显示
-  FEditE2EKey.TextPrompt := T('Settings.E2EKeyPlaceholder');
-  
-  // 生成密钥按钮
-  FBtnGenerateKey := TRectangle.Create(Self);
-  FBtnGenerateKey.Parent := FLayoutQuickShare;
-  FBtnGenerateKey.Position.X := 320;
-  FBtnGenerateKey.Position.Y := 125;
-  FBtnGenerateKey.Width := 80;
-  FBtnGenerateKey.Height := 28;
-  FBtnGenerateKey.Fill.Color := TAppTheme.Primary;
-  FBtnGenerateKey.XRadius := 6;
-  FBtnGenerateKey.YRadius := 6;
-  FBtnGenerateKey.OnClick := BtnGenerateKeyClick;
-  FBtnGenerateKey.Cursor := crHandPoint;
-  
-  FLblBtnGenerateKey := TLabel.Create(Self);
-  FLblBtnGenerateKey.Parent := FBtnGenerateKey;
-  FLblBtnGenerateKey.Align := TAlignLayout.Client;
-  FLblBtnGenerateKey.Text := T('Settings.GenerateKey');
-  FLblBtnGenerateKey.StyledSettings := [];
-  FLblBtnGenerateKey.TextSettings.FontColor := TAppTheme.TextOnPrimary;
-  FLblBtnGenerateKey.TextSettings.HorzAlign := TTextAlign.Center;
-  FLblBtnGenerateKey.HitTest := False;
-  
-  // E2E 说明
-  FLblE2EHint := TLabel.Create(Self);
-  FLblE2EHint.Parent := FLayoutQuickShare;
-  FLblE2EHint.Position.X := 10;
-  FLblE2EHint.Position.Y := 158;
-  FLblE2EHint.Width := 450;
-  FLblE2EHint.Height := 20;
-  FLblE2EHint.Text := T('Settings.E2EHint');
-  FLblE2EHint.StyledSettings := [];
-  FLblE2EHint.TextSettings.Font.Size := 11;
-  FLblE2EHint.TextSettings.FontColor := TAppTheme.TextMuted;
 end;
 
 procedure TSettingsForm.CreateLanguageControls;
@@ -1154,12 +878,6 @@ begin
   finally
     Dlg.Free;
   end;
-end;
-
-procedure TSettingsForm.BtnGenerateKeyClick(Sender: TObject);
-begin
-  if Assigned(FEditE2EKey) then
-    FEditE2EKey.Text := TQuickShareCrypto.GenerateSharedKey;
 end;
 
 procedure TSettingsForm.SwitchFollowSystemSwitch(Sender: TObject);
@@ -1547,22 +1265,6 @@ begin
   if Assigned(FLblRemoteHint) then
     FLblRemoteHint.Text := T('Settings.RemoteHint');
 
-  // QuickShare
-  if Assigned(FLblQuickShareTitle) then
-    FLblQuickShareTitle.Text := '⚡ ' + T('Settings.QuickShareSection');
-  if Assigned(FLblSoundNotification) then
-    FLblSoundNotification.Text := T('Settings.SoundNotification');
-  if Assigned(FLblE2EEncryption) then
-    FLblE2EEncryption.Text := T('Settings.E2EEncryption');
-  if Assigned(FLblE2EKey) then
-    FLblE2EKey.Text := T('Settings.E2ESharedKey');
-  if Assigned(FEditE2EKey) then
-    FEditE2EKey.TextPrompt := T('Settings.E2EKeyPlaceholder');
-  if Assigned(FLblBtnGenerateKey) then
-    FLblBtnGenerateKey.Text := T('Settings.GenerateKey');
-  if Assigned(FLblE2EHint) then
-    FLblE2EHint.Text := T('Settings.E2EHint');
-
   // 语言
   if Assigned(FLblLanguageTitle) then
     FLblLanguageTitle.Text := '🌐 ' + T('Settings.LanguageSection');
@@ -1686,39 +1388,10 @@ begin
   SwitchFileLogging.IsChecked := Config.Log.EnableFileLogging;
   SpinLogInterval.Value := Config.SyncTaskDefaults.LogIntervalFiles;
   
-  // 快传设置
-  if Assigned(FSwitchSoundNotification) then
-    FSwitchSoundNotification.IsChecked := Config.QuickShare.EnableSoundNotification;
-  
-  // E2E 加密设置
-  if Assigned(FSwitchE2EEncryption) then
-    FSwitchE2EEncryption.IsChecked := Config.QuickShare.EnableE2EEncryption;
-  if Assigned(FEditE2EKey) then
-    FEditE2EKey.Text := Config.QuickShare.E2ESharedKey;
-
   if Assigned(FEditSyncthingPath) then
     FEditSyncthingPath.Text := GetConfig('Syncthing.Path', '');
   if Assigned(FEditWebRTCSignalingURL) then
     FEditWebRTCSignalingURL.Text := GetConfig('WebRTC.SignalingServerURL', '');
-  if Assigned(FSwitchRemoteProxyShareEnabled) then
-    FSwitchRemoteProxyShareEnabled.IsChecked := GetConfigBool('RemoteProxy.ShareEnabled', False);
-  if Assigned(FEditRemoteProxyShareHost) then
-    FEditRemoteProxyShareHost.Text := GetConfig('RemoteProxy.ShareTargetHost', '127.0.0.1');
-  if Assigned(FEditRemoteProxySharePort) then
-    FEditRemoteProxySharePort.Text := GetConfig('RemoteProxy.ShareTargetPort',
-      TRemoteProxySettings.DefaultShareTargetPort.ToString);
-  if Assigned(FSwitchRemoteProxyClientEnabled) then
-    FSwitchRemoteProxyClientEnabled.IsChecked := GetConfigBool('RemoteProxy.ClientEnabled', False);
-  if Assigned(FEditRemoteProxyClientDeviceID) then
-    FEditRemoteProxyClientDeviceID.Text := GetConfig('RemoteProxy.ClientDeviceID', '');
-  if Assigned(FEditRemoteProxyListenHost) then
-    FEditRemoteProxyListenHost.Text := GetConfig('RemoteProxy.ClientListenHost', '127.0.0.1');
-  if Assigned(FEditRemoteProxyListenPort) then
-    FEditRemoteProxyListenPort.Text := GetConfig('RemoteProxy.ClientListenPort',
-      TRemoteProxySettings.DefaultClientListenPort.ToString);
-  if Assigned(FEditRemoteProxyTunnelPort) then
-    FEditRemoteProxyTunnelPort.Text := GetConfig('RemoteProxy.TunnelPort',
-      TRemoteProxySettings.DefaultTunnelPort.ToString);
   
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
@@ -1769,7 +1442,6 @@ var
   FileCopyConfig: TFileCopyConfig;
   RecycleConfig: TRecycleBinConfig;
   LogConfig: TLogConfig;
-  QuickShareConfig: TQuickShareConfig;
 begin
   Config := AppConfig;
   
@@ -1799,21 +1471,6 @@ begin
   LogConfig.EnableFileLogging := SwitchFileLogging.IsChecked;
   Config.Log := LogConfig;
   
-  // 快传设置
-  QuickShareConfig := Config.QuickShare;
-  if Assigned(FSwitchSoundNotification) then
-    QuickShareConfig.EnableSoundNotification := FSwitchSoundNotification.IsChecked;
-  if Assigned(FSwitchE2EEncryption) then
-    QuickShareConfig.EnableE2EEncryption := FSwitchE2EEncryption.IsChecked;
-  if Assigned(FEditE2EKey) then
-  begin
-    QuickShareConfig.E2ESharedKey := FEditE2EKey.Text;
-    // 如果密钥变化，清除已派生的密钥
-    TQuickShareCrypto.ClearKey;
-    if QuickShareConfig.EnableE2EEncryption and (QuickShareConfig.E2ESharedKey <> '') then
-      TQuickShareCrypto.SetSharedKey(QuickShareConfig.E2ESharedKey);
-  end;
-  Config.QuickShare := QuickShareConfig;
   
   // 保存到 DeepBase 配置库
   Config.Save;
@@ -1822,28 +1479,6 @@ begin
     SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));
   if Assigned(FEditWebRTCSignalingURL) then
     SetConfig('WebRTC.SignalingServerURL', Trim(FEditWebRTCSignalingURL.Text));
-  if Assigned(FSwitchRemoteProxyShareEnabled) then
-    SetConfigBool('RemoteProxy.ShareEnabled', FSwitchRemoteProxyShareEnabled.IsChecked);
-  if Assigned(FEditRemoteProxyShareHost) then
-    SetConfig('RemoteProxy.ShareTargetHost', Trim(FEditRemoteProxyShareHost.Text));
-  if Assigned(FEditRemoteProxySharePort) then
-    SetConfigInt('RemoteProxy.ShareTargetPort',
-      EnsureRange(StrToIntDef(Trim(FEditRemoteProxySharePort.Text),
-        TRemoteProxySettings.DefaultShareTargetPort), 1, 65535));
-  if Assigned(FSwitchRemoteProxyClientEnabled) then
-    SetConfigBool('RemoteProxy.ClientEnabled', FSwitchRemoteProxyClientEnabled.IsChecked);
-  if Assigned(FEditRemoteProxyClientDeviceID) then
-    SetConfig('RemoteProxy.ClientDeviceID', Trim(FEditRemoteProxyClientDeviceID.Text));
-  if Assigned(FEditRemoteProxyListenHost) then
-    SetConfig('RemoteProxy.ClientListenHost', Trim(FEditRemoteProxyListenHost.Text));
-  if Assigned(FEditRemoteProxyListenPort) then
-    SetConfigInt('RemoteProxy.ClientListenPort',
-      EnsureRange(StrToIntDef(Trim(FEditRemoteProxyListenPort.Text),
-        TRemoteProxySettings.DefaultClientListenPort), 1, 65535));
-  if Assigned(FEditRemoteProxyTunnelPort) then
-    SetConfigInt('RemoteProxy.TunnelPort',
-      EnsureRange(StrToIntDef(Trim(FEditRemoteProxyTunnelPort.Text),
-        TRemoteProxySettings.DefaultTunnelPort), 1, 65535));
 
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then

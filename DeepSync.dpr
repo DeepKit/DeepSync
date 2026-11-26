@@ -38,8 +38,6 @@ uses
   uFormStateBinder in 'src\forms\uFormStateBinder.pas',
   uAppTheme in 'src\core\uAppTheme.pas',
   uFrameDeviceCard in 'src\frames\uFrameDeviceCard.pas' {FrameDeviceCard: TFrame},
-  uFrameOverlayBase in 'src\frames\uFrameOverlayBase.pas' {FrameOverlayBase: TFrame},
-  uFrameQuickTransmit in 'src\frames\uFrameQuickTransmit.pas' {FrameQuickTransmit: TFrame},
   uStatusPanelFrame in 'src\frames\uStatusPanelFrame.pas' {StatusPanelFrame: TFrame},
   // Syncthing 模块
   uSyncthingModels in 'src\core\uSyncthingModels.pas',
@@ -57,22 +55,6 @@ uses
   uFilterRulesForm in 'src\forms\uFilterRulesForm.pas',
   // 解锁模块
   uDeepSyncUnlock in 'src\core\uDeepSyncUnlock.pas',
-  // 快传模块
-  uQuickShareManager in 'src\core\uQuickShareManager.pas',
-  uQuickShareForm in 'src\forms\uQuickShareForm.pas' {QuickShareForm},
-  // 屏幕共享模块
-  uScreenCapture in 'src\core\uScreenCapture.pas',
-  uScreenShareServer in 'src\core\uScreenShareServer.pas',
-  uScreenShareClient in 'src\core\uScreenShareClient.pas',
-  uAudioCapture in 'src\core\uAudioCapture.pas',
-  uScreenShareForm in 'src\forms\uScreenShareForm.pas' {ScreenShareForm},
-  uScreenViewerForm in 'src\forms\uScreenViewerForm.pas' {ScreenViewerForm},
-  // Syncthing 屏幕共享
-  uSyncthingRelay in 'src\core\uSyncthingRelay.pas',
-  uScreenShareProtocol in 'src\core\uScreenShareProtocol.pas',
-  uSyncScreenShare in 'src\core\uSyncScreenShare.pas',
-  uOneDriveClient in 'src\core\uOneDriveClient.pas',
-  uBaiduPanClient in 'src\core\uBaiduPanClient.pas',
   uSentryClient in 'src\core\uSentryClient.pas',
   uExceptionHandler in 'src\core\uExceptionHandler.pas',
   uLanguageImporter in 'src\core\uLanguageImporter.pas';

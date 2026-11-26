@@ -123,8 +123,6 @@ type
     [Test]
     procedure Test_User_NavigateToLocalTasks;
     [Test]
-    procedure Test_User_NavigateToQuickShare;
-    [Test]
     procedure Test_User_NavigateSequence;
 
     [Test]
@@ -165,11 +163,6 @@ type
     [Test]
     procedure Test_User_EditExistingTask;
 
-    // 快传功能测试
-    [Test]
-    procedure Test_User_SendFile_QuickShare;
-    [Test]
-    procedure Test_User_SendText_QuickShare;
 
     // 错误处理测试
     [Test]
@@ -470,23 +463,15 @@ begin
   Assert.IsTrue(FUIController.FindAction('NavClick'));
 end;
 
-procedure TTestUserBehavior.Test_User_NavigateToQuickShare;
-begin
-  FUIController.SimulateNavClick('QuickShare');
-  
-  Assert.AreEqual('QuickShare', FUIController.CurrentNav);
-  Assert.IsTrue(FUIController.FindAction('NavClick'));
-end;
 
 procedure TTestUserBehavior.Test_User_NavigateSequence;
 begin
   FUIController.SimulateNavClick('LocalTasks');
-  FUIController.SimulateNavClick('QuickShare');
   FUIController.SimulateNavClick('Settings');
   FUIController.SimulateNavClick('LocalTasks');
   
   Assert.AreEqual('LocalTasks', FUIController.CurrentNav);
-  Assert.AreEqual(4, FUIController.GetActionCount);
+  Assert.AreEqual(3, FUIController.GetActionCount);
 end;
 
 procedure TTestUserBehavior.Test_User_ClickMainHeaderButtons;
@@ -494,15 +479,13 @@ begin
   FUIController.SimulateClick('BtnLocalSync');
   FUIController.SimulateClick('BtnPasteCommand');
   FUIController.SimulateClick('BtnAddDevice');
-  FUIController.SimulateClick('BtnQuickShare');
   FUIController.SimulateClick('BtnSettings');
 
-  Assert.AreEqual(10, FUIController.GetActionCount, 'Each header button should record click plus resulting UI action');
+  Assert.AreEqual(8, FUIController.GetActionCount, 'Each header button should record click plus resulting UI action');
   Assert.AreEqual('Dialog', FUIController.Actions[1].ActionType);
   Assert.AreEqual('Action', FUIController.Actions[3].ActionType);
   Assert.AreEqual('Dialog', FUIController.Actions[5].ActionType);
-  Assert.AreEqual('Overlay', FUIController.Actions[7].ActionType);
-  Assert.AreEqual('Dialog', FUIController.Actions[9].ActionType);
+  Assert.AreEqual('Dialog', FUIController.Actions[7].ActionType);
 end;
 
 { Task Creation Tests }
@@ -751,31 +734,6 @@ begin
   Assert.AreEqual(TaskID, UpdatedTask.ID);
 end;
 
-{ Quick Share Tests }
-
-procedure TTestUserBehavior.Test_User_SendFile_QuickShare;
-var
-  TestFile: string;
-begin
-  TestFile := TPath.Combine(FTestDir, 'test.txt');
-  TFile.WriteAllText(TestFile, 'Hello QuickShare');
-  
-  FUIController.SimulateNavClick('QuickShare');
-  FUIController.RecordAction('DragDrop', 'QuickSharePanel', TestFile);
-  
-  Assert.IsTrue(TFile.Exists(TestFile));
-  Assert.IsTrue(FUIController.FindAction('DragDrop'));
-end;
-
-procedure TTestUserBehavior.Test_User_SendText_QuickShare;
-begin
-  FUIController.SimulateNavClick('QuickShare');
-  FUIController.SimulateInputChange('QuickTextInput', 'Hello World');
-  FUIController.SimulateClick('BtnSendText');
-  
-  Assert.IsTrue(FUIController.FindAction('Input'));
-  Assert.IsTrue(FUIController.FindAction('Click'));
-end;
 
 { Error Handling Tests }
 

@@ -73,15 +73,6 @@ type
     /// <summary>获取 S3 存储的断路器</summary>
     class function GetS3Breaker: TSimpleCircuitBreaker;
     
-    /// <summary>获取 OneDrive API 的断路器</summary>
-    class function GetOneDriveBreaker: TSimpleCircuitBreaker;
-    
-    /// <summary>获取百度网盘 API 的断路器</summary>
-    class function GetBaiduPanBreaker: TSimpleCircuitBreaker;
-    
-    /// <summary>获取阿里云盘 API 的断路器</summary>
-    class function GetAliyunDriveBreaker: TSimpleCircuitBreaker;
-    
     /// <summary>执行带重试的操作 (指数退避)</summary>
     class procedure ExecuteWithRetry(Proc: TProc; MaxRetries: Integer = 3;
       Breaker: TSimpleCircuitBreaker = nil);
@@ -299,21 +290,6 @@ end;
 class function TNetworkResilience.GetS3Breaker: TSimpleCircuitBreaker;
 begin
   Result := TSimpleBreakerRegistry.Instance.GetOrCreate('s3');
-end;
-
-class function TNetworkResilience.GetOneDriveBreaker: TSimpleCircuitBreaker;
-begin
-  Result := TSimpleBreakerRegistry.Instance.GetOrCreate('onedrive');
-end;
-
-class function TNetworkResilience.GetBaiduPanBreaker: TSimpleCircuitBreaker;
-begin
-  Result := TSimpleBreakerRegistry.Instance.GetOrCreate('baidupan');
-end;
-
-class function TNetworkResilience.GetAliyunDriveBreaker: TSimpleCircuitBreaker;
-begin
-  Result := TSimpleBreakerRegistry.Instance.GetOrCreate('aliyundrive');
 end;
 
 class procedure TNetworkResilience.ExecuteWithRetry(Proc: TProc; MaxRetries: Integer;

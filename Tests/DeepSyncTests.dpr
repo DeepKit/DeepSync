@@ -22,27 +22,16 @@ uses
   // FireDAC console mode - prevents VCL dialog popups in console test runner
   FireDAC.ConsoleUI.Wait,
   DeepBase.AIErrorHandler.Bootstrap,
-  TestRelayAcceptanceHelper in 'TestRelayAcceptanceHelper.pas',
-  TestScreenShareBridgeProcessHelper in 'TestScreenShareBridgeProcessHelper.pas',
-  TestP2PProcessHelper in 'TestP2PProcessHelper.pas',
   TestStoragePaths in 'TestStoragePaths.pas',
   TestImeGuard in 'TestImeGuard.pas',
   TestNamedPipeJsonTransport in 'TestNamedPipeJsonTransport.pas',
   TestAgentIPC in 'TestAgentIPC.pas',
-  TestRemoteProxyTunnel in 'TestRemoteProxyTunnel.pas',
   TestTaskManager in 'TestTaskManager.pas',
   TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
   TestSyncthingManagement in 'TestSyncthingManagement.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',
-  TestQuickShareManager in 'TestQuickShareManager.pas',
-  TestScreenViewerRuntime in 'TestScreenViewerRuntime.pas',
   TestUIForms in 'TestUIForms.pas',
-  TestScreenShare in 'TestScreenShare.pas',
-  TestTCPTransfer in 'TestTCPTransfer.pas',
-  TestThumbnailGenerator in 'TestThumbnailGenerator.pas',
-  TestScreenCapture in 'TestScreenCapture.pas',
-  TestParallelTransfer in 'TestParallelTransfer.pas',
   TestStress in 'TestStress.pas',
   TestCompatibility in 'TestCompatibility.pas',
   TestCloudStorage in 'TestCloudStorage.pas',
@@ -285,12 +274,6 @@ begin
   ReportMemoryLeaksOnShutdown := False;
 
   InstallAIErrorHandlerForTests;
-  if TryRunScreenShareBridgeHelperMode then
-    Exit;
-  if TryRunP2PHelperMode then
-    Exit;
-  if TryRunRelayAcceptanceMode then
-    Exit;
 {$IFDEF TESTDeepInsight}
   TestDeepInsight.DUnitX.RunRegisteredTests;
 {$ELSE}

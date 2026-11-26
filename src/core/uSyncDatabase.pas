@@ -13,7 +13,7 @@ uses
   FireDAC.DApt, FireDAC.UI.Intf,
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
-  FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, DeepBase.Config, uBasicProtection, uAntiTamperPackage, uDatabaseConfig, uPathSecurity, uLogger,
+  FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, DeepBase.Config, uDatabaseConfig, uPathSecurity, uLogger,
   uExceptionHandler, uFileScanner, uScanPolicy;
 
 type
@@ -165,6 +165,7 @@ type
     FConnected: Boolean;
     FReadOnly: Boolean;
     FDatabaseLock: TCriticalSection;
+    FLastConnectError: string;
 
     procedure InitializeDatabase;
     procedure CreateTables;
@@ -191,6 +192,9 @@ type
     procedure Disconnect;
     function IsConnected: Boolean;
     function RebuildDatabase: Boolean;
+    { 最近一次 Connect 失败的真实原因（Connect 的 except 只返回 False，
+      调用方（如 Scan CLI）靠它把真实错误透传到 stderr，不再只报笼统文案） }
+    property LastConnectError: string read FLastConnectError;
     
     // 同步任务管理
     function CreateSyncTask(const ATask: TSyncTask): Integer;
@@ -575,6 +579,7 @@ end;
 function TSyncDatabase.Connect: Boolean;
 begin
   Result := False;
+  FLastConnectError := '';
   // DeepBase DoQry defaults to GDirectSQLAllowed=False, requiring all SQL
   // to be whitelisted in a Queries table. DeepSync uses inline SQL throughout
   // and does not maintain a Queries table, so enable direct SQL mode.
@@ -636,6 +641,7 @@ begin
       on E: Exception do
       begin
         FConnected := False;
+        FLastConnectError := E.Message;
         try
           if Assigned(FQuery) then
             FQuery.Close;

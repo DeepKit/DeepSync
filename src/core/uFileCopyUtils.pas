@@ -60,9 +60,10 @@ type
     FLock: TCriticalSection;
     FCancelled: Boolean;
     
-    function CopyFileChunked(const Src, Dst: string): TFileCopyResult;
     function CopyWithRetry(const Src, Dst: string): TFileCopyResult;
   public
+    // Exposed so tests can exercise the chunked copy path directly; no behavior change.
+    function CopyFileChunked(const Src, Dst: string): TFileCopyResult;
     constructor Create; overload;
     constructor Create(const AOptions: TFileCopyOptions); overload;
     destructor Destroy; override;
@@ -483,21 +484,31 @@ end;
 function TFileCopier.CopyWithRetry(const Src, Dst: string): TFileCopyResult;
 var
   I: Integer;
+  Waited: Integer;
 begin
   for I := 0 to FOptions.RetryCount - 1 do
   begin
     Result := CopyFileChunked(Src, Dst);
-    
+
     // 熔断守卫：成功、已取消、或判定为永久性错误时立即终止重试 (WO-20260921-0274 D2)
     if Result.Success or IsCancelled or Result.IsPermanentFailure then
       Break;
-    
+
     // 瞬态错误延迟重试（最后一次不等待）
     if I < FOptions.RetryCount - 1 then
     begin
       Logger.LogWarning('FileCopy', TFmt('FileCopy.RetryWarnFmt',
         [ExtractFileName(Src), FOptions.RetryDelayMs div 1000, I + 1, FOptions.RetryCount, Result.ErrorMessage]));
-      TThread.Sleep(FOptions.RetryDelayMs);
+      // 分片睡眠：同步引擎在取消任务时只做有界等待，整段 Sleep 会让它等到超时，
+      // 进而把"停止/删除任务"拖成数秒级的卡顿
+      Waited := 0;
+      while (Waited < FOptions.RetryDelayMs) and not IsCancelled do
+      begin
+        TThread.Sleep(100);
+        Inc(Waited, 100);
+      end;
+      if IsCancelled then
+        Break;
     end;
   end;
   

@@ -9,7 +9,7 @@ uses
   uAppTheme, DeepBase.i18n;
 
 type
-  TStatusPanelTaskType = (sptLocal, sptRemote);
+  TStatusPanelTaskType = (sptLocal, sptRemote, sptCloud);
 
   TStatusPanelTaskInfo = record
     Name: string;
@@ -17,7 +17,6 @@ type
     Status: TSyncStatus;
   end;
 
-  TStatusPanelDropEvent = procedure(Sender: TObject; const Data: TDragObject) of object;
 
   TStatusPanelFrame = class(TFrame)
   private
@@ -29,31 +28,19 @@ type
     FCloseButton: TRectangle;
     FCloseLabel: TLabel;
     FTaskArea: TVertScrollBox;
-    FButtonArea: TLayout;
-    FBtnQuickText: TRectangle;
-    FBtnQuickImage: TRectangle;
-    FBtnQuickFile: TRectangle;
     FTaskRows: TObjectList<TControl>;
     FMouseDown: Boolean;
     FDragging: Boolean;
     FDragStartAbs: TPointF;
     FDragStartPos: TPointF;
     FDragThreshold: Single;
-    FOnQuickText: TProc<TObject>;
-    FOnQuickImage: TProc<TObject>;
-    FOnQuickFile: TProc<TObject>;
-    FOnPanelDrop: TStatusPanelDropEvent;
     FOnClose: TProc<TObject>;
     procedure BuildUI;
-    procedure BuildIconButton(out AButton: TRectangle; const ALeft, ATop: Single; const APathData: string);
     procedure AddTaskRow(const ATask: TStatusPanelTaskInfo; const ATop: Single);
-    procedure HandleButtonClick(Sender: TObject);
     procedure HandlePanelMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Single);
     procedure HandlePanelMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Single);
     procedure HandlePanelMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Single);
     procedure HandlePanelMouseLeave(Sender: TObject);
-    procedure HandleDragOver(Sender: TObject; const Data: TDragObject; const Point: TPointF; var Operation: TDragOperation);
-    procedure HandleDragDrop(Sender: TObject; const Data: TDragObject; const Point: TPointF);
     procedure HandleCloseClick(Sender: TObject);
     procedure HandleCloseMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Single);
     procedure HandleCloseMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Single);
@@ -64,10 +51,6 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure SetTasks(const ATasks: TArray<TStatusPanelTaskInfo>);
-    property OnQuickText: TProc<TObject> read FOnQuickText write FOnQuickText;
-    property OnQuickImage: TProc<TObject> read FOnQuickImage write FOnQuickImage;
-    property OnQuickFile: TProc<TObject> read FOnQuickFile write FOnQuickFile;
-    property OnPanelDrop: TStatusPanelDropEvent read FOnPanelDrop write FOnPanelDrop;
     property OnClose: TProc<TObject> read FOnClose write FOnClose;
   end;
 
@@ -123,43 +106,6 @@ begin
     Result := ACtrl.Scene.LocalToScreen(Result);
 end;
 
-procedure TStatusPanelFrame.BuildIconButton(out AButton: TRectangle; const ALeft,
-  ATop: Single; const APathData: string);
-var
-  IconPath: TPath;
-const
-  BTN_SIZE = 48;
-  ICON_SIZE = 18;
-begin
-  AButton := TRectangle.Create(Self);
-  AButton.Parent := FButtonArea;
-  AButton.Position.X := ALeft;
-  AButton.Position.Y := ATop;
-  AButton.Width := BTN_SIZE;
-  AButton.Height := BTN_SIZE;
-  if TAppTheme.IsDarkTheme then
-    AButton.Fill.Color := $33FFFFFF
-  else
-    AButton.Fill.Color := $11000000;
-  AButton.Stroke.Color := TAppTheme.Border;
-  AButton.Stroke.Thickness := 1;
-  AButton.XRadius := 8;
-  AButton.YRadius := 8;
-  AButton.OnClick := HandleButtonClick;
-  AButton.Cursor := crHandPoint;
-
-  IconPath := TPath.Create(Self);
-  IconPath.Parent := AButton;
-  IconPath.Align := TAlignLayout.Center;
-  IconPath.Width := ICON_SIZE;
-  IconPath.Height := ICON_SIZE;
-  IconPath.Fill.Kind := TBrushKind.None;
-  IconPath.Stroke.Color := TAppTheme.TextPrimary;
-  IconPath.Stroke.Thickness := 1.8;
-  IconPath.Data.Data := APathData;
-  IconPath.HitTest := False;
-end;
-
 procedure TStatusPanelFrame.BuildUI;
 const
   PANEL_WIDTH = 180;
@@ -172,7 +118,6 @@ const
   DIVIDER_GAP = 6;
 var
   Divider: TLine;
-  ButtonStartX: Single;
 begin
   Width := PANEL_WIDTH;
   Height := PANEL_HEIGHT;
@@ -203,8 +148,6 @@ begin
   FRootRect.OnMouseMove := HandlePanelMouseMove;
   FRootRect.OnMouseUp := HandlePanelMouseUp;
   FRootRect.OnMouseLeave := HandlePanelMouseLeave;
-  FRootRect.OnDragOver := HandleDragOver;
-  FRootRect.OnDragDrop := HandleDragDrop;
 
   FShadow := TShadowEffect.Create(Self);
   FShadow.Parent := FRootRect;
@@ -303,22 +246,6 @@ begin
   Divider.Stroke.Color := TAppTheme.BorderLight;
   Divider.HitTest := False;
 
-  FButtonArea := TLayout.Create(Self);
-  FButtonArea.Parent := FRootRect;
-  FButtonArea.Position.X := PADDING;
-  FButtonArea.Position.Y := PANEL_HEIGHT - BUTTON_HEIGHT - PADDING + DIVIDER_GAP;
-  FButtonArea.Width := PANEL_WIDTH - PADDING * 2;
-  FButtonArea.Height := BUTTON_HEIGHT;
-  FButtonArea.OnDragOver := HandleDragOver;
-  FButtonArea.OnDragDrop := HandleDragDrop;
-
-  ButtonStartX := Max(0, (FButtonArea.Width - (BTN_SIZE * 3 + BTN_GAP * 2)) * 0.5);
-  BuildIconButton(FBtnQuickText, ButtonStartX, 0,
-    'M3,3 L21,3 L21,21 L3,21 Z M7,8 L17,8 M7,12 L17,12 M7,16 L14,16');
-  BuildIconButton(FBtnQuickImage, ButtonStartX + BTN_SIZE + BTN_GAP, 0,
-    'M3,4 L21,4 L21,20 L3,20 Z M5,16 L10,11 L14,15 L18,10 L21,14');
-  BuildIconButton(FBtnQuickFile, ButtonStartX + (BTN_SIZE + BTN_GAP) * 2, 0,
-    'M6,3 L15,3 L21,9 L21,21 L6,21 Z M15,3 L15,9 L21,9 M9,13 L18,13 M9,17 L15,17');
 end;
 
 procedure TStatusPanelFrame.AddTaskRow(const ATask: TStatusPanelTaskInfo; const ATop: Single);
@@ -365,14 +292,19 @@ begin
 
   if ATask.TaskType = sptLocal then
     Prefix := T('StatusPanel.TaskPrefixLocal')
+  else if ATask.TaskType = sptCloud then
+    Prefix := T('StatusPanel.TaskPrefixCloud')
   else
     Prefix := T('StatusPanel.TaskPrefixRemote');
 
   if (Prefix = '') or
      ((ATask.TaskType = sptLocal) and SameText(Prefix, 'StatusPanel.TaskPrefixLocal')) or
-     ((ATask.TaskType = sptRemote) and SameText(Prefix, 'StatusPanel.TaskPrefixRemote')) then
+     ((ATask.TaskType = sptRemote) and SameText(Prefix, 'StatusPanel.TaskPrefixRemote')) or
+     ((ATask.TaskType = sptCloud) and SameText(Prefix, 'StatusPanel.TaskPrefixCloud')) then
     if ATask.TaskType = sptLocal then
       Prefix := '[LAN] '
+    else if ATask.TaskType = sptCloud then
+      Prefix := '[CLOUD] '
     else
       Prefix := '[REMOTE] ';
 
@@ -418,16 +350,6 @@ begin
     EmptyLabel.HitTest := False;
     FTaskRows.Add(EmptyLabel);
   end;
-end;
-
-procedure TStatusPanelFrame.HandleButtonClick(Sender: TObject);
-begin
-  if (Sender = FBtnQuickText) and Assigned(FOnQuickText) then
-    FOnQuickText(Self)
-  else if (Sender = FBtnQuickImage) and Assigned(FOnQuickImage) then
-    FOnQuickImage(Self)
-  else if (Sender = FBtnQuickFile) and Assigned(FOnQuickFile) then
-    FOnQuickFile(Self);
 end;
 
 procedure TStatusPanelFrame.HandleCloseClick(Sender: TObject);
@@ -562,20 +484,6 @@ procedure TStatusPanelFrame.HandlePanelMouseLeave(Sender: TObject);
 begin
   FMouseDown := False;
   FDragging := False;
-end;
-
-procedure TStatusPanelFrame.HandleDragOver(Sender: TObject; const Data: TDragObject; const Point: TPointF; var Operation: TDragOperation);
-begin
-  if (Length(Data.Files) > 0) or Assigned(Data.Source) then
-    Operation := TDragOperation.Copy
-  else
-    Operation := TDragOperation.None;
-end;
-
-procedure TStatusPanelFrame.HandleDragDrop(Sender: TObject; const Data: TDragObject; const Point: TPointF);
-begin
-  if Assigned(FOnPanelDrop) then
-    FOnPanelDrop(Self, Data);
 end;
 
 end.

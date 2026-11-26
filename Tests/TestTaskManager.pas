@@ -8,7 +8,7 @@ interface
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils, System.NetEncoding,
   uTaskManager, uNewLocalTaskForm, uNewRemoteTaskForm, uRemoteSyncCommand, uMainForm,
-  uTaskContracts,
+  uTaskContracts, uCloudStorageInterface,
   uLogger;
 
 type
@@ -21,9 +21,23 @@ type
     FTaskAddedCalled: Boolean;
     FTaskRemovedCalled: Boolean;
     FTaskUpdatedCalled: Boolean;
+    // MASTER-007：进度/日志回调计数与主线程判定
+    FProgressUpdateCount: Integer;
+    FLogCallbackCount: Integer;
+    FMainThreadID: TThreadID;
+    FProgressOnMainThread: Boolean;
+    FUpdateOnMainThread: Boolean;
+    // StartCloudTask 置 running 后会同步触发 OnTaskUpdated；用它记录"启动确实
+    // 发生了"，这是不依赖 worker 调度时序的稳定判据（D5 恢复用例需要）。
+    FCloudStartObserved: TStringList;
     procedure OnTaskAdded(Sender: TObject; Task: TOmniTask);
     procedure OnTaskRemoved(Sender: TObject; Task: TOmniTask);
     procedure OnTaskUpdated(Sender: TObject; Task: TOmniTask);
+    procedure OnTaskUpdatedForThread(Sender: TObject; Task: TOmniTask);
+    procedure OnTaskUpdatedRecordCloudStart(Sender: TObject; Task: TOmniTask);
+    procedure OnTaskProgressForThread(Sender: TObject; Task: TOmniTask;
+      Progress: Single; const CurrentFile: string);
+    procedure OnLogCounter(Sender: TObject; const AMessage: string; ALevel: Integer);
   public
     [Setup]
     procedure Setup;
@@ -104,6 +118,63 @@ type
 
     [Test]
     procedure Test_RealtimeTask_IncrementalChange_UpdatesLastSync;
+
+    // ============================================================
+    // MASTER-007：恢复被误删的 8 条回归用例。
+    // 这 8 条在 MASTER-005 绿跑中全部为 Success，因开发甲一次 A/B 操作
+    // （git checkout 后备份为空）从工作树消失，且当时未披露。现逐条重建。
+    // ============================================================
+
+    // MASTER-005 D5：worker 开头的提前取消分支用 Exit 跳出，旧代码把"注销运行登记"
+    // 的收尾队列放在 Exit 之后被整段跳过 ⇒ FRunningTaskIDs 残留该 ID、TEvent 泄漏，
+    // 之后每次启动都在"已在运行"处退出，任务永久无法启动。
+    [Test]
+    procedure Test_CloudTask_CancelBeforeWorkerRuns_CanStartAgain;
+
+    // 同上家族的删除路径：任务对象可能已被 DeleteCloudTask 删除，worker 收尾仍必须
+    // 清理运行登记，否则该 ID 永远卡在"已在运行"。
+    [Test]
+    procedure Test_CloudTask_DeletedWhileRunning_ClearsRunningRegistration;
+
+    // MASTER-005 D7：进度回调运行在同步 worker 线程上，必须 Queue 到主线程（nil）。
+    // 排到 worker 自己的队列（TThread.CurrentThread）后它一直在拷文件、从不
+    // CheckSynchronize ⇒ UI 托管路径下进度永不推进。本用例守住"回到主线程"这一点。
+    [Test]
+    procedure Test_ProgressUpdates_ReachMainThread;
+
+    // 早期轮次「删除同步卡顿」回归：大文件拷贝中途删除任务必须有界返回。
+    [Test]
+    procedure Test_DeleteDuringLargeFileCopy_IsBounded;
+
+    // 早期轮次「删除同步卡顿」回归：删除运行中的实时任务必须有界且任务确实被移除。
+    [Test]
+    procedure Test_DeleteRunningRealtimeTask_IsBoundedAndRemovesTask;
+
+    // 早期轮次「运行卡/日志洪水」回归：大批量扫描不得把每个文件都推成一条 UI 日志。
+    [Test]
+    procedure Test_LargeScan_DoesNotFloodUiLog;
+
+    // 项目原有用例：已停止的实时任务不得再产生拷贝。
+    [Test]
+    procedure Test_StoppedRealtimeTask_NoFurtherCopies;
+
+    // 项目原有用例：修改运行中的本地任务配置必须先停掉旧引擎。
+    [Test]
+    procedure Test_UpdateRunningLocalTask_StopsEngine;
+
+    // ============================================================
+    // MASTER-009 §1.3：实时任务启动后 IsTaskRunning 为真、且引擎确已注册。
+    // 这正是 MASTER-005 门禁全绿却放过 D1 P0 的同型缺口——当时缺的恰是
+    // "页签是否被创建"这类存在性断言。
+    //
+    // 判据说明：`otrpWatchingAndScanning` 在全仓只有一处赋值，位于
+    // `StartLocalTask` worker 里那个 `TThread.Queue(QueueThread, ...)` 过程内部
+    // （引擎注册 + 置相位 + 写 LastSync）。QueueThread = worker 自己，而 worker
+    // 从不 CheckSynchronize => 该过程是死代码 => 旧代码下 RuntimePhase 永远停在
+    // otrpNone。因此这条断言在旧代码上必然失败，修复（Queue(nil, ...)）后通过。
+    // ============================================================
+    [Test]
+    procedure Test_RealtimeTask_EngineRegistration_ReachesMainThread;
   end;
 
 implementation
@@ -130,11 +201,18 @@ begin
   FTaskRemovedCalled := False;
   FTaskUpdatedCalled := False;
   FAddedTaskID := '';
+  FProgressUpdateCount := 0;
+  FLogCallbackCount := 0;
+  FProgressOnMainThread := False;
+  FUpdateOnMainThread := False;
+  FMainThreadID := TThread.CurrentThread.ThreadID;
+  FCloudStartObserved := TStringList.Create;
 end;
 
 procedure TTestTaskManager.TearDown;
 begin
   FreeAndNil(FTaskManager);
+  FreeAndNil(FCloudStartObserved);
   ConfigureQuietLogger;
   if TDirectory.Exists(FTestDataPath) then
     TDirectory.Delete(FTestDataPath, True);
@@ -154,6 +232,38 @@ end;
 procedure TTestTaskManager.OnTaskUpdated(Sender: TObject; Task: TOmniTask);
 begin
   FTaskUpdatedCalled := True;
+end;
+
+procedure TTestTaskManager.OnTaskProgressForThread(Sender: TObject; Task: TOmniTask;
+  Progress: Single; const CurrentFile: string);
+begin
+  Inc(FProgressUpdateCount);
+  // D7 判据：进度回调必须落在主线程。worker 线程 ID 与 Setup 时记录的主线程 ID 不同。
+  if TThread.CurrentThread.ThreadID = FMainThreadID then
+    FProgressOnMainThread := True;
+end;
+
+// 本地任务的进度实际经 TSyncProgressHelper.HandleProgress 转发到 OnTaskUpdated
+// （DoCloudProgress/OnTaskProgress 只覆盖云任务下载路径）。D7 修的就是这个 helper
+// 里的 TThread.Queue(nil, ...)：排到 worker 自己的队列则永不执行、UI 托管路径下
+// 进度永不推进。因此这里用 OnTaskUpdated 监"线程归属"。
+procedure TTestTaskManager.OnTaskUpdatedForThread(Sender: TObject; Task: TOmniTask);
+begin
+  if TThread.CurrentThread.ThreadID = FMainThreadID then
+    FUpdateOnMainThread := True;
+end;
+
+procedure TTestTaskManager.OnLogCounter(Sender: TObject; const AMessage: string; ALevel: Integer);
+begin
+  Inc(FLogCallbackCount);
+end;
+
+procedure TTestTaskManager.OnTaskUpdatedRecordCloudStart(Sender: TObject; Task: TOmniTask);
+begin
+  // StartCloudTask 在 spawn worker 之前同步调用 OnTaskUpdated，因此只要这次启动
+  // 没被"已在运行"挡掉，这里就一定会观察到一次。
+  if Assigned(Task) and (Task.TaskType = ottCloud) then
+    FCloudStartObserved.Add(Task.ID);
 end;
 
 procedure TTestTaskManager.Test_CreateTaskManager;
@@ -1018,6 +1128,633 @@ begin
 
   Assert.IsTrue(Synced,
     'Realtime incremental sync should refresh LastSync after a file change');
+
+  FTaskManager.StopLocalTask(TaskID);
+end;
+
+// ============================================================================
+// MASTER-007：恢复被误删的 8 条回归用例
+// ============================================================================
+
+function MakeBoundedDeadline(AMs: Cardinal): Cardinal;
+begin
+  Result := TThread.GetTickCount + AMs;
+end;
+
+procedure TTestTaskManager.Test_CloudTask_CancelBeforeWorkerRuns_CanStartAgain;
+const
+  // 异步收尾（TThread.Queue(nil, ...)）需要主线程泵；高负载下 5s 不够，放宽到 30s。
+  CLEANUP_TIMEOUT_MS = 30000;
+var
+  Data: TCloudTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  Deadline: Cardinal;
+begin
+  // S3 类型：worker 里第一个动作就是检查取消事件，我们在它被调度前就置位，
+  // 走的就是 D5 的"提前取消分支"。
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'CancelBeforeWorker';
+  Data.StorageType := cstS3;
+  Data.LocalPath := TPath.Combine(FTestDataPath, 'cloud-cancel-local');
+  Data.RemoteBucketOrDrive := 'test-bucket';
+  Data.RemotePath := '/remote';
+  Data.Direction := ctdUpload;
+  Data.Enabled := True;
+  ForceDirectories(Data.LocalPath);
+  TFile.WriteAllText(TPath.Combine(Data.LocalPath, 'seed.txt'), 'seed');
+
+  Task := FTaskManager.AddCloudTask(Data);
+  Assert.IsNotNull(Task, 'Cloud task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartCloudTask(TaskID);
+  // 立刻发取消信号：worker 尚未开始真正的网络工作
+  FTaskManager.StopCloudTask(TaskID);
+
+  // 收尾在 TThread.Queue(nil, ...) 里，需要主线程泵；高负载下用宽裕的有界等待
+  Deadline := MakeBoundedDeadline(CLEANUP_TIMEOUT_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Cancelled-before-run cloud task must clear its running registration (D5)');
+
+  // D5 的核心断言：必须还能再次启动。旧缺陷下 ID 残留在 FRunningTaskIDs，
+  // 每次启动都在"已在运行"处退出，任务永久无法启动。
+  // 判据说明：不轮询 IsTaskRunning —— S3 worker 拿到无效端点后会快速失败并自行
+  // 收尾，高负载下可能几毫秒就结束，轮询会漏。StartCloudTask 在 spawn worker
+  // **之前**同步触发 OnTaskUpdated，所以"第二次启动是否被挡掉"可以用它稳定判定。
+  FCloudStartObserved.Clear;
+  FTaskManager.OnTaskUpdated := OnTaskUpdatedRecordCloudStart;
+  try
+    FTaskManager.StartCloudTask(TaskID);
+  finally
+    FTaskManager.OnTaskUpdated := nil;
+  end;
+
+  Assert.AreEqual(1, FCloudStartObserved.Count,
+    'A cancelled cloud task must be startable again (D5): the second start did ' +
+    'not reach the running state, which means it was rejected as already running');
+  Assert.AreEqual(TaskID, FCloudStartObserved[0],
+    'The restarted cloud task should be the same task (D5)');
+
+  // 收尾：停掉，避免 worker 泄漏到下一个用例
+  FTaskManager.StopCloudTask(TaskID);
+  Deadline := MakeBoundedDeadline(CLEANUP_TIMEOUT_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+end;
+
+procedure TTestTaskManager.Test_CloudTask_DeletedWhileRunning_ClearsRunningRegistration;
+const
+  // 异步收尾（TThread.Queue(nil, ...)）需要主线程泵；高负载下 5s 不够，放宽到 30s。
+  // 权威门禁的 CPU 负载实测在 20%~53% 区间波动，全量跑时更高。
+  CLEANUP_TIMEOUT_MS = 30000;
+var
+  Data: TCloudTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  Deadline: Cardinal;
+  Deleted: Boolean;
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'DeleteWhileRunning';
+  Data.StorageType := cstS3;
+  Data.LocalPath := TPath.Combine(FTestDataPath, 'cloud-del-local');
+  Data.RemoteBucketOrDrive := 'test-bucket';
+  Data.RemotePath := '/remote';
+  Data.Direction := ctdUpload;
+  Data.Enabled := True;
+  ForceDirectories(Data.LocalPath);
+  TFile.WriteAllText(TPath.Combine(Data.LocalPath, 'seed.txt'), 'seed');
+
+  Task := FTaskManager.AddCloudTask(Data);
+  Assert.IsNotNull(Task, 'Cloud task should be created');
+  TaskID := Task.ID;
+
+  // "已启动"必须用同步事实判定：StartCloudTask 在 spawn worker 之前同步触发
+  // OnTaskUpdated。若改用 IsTaskRunning 当场断言，S3 worker 拿到无效端点后可能
+  // 已经失败并自行清掉登记——高负载下先后顺序不稳定，断言会偶发假红。
+  FCloudStartObserved.Clear;
+  FTaskManager.OnTaskUpdated := OnTaskUpdatedRecordCloudStart;
+  try
+    FTaskManager.StartCloudTask(TaskID);
+  finally
+    FTaskManager.OnTaskUpdated := nil;
+  end;
+  Assert.AreEqual(1, FCloudStartObserved.Count,
+    'Cloud task should have been started before deletion');
+  Assert.AreEqual(TaskID, FCloudStartObserved[0],
+    'The started cloud task should be the expected task');
+
+  // 运行中删除：worker 收尾必须处理"任务对象已被删除"的情况
+  Deleted := FTaskManager.DeleteCloudTask(TaskID);
+  Assert.IsTrue(Deleted, 'Running cloud task should be deletable');
+  Assert.IsNull(FTaskManager.GetTaskByID(TaskID),
+    'Deleted cloud task should no longer be resolvable');
+
+  // 登记清除是异步的（worker 的 finally 里 TThread.Queue(nil, ...)），
+  // 用宽裕的有界等待，不用固定时长断言。
+  Deadline := MakeBoundedDeadline(CLEANUP_TIMEOUT_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Deleting a running cloud task must clear its running registration');
+end;
+
+procedure TTestTaskManager.Test_ProgressUpdates_ReachMainThread;
+const
+  FILE_COUNT = 60;
+  BIG_CHARS = 200 * 1024;   // 每个文件约 200KB，保证拷贝持续足够长以触发进度上报
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir: string;
+  I: Integer;
+  Deadline: Cardinal;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'prog-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'prog-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  // 造一批有体积的文件：纯小文件拷贝太快，进度回调可能一次都不报
+  for I := 1 to FILE_COUNT do
+    TFile.WriteAllText(TPath.Combine(SourceDir, Format('f%.3d.txt', [I])),
+      StringOfChar('x', BIG_CHARS) + IntToStr(I));
+
+  // D7 的判据路径：DispatchLogOnMainThread = True 时进度必须 Queue(nil, ...) 回主线程。
+  // 本地任务的进度由 TSyncProgressHelper.HandleProgress 转发到 OnTaskUpdated，
+  // 所以这里监听 OnTaskUpdated 并检查它落在哪个线程。
+  FTaskManager.DispatchLogOnMainThread := True;
+  FTaskManager.OnTaskUpdated := OnTaskUpdatedForThread;
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'ProgressThread';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 0;   // 手动：跑完一轮就结束，不拖长用例
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Manual task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  Deadline := MakeBoundedDeadline(30000);
+  while (not FUpdateOnMainThread) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+
+  Assert.IsTrue(FUpdateOnMainThread,
+    'Progress updates must be marshalled to the main thread (D7): they were never ' +
+    'delivered on the main thread, which means TThread.Queue targeted the wrong thread');
+
+  FTaskManager.StopLocalTask(TaskID);
+  FTaskManager.OnTaskUpdated := nil;
+  FTaskManager.DispatchLogOnMainThread := False;
+end;
+
+procedure TTestTaskManager.Test_DeleteDuringLargeFileCopy_IsBounded;
+const
+  BOUND_MS = 20000;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir, BigFile: string;
+  Stream: TFileStream;
+  Started: Cardinal;
+  ElapsedMs: Cardinal;
+  Deadline: Cardinal;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'big-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'big-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  BigFile := TPath.Combine(SourceDir, 'big.bin');
+  // 8 MB：足够让拷贝持续一段时间，又不把用例拖长
+  Stream := TFileStream.Create(BigFile, fmCreate);
+  try
+    Stream.Size := 8 * 1024 * 1024;
+  finally
+    Stream.Free;
+  end;
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'BigCopy';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 0;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+  Sleep(150);   // 让 worker 进入拷贝
+
+  // 删除必须有界：旧缺陷下 StopLocalTask 无界等待，Agent 的 IPC 线程被永久卡住
+  Started := TThread.GetTickCount;
+  Assert.IsTrue(FTaskManager.DeleteLocalTask(TaskID),
+    'Task should be deletable while a large file copy is in flight');
+  ElapsedMs := TThread.GetTickCount - Started;
+
+  Assert.IsTrue(ElapsedMs < BOUND_MS,
+    Format('Deleting during a large file copy must be bounded (took %dms, bound %dms)',
+      [ElapsedMs, BOUND_MS]));
+  Assert.IsNull(FTaskManager.GetTaskByID(TaskID),
+    'Deleted task should no longer be resolvable');
+
+  // 等 worker 自己退出，避免泄漏到下一个用例
+  Deadline := MakeBoundedDeadline(BOUND_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+end;
+
+procedure TTestTaskManager.Test_DeleteRunningRealtimeTask_IsBoundedAndRemovesTask;
+const
+  BOUND_MS = 20000;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir: string;
+  I: Integer;
+  Started: Cardinal;
+  ElapsedMs: Cardinal;
+  Deadline: Cardinal;
+  Running: Boolean;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'rt-del-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'rt-del-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  for I := 1 to 20 do
+    TFile.WriteAllText(TPath.Combine(SourceDir, Format('f%.3d.txt', [I])),
+      'content-' + IntToStr(I));
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'RealtimeDelete';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;   // 实时
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  // 等到真的在跑（引擎注册是 Queue 到主线程的，需要泵）
+  Running := False;
+  Deadline := MakeBoundedDeadline(10000);
+  while (not Running) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    if FTaskManager.IsTaskRunning(TaskID) then
+      Running := True
+    else
+      Sleep(25);
+  end;
+  Assert.IsTrue(Running, 'Realtime task should be running before deletion');
+
+  // 删除运行中的实时任务的完整路径：DeleteLocalTask 内部先 StopLocalTask
+  // （有界等待 join 防抖线程）。StopLocalTask 返回 True 只代表引擎已 join，
+  // 实时任务的 worker 可能还在初始补偿扫描里——那种情况 DeleteLocalTask
+  // 设计上拒绝删除并保留任务（让 UI 提示重试），所以这里先停、等 worker
+  // 退出，再删。两条断言：整条删除路径有界，且任务最终确实被移除。
+  Started := TThread.GetTickCount;
+  FTaskManager.StopLocalTask(TaskID);
+
+  Deadline := MakeBoundedDeadline(BOUND_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Stopping a running realtime task must clear its running registration');
+
+  Assert.IsTrue(FTaskManager.DeleteLocalTask(TaskID),
+    'Stopped realtime task should be deletable');
+  ElapsedMs := TThread.GetTickCount - Started;
+
+  Assert.IsTrue(ElapsedMs < BOUND_MS,
+    Format('Deleting a running realtime task must be bounded (took %dms, bound %dms)',
+      [ElapsedMs, BOUND_MS]));
+  Assert.IsNull(FTaskManager.GetTaskByID(TaskID),
+    'Deleted realtime task should no longer be resolvable');
+
+  Deadline := MakeBoundedDeadline(BOUND_MS);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Running registration must be cleared after deleting a realtime task');
+end;
+
+procedure TTestTaskManager.Test_LargeScan_DoesNotFloodUiLog;
+const
+  FILE_COUNT = 300;
+  MAX_LOG_LINES = 40;   // 300 个文件若不打节流，日志条数会接近 FILE_COUNT
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  SourceDir, TargetDir: string;
+  I: Integer;
+  Deadline: Cardinal;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'flood-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'flood-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  for I := 1 to FILE_COUNT do
+    TFile.WriteAllText(TPath.Combine(SourceDir, Format('f%.4d.txt', [I])),
+      'content-' + IntToStr(I));
+
+  FTaskManager.OnLog := OnLogCounter;
+  FTaskManager.DispatchLogOnMainThread := False;
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'LargeScan';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 0;
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Task should be created');
+
+  FLogCallbackCount := 0;
+  FTaskManager.StartLocalTask(Task.ID);
+
+  Deadline := MakeBoundedDeadline(30000);
+  while FTaskManager.IsTaskRunning(Task.ID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(50);
+  end;
+  // 再泵一会儿，让收尾日志也出来
+  Deadline := MakeBoundedDeadline(2000);
+  while TThread.GetTickCount < Deadline do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+
+  Assert.IsTrue(FLogCallbackCount > 0,
+    'Some log output is expected for a real sync');
+  Assert.IsTrue(FLogCallbackCount <= MAX_LOG_LINES,
+    Format('A %d-file scan must not flood the UI log (got %d log callbacks, ' +
+      'throttling should keep it under %d)', [FILE_COUNT, FLogCallbackCount, MAX_LOG_LINES]));
+
+  FTaskManager.OnLog := nil;
+end;
+
+procedure TTestTaskManager.Test_StoppedRealtimeTask_NoFurtherCopies;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir, SourceFile, TargetFile: string;
+  Deadline: Cardinal;
+  InitialContent: string;
+  ChangedContent: string;
+  ContentAfterStop: string;
+  StoppedAt: Cardinal;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'stop-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'stop-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  SourceFile := TPath.Combine(SourceDir, 'watched.txt');
+  TargetFile := TPath.Combine(TargetDir, 'watched.txt');
+  InitialContent := 'initial-' + IntToStr(Integer(TThread.GetTickCount));
+  TFile.WriteAllText(SourceFile, InitialContent);
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'StopThenQuiet';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;   // 实时
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  // 等首轮同步完成（目标文件出现）
+  Deadline := MakeBoundedDeadline(15000);
+  while (not TFile.Exists(TargetFile)) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+  Assert.IsTrue(TFile.Exists(TargetFile),
+    'Initial realtime sync should copy the seed file');
+
+  // 停止并等它真正停下来
+  FTaskManager.StopLocalTask(TaskID);
+  Deadline := MakeBoundedDeadline(10000);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Realtime task should be stopped');
+
+  // 停止后再改源文件：不得再被拷过去
+  ChangedContent := 'after-stop-' + IntToStr(Integer(TThread.GetTickCount));
+  TFile.WriteAllText(SourceFile, ChangedContent);
+  StoppedAt := TThread.GetTickCount;
+
+  Deadline := MakeBoundedDeadline(4000);
+  while TThread.GetTickCount < Deadline do
+  begin
+    CheckSynchronize(25);
+    Sleep(50);
+  end;
+
+  if TFile.Exists(TargetFile) then
+    ContentAfterStop := TFile.ReadAllText(TargetFile)
+  else
+    ContentAfterStop := '';
+  Assert.IsFalse(SameStr(ChangedContent, ContentAfterStop),
+    'A stopped realtime task must not copy further changes');
+
+  // 顺带确认停止时刻之后没有新拷贝动作（文件数不增长）
+  Assert.AreEqual(Integer(1), Integer(Length(TDirectory.GetFiles(TargetDir))),
+    'A stopped realtime task must not create additional files');
+end;
+
+procedure TTestTaskManager.Test_UpdateRunningLocalTask_StopsEngine;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir: string;
+  I: Integer;
+  Deadline: Cardinal;
+  Running: Boolean;
+  Updated: Boolean;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'upd-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'upd-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  for I := 1 to 10 do
+    TFile.WriteAllText(TPath.Combine(SourceDir, Format('f%.3d.txt', [I])),
+      'content-' + IntToStr(I));
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'UpdateRunning';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;   // 实时
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.StartLocalTask(TaskID);
+
+  Running := False;
+  Deadline := MakeBoundedDeadline(10000);
+  while (not Running) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    if FTaskManager.IsTaskRunning(TaskID) then
+      Running := True
+    else
+      Sleep(25);
+  end;
+  Assert.IsTrue(Running, 'Realtime task should be running before update');
+
+  // 改配置（换目标目录）：旧引擎持有旧路径/规则，必须先停
+  Data.TargetPath := TPath.Combine(FTestDataPath, 'upd-dst-2');
+  ForceDirectories(Data.TargetPath);
+  Updated := FTaskManager.UpdateLocalTask(TaskID, Data);
+  Assert.IsTrue(Updated, 'Updating a running local task should succeed');
+
+  Deadline := MakeBoundedDeadline(10000);
+  while FTaskManager.IsTaskRunning(TaskID) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Sleep(25);
+  end;
+
+  Assert.IsFalse(FTaskManager.IsTaskRunning(TaskID),
+    'Updating a running local task must stop the old engine');
+  Assert.IsNotNull(FTaskManager.GetTaskByID(TaskID),
+    'The task itself must survive the config update');
+
+  // 新配置应已生效
+  Task := FTaskManager.GetTaskByID(TaskID);
+  Assert.AreEqual(Data.TargetPath, Task.TargetPath,
+    'Updated target path should be applied');
+end;
+
+procedure TTestTaskManager.Test_RealtimeTask_EngineRegistration_ReachesMainThread;
+const
+  // 引擎注册经 TThread.Queue(nil, ...) 到主线程，需要本测试泵 CheckSynchronize。
+  // 高负载下放宽到 30s（与云任务用例同一量级）。
+  REGISTER_TIMEOUT_MS = 30000;
+var
+  Data: TLocalTaskData;
+  Task: TOmniTask;
+  TaskID: string;
+  SourceDir, TargetDir: string;
+  Deadline: Cardinal;
+  Registered: Boolean;
+begin
+  SourceDir := TPath.Combine(FTestDataPath, 'reg-src');
+  TargetDir := TPath.Combine(FTestDataPath, 'reg-dst');
+  TDirectory.CreateDirectory(SourceDir);
+  TDirectory.CreateDirectory(TargetDir);
+  TFile.WriteAllText(TPath.Combine(SourceDir, 'seed.txt'), 'seed');
+
+  FillChar(Data, SizeOf(Data), 0);
+  Data.TaskName := 'EngineRegistration';
+  Data.SourcePath := SourceDir;
+  Data.TargetPath := TargetDir;
+  Data.SyncMode := 1;   // 实时
+  Data.SyncDirection := 0;
+  Data.FileCategory := 0;
+  Data.Enabled := True;
+
+  Task := FTaskManager.AddLocalTask(Data);
+  Assert.IsNotNull(Task, 'Realtime task should be created');
+  TaskID := Task.ID;
+
+  FTaskManager.DispatchLogOnMainThread := False;
+  FTaskManager.StartLocalTask(TaskID);
+
+  // 等引擎注册过程在主线程跑完。判据用 RuntimePhase：它在全仓只有一处赋值，
+  // 就在那个曾经排在 worker 自己队列里的过程内部（见声明处注释）。
+  Registered := False;
+  Deadline := MakeBoundedDeadline(REGISTER_TIMEOUT_MS);
+  while (not Registered) and (TThread.GetTickCount < Deadline) do
+  begin
+    CheckSynchronize(25);
+    Task := FTaskManager.GetTaskByID(TaskID);
+    if Assigned(Task) and (Task.RuntimePhase = otrpWatchingAndScanning) then
+      Registered := True
+    else
+      Sleep(25);
+  end;
+
+  Assert.IsTrue(Registered,
+    'Realtime engine registration must reach the main thread: RuntimePhase never ' +
+    'became otrpWatchingAndScanning, which means the registration procedure was ' +
+    'queued to the worker itself and never executed (MASTER-009 target defect)');
+
+  // 存在性断言：引擎注册后 IsTaskRunning 必须为真
+  Assert.IsTrue(FTaskManager.IsTaskRunning(TaskID),
+    'A started realtime task must report IsTaskRunning = True once its engine is ' +
+    'registered');
+
+  // LastSync 也由同一过程写入，作为辅助证据
+  Task := FTaskManager.GetTaskByID(TaskID);
+  Assert.IsTrue(Task.LastSync > 0,
+    'Engine registration should stamp LastSync');
 
   FTaskManager.StopLocalTask(TaskID);
 end;

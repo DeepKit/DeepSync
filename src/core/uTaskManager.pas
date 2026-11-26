@@ -9,7 +9,8 @@ uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.Generics.Defaults, System.IOUtils,
   System.JSON, System.SyncObjs,
   uTaskContracts, uSyncthingModels, uSyncthingAPI,
-  uSyncthingProcess, uSyncEngine, uSyncDatabase, uCloudStorageInterface;
+  uSyncthingProcess, uSyncEngine, uSyncDatabase, uCloudStorageInterface,
+  uLogger;
 
 type
   TOmniTaskType = (ottLocal, ottRemote, ottCloud);
@@ -85,11 +86,29 @@ type
   private
     FTaskManager: TObject;  // TTaskManager
     FTaskName: string;
+    FLastUITick: Cardinal;  // 上一条放行到 UI 的日志时刻（按时间节流用）
     procedure HandleLog(const Msg: string; Level: Integer);
   public
     constructor Create(ATaskManager: TObject; const ATaskName: string);
   end;
-  
+
+  { 已停止但防抖线程尚未退出的实时引擎。TSyncTask.StopRealtime 的有界等待超时后
+    引擎不能被释放（线程还在跑），但也不能丢引用（否则没人再等它、也没人释放它
+    关联的数据库连接）。防抖线程退出前会读取消事件（IsCancelled）并触发
+    OnProgress/OnComplete/OnLog 回调，因此取消令牌与三个 helper 也必须随引擎一起
+    保留，否则就是 use-after-free；全部对象由 ReclaimDrainedRealtimeEngines
+    在线程退出后统一释放。 }
+  TDrainingRealtimeEngine = record
+    TaskID: string;
+    TaskName: string;
+    Engine: uSyncEngine.TSyncTask;
+    Database: TSyncDatabase;
+    CancelEvent: TEvent;
+    ProgressHelper: TSyncProgressHelper;
+    CompleteHelper: TSyncCompleteHelper;
+    LogHelper: TSyncLogHelper;
+  end;
+
   TTaskManager = class
   private
     FLocalTasks: TObjectList<TOmniTask>;
@@ -100,6 +119,27 @@ type
     FSyncthingProcess: TSyncthingProcess;
     FSyncthingAPI: TSyncthingAPI;
     FSyncthingWarmupThread: TThread;
+    // 开机三步编排线程（局域网 → Syncthing 远程 → 网盘）及其取消事件
+    FStartAllTasksThread: TThread;
+    FStartAllTasksCancel: TEvent;
+    FStartAllTasksRunning: Integer;
+    // True = 编排线程在关闭时仍未结束 ⇒ Destroy 不得释放共享任务状态（MASTER-006 §2）
+    FOrchestrationOutlivedShutdown: Boolean;
+    // 暖机对象的读写锁 + "已请求未结束"标记。后者覆盖 Agent 只排队 spawn、
+    // 线程对象要等 worker 轮到执行才赋值的窗口——编排线程若在那窗口里读到 nil
+    // 就会整段跳过等待，与暖机并发无锁写同一批集合（MASTER-006 §3）。
+    FSyncthingWarmupLock: TCriticalSection;
+    FSyncthingWarmupBusy: Boolean;
+    // 串行化"批量任务操作"（RestorePersistedLocalTasks / RefreshRemoteTasksFromSyncthing）：
+    // 暖机线程与开机编排线程都会调用它们，都会写 FRemoteTasks/FLocalTasks/
+    // FRunningTaskIDs/FCancelTokens/FRealtimeEngines。等待标志覆盖常见路径，
+    // 这把锁兜住"等待被跳过"的残余窗口；叶子锁，不跨等待、不在持锁期间获取其它锁。
+    FBulkTaskOpLock: TCriticalSection;
+    // 运行登记锁（叶子锁）：FRunningTaskIDs / FRealtimeEngines 被 IPC 线程、
+    // worker 线程、主线程队列回调与开机编排线程并发读写，TDictionary 非线程安全。
+    // 旧实现 IsTaskRunning 无锁读，与 Start/Stop 的写并发 ⇒ 撕裂读/AV 风险
+    // （MASTER-006 §4.4）。
+    FRunningStateLock: TCriticalSection;
     FSyncthingConnectLock: TCriticalSection;
     FDataPath: string;
     FRunningTaskIDs: TList<string>;
@@ -107,6 +147,8 @@ type
     FLocalWorkerThreads: TDictionary<string, TThread>;  // 本地任务后台线程
     FRealtimeEngines: TDictionary<string, uSyncEngine.TSyncTask>;  // 实时同步引擎
     FRealtimeDatabases: TDictionary<string, TSyncDatabase>;  // 实时同步数据库连接
+    FRealtimeEnginesDraining: TList<TDrainingRealtimeEngine>;  // 防抖线程未退出、暂不能释放的引擎
+    FRealtimeEnginesDrainingLock: TCriticalSection;  // 回收集合可由 Agent IPC 线程与 worker 完成回调并发写入
     FProgressHelpers: TObjectDictionary<string, TSyncProgressHelper>;  // 进度回调辅助类
     FCompleteHelpers: TObjectDictionary<string, TSyncCompleteHelper>;  // 完成回调辅助类
     FLogHelpers: TObjectDictionary<string, TSyncLogHelper>;  // 日志回调辅助类
@@ -147,7 +189,19 @@ type
     procedure HandleSyncthingError(Sender: TObject; const AError: string);
     procedure RecordTaskMRU(Task: TOmniTask);
     procedure ReleaseLocalWorkerThread(const TaskID: string; AThread: TThread);
+    procedure ReclaimDrainedRealtimeEngines;
+    function RetainDrainingRealtimeEngine(const TaskID, TaskName: string;
+      AEngine: uSyncEngine.TSyncTask; ADatabase: TSyncDatabase): Boolean;
+    function IsRealtimeEngineDraining(const TaskID: string): Boolean;
     procedure ReleaseSyncthingWarmupThread;
+    procedure ReleaseStartAllTasksThread;
+    function IsStartAllCancelled: Boolean;
+    procedure StartAllTasksInOrderWorker;
+    function WaitForLocalTasksReady(ATimeoutMs: Cardinal): Boolean;
+    procedure StartRemoteTasksInOrder;
+    function WaitForRemoteTasksSettled(const AStartedIDs: TArray<string>;
+      ATimeoutMs: Cardinal): Boolean;
+    procedure StartCloudTasksInOrder;
     procedure RefreshRemoteTasksFromSyncthing;
     function WaitForRealtimeStartupScanSlot(const ACancelEvent: TEvent): Boolean;
     procedure ReleaseRealtimeStartupScanSlot;
@@ -163,15 +217,25 @@ type
     constructor Create(const ADataPath: string;
       ADeferSyncthingBootstrap: Boolean = False);
     destructor Destroy; override;
+    // 由 Agent 的 QueueTaskManagerWarmup 在 spawn 之前调用：把"暖机已请求"这个
+    // 事实立刻置位，编排线程才能覆盖"worker 还没被调度"的窗口（MASTER-006 §3）。
+    // NOTE(WO-20261028-CRASH-013): 原本声明在 private 段，但 uAgentHost 需要从
+    // 外部调用，导致 DeepSync.Agent.dpr 编译失败（E2361）。此处仅调整可见性，
+    // 不改任何行为。
+    procedure NoteWarmupRequested;
+    function IsWarmupInProgress: Boolean;
     procedure BeginShutdown;                 // 快速关闭：仅发送取消信号
     procedure WarmupSyncthing;
     procedure RestorePersistedLocalTasks;
+    // 开机三步编排：先局域网（等监听建立+首扫开始）→ 再 Syncthing 远程（有界等待稳态）
+    // → 最后网盘。每步都有超时上界，任一步卡住不阻塞后面；整体可取消。
+    procedure StartAllTasksInOrder;
     
     function AddLocalTask(const Data: TLocalTaskData): TOmniTask;
     function UpdateLocalTask(const TaskID: string; const Data: TLocalTaskData): Boolean;
     function DeleteLocalTask(const TaskID: string): Boolean;
     procedure StartLocalTask(const TaskID: string);
-    procedure StopLocalTask(const TaskID: string);
+    function StopLocalTask(const TaskID: string): Boolean;
     
     function AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
     function UpdateRemoteTask(const TaskID: string; const Data: TRemoteTaskData): Boolean;
@@ -205,7 +269,6 @@ type
     function GetPausedCount: Integer;
     function GetTotalTaskCount: Integer;
     function IsTaskRunning(const TaskID: string): Boolean;
-    procedure CancelTask(const TaskID: string);
     function IsSyncthingInstalled: Boolean;
     function GetSyncthingPath: string;
     function GetSyncthingStatusDetail: string;
@@ -236,10 +299,10 @@ uses
   DeepBase.Security,
   DeepBase.MRU,
   uAppConfig,
-  uAliyunDriveClient,
-  uOneDriveClient,
-  uBaiduPanClient,
-  uGoogleDriveClient,
+
+
+
+
   uCloudStorageFactory,
   uS3Client,
   uS3SyncProvider,
@@ -249,6 +312,12 @@ uses
 
 const
   DATA_SUBDIR = 'data';
+
+  // 开机三步编排的步间超时上界：任一步卡住不得阻塞后面所有任务（用户要"自动"，
+  // 不是"互相等到死"）。局域网只等"监听建立+首扫开始"，远程只等 Syncthing
+  // 接受配置进入稳态，都不等首轮同步完成。
+  START_ALL_LOCAL_READY_TIMEOUT_MS = 15000;
+  START_ALL_REMOTE_SETTLE_TIMEOUT_MS = 15000;
 
 function GetTaskManagerTickCount: UInt64;
 begin
@@ -282,7 +351,6 @@ var
   ProgressTask: TOmniTask;
   CurrentTime: Cardinal;
   ShouldUpdate: Boolean;
-  QueueOwner: TThread;
 begin
   Mgr := TTaskManager(FTaskManager);
   if Mgr.FIsDestroying then Exit;
@@ -311,8 +379,10 @@ begin
     Exit;
   end;
 
-  QueueOwner := TThread.CurrentThread;
-  TThread.Queue(QueueOwner,
+  // 必须 Queue 到主线程（nil）：本回调运行在同步 worker 线程上，排到 worker 自己的
+  // 队列后它一直在拷文件、从不 CheckSynchronize，UI 托管路径下进度永不推进。
+  // 与 TSyncCompleteHelper.HandleComplete 的 TThread.Queue(nil, ...) 保持一致。
+  TThread.Queue(nil,
     procedure
     begin
       if Mgr.FIsDestroying then Exit;
@@ -390,20 +460,36 @@ begin
   inherited Create;
   FTaskManager := ATaskManager;
   FTaskName := ATaskName;
+  FLastUITick := 0;
 end;
 
 procedure TSyncLogHelper.HandleLog(const Msg: string; Level: Integer);
+const
+  // UI 日志最小间隔：扫描类引擎每 N 个文件上报一次进度，全部转成 UI 日志时
+  // 10 万文件 = 5000 次主线程往返 + 日志 Memo 重绘，界面明显卡顿。
+  // 持久日志由 uLogger 独立落盘、不受此节流影响，诊断信息一条不丢。
+  MIN_UI_LOG_INTERVAL_MS = 1000;
 var
   Mgr: TTaskManager;
+  NowTick: Cardinal;
 begin
   Mgr := TTaskManager(FTaskManager);
   if Mgr.FIsDestroying then Exit;
+
+  // 只节流 INFO 级进度日志；警告/错误是可操作信息，必须立即透传
+  if Level <= 0 then
+  begin
+    NowTick := TThread.GetTickCount;
+    if (FLastUITick <> 0) and (NowTick - FLastUITick < MIN_UI_LOG_INTERVAL_MS) then
+      Exit;
+    FLastUITick := NowTick;
+  end;
+
   // OnLog 从后台线程调用，需要转发到主线程
   Mgr.DoLogSync(Format('[%s] %s', [FTaskName, Msg]), Level);
 end;
 
-function IsPathNested(const Path1, Path2: string): Boolean;
-var
+function IsPathNested(const Path1, Path2: string): Boolean;var
   P1, P2: string;
 begin
   P1 := IncludeTrailingPathDelimiter(LowerCase(Path1));
@@ -597,17 +683,26 @@ begin
     FLocalWorkerThreads := TDictionary<string, TThread>.Create;
     FRealtimeEngines := TDictionary<string, uSyncEngine.TSyncTask>.Create;
     FRealtimeDatabases := TDictionary<string, TSyncDatabase>.Create;
+    FRealtimeEnginesDraining := TList<TDrainingRealtimeEngine>.Create;
+    FRealtimeEnginesDrainingLock := TCriticalSection.Create;
     FProgressHelpers := TObjectDictionary<string, TSyncProgressHelper>.Create([doOwnsValues]);
     FCompleteHelpers := TObjectDictionary<string, TSyncCompleteHelper>.Create([doOwnsValues]);
     FLogHelpers := TObjectDictionary<string, TSyncLogHelper>.Create([doOwnsValues]);
+    FStartAllTasksThread := nil;
+    FStartAllTasksCancel := nil;
+    FStartAllTasksRunning := 0;
+    FOrchestrationOutlivedShutdown := False;
     FDispatchLogOnMainThread := True;
     FIsDestroying := False;
     FRealtimeStartupScanLock := TCriticalSection.Create;
     FRealtimeStartupScanActive := 0;
     FMaxConcurrentRealtimeStartupScans := EnsureRange(
-      GetConfigInt('Sync.RealtimeStartupScanMaxConcurrent', 1), 1, 4);
+      GetConfigInt('Sync.RealtimeStartupScanMaxConcurrent', 2), 1, 8);
+    // 启动后要立即同步：监控器已先行启动（变化不会丢），这里只留一点点让 UI
+    // 就绪的时间。真正的磁盘 IO 节流由上面的并发槽位负责，固定延迟只会叠加
+    // "看到任务在跑但迟迟不同步"的感知时延。
     FRealtimeStartupScanDelayMs := Cardinal(Max(
-      0, GetConfigInt('Sync.RealtimeStartupScanDelayMs', 1500)));
+      0, GetConfigInt('Sync.RealtimeStartupScanDelayMs', 200)));
     FLastSyncthingDeviceListError := '';
     FLastSyncthingDeviceListErrorTick := 0;
     FSyncthingWarmupThread := nil;
@@ -718,6 +813,10 @@ begin
     InitStage := 'init-syncthing';
     // 初始化 Syncthing 进程管理和 API
     FSyncthingConnectLock := TCriticalSection.Create;
+    FSyncthingWarmupLock := TCriticalSection.Create;
+    FSyncthingWarmupBusy := False;
+    FBulkTaskOpLock := TCriticalSection.Create;
+    FRunningStateLock := TCriticalSection.Create;
     FSyncthingProcess := TSyncthingProcess.Create;
     FSyncthingAPI := TSyncthingAPI.Create;
 
@@ -837,13 +936,23 @@ begin
   if FIsDestroying then
     Exit;
   FIsDestroying := True;
-  if Assigned(FLocalTasks) then
-    for Task in FLocalTasks do
-      if Assigned(Task) and (Task.TaskType = ottLocal) and Task.Enabled and
-         (Task.LocalTaskData.SyncMode = 1) and
-         ((Task.Status = otsRunning) or FRunningTaskIDs.Contains(Task.ID) or
-          FRealtimeEngines.ContainsKey(Task.ID)) then
-        SetLocalTaskResumeState(Task.ID, True);
+  // MASTER-007 §4.1：关闭路径上的这次读取同样纳入锁。FRunningTaskIDs 是
+  // TList<string>（非线程安全），"一次性读"不等于"安全读"——与 worker 收尾回调、
+  // IPC 线程的 StartLocalTask 并发时照样可能读到撕裂状态。
+  if Assigned(FRunningStateLock) then
+    FRunningStateLock.Enter;
+  try
+    if Assigned(FLocalTasks) then
+      for Task in FLocalTasks do
+        if Assigned(Task) and (Task.TaskType = ottLocal) and Task.Enabled and
+           (Task.LocalTaskData.SyncMode = 1) and
+           ((Task.Status = otsRunning) or FRunningTaskIDs.Contains(Task.ID) or
+            FRealtimeEngines.ContainsKey(Task.ID)) then
+          SetLocalTaskResumeState(Task.ID, True);
+  finally
+    if Assigned(FRunningStateLock) then
+      FRunningStateLock.Leave;
+  end;
   if Assigned(FSyncthingWarmupThread) then
   begin
     try
@@ -856,6 +965,12 @@ begin
     end;
     // 保留线程对象所有权到析构阶段，避免后台暖机线程仍访问 Self 时，
     // 线程引用已经丢失导致释放顺序失控。
+  end;
+  // 三步编排线程同理：发取消信号让步间等待立即返回，线程对象留到 Destroy 回收
+  if Assigned(FStartAllTasksCancel) then
+  try
+    FStartAllTasksCancel.SetEvent;
+  except
   end;
   try
     if Assigned(FCancelTokens) then
@@ -1020,26 +1135,412 @@ begin
 end;
 
 procedure TTaskManager.ReleaseSyncthingWarmupThread;
+var
+  Thread: TThread;
 begin
-  if not Assigned(FSyncthingWarmupThread) then
+  // 锁内摘除对象：编排线程可能正在 IsWarmupInProgress 里读它，
+  // 先摘再等再释放，避免它拿到已释放的线程对象。
+  FSyncthingWarmupLock.Enter;
+  try
+    Thread := FSyncthingWarmupThread;
+    FSyncthingWarmupThread := nil;
+  finally
+    FSyncthingWarmupLock.Leave;
+  end;
+
+  if not Assigned(Thread) then
     Exit;
 
   try
-    FSyncthingWarmupThread.Terminate;
+    Thread.Terminate;
   except
   end;
 
   try
-    TThread.RemoveQueuedEvents(FSyncthingWarmupThread);
+    TThread.RemoveQueuedEvents(Thread);
   except
   end;
 
   try
-    FSyncthingWarmupThread.WaitFor;
+    Thread.WaitFor;
   except
   end;
 
-  FreeAndNil(FSyncthingWarmupThread);
+  Thread.Free;
+end;
+
+procedure TTaskManager.NoteWarmupRequested;
+begin
+  // 由 Agent 的 QueueTaskManagerWarmup 在 spawn worker 之前调用。
+  // "已请求"必须立刻可见：否则编排线程在 worker 轮到执行前读到 nil 线程对象，
+  // 会整段跳过等待并与暖机并发跑 RestorePersistedLocalTasks /
+  // RefreshRemoteTasksFromSyncthing，无锁写同一批集合（MASTER-006 §3）。
+  FSyncthingWarmupLock.Enter;
+  try
+    FSyncthingWarmupBusy := True;
+  finally
+    FSyncthingWarmupLock.Leave;
+  end;
+end;
+
+function TTaskManager.IsWarmupInProgress: Boolean;
+begin
+  // 锁内读：既覆盖"线程对象已建且未结束"，也覆盖"已请求但 worker 还没赋值线程对象"。
+  FSyncthingWarmupLock.Enter;
+  try
+    Result := FSyncthingWarmupBusy or
+      (Assigned(FSyncthingWarmupThread) and not FSyncthingWarmupThread.Finished);
+  finally
+    FSyncthingWarmupLock.Leave;
+  end;
+end;
+
+procedure TTaskManager.ReleaseStartAllTasksThread;
+const
+  RELEASE_TIMEOUT_MS = 20000;
+  RELEASE_SLICE_MS = 100;
+var
+  WaitedMs: Cardinal;
+  ThreadDone: Boolean;
+begin
+  if Assigned(FStartAllTasksCancel) then
+  try
+    FStartAllTasksCancel.SetEvent;  // 让步间等待立即返回，编排线程尽快收尾
+  except
+  end;
+
+  ThreadDone := not Assigned(FStartAllTasksThread);
+  if Assigned(FStartAllTasksThread) then
+  begin
+    WaitedMs := 0;
+    while (not FStartAllTasksThread.Finished) and (WaitedMs < RELEASE_TIMEOUT_MS) do
+    begin
+      Sleep(RELEASE_SLICE_MS);
+      Inc(WaitedMs, RELEASE_SLICE_MS);
+    end;
+    ThreadDone := FStartAllTasksThread.Finished;
+    if ThreadDone then
+    begin
+      try
+        TThread.RemoveQueuedEvents(FStartAllTasksThread);
+      except
+      end;
+      FreeAndNil(FStartAllTasksThread);
+    end;
+  end;
+
+  if ThreadDone then
+    FreeAndNil(FStartAllTasksCancel)
+  else
+  begin
+    // 线程仍在执行（最坏卡在 StartRemoteTask 的 HTTP 响应超时里，步内不可中断）。
+    // MASTER-006 §2：此时若让 Destroy 继续释放它要访问的集合（FLocalTasks/
+    // FRemoteTasks/FCloudTasks/FCancelTokens/FRunningTaskIDs/FRealtimeEngines/
+    // FSyncthingAPI…）就是必然 UAF——20s 等待窗口无法覆盖"多次 HTTP 超时串起来"
+    // 的最坏情况（单次 30s × 若干次）。取舍：选"泄漏集合"而非"释放集合"：
+    // 这些对象继续有效，线程跑完后自然退出；代价是进程退出前这一块内存不回收
+    // （一次性、有日志、仅发生在"关闭恰好撞上在途编排"时）。绝不在线程存活时
+    // 释放它访问的内存。
+    FOrchestrationOutlivedShutdown := True;
+    try
+      UBLogger.Warn('Destroy step: start-all orchestration still running after ' +
+        IntToStr(RELEASE_TIMEOUT_MS) + 'ms; leaking shared task state instead of ' +
+        'freeing it under a live thread (UAV avoidance, MASTER-006 §2)',
+        'DeepSync.TaskManager');
+    except
+    end;
+  end;
+end;
+
+function TTaskManager.IsStartAllCancelled: Boolean;
+begin
+  Result := FIsDestroying or
+    (Assigned(FStartAllTasksCancel) and
+     (FStartAllTasksCancel.WaitFor(0) = wrSignaled));
+end;
+
+procedure TTaskManager.StartAllTasksInOrder;
+begin
+  if FIsDestroying then
+    Exit;
+
+  // 幂等：上一轮编排还在跑时合并请求（与 WarmupSyncthing 同策略，避免线程堆积）
+  if TInterlocked.CompareExchange(FStartAllTasksRunning, 1, 0) <> 0 then
+  begin
+    DoLog('Start-all already in progress; request coalesced', 1);
+    Exit;
+  end;
+
+  if not Assigned(FStartAllTasksCancel) then
+    FStartAllTasksCancel := TEvent.Create(nil, True, False, '')
+  else
+    FStartAllTasksCancel.ResetEvent;
+
+  FStartAllTasksThread := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      StartAllTasksInOrderWorker;
+    end);
+  FStartAllTasksThread.FreeOnTerminate := False;
+  FStartAllTasksThread.Start;
+end;
+
+procedure TTaskManager.StartAllTasksInOrderWorker;
+const
+  WARMUP_WAIT_TIMEOUT_MS = 90000;
+  POLL_INTERVAL_MS = 200;
+var
+  WarmupWaitedMs: Cardinal;
+begin
+  try
+    try
+      // 先等暖机收尾：暖机里有 EnsureSyncthingConnected 与
+      // RestorePersistedLocalTasks，与编排第 1/2 步操作同一批集合。
+      // 用 IsWarmupInProgress 而不是裸读线程对象：Agent 侧只排队 spawn，
+      // 线程对象要等 worker 轮到执行才赋值，裸读会在那个窗口里误判"没有暖机"
+      // 而整段跳过等待 ⇒ 两边并发无锁写同一批集合（MASTER-006 §3）。
+      // 轮询而不是 WaitFor：WaitFor 不可取消，暖机卡住时销毁会跟着卡死。
+      WarmupWaitedMs := 0;
+      while IsWarmupInProgress and (WarmupWaitedMs < WARMUP_WAIT_TIMEOUT_MS) do
+      begin
+        if IsStartAllCancelled then
+          Exit;
+        if not WaitForCancelableDelay(FStartAllTasksCancel, POLL_INTERVAL_MS) then
+          Exit;
+        Inc(WarmupWaitedMs, POLL_INTERVAL_MS);
+      end;
+
+      if IsWarmupInProgress then
+        DoLog(Format('StartAll: warmup still running after %dms; proceeding anyway ' +
+          '(bounded wait, orchestration steps are individually cancellable)',
+          [WarmupWaitedMs]), 1);
+
+      // 第 1 步：局域网同步任务
+      if not IsStartAllCancelled then
+      begin
+        DoLog('StartAll step 1/3: local sync tasks', 0);
+        // 与暖机串行：暖机线程也在跑 RestorePersistedLocalTasks（MASTER-006 §3）
+        FBulkTaskOpLock.Enter;
+        try
+          RestorePersistedLocalTasks;
+        finally
+          FBulkTaskOpLock.Leave;
+        end;
+        if WaitForLocalTasksReady(START_ALL_LOCAL_READY_TIMEOUT_MS) then
+          DoLog('StartAll step 1/3: local tasks ready', 0);
+      end;
+
+      // 第 2 步：Syncthing 远程同步任务
+      if not IsStartAllCancelled then
+      begin
+        DoLog('StartAll step 2/3: remote sync tasks', 0);
+        StartRemoteTasksInOrder;
+      end;
+
+      // 第 3 步：网盘同步任务
+      if not IsStartAllCancelled then
+      begin
+        DoLog('StartAll step 3/3: cloud sync tasks', 0);
+        StartCloudTasksInOrder;
+      end;
+
+      if not IsStartAllCancelled then
+        DoLog('StartAll: all steps dispatched', 0);
+    except
+      on E: Exception do
+        if not FIsDestroying then
+          DoLog(Format('Start-all-tasks failed: %s', [E.Message]), 1);
+    end;
+  finally
+    TInterlocked.Exchange(FStartAllTasksRunning, 0);
+  end;
+end;
+
+function TTaskManager.WaitForLocalTasksReady(ATimeoutMs: Cardinal): Boolean;
+const
+  POLL_INTERVAL_MS = 200;
+var
+  Task: TOmniTask;
+  AllReady: Boolean;
+  ElapsedMs: Cardinal;
+begin
+  // 只等"监听建立 + 首扫开始"，绝不等首扫完成：实测某任务预载 185776 条
+  // file_states，等完成会把启动拖到几分钟。实时任务的 IsTaskRunning 恒真
+  // （引擎常驻），判据用 RuntimePhase/FLastSync。
+  Result := True;
+  ElapsedMs := 0;
+  while ElapsedMs < ATimeoutMs do
+  begin
+    if IsStartAllCancelled then
+      Exit(False);
+
+    AllReady := True;
+    for Task in FLocalTasks do
+    begin
+      if not Assigned(Task) then
+        Continue;
+      // 只关心本编排启动的实时任务；没在跑的（手动停过/启动失败）不阻塞后续步骤
+      if not ShouldResumeLocalTask(Task) or not IsTaskRunning(Task.ID) then
+        Continue;
+      if (Task.RuntimePhase = otrpWatchingAndScanning) or (Task.FLastSync > 0) then
+        Continue;
+      AllReady := False;
+      Break;
+    end;
+
+    if AllReady then
+      Exit;
+
+    if not WaitForCancelableDelay(FStartAllTasksCancel, POLL_INTERVAL_MS) then
+      Exit(False);
+    Inc(ElapsedMs, POLL_INTERVAL_MS);
+  end;
+
+  // 超时 = 未就绪。旧实现这里仍返回 True，调用方便误报 "local tasks ready"，
+  // 把"没等到"说成"等到了"（MASTER-006 §4.1）。
+  DoLog('StartAll: local tasks not fully ready within timeout; continuing', 1);
+  Result := False;
+end;
+
+procedure TTaskManager.StartRemoteTasksInOrder;
+var
+  Task: TOmniTask;
+  StartedIDs: TList<string>;
+begin
+  StartedIDs := TList<string>.Create;
+  try
+    for Task in FRemoteTasks do
+    begin
+      if not Assigned(Task) then
+        Continue;
+      if not Task.Enabled or IsTaskRunning(Task.ID) then
+        Continue;
+      if IsStartAllCancelled then
+        Break;
+      try
+        StartRemoteTask(Task.ID);
+        StartedIDs.Add(Task.ID);
+      except
+        on E: Exception do
+          DoLog(Format('StartAll: failed to start remote task "%s": %s',
+            [Task.Name, E.Message]), 1);
+      end;
+    end;
+
+    if StartedIDs.Count = 0 then
+    begin
+      DoLog('StartAll: no remote tasks to start', 0);
+      Exit;
+    end;
+
+    // 有界等待远程进入稳态：Syncthing folder 状态 idle=已完成、error=失败、
+    // scanning/syncing=仍在工作。不等首轮同步完成（大文件夹要很久），只确认
+    // Syncthing 接受了配置；超时即放行，避免步骤间互相等到死。
+    if WaitForRemoteTasksSettled(StartedIDs.ToArray,
+       START_ALL_REMOTE_SETTLE_TIMEOUT_MS) then
+      DoLog('StartAll: remote tasks settled', 0);
+  finally
+    StartedIDs.Free;
+  end;
+end;
+
+function TTaskManager.WaitForRemoteTasksSettled(const AStartedIDs: TArray<string>;
+  ATimeoutMs: Cardinal): Boolean;
+const
+  POLL_INTERVAL_MS = 1000;
+var
+  Task: TOmniTask;
+  TaskID: string;
+  AllSettled: Boolean;
+  ElapsedMs: Cardinal;
+begin
+  Result := False;
+  ElapsedMs := 0;
+  while ElapsedMs < ATimeoutMs do
+  begin
+    if IsStartAllCancelled then
+      Exit;
+
+    try
+      // 用 Syncthing 真实 folder 状态驱动：idle→complete、error→error、
+      // scanning/syncing→running+真实百分比（RefreshRemoteTasksFromSyncthing 已实现映射）。
+      // 加锁与暖机串行：两边都会写 FRemoteTasks（MASTER-006 §3）。
+      FBulkTaskOpLock.Enter;
+      try
+        RefreshRemoteTasksFromSyncthing;
+      finally
+        FBulkTaskOpLock.Leave;
+      end;
+    except
+      on E: Exception do
+      begin
+        DoLog(Format('StartAll: remote status refresh failed: %s', [E.Message]), 1);
+        Exit;
+      end;
+    end;
+
+    AllSettled := True;
+    for TaskID in AStartedIDs do
+    begin
+      Task := GetTaskByID(TaskID);
+      if not Assigned(Task) then
+        Continue;  // 任务已被删除，视为终态
+      if Task.FStatus in [otsComplete, otsError, otsPaused] then
+        Continue;
+      AllSettled := False;
+      Break;
+    end;
+
+    if AllSettled then
+      Exit(True);
+
+    if not WaitForCancelableDelay(FStartAllTasksCancel, POLL_INTERVAL_MS) then
+      Exit;
+    Inc(ElapsedMs, POLL_INTERVAL_MS);
+  end;
+
+  DoLog('StartAll: remote tasks did not settle within timeout; continuing', 1);
+end;
+
+procedure TTaskManager.StartCloudTasksInOrder;
+const
+  // 步 3 的整体上界：StartCloudTask 本身只派发 worker（不阻塞），但"逐个启动"
+  // 累计起来仍应有界——任一步卡住不得无限拖延（MASTER-006 §4.2）。
+  STEP_DEADLINE_MS = 60000;
+var
+  Task: TOmniTask;
+  StartedCount: Integer;
+  Deadline: Cardinal;
+begin
+  StartedCount := 0;
+  Deadline := TThread.GetTickCount + STEP_DEADLINE_MS;
+  for Task in FCloudTasks do
+  begin
+    if not Assigned(Task) then
+      Continue;
+    if not Task.Enabled or IsTaskRunning(Task.ID) then
+      Continue;
+    if IsStartAllCancelled then
+      Break;
+    if TThread.GetTickCount >= Deadline then
+    begin
+      DoLog(Format('StartAll: cloud step hit its %dms deadline with %d started; ' +
+        'remaining tasks are left for the next run', [STEP_DEADLINE_MS, StartedCount]), 1);
+      Break;
+    end;
+    try
+      // StartCloudTask 一次性跑完一轮（worker 自行收尾并置 complete/error），
+      // 编排只负责"最后启动它"，不等同步完成
+      StartCloudTask(Task.ID);
+      Inc(StartedCount);
+    except
+      on E: Exception do
+        DoLog(Format('StartAll: failed to start cloud task "%s": %s',
+          [Task.Name, E.Message]), 1);
+    end;
+  end;
+
+  DoLog(Format('StartAll: cloud tasks started (%d)', [StartedCount]), 0);
 end;
 
 procedure TTaskManager.RestorePersistedLocalTasks;
@@ -1088,14 +1589,37 @@ begin
     DestroyStage := 'log-begin';
     try
       UBLogger.Info(Format('Destroy begin: Running=%d RealtimeEngines=%d CancelTokens=%d',
-        [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
-         IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
-         IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'DeepSync.TaskManager');
+         [IfThen(Assigned(FRunningTaskIDs), FRunningTaskIDs.Count, 0),
+          IfThen(Assigned(FRealtimeEngines), FRealtimeEngines.Count, 0),
+          IfThen(Assigned(FCancelTokens), FCancelTokens.Count, 0)]), 'DeepSync.TaskManager');
     except
     end;
 
     DestroyStage := 'mark-destroying';
     FIsDestroying := True;
+
+    // 编排线程可能正在等暖机线程或步间等待，必须先取消并回收它：否则它继续
+    // 访问即将释放的任务集合/取消令牌（暖机线程与 Destroy 的竞态有 216 崩溃史）。
+    DestroyStage := 'wait-start-all-thread';
+    ReleaseStartAllTasksThread;
+
+    // MASTER-006 §2：编排线程在关闭窗口内没能结束 ⇒ 它随时可能访问下面的暖机线程
+    // 对象、任务集合、取消令牌与 Syncthing 连接。此时任何释放都是 UAF，而"再等等"
+    // 覆盖不了最坏情况（步内 HTTP 单次响应超时 30s，且可串多次）。
+    // 取舍（方案 B）：整块跳过释放——连 inherited 一起跳过，让实例与共享状态继续
+    // 有效，编排线程跑完后自然退出；代价是进程退出前这块内存不回收。
+    // 一次性、有日志、仅"关闭恰好撞上在途编排"这一条路径，优于必然 UAF。
+    if FOrchestrationOutlivedShutdown then
+    begin
+      try
+        UBLogger.Warn('Destroy step: skipping shared-state release because the ' +
+          'start-all orchestration thread is still running; leaking the instance ' +
+          'instead of freeing state under a live thread (MASTER-006 §2)',
+          'DeepSync.TaskManager');
+      except
+      end;
+      Exit;
+    end;
 
     DestroyStage := 'wait-syncthing-warmup';
     ReleaseSyncthingWarmupThread;
@@ -1145,8 +1669,10 @@ begin
     DestroyStage := 'free-realtime-engines';
     if Assigned(FRealtimeEngines) then
     begin
-      for RealtimeEngine in FRealtimeEngines.Values do
+      var LEngineIDs := FRealtimeEngines.Keys.ToArray;
+      for var LEngineID in LEngineIDs do
       begin
+        RealtimeEngine := FRealtimeEngines[LEngineID];
         var LName := '';
         try
           LName := RealtimeEngine.Name;
@@ -1158,15 +1684,41 @@ begin
           UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'DeepSync.TaskManager');
         except
         end;
+        var LDb: TSyncDatabase;
+        var LJoined: Boolean;
+        LJoined := False;
         try
-          RealtimeEngine.Stop;
-          RealtimeEngine.Free;
+          LJoined := RealtimeEngine.StopRealtime;
         except
-          on E: Exception do
-            try
-              UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'DeepSync.TaskManager');
-            except
-            end;
+        end;
+        // 引擎未 join 时绝不能 Free：防抖线程仍在访问它的字段与 FDatabase。
+        // 与 StopLocalTask 同一策略——连同 DB 一起转入党回收集合，线程退出后再释放。
+        LDb := nil;
+        if Assigned(FRealtimeDatabases) then
+        begin
+          FRealtimeDatabases.TryGetValue(LEngineID, LDb);
+          FRealtimeDatabases.Remove(LEngineID);
+        end;
+        if LJoined then
+        begin
+          try
+            if Assigned(LDb) then
+              LDb.Free;
+            RealtimeEngine.Free;
+          except
+            on E: Exception do
+              try
+                UBLogger.Debug('RealtimeEngine cleanup error: ' + E.Message, 'DeepSync.TaskManager');
+              except
+              end;
+          end;
+        end
+        else if Assigned(FRealtimeEnginesDraining) then
+        begin
+          try
+            RetainDrainingRealtimeEngine(LEngineID, LName, RealtimeEngine, LDb);
+          except
+          end;
         end;
       end;
       FreeAndNil(FRealtimeEngines);
@@ -1195,6 +1747,28 @@ begin
       end;
       FreeAndNil(FRealtimeDatabases);
     end;
+
+    // 回收集合里的引擎/DB：线程已退出的立即释放，仍未退出的只能泄漏并留痕
+    // （TTaskManager 即将消失，没有下一轮可以再等）
+    DestroyStage := 'reclaim-draining-engines';
+    try
+      ReclaimDrainedRealtimeEngines;
+      if Assigned(FRealtimeEnginesDraining) and (FRealtimeEnginesDraining.Count > 0) then
+      begin
+        try
+          UBLogger.Info(Format(
+            'Destroy step: leaking %d realtime engine(s) whose debounce thread is still running',
+            [FRealtimeEnginesDraining.Count]), 'DeepSync.TaskManager');
+        except
+        end;
+      end;
+    except
+    end;
+    DestroyStage := 'free-draining-engines';
+    if Assigned(FRealtimeEnginesDraining) then
+      FreeAndNil(FRealtimeEnginesDraining);
+    if Assigned(FRealtimeEnginesDrainingLock) then
+      FreeAndNil(FRealtimeEnginesDrainingLock);
 
     // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
     // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
@@ -1241,6 +1815,9 @@ begin
     FreeAndNil(FSyncthingProcess);
     DestroyStage := 'free-syncthing-connect-lock';
     FreeAndNil(FSyncthingConnectLock);
+    FreeAndNil(FSyncthingWarmupLock);
+    FreeAndNil(FBulkTaskOpLock);
+    FreeAndNil(FRunningStateLock);
     DestroyStage := 'free-realtime-startup-scan-lock';
     FreeAndNil(FRealtimeStartupScanLock);
     DestroyStage := 'free-sync-engine';
@@ -1600,6 +2177,126 @@ begin
   AThread.Free;
 end;
 
+{ 回收"已停止但防抖线程仍未退出"的实时引擎。StopRealtime 的有界等待超时后引擎
+  不能被释放，只能留在这里等线程自己退出；一旦退出就立刻释放引擎与其数据库连接。
+  不回收的后果是引擎连带 DB 一起泄漏，且 DeleteLocalTask 必须一直拒绝删除。
+  释放与日志都在锁外进行：DoLog 会回调 UI 事件处理器，持锁回调有锁顺序反转风险。 }
+procedure TTaskManager.ReclaimDrainedRealtimeEngines;
+var
+  I: Integer;
+  Reclaimed: TArray<TDrainingRealtimeEngine>;
+  Draining: TDrainingRealtimeEngine;
+begin
+  if not Assigned(FRealtimeEnginesDraining) then
+    Exit;
+
+  FRealtimeEnginesDrainingLock.Enter;
+  try
+    Reclaimed := nil;
+    I := FRealtimeEnginesDraining.Count - 1;
+    while I >= 0 do
+    begin
+      Draining := FRealtimeEnginesDraining[I];
+      // WaitForDebounceExit(0) 只探测不等待：True 说明线程已退出、对象可安全释放
+      if (not Assigned(Draining.Engine)) or Draining.Engine.WaitForDebounceExit(0) then
+      begin
+        Reclaimed := Reclaimed + [Draining];
+        FRealtimeEnginesDraining.Delete(I);
+      end;
+      Dec(I);
+    end;
+  finally
+    FRealtimeEnginesDrainingLock.Leave;
+  end;
+
+  for Draining in Reclaimed do
+  begin
+    if Assigned(Draining.Engine) then
+    begin
+      try
+        Draining.Engine.Free;
+      except
+        on E: Exception do
+          DoLog(Format('Failed to release drained engine for task "%s": %s',
+            [Draining.TaskName, E.Message]), 2);
+      end;
+    end;
+    if Assigned(Draining.Database) then
+    begin
+      try
+        Draining.Database.Free;
+      except
+      end;
+    end;
+    // 从属对象：防抖线程退出后才允许释放（见 TDrainingRealtimeEngine 注释）
+    if Assigned(Draining.CancelEvent) then
+      Draining.CancelEvent.Free;
+    if Assigned(Draining.ProgressHelper) then
+      Draining.ProgressHelper.Free;
+    if Assigned(Draining.CompleteHelper) then
+      Draining.CompleteHelper.Free;
+    if Assigned(Draining.LogHelper) then
+      Draining.LogHelper.Free;
+    DoLog(TFmt('TaskManager.Core.RealtimeEngineReleasedAfterDrain', [Draining.TaskName]), 0);
+  end;
+end;
+
+{ 把"还不能释放"的引擎（及其数据库连接）移入回收集合，所有权随之转移。
+  返回 True 表示所有权已被接管，调用方不得再释放这些对象。 }
+function TTaskManager.RetainDrainingRealtimeEngine(const TaskID, TaskName: string;
+  AEngine: uSyncEngine.TSyncTask; ADatabase: TSyncDatabase): Boolean;
+var
+  Draining: TDrainingRealtimeEngine;
+begin
+  Result := False;
+  if (not Assigned(AEngine)) and (not Assigned(ADatabase)) then
+    Exit;
+
+  // ExtractPair 走 cnExtracted，不会触发 TObjectDictionary 的 odRemoved 释放，
+  // 因此可以把对象从字典里摘出来而不释放，所有权随之转移给回收集合
+  if Assigned(FCancelTokens) then
+    Draining.CancelEvent := FCancelTokens.ExtractPair(TaskID).Value;
+  if Assigned(FProgressHelpers) then
+    Draining.ProgressHelper := FProgressHelpers.ExtractPair(TaskID).Value;
+  if Assigned(FCompleteHelpers) then
+    Draining.CompleteHelper := FCompleteHelpers.ExtractPair(TaskID).Value;
+  if Assigned(FLogHelpers) then
+    Draining.LogHelper := FLogHelpers.ExtractPair(TaskID).Value;
+
+  FRealtimeEnginesDrainingLock.Enter;
+  try
+    Draining.TaskID := TaskID;
+    Draining.TaskName := TaskName;
+    Draining.Engine := AEngine;
+    Draining.Database := ADatabase;
+    FRealtimeEnginesDraining.Add(Draining);
+  finally
+    FRealtimeEnginesDrainingLock.Leave;
+  end;
+
+  DoLog(Format('Realtime engine retained until its debounce thread exits: %s',
+    [TaskName]), 2);
+  Result := True;
+end;
+
+function TTaskManager.IsRealtimeEngineDraining(const TaskID: string): Boolean;
+var
+  Draining: TDrainingRealtimeEngine;
+begin
+  Result := False;
+  if not Assigned(FRealtimeEnginesDraining) then
+    Exit;
+
+  FRealtimeEnginesDrainingLock.Enter;
+  try
+    for Draining in FRealtimeEnginesDraining do
+      if Draining.TaskID = TaskID then
+        Exit(True);
+  finally
+    FRealtimeEnginesDrainingLock.Leave;
+  end;
+end;
+
 function TTaskManager.EnsureSyncthingApiReady: Boolean;
 var
   Deadline: UInt64;
@@ -1694,7 +2391,9 @@ begin
       FSyncthingAPI.Disconnect;
 
     if not EnsureSyncthingApiReady then
+    begin
       Exit(False);
+    end;
 
     Result := FSyncthingAPI.Connect;
     if Result then
@@ -1763,9 +2462,29 @@ var
   ConfiguredSyncthingPath: string;
   ConfiguredSyncthingConfigPath: string;
   ConfiguredSyncthingBaseURL: string;
+  Coalesced: Boolean;
 begin
   if FIsDestroying then
     Exit;
+
+  // 幂等：上一轮暖机（启动 Syncthing + 恢复任务 + 拉起实时引擎）还在跑时直接返回。
+  // 若在这里 Terminate/FreeAndNil 它，而它正卡在 RestorePersistedLocalTasks 里，
+  // 线程会继续访问已释放的 TTaskManager 成员 —— 实测就是进程级 Runtime error 216
+  // （崩溃点落在 RTL 的 System.@DoneExcept，即线程 try..finally 收尾阶段）。
+  // 合并判断锁内读；合并分支不清 Busy：在跑的那一代暖机结束后由它自己清。
+  FSyncthingWarmupLock.Enter;
+  try
+    Coalesced := Assigned(FSyncthingWarmupThread) and
+      not FSyncthingWarmupThread.Finished;
+  finally
+    FSyncthingWarmupLock.Leave;
+  end;
+
+  if Coalesced then
+  begin
+    DoLog('Syncthing warmup already in progress; request coalesced', 1);
+    Exit;
+  end;
 
   if Assigned(FSyncthingWarmupThread) then
     ReleaseSyncthingWarmupThread;
@@ -1785,29 +2504,68 @@ begin
   FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
   FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
 
-  FSyncthingWarmupThread := TThread.CreateAnonymousThread(
-    procedure
-    begin
-      try
-        if not FIsDestroying then
-        begin
-          EnsureSyncthingProcessReady;
-          if Assigned(FSyncthingAPI) then
-            FSyncthingAPI.LoadApiKey;
-          if not FIsDestroying and EnsureSyncthingConnected then
-            RefreshRemoteTasksFromSyncthing;
-          if not FIsDestroying then
-            RestorePersistedLocalTasks;
+  FSyncthingWarmupLock.Enter;
+  try
+    FSyncthingWarmupThread := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        // 注意：本线程会经 EnsureSyncthingConnected -> TryAdoptRunningConfiguration ->
+        // TryLoadRuntimeConfigFromConfigDir 创建并加载 TXMLDocument。Windows 上默认 XML
+        // DOM vendor 是基于 COM 的（MSXML），要求调用线程先 CoInitialize；
+        // TThread.CreateAnonymousThread 不做这件事。实测"有 syncthing-config 就崩
+        // （+5s exit 216）、没有就不崩"正是由此触发。修法见 docs/debt.md：
+        // 在本线程入口 CoInitialize/出口 CoUninitialize，或改用非 COM 的 DOM vendor。
+        try
+          try
+            if not FIsDestroying then
+            begin
+              EnsureSyncthingProcessReady;
+              if Assigned(FSyncthingAPI) then
+                FSyncthingAPI.LoadApiKey;
+              if not FIsDestroying and EnsureSyncthingConnected then
+              begin
+                // 与开机编排串行：两边都会写 FRemoteTasks（MASTER-006 §3）
+                FBulkTaskOpLock.Enter;
+                try
+                  RefreshRemoteTasksFromSyncthing;
+                finally
+                  FBulkTaskOpLock.Leave;
+                end;
+              end;
+              if not FIsDestroying then
+              begin
+                // 与开机编排串行：两边都会遍历 FLocalTasks 并启动实时引擎
+                FBulkTaskOpLock.Enter;
+                try
+                  RestorePersistedLocalTasks;
+                finally
+                  FBulkTaskOpLock.Leave;
+                end;
+              end;
+            end;
+          except
+            on E: Exception do
+            begin
+              if not FIsDestroying then
+                DoLog(Format('Syncthing warmup failed: %s', [E.Message]), 1);
+            end;
+          end;
+        finally
+          // 暖机真正结束（无论成功/失败/被取消）才清除"已请求"标记，
+          // 让编排线程的等待覆盖整个暖机生命周期（MASTER-006 §3）。
+          // 注意：Delphi 的 try 只能带 except 或 finally 之一，故这里嵌套两层。
+          FSyncthingWarmupLock.Enter;
+          try
+            FSyncthingWarmupBusy := False;
+          finally
+            FSyncthingWarmupLock.Leave;
+          end;
         end;
-      except
-        on E: Exception do
-        begin
-          if not FIsDestroying then
-            DoLog(Format('Syncthing warmup failed: %s', [E.Message]), 1);
-        end;
-      end;
-    end);
-  FSyncthingWarmupThread.FreeOnTerminate := False;
+      end);
+    FSyncthingWarmupThread.FreeOnTerminate := False;
+  finally
+    FSyncthingWarmupLock.Leave;
+  end;
   FSyncthingWarmupThread.Start;
 end;
 
@@ -1858,7 +2616,7 @@ begin
           // 显示进度信息
           if (GlobalBytes > 0) and (NeedBytes > 0) then
             DoLog(TFmt('TaskManager.Core.SyncthingRemoteSyncProgress',
-              [Task.Name, Completion, NeedBytes / (1024 * 1024)]), 0);
+              [Round((GlobalBytes - NeedBytes) / GlobalBytes * 100)]), 0);
         end;
 
         NotifyTaskUpdated(Task);
@@ -2199,11 +2957,11 @@ begin
     ATask.FCloudTaskData.RemoteBucketOrDrive := RemoteRoot;
     ATask.FCloudTaskData.Enabled := ATask.FEnabled;
 
-    TypeStr := JSONObj.GetValue<string>('storageType', 'AliyunDrive');
+    TypeStr := JSONObj.GetValue<string>('storageType', 's3');
     try
       ATask.FCloudTaskData.StorageType := ParseCloudStorageType(TypeStr);
     except
-      ATask.FCloudTaskData.StorageType := cstAliyunDrive;
+      ATask.FCloudTaskData.StorageType := cstS3;
     end;
 
     DirInt := JSONObj.GetValue<Integer>('direction', 1);
@@ -2535,9 +3293,20 @@ begin
   
   Result := True;
   DoLog(TFmt('TaskManager.Core.UpdatedLocalTask', [Data.TaskName]), 0);
+
+  // 修改运行中的任务：旧引擎仍持有修改前的路径/规则，会继续按旧配置同步，
+  // 必须先停止（StopLocalTask 现为有界等待，不会卡住 Agent 的 IPC 线程），
+  // 用户重新启动后才会以新配置运行
+  if IsTaskRunning(TaskID) then
+  begin
+    StopLocalTask(TaskID);
+    DoLog(Format('Local task config changed; engine stopped, restart to apply: %s',
+      [Data.TaskName]), 1);
+  end;
+
   if not NormData.Enabled then
     SetLocalTaskResumeState(TaskID, False);
-  
+
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
 end;
@@ -2548,6 +3317,7 @@ var
   Task: TOmniTask;
   DbID: Integer;
   DbDeleted: Boolean;
+  Stopped: Boolean;
 begin
   Result := False;
   for I := FLocalTasks.Count - 1 downto 0 do
@@ -2557,10 +3327,23 @@ begin
       Task := FLocalTasks[I];
 
       // 删除前先停止任务（尤其是实时同步），避免后台引擎继续运行
+      Stopped := False;
       try
-        StopLocalTask(Task.ID);
+        Stopped := StopLocalTask(Task.ID);
       except
       end;
+
+      // 引擎仍在等防抖线程退出：此时删除会让旧线程在已释放的引擎/数据库上继续跑。
+      // 与 Agent 的 TASK_STOP 处理保持一致——拒绝删除并保留任务，让 UI 提示重试。
+      // 另外，StopLocalTask 返回 True 只代表"引擎已 join"；实时任务的 worker 可能
+      // 还在初始补偿扫描里（引擎尚未注册进 FRealtimeEngines），那种情况同样不能删。
+      if (not Stopped) or
+         ((Task.LocalTaskData.SyncMode = 1) and IsTaskRunning(TaskID)) then
+      begin
+        DoLog(TFmt('TaskManager.Core.DeleteLocalTaskStillStopping', [Task.Name]), 2);
+        Exit(False);
+      end;
+
       SetLocalTaskResumeState(Task.ID, False);
       
       DbDeleted := False;
@@ -2608,28 +3391,44 @@ var
   IsRealtimeMode: Boolean;
   WorkerThread: TThread;
   EffectiveLogInterval: Integer;
+  BlockReason: Integer;  // 0=可启动并已登记 1=已在运行表 2=已有实时引擎
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
-  
-  // 检查是否已在运行
-  if FRunningTaskIDs.Contains(TaskID) then
+
+  BlockReason := 0;
+  // 检查+登记必须原子：与编排线程的 IsTaskRunning 并发时，半更新状态会被读成
+  // "已在运行"或漏登记（MASTER-006 §4.4）
+  FRunningStateLock.Enter;
+  try
+    if FRunningTaskIDs.Contains(TaskID) then
+      BlockReason := 1
+    else if FRealtimeEngines.ContainsKey(TaskID) then
+      BlockReason := 2
+    else
+      FRunningTaskIDs.Add(TaskID);
+  finally
+    FRunningStateLock.Leave;
+  end;
+
+  if BlockReason <> 0 then
   begin
-    DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1);
+    if BlockReason = 1 then
+      DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1)
+    else
+      DoLog(TFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', [Task.Name]), 1);
     Exit;
   end;
-  
-  // 检查是否已有实时同步引擎在运行
-  if FRealtimeEngines.ContainsKey(TaskID) then
+
+  // 上一次停止的防抖线程还没退出：此时启动会让新旧两个引擎同时跑，
+  // 且 StartLocalTask 的 AddOrSetValue 会释放旧 helper（旧线程正在用）
+  if IsRealtimeEngineDraining(TaskID) then
   begin
     DoLog(TFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', [Task.Name]), 1);
     Exit;
   end;
-  
-  // 记录运行中的任务
-  FRunningTaskIDs.Add(TaskID);
-  
-  // 创建取消令牌
+
+  // 创建取消令牌（运行登记已由上方锁内块完成）
   CancelEvent := TEvent.Create(nil, True, False, '');
   FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
   
@@ -2664,14 +3463,12 @@ begin
       LocalTask: TOmniTask;
       WasCancelled: Boolean;
       KeepAlive: Boolean;
-      QueueThread: TThread;
       FailureMessage: string;
     begin
       LocalDatabase := nil;
       EngineTask := nil;
       WasCancelled := False;
       KeepAlive := False;
-      QueueThread := TThread.CurrentThread;
       FailureMessage := '';
       try
         // 检查是否在开始前已取消
@@ -2735,18 +3532,23 @@ begin
           EngineTask.CancelEvent := CancelEvent;
           
           // 设置进度回调
+          // MASTER-009 §1.1：三个 helper 字典与 FCancelTokens/FRealtimeDatabases 一并
+          // 纳入 FRunningStateLock。它们由 Agent IPC 线程（Stop/Delete/Cancel）、
+          // worker 线程（此处创建）与主线程队列过程（收尾摘除）并发读写，
+          // TObjectDictionary 非线程安全。
           var ProgressHelper := TSyncProgressHelper.Create(Self, TaskID);
-          FProgressHelpers.AddOrSetValue(TaskID, ProgressHelper);
-          EngineTask.OnProgress := ProgressHelper.HandleProgress;
-          
-          // 设置完成回调（用于记录同步结果到 UI 日志）
           var CompleteHelper := TSyncCompleteHelper.Create(Self, TaskID, TaskName);
-          FCompleteHelpers.AddOrSetValue(TaskID, CompleteHelper);
-          EngineTask.OnComplete := CompleteHelper.HandleComplete;
-          
-          // 设置日志回调（用于转发文件级日志到 UI）
           var LogHelper := TSyncLogHelper.Create(Self, TaskName);
-          FLogHelpers.AddOrSetValue(TaskID, LogHelper);
+          FRunningStateLock.Enter;
+          try
+            FProgressHelpers.AddOrSetValue(TaskID, ProgressHelper);
+            FCompleteHelpers.AddOrSetValue(TaskID, CompleteHelper);
+            FLogHelpers.AddOrSetValue(TaskID, LogHelper);
+          finally
+            FRunningStateLock.Leave;
+          end;
+          EngineTask.OnProgress := ProgressHelper.HandleProgress;
+          EngineTask.OnComplete := CompleteHelper.HandleComplete;
           EngineTask.OnLog := LogHelper.HandleLog;
 
           // 实时模式：先启动 Watcher 立即捕获新变化，再后台节流补偿扫描
@@ -2766,7 +3568,12 @@ begin
                 EngineTask.Start;  // 先启动 Watcher，立即捕获新变化
 
                 // Register engine/db on main thread (no Synchronize)
-                TThread.Queue(QueueThread,
+                // MASTER-009 §1.2：队列目标由 QueueThread（worker 自己）改为 nil（主线程）。
+                // 语义说明（经 RTL 源码 System.Classes.pas:16331 核实）：CheckSynchronize
+                // 只能在主线程调用，且执行全局 SyncList 中的全部记录、不按 FThread 过滤，
+                // 因此两种写法在主线程有泵时都会执行。改为 nil 使 FThread 与
+                // WakeMainThread/RemoveQueuedEvents 的意图一致，消除"排给自己"的误导。
+                TThread.Queue(nil,
                   procedure
                   begin
                     if FIsDestroying then Exit;
@@ -2789,19 +3596,24 @@ begin
                       DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
                   end);
 
-                // 后台节流补偿扫描（降低磁盘 IO / 峰值内存压力）
-                if WaitForRealtimeStartupScanSlot(CancelEvent) then
+                // 后台节流补偿扫描（降低磁盘 IO / 峰值内存压力）。
+                // 必须先延迟再竞争槽位：延迟期间不占槽，否则并发上限会被"空等"耗尽——
+                // N 个任务时第 N 个要等 (N-1) 个 (延迟+整轮扫描) 才能开始扫描，
+                // 表现为"启动后任务迟迟不同步"。
+                if WaitForCancelableDelay(CancelEvent, FRealtimeStartupScanDelayMs) then
                 begin
-                  try
-                    if WaitForCancelableDelay(CancelEvent, FRealtimeStartupScanDelayMs) then
-                      EngineTask.ExecuteThrottled
-                    else
-                    begin
-                      WasCancelled := True;
-                      KeepAlive := False;
+                  if WaitForRealtimeStartupScanSlot(CancelEvent) then
+                  begin
+                    try
+                      EngineTask.ExecuteThrottled;
+                    finally
+                      ReleaseRealtimeStartupScanSlot;
                     end;
-                  finally
-                    ReleaseRealtimeStartupScanSlot;
+                  end
+                  else
+                  begin
+                    WasCancelled := True;
+                    KeepAlive := False;
                   end;
                 end
                 else
@@ -2829,7 +3641,10 @@ begin
           end;
           
           // 同步完成（禁止 Synchronize）
-          TThread.Queue(QueueThread,
+          // MASTER-009 §1.2：队列目标改为 nil（主线程）。语义见上方引擎注册处的说明——
+          // 经 RTL 源码核实，原写法在主线程有泵时同样会执行；改为 nil 使 FThread 与
+          // WakeMainThread/RemoveQueuedEvents 的意图一致。
+          TThread.Queue(nil,
             procedure
             var
               Evt: TEvent;
@@ -2933,7 +3748,10 @@ begin
           on E: Exception do
           begin
             FailureMessage := E.Message;
-            TThread.Queue(QueueThread,
+            // MASTER-009 §1.2：异常收尾的队列目标同样改为 nil（主线程）。
+            // 这段做的是"任务置 otsError + 摘除引擎/DB/取消令牌/三个 helper"，
+            // 是异常路径唯一的清理机会；语义说明见引擎注册处。
+            TThread.Queue(nil,
               procedure
               var
                 Evt: TEvent;
@@ -2974,21 +3792,34 @@ begin
               end);
           end;
         end;
-        // 如果不是实时模式或未保持存活，释放资源
+        // 如果不是实时模式或未保持存活，释放资源。
+        // 防抖线程仍在引擎上运行时禁止释放（它会访问引擎字段与 FDatabase）；
+        // 等不到退出就把引擎和 DB 一起交给回收集合，等线程退出后再释放，
+        // 绝不 use-after-free，也不假装已经释放成功
         if (EngineTask <> nil) and (not KeepAlive) then
-          EngineTask.Free;
+        begin
+          if EngineTask.WaitForDebounceExit(5000) then
+          begin
+            EngineTask.Free;
+            FreeAndNil(LocalDatabase);
+          end
+          else if RetainDrainingRealtimeEngine(TaskID, TaskName, EngineTask, LocalDatabase) then
+            LocalDatabase := nil;  // 所有权已转移，finally 不得二次释放
+        end;
       finally
         // 如果不是实时模式或未保持存活，释放数据库连接
         if not KeepAlive then
           FreeAndNil(LocalDatabase);
-      end;
-    end);
+      end;    end);
   WorkerThread.FreeOnTerminate := False;
   FLocalWorkerThreads.AddOrSetValue(TaskID, WorkerThread);
   WorkerThread.Start;
 end;
 
-procedure TTaskManager.StopLocalTask(const TaskID: string);
+{ 停止本地任务。返回 True 表示引擎与数据库连接都已安全释放、任务可以立即删除；
+  返回 False 表示防抖线程仍未退出，引擎已转入回收集合，调用方必须拒绝删除，
+  否则旧线程会在已释放的引擎/数据库上继续跑（实测为 Agent 进程级 Runtime error 216）。 }
+function TTaskManager.StopLocalTask(const TaskID: string): Boolean;
 var
   Task: TOmniTask;
   CancelEvent: TEvent;
@@ -2996,45 +3827,74 @@ var
   RealtimeDb: TSyncDatabase;
   WorkerThread: TThread;
   WorkerStillRunning: Boolean;
+  EngineStopped: Boolean;
+  // MASTER-009 §1.1：所有权转移延后到锁外执行，用这些标志跨锁边界传递意图
+  RetainToDrain: Boolean;
+  HasCancelToken: Boolean;
+  HasRealtimeEngine: Boolean;
 begin
+  Result := True;
+  RetainToDrain := False;
+  HasCancelToken := False;
+  HasRealtimeEngine := False;
+  ReclaimDrainedRealtimeEngines;
+
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
 
   WorkerStillRunning := Assigned(FLocalWorkerThreads) and
     FLocalWorkerThreads.TryGetValue(TaskID, WorkerThread) and Assigned(WorkerThread);
-  
-  // 检查是否有实时同步引擎在运行
-  if FRealtimeEngines.TryGetValue(TaskID, RealtimeEngine) then
-  begin
-    DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 1);
-    SetLocalTaskResumeState(TaskID, False);
 
-    // 先发出取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来
+  // 检查是否有实时同步引擎在运行
+  // MASTER-009 §1.1：FRealtimeEngines / FRealtimeDatabases / FCancelTokens / 三个 helper
+  // 字典的读写统一纳入 FRunningStateLock。下面把"读引擎 → 摘引擎 → 摘 DB → 摘令牌与
+  // helper"整段包进一把锁，避免过去那种零散小块之间被其它线程插入改写的窗口。
+  // 锁内只做字典操作与对象摘除，不做 IO/Sleep/无界等待；StopRealtime 的 join 在锁外。
+  // 注意：不能用 Exit 提前跳出——引擎不存在时必须继续走下面的"普通同步任务"分支。
+  FRunningStateLock.Enter;
+  try
+    HasRealtimeEngine := FRealtimeEngines.TryGetValue(TaskID, RealtimeEngine);
+    if HasRealtimeEngine then
+    begin
+      DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 1);
+      SetLocalTaskResumeState(TaskID, False);
+
+    // 先发出取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来。
+    // SetEvent 是即返回的系统调用，不构成锁内阻塞。
     if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
       CancelEvent.SetEvent;
 
+    EngineStopped := False;
     try
-      RealtimeEngine.Stop;
+      EngineStopped := RealtimeEngine.StopRealtime;
     except
     end;
     FRealtimeEngines.Remove(TaskID);
-    
-    // 释放对应的数据库连接
+
+    // 释放对应的数据库连接：引擎未 join 时 DB 也必须留着——防抖线程的
+    // ExecuteIncremental 仍在用 FDatabase.Connection 删除回收站文件
+    RealtimeDb := nil;
     if FRealtimeDatabases.TryGetValue(TaskID, RealtimeDb) then
     begin
-      if not WorkerStillRunning then
+      // 无论是否释放都要先摘除：留着指向已释放对象的条目会让 Destroy 二次释放
+      FRealtimeDatabases.Remove(TaskID);
+      if EngineStopped and (not WorkerStillRunning) then
       begin
         try
           RealtimeDb.Free;
         except
         end;
-      end;
-      FRealtimeDatabases.Remove(TaskID);
+      end
+      // EngineStopped 且 worker 仍在跑 -> worker 自己释放；
+      // 未 join -> 所有权移交给回收集合，下面随引擎一起保留
     end;
-    
-    if not WorkerStillRunning then
+
+    // 取消令牌与回调 helper 的所有权归引擎：引擎的防抖线程会调 IsCancelled
+    // （读取消事件）与 OnProgress/OnComplete/OnLog（调到 helper 的 method）。
+    // 引擎未 join 时它们必须跟着引擎一起活下去，否则就是本轮要消灭的
+    // Runtime error 216 同类——因此在引擎真正释放前一律不得摘除/释放。
+    if EngineStopped and (not WorkerStillRunning) then
     begin
-      // 只有在没有初始补偿扫描线程运行时，才能立即释放这些对象
       if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
       begin
         FCancelTokens.Remove(TaskID);
@@ -3045,8 +3905,37 @@ begin
       FCompleteHelpers.Remove(TaskID);
       FLogHelpers.Remove(TaskID);
       FRunningTaskIDs.Remove(TaskID);
+
+      // StopRealtime 内部已 join 过防抖线程，这里无需再等一轮
       RealtimeEngine.Free;
+    end
+    else if not WorkerStillRunning then
+    begin
+      // 引擎的防抖线程还活着：引擎、DB、取消令牌、helper 一起转入回收集合，
+      // 由 ReclaimDrainedRealtimeEngines 在线程退出后统一释放
+      FRunningTaskIDs.Remove(TaskID);
+      RetainToDrain := True;
+    end
+    else
+    begin
+      // 初始补偿扫描线程仍在跑：它自己的完成路径会做"join 或转回收集合"，
+      // 这里只从运行字典摘除，绝不重复释放
+      FRunningTaskIDs.Remove(TaskID);
+      Result := False;
     end;
+  end;   // if HasRealtimeEngine then begin ... end（锁内整段）
+  finally
+    FRunningStateLock.Leave;
+  end;
+
+  // 所有权转移与日志放到锁外：RetainDrainingRealtimeEngine 内部要取
+  // FRealtimeEnginesDrainingLock（与本锁顺序获取、不嵌套）；DoLog 会回调 UI
+  // 事件处理器，持锁回调有锁顺序反转风险。
+  if HasRealtimeEngine then
+  begin
+    if RetainToDrain then
+      if RetainDrainingRealtimeEngine(TaskID, Task.Name, RealtimeEngine, RealtimeDb) then
+        Result := False;
 
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
@@ -3054,9 +3943,18 @@ begin
     DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 0);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
-  end
+    Exit;
+  end;
+
   // 发送取消信号（用于普通同步任务）
-  else if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+  // MASTER-009 §1.1：普通同步任务的取消令牌读取同样纳入锁
+  FRunningStateLock.Enter;
+  try
+    HasCancelToken := FCancelTokens.TryGetValue(TaskID, CancelEvent);
+  finally
+    FRunningStateLock.Leave;
+  end;
+  if HasCancelToken then
   begin
     SetLocalTaskResumeState(TaskID, False);
     CancelEvent.SetEvent;
@@ -3083,37 +3981,37 @@ end;
 
 function TTaskManager.IsTaskRunning(const TaskID: string): Boolean;
 begin
-  Result := FRunningTaskIDs.Contains(TaskID) or FRealtimeEngines.ContainsKey(TaskID);
-end;
-
-procedure TTaskManager.CancelTask(const TaskID: string);
-var
-  Task: TOmniTask;
-begin
-  Task := GetTaskByID(TaskID);
-  if not Assigned(Task) then Exit;
-  
-  if FRunningTaskIDs.Contains(TaskID) then
-  begin
-    FRunningTaskIDs.Remove(TaskID);
-    SetLocalTaskResumeState(TaskID, False);
-    Task.FStatus := otsPaused;
-    DoLog(TFmt('TaskManager.Core.CancelledTask', [Task.Name]), 1);
-    if Assigned(FOnTaskUpdated) then
-      FOnTaskUpdated(Self, Task);
+  // 锁内读：编排线程（WaitForLocalTasksReady / StartCloudTasksInOrder）与
+  // IPC/worker 线程的登记/摘除并发访问这两个字典（MASTER-006 §4.4）。
+  // 回收集合有自己的锁，放在锁外读，避免锁嵌套。
+  FRunningStateLock.Enter;
+  try
+    Result := FRunningTaskIDs.Contains(TaskID) or FRealtimeEngines.ContainsKey(TaskID);
+  finally
+    FRunningStateLock.Leave;
   end;
+  if not Result then
+    Result := IsRealtimeEngineDraining(TaskID);  // 回收集合里的引擎仍有活着的防抖线程
 end;
 
 function TTaskManager.IsSyncthingInstalled: Boolean;
+var
+  LockAcquired: Boolean;
 begin
   Result := False;
   try
+    // 必须 TryEnter：本函数会被 Agent 快照线程在持有 TaskManagerAccess 时调用，
+    // 而 warmup 线程正持 FSyncthingConnectLock 启动 Syncthing。阻塞式 Enter 会
+    // 造成锁顺序反转死锁，快照线程永久卡住 -> UI 判定 Agent 离线 -> 反复重启。
+    LockAcquired := not Assigned(FSyncthingConnectLock);
     if Assigned(FSyncthingConnectLock) then
-      FSyncthingConnectLock.Enter;
+      LockAcquired := FSyncthingConnectLock.TryEnter;
+    if not LockAcquired then
+      Exit;
     try
       Result := Assigned(FSyncthingProcess) and FSyncthingProcess.FindSyncthing;
     finally
-      if Assigned(FSyncthingConnectLock) then
+      if LockAcquired and Assigned(FSyncthingConnectLock) then
         FSyncthingConnectLock.Leave;
     end;
   except
@@ -3121,16 +4019,22 @@ begin
 end;
 
 function TTaskManager.GetSyncthingPath: string;
+var
+  LockAcquired: Boolean;
 begin
   Result := '';
   try
+    // 同 IsSyncthingInstalled：Agent 快照线程路径上必须非阻塞，避免锁顺序反转
+    LockAcquired := not Assigned(FSyncthingConnectLock);
     if Assigned(FSyncthingConnectLock) then
-      FSyncthingConnectLock.Enter;
+      LockAcquired := FSyncthingConnectLock.TryEnter;
+    if not LockAcquired then
+      Exit;
     try
       if Assigned(FSyncthingProcess) then
         Result := FSyncthingProcess.SyncthingPath;
     finally
-      if Assigned(FSyncthingConnectLock) then
+      if LockAcquired and Assigned(FSyncthingConnectLock) then
         FSyncthingConnectLock.Leave;
     end;
   except
@@ -3297,7 +4201,7 @@ begin
   Task.FProgress := 0;
   DoLog(T('TaskManager.Core.RemoteSyncConnecting'), 0);
   DoLog(TFmt('TaskManager.Core.RemoteSyncPreparingFmt',
-    [Task.RemoteTaskData.FolderLabel, Task.RemoteTaskData.LocalPath, RemoteDeviceCount]), 0);
+    [Task.Name]), 0);
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
   
@@ -3546,27 +4450,29 @@ end;
 procedure TTaskManager.StartCloudTask(const TaskID: string);
 var
   Task: TOmniTask;
-  TaskName, TaskLocal, TaskRemotePath, TaskDriveId, TaskRemoteFolderId: string;
-  TaskDomainId, TaskAccessToken, TaskRefreshToken, TaskClientId: string;
-  TaskClientSecret, TaskGoogleDriveRedirectUri: string;
-  TaskTokenExpiresAt: TDateTime;
+  TaskName, TaskLocal, TaskRemotePath, TaskDriveId: string;
+  TaskS3AccessKey, TaskS3SecretKey, TaskS3Endpoint, TaskS3Region: string;
   TaskDirection: TCloudTaskDirection;
   TaskStorageType: TCloudStorageType;
-  CancelEvent: TEvent;
-  // S3 params
-  TaskS3AccessKey, TaskS3SecretKey, TaskS3Endpoint, TaskS3Region: string;
   TaskConflictStrategy: TCloudConflictStrategy;
+  CancelEvent: TEvent;
+  FailureMessage: string;
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
 
-  if FRunningTaskIDs.Contains(TaskID) then
-  begin
-    DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1);
-    Exit;
+  // 检查+登记原子化：与编排线程的 IsTaskRunning 并发（MASTER-006 §4.4）
+  FRunningStateLock.Enter;
+  try
+    if FRunningTaskIDs.Contains(TaskID) then
+    begin
+      DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1);
+      Exit;
+    end;
+    FRunningTaskIDs.Add(TaskID);
+  finally
+    FRunningStateLock.Leave;
   end;
-
-  FRunningTaskIDs.Add(TaskID);
 
   CancelEvent := TEvent.Create(nil, True, False, '');
   FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
@@ -3582,301 +4488,29 @@ begin
   TaskName := Task.Name;
   TaskLocal := Task.CloudTaskData.LocalPath;
   TaskRemotePath := Task.CloudTaskData.RemotePath;
-  TaskRemoteFolderId := Task.CloudTaskData.RemoteFolderId;
   TaskDriveId := Task.CloudTaskData.RemoteBucketOrDrive;  // S3: Bucket
   TaskDirection := Task.CloudTaskData.Direction;
   TaskStorageType := Task.CloudTaskData.StorageType;
-  // Auth info (Aliyun)
-  TaskDomainId := Task.CloudTaskData.DomainId;
-  TaskClientId := Task.CloudTaskData.ClientId;
-  TaskClientSecret := Task.CloudTaskData.GoogleDriveClientSecret;
-  TaskGoogleDriveRedirectUri := Task.CloudTaskData.GoogleDriveRedirectUri;
-  TaskAccessToken := Task.CloudTaskData.AccessToken;
-  TaskRefreshToken := Task.CloudTaskData.RefreshToken;
-  TaskTokenExpiresAt := Task.CloudTaskData.TokenExpiresAt;
-  // Auth info (S3)
   TaskS3AccessKey := Task.CloudTaskData.S3AccessKey;
   TaskS3SecretKey := Task.CloudTaskData.S3SecretKey;
   TaskS3Endpoint := Task.CloudTaskData.S3Endpoint;
   TaskS3Region := Task.CloudTaskData.S3Region;
-  // Conflict strategy
   TaskConflictStrategy := Task.CloudTaskData.ConflictStrategy;
+
 
   TThread.CreateAnonymousThread(
     procedure
     var
       LocalTask: TOmniTask;
       WasCancelled: Boolean;
-      Evt: TEvent;
-      Cli: TAliyunDriveClient;
-      Cfg: TAliyunDriveConfig;
-      Items: TArray<TCloudObject>;
-      Item: TCloudObject;
-      LocalFile: string;
-      R: TCloudResult;
-      DownloadedCount, TotalCount: Integer;
-      ParentFileId: string;
-      TokenRefreshed: Boolean;
     begin
       WasCancelled := False;
-      Cli := nil;
-      TokenRefreshed := False;
+      // 运行登记与取消令牌统一在完成/异常队列里注销；提前取消不再 Exit，
+      // 保证 FRunningTaskIDs 与 TEvent 不会残留。
       try
         if CancelEvent.WaitFor(0) = wrSignaled then
         begin
           WasCancelled := True;
-          Exit;
-        end;
-
-        // Only Aliyun Drive is currently supported for cloud download
-        if TaskStorageType = cstAliyunDrive then
-        begin
-          Cfg := TAliyunDriveConfig.Create;
-          Cfg.DomainId := TaskDomainId;
-          Cfg.DriveId := TaskDriveId;
-          Cfg.AccessToken := TaskAccessToken;
-          Cfg.RefreshToken := TaskRefreshToken;
-          Cfg.TokenExpiresAt := TaskTokenExpiresAt;
-          Cli := TAliyunDriveClient.Create(Cfg, True);
-
-          // Check if token is expired or about to expire (within 5 minutes)
-          if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
-          begin
-            DoLogSync('Cloud: Token expired or expiring soon, refreshing...', 0);
-            R := Cli.RefreshAccessToken(TaskRefreshToken, TaskClientId);
-            if R.Success then
-            begin
-              DoLogSync('Cloud: Token refreshed successfully', 0);
-              TokenRefreshed := True;
-              // Update task data with new tokens (on main thread)
-              TThread.Queue(nil,
-                procedure
-                var LT: TOmniTask;
-                begin
-                  if FIsDestroying then Exit;
-                  LT := GetTaskByID(TaskID);
-                  if Assigned(LT) then
-                  begin
-                    LT.FCloudTaskData.AccessToken := Cli.Config.AccessToken;
-                    LT.FCloudTaskData.RefreshToken := Cli.Config.RefreshToken;
-                    LT.FCloudTaskData.TokenExpiresAt := Cli.Config.TokenExpiresAt;
-                    SaveCloudTasks;  // 持久化新 Token
-                  end;
-                end);
-            end
-            else
-            begin
-              DoLogSync('Cloud: Token refresh failed - ' + R.ErrorMessage, 2);
-              // Continue anyway, maybe the old token still works
-            end;
-          end;
-
-          // 下载功能 - 支持递归子目录
-          if TaskDirection in [ctdDownload, ctdTwoWay] then
-          begin
-            ParentFileId := TaskRemoteFolderId;
-            if ParentFileId = '' then ParentFileId := TaskRemotePath;
-            if ParentFileId = '' then ParentFileId := 'root';
-            DoLogSync('Cloud: listing remote folder recursively ' + ParentFileId + '...', 0);
-
-            // BFS to collect all files with relative paths and metadata
-            // Store: FileId, RelPath, Size, LastModified using parallel lists
-            var DlFileIds: TList<string> := TList<string>.Create;
-            var DlRelPaths: TList<string> := TList<string>.Create;
-            var DlSizes: TList<Int64> := TList<Int64>.Create;
-            var DlTimes: TList<TDateTime> := TList<TDateTime>.Create;
-            try
-              var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <FolderId, RelPath>
-              try
-                BFSQueue.Enqueue(TPair<string, string>.Create(ParentFileId, ''));
-
-                while BFSQueue.Count > 0 do
-                begin
-                  if CancelEvent.WaitFor(0) = wrSignaled then
-                  begin
-                    WasCancelled := True;
-                    Break;
-                  end;
-
-                  var Current := BFSQueue.Dequeue;
-                  Items := Cli.ListChildren(TaskDriveId, Current.Key);
-                  for Item in Items do
-                  begin
-                    var ItemRelPath: string;
-                    if Current.Value = '' then
-                      ItemRelPath := Item.Key
-                    else
-                      ItemRelPath := Current.Value + PathDelim + Item.Key;
-
-                    if Item.ObjectType = cotDirectory then
-                      BFSQueue.Enqueue(TPair<string, string>.Create(Item.ETag, ItemRelPath))  // ETag = file_id
-                    else if Item.ObjectType = cotFile then
-                    begin
-                      DlFileIds.Add(Item.ETag);  // file_id stored in ETag
-                      DlRelPaths.Add(ItemRelPath);
-                      DlSizes.Add(Item.Size);
-                      DlTimes.Add(Item.LastModified);
-                    end;
-                  end;
-                end;
-              finally
-                BFSQueue.Free;
-              end;
-
-              if not WasCancelled then
-              begin
-                TotalCount := DlFileIds.Count;
-                DownloadedCount := 0;
-                var SkippedCount := 0;
-
-                for var I := 0 to DlFileIds.Count - 1 do
-                begin
-                  if CancelEvent.WaitFor(0) = wrSignaled then
-                  begin
-                    WasCancelled := True;
-                    Break;
-                  end;
-
-                  var DlRelPath := DlRelPaths[I];
-                  LocalFile := TPath.Combine(TaskLocal, DlRelPath);
-                  var LocalDir := ExtractFilePath(LocalFile);
-                  if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
-                    TDirectory.CreateDirectory(LocalDir);
-
-                  // Incremental sync: check if local file matches remote
-                  var NeedDownload := True;
-                  if TFile.Exists(LocalFile) then
-                  begin
-                    var LocalSize := TFile.GetSize(LocalFile);
-                    var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
-                    // Skip if size matches and local is newer or same time
-                    if (LocalSize = DlSizes[I]) and (LocalModified >= DlTimes[I] - (1/86400)) then  // 1 second tolerance
-                    begin
-                      NeedDownload := False;
-                      Inc(SkippedCount);
-                    end;
-                  end;
-
-                  if NeedDownload then
-                  begin
-                    DoLogSync('Cloud: downloading ' + DlRelPath, 0);
-                    R := Cli.DownloadFileById(TaskDriveId, DlFileIds[I], LocalFile);
-                    if R.Success then
-                      Inc(DownloadedCount)
-                    else
-                      DoLogSync('Cloud: download failed - ' + R.ErrorMessage, 2);
-                  end;
-
-                  DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, DlRelPath);
-                end;
-
-                if SkippedCount > 0 then
-                  DoLogSync('Cloud: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
-              end;
-            finally
-              DlFileIds.Free;
-              DlRelPaths.Free;
-              DlSizes.Free;
-              DlTimes.Free;
-            end;
-          end;
-
-          // 上传功能 - 支持递归目录
-          if TaskDirection in [ctdUpload, ctdTwoWay] then
-          begin
-            ParentFileId := TaskRemoteFolderId;
-            if ParentFileId = '' then ParentFileId := TaskRemotePath;
-            if ParentFileId = '' then ParentFileId := 'root';
-            DoLogSync('Cloud: scanning local folder (recursive) for upload...', 0);
-
-            // 递归扫描本地文件
-            var LocalFiles: TArray<string>;
-            if TDirectory.Exists(TaskLocal) then
-              LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
-            else
-              SetLength(LocalFiles, 0);
-
-            TotalCount := Length(LocalFiles);
-            var UploadedCount: Integer := 0;
-            
-            // 缓存已创建的远程文件夹: RelativePath -> FileId
-            var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
-            try
-              FolderCache.Add('', ParentFileId);  // 根目录
-              
-              for var LF in LocalFiles do
-              begin
-                if CancelEvent.WaitFor(0) = wrSignaled then
-                begin
-                  WasCancelled := True;
-                  Break;
-                end;
-
-                var FileName := TPath.GetFileName(LF);
-                var RelPath := LF.Substring(Length(TaskLocal)).TrimLeft(['\', '/']);
-                var RelDir := ExtractFilePath(RelPath).TrimRight(['\', '/']);
-                
-                // 确保远程目录存在
-                var TargetFolderId := ParentFileId;
-                if RelDir <> '' then
-                begin
-                  if not FolderCache.TryGetValue(RelDir, TargetFolderId) then
-                  begin
-                    // 递归创建目录结构
-                    var Parts := RelDir.Split(['\', '/']);
-                    var CurrentPath := '';
-                    var CurrentParentId := ParentFileId;
-                    for var Part in Parts do
-                    begin
-                      if Part = '' then Continue;
-                      if CurrentPath <> '' then
-                        CurrentPath := CurrentPath + '/';
-                      CurrentPath := CurrentPath + Part;
-                      
-                      if not FolderCache.TryGetValue(CurrentPath, TargetFolderId) then
-                      begin
-                        // 创建此目录
-                        DoLogSync('Cloud: creating folder ' + CurrentPath, 0);
-                        R := Cli.CreateFolder(TaskDriveId, CurrentParentId, Part);
-                        if R.Success then
-                        begin
-                          // 重新列出以获取新建目录的 file_id
-                          var SubItems := Cli.ListChildren(TaskDriveId, CurrentParentId);
-                          for var SubItem in SubItems do
-                          begin
-                            if (SubItem.ObjectType = cotDirectory) and SameText(SubItem.Key, Part) then
-                            begin
-                              TargetFolderId := SubItem.ETag;  // file_id stored in ETag
-                              Break;
-                            end;
-                          end;
-                          FolderCache.Add(CurrentPath, TargetFolderId);
-                        end
-                        else
-                        begin
-                          DoLogSync('Cloud: failed to create folder ' + CurrentPath + ' - ' + R.ErrorMessage, 2);
-                          TargetFolderId := CurrentParentId;  // fallback
-                        end;
-                      end;
-                      CurrentParentId := TargetFolderId;
-                    end;
-                  end;
-                end;
-                
-                DoLogSync('Cloud: uploading ' + RelPath, 0);
-                var UploadResult := Cli.UploadFile(TaskDriveId, TargetFolderId, FileName, LF);
-                if UploadResult.Success then
-                begin
-                  Inc(UploadedCount);
-                  DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
-                end
-                else
-                  DoLogSync('Cloud: upload failed - ' + UploadResult.ErrorMessage, 2);
-              end;
-            finally
-              FolderCache.Free;
-            end;
-          end;
         end
         else if TaskStorageType = cstS3 then
         begin
@@ -4010,781 +4644,14 @@ begin
             FreeAndNil(S3Cli);
           end;
         end
-        else if TaskStorageType = cstOneDrive then
-        begin
-          // OneDrive 同步实现
-          var ODCfg: TOneDriveConfig := TOneDriveConfig.Create;
-          var ODCli: TOneDriveClient := nil;
-          try
-            ODCfg.ClientId := TaskClientId;
-            ODCfg.RedirectUri := 'http://localhost';
-            ODCfg.AccessToken := TaskAccessToken;
-            ODCfg.RefreshToken := TaskRefreshToken;
-            ODCfg.TokenExpiresAt := TaskTokenExpiresAt;
-            ODCfg.DriveId := TaskDriveId;  // 可留空，使用默认 drive
-            ODCli := TOneDriveClient.Create(ODCfg, True);
-
-            // 检查 token 是否过期
-            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
-            begin
-              DoLogSync('OneDrive: Token expired or expiring soon, refreshing...', 0);
-              R := ODCli.RefreshAccessToken;
-              if R.Success then
-              begin
-                DoLogSync('OneDrive: Token refreshed successfully', 0);
-                TThread.Queue(nil,
-                  procedure
-                  var LT: TOmniTask;
-                  begin
-                    if FIsDestroying then Exit;
-                    LT := GetTaskByID(TaskID);
-                    if Assigned(LT) then
-                    begin
-                      LT.FCloudTaskData.AccessToken := ODCli.Config.AccessToken;
-                      LT.FCloudTaskData.RefreshToken := ODCli.Config.RefreshToken;
-                      LT.FCloudTaskData.TokenExpiresAt := ODCli.Config.TokenExpiresAt;
-                      SaveCloudTasks;
-                    end;
-                  end);
-              end
-              else
-                DoLogSync('OneDrive: Token refresh failed - ' + R.ErrorMessage, 2);
-            end;
-
-            // 下载功能 - 支持递归子目录和增量同步
-            if TaskDirection in [ctdDownload, ctdTwoWay] then
-            begin
-              DoLogSync('OneDrive: listing remote folder recursively...', 0);
-              // Parallel lists for file metadata
-              var ODFileIds: TList<string> := TList<string>.Create;
-              var ODRelPaths: TList<string> := TList<string>.Create;
-              var ODSizes: TList<Int64> := TList<Int64>.Create;
-              var ODTimes: TList<TDateTime> := TList<TDateTime>.Create;
-              try
-                // BFS to collect all files
-                var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <ItemId, RelPath>
-                try
-                  var StartItemId: string := TaskRemoteFolderId;
-                  if StartItemId = '' then StartItemId := 'root';
-                  BFSQueue.Enqueue(TPair<string, string>.Create(StartItemId, ''));
-
-                  while BFSQueue.Count > 0 do
-                  begin
-                    if CancelEvent.WaitFor(0) = wrSignaled then
-                    begin
-                      WasCancelled := True;
-                      Break;
-                    end;
-
-                    var Current := BFSQueue.Dequeue;
-                    var ODItems := ODCli.ListChildren(Current.Key);
-                    for var It in ODItems do
-                    begin
-                      var ItemRelPath: string;
-                      if Current.Value = '' then
-                        ItemRelPath := It.DisplayName
-                      else
-                        ItemRelPath := Current.Value + PathDelim + It.DisplayName;
-
-                      if It.ObjectType = cotDirectory then
-                        BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
-                      else if It.ObjectType = cotFile then
-                      begin
-                        ODFileIds.Add(It.Key);
-                        ODRelPaths.Add(ItemRelPath);
-                        ODSizes.Add(It.Size);
-                        ODTimes.Add(It.LastModified);
-                      end;
-                    end;
-                  end;
-                finally
-                  BFSQueue.Free;
-                end;
-
-                if not WasCancelled then
-                begin
-                  TotalCount := ODFileIds.Count;
-                  DownloadedCount := 0;
-                  var SkippedCount := 0;
-
-                  for var I := 0 to ODFileIds.Count - 1 do
-                  begin
-                    if CancelEvent.WaitFor(0) = wrSignaled then
-                    begin
-                      WasCancelled := True;
-                      Break;
-                    end;
-
-                    var ODRelPath := ODRelPaths[I];
-                    LocalFile := TPath.Combine(TaskLocal, ODRelPath);
-                    var LocalDir := ExtractFilePath(LocalFile);
-                    if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
-                      TDirectory.CreateDirectory(LocalDir);
-
-                    // Incremental sync: check if local file matches remote
-                    var NeedDownload := True;
-                    if TFile.Exists(LocalFile) then
-                    begin
-                      var LocalSize := TFile.GetSize(LocalFile);
-                      var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
-                      if (LocalSize = ODSizes[I]) and (LocalModified >= ODTimes[I] - (1/86400)) then
-                      begin
-                        NeedDownload := False;
-                        Inc(SkippedCount);
-                      end;
-                    end;
-
-                    if NeedDownload then
-                    begin
-                      DoLogSync('OneDrive: downloading ' + ODRelPath, 0);
-                      R := ODCli.DownloadToFile('', ODFileIds[I], LocalFile);
-                      if R.Success then
-                        Inc(DownloadedCount)
-                      else
-                        DoLogSync('OneDrive: download failed - ' + R.ErrorMessage, 2);
-                    end;
-
-                    DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, ODRelPath);
-                  end;
-
-                  if SkippedCount > 0 then
-                    DoLogSync('OneDrive: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
-                end;
-              finally
-                ODFileIds.Free;
-                ODRelPaths.Free;
-                ODSizes.Free;
-                ODTimes.Free;
-              end;
-            end;
-
-            // 上传功能 - 支持递归子目录
-            if TaskDirection in [ctdUpload, ctdTwoWay] then
-            begin
-              DoLogSync('OneDrive: scanning local folder recursively for upload...', 0);
-              var LocalFiles: TArray<string>;
-              if TDirectory.Exists(TaskLocal) then
-                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
-              else
-                SetLength(LocalFiles, 0);
-
-              TotalCount := Length(LocalFiles);
-              var UploadedCount: Integer := 0;
-
-              // 获取远程根文件夹 ID
-              var RootItemId: string := TaskRemoteFolderId;
-              if RootItemId = '' then RootItemId := 'root';
-
-              // Cache for created folder IDs: RelPath -> ItemId
-              var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
-              try
-                FolderCache.Add('', RootItemId);
-
-                for var LF in LocalFiles do
-                begin
-                  if CancelEvent.WaitFor(0) = wrSignaled then
-                  begin
-                    WasCancelled := True;
-                    Break;
-                  end;
-
-                  // Calculate relative path
-                  var RelPath := LF;
-                  if RelPath.StartsWith(TaskLocal, True) then
-                    RelPath := RelPath.Substring(Length(TaskLocal));
-                  if RelPath.StartsWith(PathDelim) then
-                    RelPath := RelPath.Substring(1);
-
-                  var FileName := TPath.GetFileName(LF);
-                  var RelDir := ExtractFilePath(RelPath);
-                  if RelDir.EndsWith(PathDelim) then
-                    RelDir := RelDir.Substring(0, Length(RelDir) - 1);
-
-                  // Ensure parent folder exists
-                  var ParentItemId: string := RootItemId;
-                  if RelDir <> '' then
-                  begin
-                    if not FolderCache.TryGetValue(RelDir, ParentItemId) then
-                    begin
-                      // Create folder hierarchy
-                      var Parts := RelDir.Split([PathDelim]);
-                      var CurrentPath := '';
-                      var CurrentParent := RootItemId;
-
-                      for var Part in Parts do
-                      begin
-                        if CurrentPath = '' then
-                          CurrentPath := Part
-                        else
-                          CurrentPath := CurrentPath + PathDelim + Part;
-
-                        if not FolderCache.TryGetValue(CurrentPath, ParentItemId) then
-                        begin
-                          R := ODCli.CreateFolder(CurrentParent, Part);
-                          if R.Success and (R.RequestId <> '') then
-                          begin
-                            ParentItemId := R.RequestId;
-                            FolderCache.Add(CurrentPath, ParentItemId);
-                          end
-                          else
-                          begin
-                            DoLogSync('OneDrive: failed to create folder ' + Part + ' - ' + R.ErrorMessage, 2);
-                            ParentItemId := CurrentParent;
-                          end;
-                        end;
-                        CurrentParent := ParentItemId;
-                      end;
-                    end;
-                  end;
-
-                  DoLogSync('OneDrive: uploading ' + RelPath, 0);
-                  var UploadResult := ODCli.UploadFromFile(ParentItemId, FileName, LF);
-                  if UploadResult.Success then
-                  begin
-                    Inc(UploadedCount);
-                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
-                  end
-                  else
-                    DoLogSync('OneDrive: upload failed - ' + UploadResult.ErrorMessage, 2);
-                end;
-              finally
-                FolderCache.Free;
-              end;
-            end;
-          finally
-            FreeAndNil(ODCli);
-          end;
-        end
-        else if TaskStorageType = cstGoogleDrive then
-        begin
-          var GDCfg: TGoogleDriveConfig := TGoogleDriveConfig.Create;
-          var GDCli: TGoogleDriveClient := nil;
-          try
-            GDCfg.ClientId := TaskClientId;
-            GDCfg.ClientSecret := TaskClientSecret;
-            if TaskGoogleDriveRedirectUri <> '' then
-              GDCfg.RedirectUri := TaskGoogleDriveRedirectUri
-            else
-              GDCfg.RedirectUri := 'http://localhost';
-            GDCfg.AccessToken := TaskAccessToken;
-            GDCfg.RefreshToken := TaskRefreshToken;
-            if TaskDriveId <> '' then
-              GDCfg.RootFolderId := TaskDriveId
-            else
-              GDCfg.RootFolderId := 'root';
-            GDCli := TGoogleDriveClient.Create(GDCfg, True);
-
-            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
-            begin
-              DoLogSync('GoogleDrive: Token expired or expiring soon, refreshing...', 0);
-              R := GDCli.RefreshAccessToken;
-              if R.Success then
-              begin
-                DoLogSync('GoogleDrive: Token refreshed successfully', 0);
-                TThread.Queue(nil,
-                  procedure
-                  var LT: TOmniTask;
-                  begin
-                    if FIsDestroying then Exit;
-                    LT := GetTaskByID(TaskID);
-                    if Assigned(LT) then
-                    begin
-                      LT.FCloudTaskData.AccessToken := GDCli.Config.AccessToken;
-                      LT.FCloudTaskData.RefreshToken := GDCli.Config.RefreshToken;
-                      LT.FCloudTaskData.TokenExpiresAt := GDCli.Config.TokenExpiresAt;
-                      SaveCloudTasks;
-                    end;
-                  end);
-              end
-              else
-                DoLogSync('GoogleDrive: Token refresh failed - ' + R.ErrorMessage, 2);
-            end;
-
-            if TaskDirection in [ctdDownload, ctdTwoWay] then
-            begin
-              var StartFolderId: string := TaskRemoteFolderId;
-              var PathFound: Boolean := True;
-              if StartFolderId = '' then
-                StartFolderId := GDCli.Config.RootFolderId;
-              if StartFolderId = '' then
-                StartFolderId := 'root';
-
-              if (TaskRemoteFolderId = '') and (NormalizeCloudPath(TaskRemotePath) <> '') then
-              begin
-                var CurrentFolderId := StartFolderId;
-                var PathParts := NormalizeCloudPath(TaskRemotePath).Split(['/']);
-                for var Part in PathParts do
-                begin
-                  if Part = '' then
-                    Continue;
-                  var NextFolderId := '';
-                  var GDPathItems := GDCli.ListChildren(CurrentFolderId);
-                  for var GDPathItem in GDPathItems do
-                  begin
-                    if (GDPathItem.ObjectType = cotDirectory) and SameText(GDPathItem.DisplayName, Part) then
-                    begin
-                      NextFolderId := GDPathItem.Key;
-                      Break;
-                    end;
-                  end;
-                  if NextFolderId = '' then
-                  begin
-                    PathFound := False;
-                    Break;
-                  end;
-                  CurrentFolderId := NextFolderId;
-                end;
-                if PathFound then
-                  StartFolderId := CurrentFolderId
-                else
-                  DoLogSync('GoogleDrive: remote folder path not found - ' + TaskRemotePath, 2);
-              end;
-
-              if PathFound then
-              begin
-                DoLogSync('GoogleDrive: listing remote folder recursively...', 0);
-                var GDFileIds: TList<string> := TList<string>.Create;
-                var GDRelPaths: TList<string> := TList<string>.Create;
-                var GDSizes: TList<Int64> := TList<Int64>.Create;
-                var GDTimes: TList<TDateTime> := TList<TDateTime>.Create;
-                try
-                  var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;
-                  try
-                    BFSQueue.Enqueue(TPair<string, string>.Create(StartFolderId, ''));
-
-                    while BFSQueue.Count > 0 do
-                    begin
-                      if CancelEvent.WaitFor(0) = wrSignaled then
-                      begin
-                        WasCancelled := True;
-                        Break;
-                      end;
-
-                      var Current := BFSQueue.Dequeue;
-                      var GDItems := GDCli.ListChildren(Current.Key);
-                      for var It in GDItems do
-                      begin
-                        var ItemRelPath: string;
-                        if Current.Value = '' then
-                          ItemRelPath := It.DisplayName
-                        else
-                          ItemRelPath := Current.Value + PathDelim + It.DisplayName;
-
-                        if It.ObjectType = cotDirectory then
-                          BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
-                        else if It.ObjectType = cotFile then
-                        begin
-                          GDFileIds.Add(It.Key);
-                          GDRelPaths.Add(ItemRelPath);
-                          GDSizes.Add(It.Size);
-                          GDTimes.Add(It.LastModified);
-                        end;
-                      end;
-                    end;
-                  finally
-                    BFSQueue.Free;
-                  end;
-
-                  if not WasCancelled then
-                  begin
-                    TotalCount := GDFileIds.Count;
-                    DownloadedCount := 0;
-                    var SkippedCount := 0;
-
-                    for var I := 0 to GDFileIds.Count - 1 do
-                    begin
-                      if CancelEvent.WaitFor(0) = wrSignaled then
-                      begin
-                        WasCancelled := True;
-                        Break;
-                      end;
-
-                      var GDRelPath := GDRelPaths[I];
-                      LocalFile := TPath.Combine(TaskLocal, GDRelPath);
-                      var LocalDir := ExtractFilePath(LocalFile);
-                      if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
-                        TDirectory.CreateDirectory(LocalDir);
-
-                      var NeedDownload := True;
-                      if TFile.Exists(LocalFile) then
-                      begin
-                        var LocalSize := TFile.GetSize(LocalFile);
-                        var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
-                        if (LocalSize = GDSizes[I]) and (LocalModified >= GDTimes[I] - (1/86400)) then
-                        begin
-                          NeedDownload := False;
-                          Inc(SkippedCount);
-                        end;
-                      end;
-
-                      if NeedDownload then
-                      begin
-                        DoLogSync('GoogleDrive: downloading ' + GDRelPath, 0);
-                        R := GDCli.DownloadToFile('', GDFileIds[I], LocalFile);
-                        if R.Success then
-                          Inc(DownloadedCount)
-                        else
-                          DoLogSync('GoogleDrive: download failed - ' + R.ErrorMessage, 2);
-                      end;
-
-                      DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, GDRelPath);
-                    end;
-
-                    if SkippedCount > 0 then
-                      DoLogSync('GoogleDrive: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
-                  end;
-                finally
-                  GDFileIds.Free;
-                  GDRelPaths.Free;
-                  GDSizes.Free;
-                  GDTimes.Free;
-                end;
-              end;
-            end;
-
-            if TaskDirection in [ctdUpload, ctdTwoWay] then
-            begin
-              DoLogSync('GoogleDrive: scanning local folder recursively for upload...', 0);
-              var LocalFiles: TArray<string>;
-              if TDirectory.Exists(TaskLocal) then
-                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories)
-              else
-                SetLength(LocalFiles, 0);
-
-              TotalCount := Length(LocalFiles);
-              var UploadedCount: Integer := 0;
-              var BaseFolderId: string := TaskRemoteFolderId;
-              if BaseFolderId = '' then
-                BaseFolderId := GDCli.Config.RootFolderId;
-              if BaseFolderId = '' then
-                BaseFolderId := 'root';
-
-              if (TaskRemoteFolderId = '') and (NormalizeCloudPath(TaskRemotePath) <> '') then
-              begin
-                var BaseParts := NormalizeCloudPath(TaskRemotePath).Split(['/']);
-                for var Part in BaseParts do
-                begin
-                  if Part = '' then
-                    Continue;
-                  var NextFolderId := GDCli.GetOrCreateFolder(BaseFolderId, Part);
-                  if NextFolderId = '' then
-                  begin
-                    DoLogSync('GoogleDrive: failed to ensure base folder ' + Part, 2);
-                    Break;
-                  end;
-                  BaseFolderId := NextFolderId;
-                end;
-              end;
-
-              var FolderCache: TDictionary<string, string> := TDictionary<string, string>.Create;
-              try
-                FolderCache.Add('', BaseFolderId);
-
-                for var LF in LocalFiles do
-                begin
-                  if CancelEvent.WaitFor(0) = wrSignaled then
-                  begin
-                    WasCancelled := True;
-                    Break;
-                  end;
-
-                  var RelPath := LF;
-                  if RelPath.StartsWith(TaskLocal, True) then
-                    RelPath := RelPath.Substring(Length(TaskLocal));
-                  if RelPath.StartsWith(PathDelim) then
-                    RelPath := RelPath.Substring(1);
-
-                  var FileName := TPath.GetFileName(LF);
-                  var RelDir := ExtractFilePath(RelPath).TrimRight(['\', '/']);
-                  var ParentFolderId := BaseFolderId;
-
-                  if RelDir <> '' then
-                  begin
-                    if not FolderCache.TryGetValue(RelDir.Replace('\', '/'), ParentFolderId) then
-                    begin
-                      var Parts := RelDir.Replace('\', '/').Split(['/']);
-                      var CurrentPath := '';
-                      var CurrentParentId := BaseFolderId;
-                      for var Part in Parts do
-                      begin
-                        if Part = '' then
-                          Continue;
-                        if CurrentPath <> '' then
-                          CurrentPath := CurrentPath + '/';
-                        CurrentPath := CurrentPath + Part;
-
-                        if not FolderCache.TryGetValue(CurrentPath, ParentFolderId) then
-                        begin
-                          ParentFolderId := GDCli.GetOrCreateFolder(CurrentParentId, Part);
-                          if ParentFolderId = '' then
-                          begin
-                            DoLogSync('GoogleDrive: failed to create folder ' + CurrentPath, 2);
-                            ParentFolderId := CurrentParentId;
-                          end
-                          else
-                            FolderCache.Add(CurrentPath, ParentFolderId);
-                        end;
-                        CurrentParentId := ParentFolderId;
-                      end;
-                    end;
-                  end;
-
-                  DoLogSync('GoogleDrive: uploading ' + RelPath, 0);
-                  var UploadResult := GDCli.UploadFromFile(ParentFolderId, FileName, LF);
-                  if UploadResult.Success then
-                  begin
-                    Inc(UploadedCount);
-                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
-                  end
-                  else
-                    DoLogSync('GoogleDrive: upload failed - ' + UploadResult.ErrorMessage, 2);
-                end;
-              finally
-                FolderCache.Free;
-              end;
-            end;
-          finally
-            FreeAndNil(GDCli);
-          end;
-        end
-        else if TaskStorageType = cstBaiduPan then
-        begin
-          // Baidu Pan 同步实现（基础版：按文件列表下载/上传单层目录）
-          var BDCfg: TBaiduPanConfig := TBaiduPanConfig.Create;
-          var BDCli: TBaiduPanClient := nil;
-          try
-            // 从 Task 保存的字段推断：使用 RemoteBucketOrDrive 作为根路径（若为空则 /apps/DeepSync）
-            BDCfg.AppKey := Task.CloudTaskData.BaiduPanAppKey;
-            BDCfg.SecretKey := Task.CloudTaskData.BaiduPanSecretKey;
-            BDCfg.AccessToken := TaskAccessToken;
-            BDCfg.RefreshToken := TaskRefreshToken;
-            if Task.CloudTaskData.BaiduPanRemotePath <> '' then
-              BDCfg.RemotePath := Task.CloudTaskData.BaiduPanRemotePath
-            else
-              BDCfg.RemotePath := '/apps/DeepSync';
-
-            BDCli := TBaiduPanClient.Create(BDCfg, True);
-
-            // 简单 token 过期刷新
-            if (TaskTokenExpiresAt > 0) and (TaskTokenExpiresAt < Now + (5 / 1440)) then
-            begin
-              DoLogSync('BaiduPan: Token expiring soon, refreshing...', 0);
-              R := BDCli.RefreshAccessToken;
-              if R.Success then
-              begin
-                TThread.Queue(nil,
-                  procedure
-                  var LT: TOmniTask;
-                  begin
-                    if FIsDestroying then Exit;
-                    LT := GetTaskByID(TaskID);
-                    if Assigned(LT) then
-                    begin
-                      LT.FCloudTaskData.AccessToken := BDCli.Config.AccessToken;
-                      LT.FCloudTaskData.RefreshToken := BDCli.Config.RefreshToken;
-                      LT.FCloudTaskData.TokenExpiresAt := BDCli.Config.TokenExpiresAt;
-                      SaveCloudTasks;
-                    end;
-                  end);
-              end
-              else
-                DoLogSync('BaiduPan: Token refresh failed - ' + R.ErrorMessage, 2);
-            end;
-
-            // 下载 - 支持递归子目录和增量同步
-            if TaskDirection in [ctdDownload, ctdTwoWay] then
-            begin
-              DoLogSync('BaiduPan: listing remote folder recursively...', 0);
-              // Parallel lists for file metadata
-              var BDRemotePaths: TList<string> := TList<string>.Create;
-              var BDRelPaths: TList<string> := TList<string>.Create;
-              var BDSizes: TList<Int64> := TList<Int64>.Create;
-              var BDTimes: TList<TDateTime> := TList<TDateTime>.Create;
-              try
-                // BFS to collect all files
-                var BFSQueue: TQueue<TPair<string, string>> := TQueue<TPair<string, string>>.Create;  // <RemotePath, RelPath>
-                try
-                  BFSQueue.Enqueue(TPair<string, string>.Create(BDCfg.RemotePath, ''));
-
-                  while BFSQueue.Count > 0 do
-                  begin
-                    if CancelEvent.WaitFor(0) = wrSignaled then
-                    begin
-                      WasCancelled := True;
-                      Break;
-                    end;
-
-                    var Current := BFSQueue.Dequeue;
-                    var BDItems := BDCli.ListFiles(Current.Key);
-                    for var It in BDItems do
-                    begin
-                      var ItemRelPath: string;
-                      if Current.Value = '' then
-                        ItemRelPath := It.DisplayName
-                      else
-                        ItemRelPath := Current.Value + PathDelim + It.DisplayName;
-
-                      if It.ObjectType = cotDirectory then
-                        BFSQueue.Enqueue(TPair<string, string>.Create(It.Key, ItemRelPath))
-                      else if It.ObjectType = cotFile then
-                      begin
-                        BDRemotePaths.Add(It.Key);
-                        BDRelPaths.Add(ItemRelPath);
-                        BDSizes.Add(It.Size);
-                        BDTimes.Add(It.LastModified);
-                      end;
-                    end;
-                  end;
-                finally
-                  BFSQueue.Free;
-                end;
-
-                if not WasCancelled then
-                begin
-                  TotalCount := BDRemotePaths.Count;
-                  DownloadedCount := 0;
-                  var SkippedCount := 0;
-
-                  for var I := 0 to BDRemotePaths.Count - 1 do
-                  begin
-                    if CancelEvent.WaitFor(0) = wrSignaled then
-                    begin
-                      WasCancelled := True;
-                      Break;
-                    end;
-
-                    var BDRelPath := BDRelPaths[I];
-                    LocalFile := TPath.Combine(TaskLocal, BDRelPath);
-                    var LocalDir := ExtractFilePath(LocalFile);
-                    if (LocalDir <> '') and not TDirectory.Exists(LocalDir) then
-                      TDirectory.CreateDirectory(LocalDir);
-
-                    // Incremental sync: check if local file matches remote
-                    var NeedDownload := True;
-                    if TFile.Exists(LocalFile) then
-                    begin
-                      var LocalSize := TFile.GetSize(LocalFile);
-                      var LocalModified := TFile.GetLastWriteTimeUtc(LocalFile);
-                      if (LocalSize = BDSizes[I]) and (LocalModified >= BDTimes[I] - (1/86400)) then
-                      begin
-                        NeedDownload := False;
-                        Inc(SkippedCount);
-                      end;
-                    end;
-
-                    if NeedDownload then
-                    begin
-                      DoLogSync('BaiduPan: downloading ' + BDRelPath, 0);
-                      R := BDCli.DownloadToFile('', BDRemotePaths[I], LocalFile);
-                      if R.Success then
-                        Inc(DownloadedCount)
-                      else
-                        DoLogSync('BaiduPan: download failed - ' + R.ErrorMessage, 2);
-                    end;
-
-                    DoCloudProgress(TaskID, DownloadedCount + SkippedCount, TotalCount, BDRelPath);
-                  end;
-
-                  if SkippedCount > 0 then
-                    DoLogSync('BaiduPan: skipped ' + IntToStr(SkippedCount) + ' unchanged files', 0);
-                end;
-              finally
-                BDRemotePaths.Free;
-                BDRelPaths.Free;
-                BDSizes.Free;
-                BDTimes.Free;
-              end;
-            end;
-
-            // 上传 - 支持递归子目录
-            if TaskDirection in [ctdUpload, ctdTwoWay] then
-            begin
-              DoLogSync('BaiduPan: scanning local folder recursively for upload...', 0);
-              var LocalFiles: TArray<string> := nil;
-              if TDirectory.Exists(TaskLocal) then
-                LocalFiles := TDirectory.GetFiles(TaskLocal, '*', TSearchOption.soAllDirectories);
-
-              TotalCount := Length(LocalFiles);
-              var UploadedCount: Integer := 0;
-
-              // Cache for created folders
-              var FolderCache: TDictionary<string, Boolean> := TDictionary<string, Boolean>.Create;
-              try
-                for var LF in LocalFiles do
-                begin
-                  if CancelEvent.WaitFor(0) = wrSignaled then
-                  begin
-                    WasCancelled := True;
-                    Break;
-                  end;
-
-                  // Calculate relative path
-                  var RelPath := LF;
-                  if RelPath.StartsWith(TaskLocal, True) then
-                    RelPath := RelPath.Substring(Length(TaskLocal));
-                  if RelPath.StartsWith(PathDelim) then
-                    RelPath := RelPath.Substring(1);
-
-                  var FileName := TPath.GetFileName(LF);
-                  var RelDir := ExtractFilePath(RelPath);
-                  if RelDir.EndsWith(PathDelim) then
-                    RelDir := RelDir.Substring(0, Length(RelDir) - 1);
-
-                  // Build remote path for the file's folder
-                  var RemoteDir := BDCfg.RemotePath;
-                  if RelDir <> '' then
-                  begin
-                    // Convert Windows path to Unix style for BaiduPan
-                    var RemoteRelDir := RelDir.Replace(PathDelim, '/');
-                    RemoteDir := BDCfg.RemotePath + '/' + RemoteRelDir;
-
-                    // Create folder if not already created
-                    if not FolderCache.ContainsKey(RemoteDir) then
-                    begin
-                      // Create each level of the path
-                      var Parts := RemoteRelDir.Split(['/']);
-                      var CurrentPath := BDCfg.RemotePath;
-                      for var Part in Parts do
-                      begin
-                        CurrentPath := CurrentPath + '/' + Part;
-                        if not FolderCache.ContainsKey(CurrentPath) then
-                        begin
-                          R := BDCli.CreateRemoteFolder(CurrentPath);
-                          if R.Success then
-                            FolderCache.Add(CurrentPath, True)
-                          else
-                            DoLogSync('BaiduPan: failed to create folder ' + CurrentPath + ' - ' + R.ErrorMessage, 1);
-                        end;
-                      end;
-                    end;
-                  end;
-
-                  DoLogSync('BaiduPan: uploading ' + RelPath, 0);
-                  var UploadResult := BDCli.UploadFromFile(RemoteDir, FileName, LF);
-                  if UploadResult.Success then
-                  begin
-                    Inc(UploadedCount);
-                    DoCloudProgress(TaskID, UploadedCount, TotalCount, RelPath);
-                  end
-                  else
-                    DoLogSync('BaiduPan: upload failed - ' + UploadResult.ErrorMessage, 2);
-                end;
-              finally
-                FolderCache.Free;
-              end;
-            end;
-          finally
-            FreeAndNil(BDCli);
-          end;
-        end
         else
-        begin
           DoLogSync('Cloud: unsupported storage type', 2);
-        end;
 
-        // Completed
         TThread.Queue(nil,
           procedure
+          var
+            LocalTask: TOmniTask;
+            Evt: TEvent;
           begin
             if FIsDestroying then Exit;
 
@@ -4802,47 +4669,60 @@ begin
                 LocalTask.FProgress := 100;
                 LocalTask.FLastSync := Now;
                 DoLog(TFmt('TaskManager.Core.CompletedCloudTask', [TaskName]), 0);
-                RecordTaskMRU(LocalTask);  // Record to MRU history
-              end;
-
-              FRunningTaskIDs.Remove(TaskID);
-              if FCancelTokens.TryGetValue(TaskID, Evt) then
-              begin
-                FCancelTokens.Remove(TaskID);
-                Evt.Free;
+                RecordTaskMRU(LocalTask);
               end;
 
               if Assigned(FOnTaskUpdated) then
                 FOnTaskUpdated(Self, LocalTask);
             end;
+
+            FRunningStateLock.Enter;
+            try
+              FRunningTaskIDs.Remove(TaskID);
+            finally
+              FRunningStateLock.Leave;
+            end;
+            if FCancelTokens.TryGetValue(TaskID, Evt) then
+            begin
+              FCancelTokens.Remove(TaskID);
+              Evt.Free;
+            end;
           end);
       except
         on E: Exception do
         begin
+          FailureMessage := E.Message;
           TThread.Queue(nil,
             procedure
+            var
+              LocalTask: TOmniTask;
+              Evt: TEvent;
             begin
               if FIsDestroying then Exit;
 
               LocalTask := GetTaskByID(TaskID);
-              if Assigned(LocalTask) then
-              begin
-                LocalTask.FStatus := otsError;
-                FRunningTaskIDs.Remove(TaskID);
-                if FCancelTokens.TryGetValue(TaskID, Evt) then
-                begin
-                  FCancelTokens.Remove(TaskID);
-                  Evt.Free;
-                end;
-                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, E.Message]), 2);
-                if Assigned(FOnTaskUpdated) then
-                  FOnTaskUpdated(Self, LocalTask);
-              end;
+            if Assigned(LocalTask) then
+            begin
+              LocalTask.FStatus := otsError;
+              DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
+              if Assigned(FOnTaskUpdated) then
+                FOnTaskUpdated(Self, LocalTask);
+            end;
+
+            FRunningStateLock.Enter;
+            try
+              FRunningTaskIDs.Remove(TaskID);
+            finally
+              FRunningStateLock.Leave;
+            end;
+            if FCancelTokens.TryGetValue(TaskID, Evt) then
+            begin
+              FCancelTokens.Remove(TaskID);
+              Evt.Free;
+            end;
             end);
         end;
       end;
-      // Cli owns Cfg
-      FreeAndNil(Cli);
     end).Start;
 end;
 

@@ -18,9 +18,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
   System.Math, System.DateUtils, System.SyncObjs, System.Diagnostics, System.Types,
-  DUnitX.TestFramework,
-  uTransferProtocol, uParallelTransfer, uQuickShareManager,
-  uTCPTransfer, uConnectionManager;
+  DUnitX.TestFramework;
 
 type
   /// <summary>
@@ -68,11 +66,7 @@ type
     [Test]
     procedure Test_FileEnumeration_Performance;
     
-    [Test]
-    procedure Test_CRC32_BatchPerformance;
     
-    [Test]
-    procedure Test_TransferID_Generation_Stress;
   end;
   
   /// <summary>
@@ -104,14 +98,8 @@ type
     [Ignore('Very long running test - run manually')]
     procedure Test_Create500MBFile;
     
-    [Test]
-    procedure Test_MemoryMappedFile_Performance;
     
-    [Test]
-    procedure Test_ChunkBitmap_LargeFile;
     
-    [Test]
-    procedure Test_ParallelChunkCalculation;
   end;
   
   /// <summary>
@@ -127,11 +115,7 @@ type
     [TearDown]
     procedure TearDown;
     
-    [Test]
-    procedure Test_ConnectionManager_ManyDevices;
     
-    [Test]
-    procedure Test_MultipleDownloaders_Create;
     
     [Test]
     procedure Test_CriticalSection_Contention;
@@ -154,11 +138,7 @@ type
     [TearDown]
     procedure TearDown;
     
-    [Test]
-    procedure Test_ChunkBitmap_MemoryUsage;
     
-    [Test]
-    procedure Test_TransferTask_CreateDestroy_Loop;
     
     [Test]
     procedure Test_LargeByteArray_Allocation;
@@ -167,29 +147,6 @@ type
     procedure Test_StringList_Stress;
   end;
   
-  /// <summary>
-  /// QuickShare 压力测试
-  /// </summary>
-  [TestFixture]
-  TTestQuickShareStress = class
-  private
-    FTempDir: string;
-    FManager: TQuickShareManager;
-  public
-    [Setup]
-    procedure Setup;
-    [TearDown]
-    procedure TearDown;
-    
-    [Test]
-    procedure Test_SendMultipleTexts;
-    
-    [Test]
-    procedure Test_QueueStress;
-    
-    [Test]
-    procedure Test_HistoryCleanup;
-  end;
   
   /// <summary>
   /// 文件操作压力测试
@@ -420,59 +377,6 @@ begin
     Format('100 enumerations should complete in <5s, actual: %dms', [FStopwatch.ElapsedMilliseconds]));
 end;
 
-procedure TTestMassFileSync.Test_CRC32_BatchPerformance;
-var
-  Data: TBytes;
-  CRC: UInt32;
-begin
-  // 准备 1MB 数据
-  Data := TStressTestHelper.GenerateRandomBytes(1024 * 1024);
-  
-  FStopwatch := TStopwatch.StartNew;
-  
-  // 计算 1000 次 CRC32
-  for var I := 1 to 1000 do
-  begin
-    CRC := CalcCRC32(Data);
-  end;
-  
-  FStopwatch.Stop;
-  
-  Assert.IsTrue(CRC <> 0, 'CRC should be calculated');
-  Assert.IsTrue(FStopwatch.ElapsedMilliseconds < 10000, 
-    Format('1000 CRC32 calculations should complete in <10s, actual: %dms', 
-      [FStopwatch.ElapsedMilliseconds]));
-end;
-
-procedure TTestMassFileSync.Test_TransferID_Generation_Stress;
-var
-  IDs: TList<TGUID>;
-  ID: TGUID;
-begin
-  IDs := TList<TGUID>.Create;
-  try
-    FStopwatch := TStopwatch.StartNew;
-    
-    // 生成 10000 个 Transfer ID
-    for var I := 1 to 10000 do
-    begin
-      ID := GenerateTransferID;
-      IDs.Add(ID);
-    end;
-    
-    FStopwatch.Stop;
-    
-    Assert.AreEqual<Integer>(10000, IDs.Count, 'Should generate 10000 IDs');
-    Assert.IsTrue(FStopwatch.ElapsedMilliseconds < 2000, 
-      Format('10000 ID generations should complete in <2s, actual: %dms', 
-        [FStopwatch.ElapsedMilliseconds]));
-  finally
-    IDs.Free;
-  end;
-end;
-
-{ TTestLargeFileTransfer }
-
 procedure TTestLargeFileTransfer.Setup;
 begin
   FTempDir := TStressTestHelper.CreateTempDir('LargeFile');
@@ -553,116 +457,6 @@ begin
       [FStopwatch.ElapsedMilliseconds]));
 end;
 
-procedure TTestLargeFileTransfer.Test_MemoryMappedFile_Performance;
-var
-  MappedFile: TMemoryMappedFile;
-  Data: TBytes;
-  ReadData: TBytes;
-  FileSize: Int64;
-begin
-  FileSize := 20 * 1024 * 1024; // 20MB
-  TStressTestHelper.CreateRandomFile(FTestFile, FileSize);
-  
-  MappedFile := TMemoryMappedFile.Create;
-  try
-    FStopwatch := TStopwatch.StartNew;
-    
-    // 打开内存映射文件
-    Assert.IsTrue(MappedFile.Open(FTestFile, FileSize, False), 
-      'Should open memory mapped file');
-    
-    // 写入测试
-    Data := TStressTestHelper.GenerateRandomBytes(1024 * 1024); // 1MB
-    for var I := 0 to 9 do
-    begin
-      Assert.IsTrue(MappedFile.Write(I * 1024 * 1024, Data), 
-        Format('Write at offset %d should succeed', [I * 1024 * 1024]));
-    end;
-    
-    // 读取测试
-    for var I := 0 to 9 do
-    begin
-      ReadData := MappedFile.Read(I * 1024 * 1024, 1024 * 1024);
-      Assert.AreEqual<Integer>(1024 * 1024, Length(ReadData), 
-        Format('Read at offset %d should return 1MB', [I * 1024 * 1024]));
-    end;
-    
-    MappedFile.Close;
-    
-    FStopwatch.Stop;
-    
-    Assert.IsTrue(FStopwatch.ElapsedMilliseconds < 5000, 
-      Format('Memory mapped operations should complete in <5s, actual: %dms', 
-        [FStopwatch.ElapsedMilliseconds]));
-  finally
-    MappedFile.Free;
-  end;
-end;
-
-procedure TTestLargeFileTransfer.Test_ChunkBitmap_LargeFile;
-var
-  Bitmap: TChunkBitmap;
-  TotalChunks: Integer;
-  ResumeFile: string;
-begin
-  // 模拟 500MB 文件，1MB 分块 = 500 个分块
-  TotalChunks := 500;
-  ResumeFile := TPath.Combine(FTempDir, 'test.osresum');
-  
-  Bitmap := TChunkBitmap.Create(TotalChunks);
-  try
-    FStopwatch := TStopwatch.StartNew;
-    
-    // 设置一半分块完成
-    for var I := 0 to TotalChunks div 2 - 1 do
-      Bitmap.SetCompleted(I);
-    
-    // 保存到文件
-    Bitmap.SaveToFile(ResumeFile);
-    
-    // 清空并重新加载
-    Bitmap.Clear;
-    Bitmap.LoadFromFile(ResumeFile);
-    
-    FStopwatch.Stop;
-    
-    Assert.AreEqual(TotalChunks div 2, Bitmap.CompletedCount, 
-      'Should have half chunks completed after reload');
-    Assert.IsTrue(FStopwatch.ElapsedMilliseconds < 1000, 
-      Format('Bitmap operations should complete in <1s, actual: %dms', 
-        [FStopwatch.ElapsedMilliseconds]));
-  finally
-    Bitmap.Free;
-  end;
-end;
-
-procedure TTestLargeFileTransfer.Test_ParallelChunkCalculation;
-var
-  FileSize: Int64;
-  ChunkSize: Int64;
-  ThreadCount: Integer;
-  RangeSize: Int64;
-begin
-  // 测试不同文件大小的分块计算
-  for var TestSize := 1 to 10 do
-  begin
-    FileSize := TestSize * 100 * 1024 * 1024; // 100MB - 1GB
-    ChunkSize := MIN_RANGE_SIZE;
-    ThreadCount := Min(MAX_THREAD_COUNT, Max(MIN_THREAD_COUNT, 
-      FileSize div ChunkSize div DEFAULT_THREAD_COUNT));
-    
-    if ThreadCount > 0 then
-    begin
-      RangeSize := FileSize div ThreadCount;
-      Assert.IsTrue(RangeSize >= ChunkSize, 
-        Format('Range size %d should be >= chunk size %d for %dMB file', 
-          [RangeSize, ChunkSize, TestSize * 100]));
-    end;
-  end;
-end;
-
-{ TTestConcurrentConnections }
-
 procedure TTestConcurrentConnections.Setup;
 begin
   FTempDir := TStressTestHelper.CreateTempDir('Concurrent');
@@ -671,65 +465,6 @@ end;
 procedure TTestConcurrentConnections.TearDown;
 begin
   TStressTestHelper.CleanupTempDir(FTempDir);
-end;
-
-procedure TTestConcurrentConnections.Test_ConnectionManager_ManyDevices;
-var
-  Manager: TConnectionManager;
-  DevInfo: TDeviceInfo;
-begin
-  Manager := TConnectionManager.Create;
-  try
-    // 注册 100 个设备
-    for var I := 1 to 100 do
-    begin
-      DevInfo.DeviceID := Format('DEVICE-%03d', [I]);
-      DevInfo.DeviceName := Format('Device %d', [I]);
-      DevInfo.IPAddress := Format('192.168.1.%d', [I mod 254 + 1]);
-      DevInfo.TCPPort := 22000 + I;
-      DevInfo.WebRTCAvailable := False;
-      DevInfo.SyncthingAvailable := True;
-      DevInfo.LastSeen := Now;
-      DevInfo.Latency := 0;
-      Manager.RegisterDevice(DevInfo);
-    end;
-    
-    Assert.AreEqual<Integer>(100, Length(Manager.GetAllDevices), 
-      'Should have 100 registered devices');
-    
-    // 随机更新地址
-    for var I := 1 to 50 do
-    begin
-      Manager.UpdateDeviceAddress(
-        Format('DEVICE-%03d', [Random(100) + 1]),
-        Format('10.0.0.%d', [Random(254) + 1]),
-        Random(10000) + 20000
-      );
-    end;
-    
-    Assert.AreEqual<Integer>(100, Length(Manager.GetAllDevices), 
-      'Should still have 100 devices after updates');
-  finally
-    Manager.Free;
-  end;
-end;
-
-procedure TTestConcurrentConnections.Test_MultipleDownloaders_Create;
-var
-  Downloaders: TObjectList<TParallelDownloader>;
-begin
-  Downloaders := TObjectList<TParallelDownloader>.Create(True);
-  try
-    // 创建 20 个下载器
-    for var I := 1 to 20 do
-    begin
-      Downloaders.Add(TParallelDownloader.Create);
-    end;
-    
-    Assert.AreEqual<Integer>(20, Downloaders.Count, 'Should create 20 downloaders');
-  finally
-    Downloaders.Free;
-  end;
 end;
 
 procedure TTestConcurrentConnections.Test_CriticalSection_Contention;
@@ -847,54 +582,6 @@ begin
     Result := PMC.WorkingSetSize;
 end;
 
-procedure TTestMemoryPressure.Test_ChunkBitmap_MemoryUsage;
-var
-  Bitmaps: TObjectList<TChunkBitmap>;
-  MemBefore, MemAfter: Int64;
-begin
-  MemBefore := GetCurrentMemoryUsage;
-  
-  Bitmaps := TObjectList<TChunkBitmap>.Create(True);
-  try
-    // 创建 100 个大位图（每个 10000 块）
-    for var I := 1 to 100 do
-      Bitmaps.Add(TChunkBitmap.Create(10000));
-    
-    MemAfter := GetCurrentMemoryUsage;
-    
-    // 内存增长应该在合理范围内 (<10MB)
-    Assert.IsTrue((MemAfter - MemBefore) < 10 * 1024 * 1024, 
-      Format('Memory growth should be <10MB, actual: %.2fMB', 
-        [(MemAfter - MemBefore) / (1024 * 1024)]));
-  finally
-    Bitmaps.Free;
-  end;
-end;
-
-procedure TTestMemoryPressure.Test_TransferTask_CreateDestroy_Loop;
-var
-  Task: TTransferTask;
-  MemBefore, MemAfter: Int64;
-begin
-  MemBefore := GetCurrentMemoryUsage;
-  
-  // 创建和销毁 1000 次
-  for var I := 1 to 1000 do
-  begin
-    Task := TTransferTask.Create;
-    Task.FileName := Format('test_%d.bin', [I]);
-    Task.FileSize := Random(1000000);
-    Task.Free;
-  end;
-  
-  MemAfter := GetCurrentMemoryUsage;
-  
-  // 内存应该基本不增长 (允许 1MB 误差)
-  Assert.IsTrue(Abs(MemAfter - MemBefore) < 1024 * 1024, 
-    Format('Memory should not leak, diff: %.2fKB', 
-      [(MemAfter - MemBefore) / 1024]));
-end;
-
 procedure TTestMemoryPressure.Test_LargeByteArray_Allocation;
 var
   Data: TBytes;
@@ -957,64 +644,6 @@ begin
     Format('StringList memory released (before=%d, after=%d)', [MemBefore, MemAfter]));
 end;
 
-{ TTestQuickShareStress }
-
-procedure TTestQuickShareStress.Setup;
-begin
-  FTempDir := TStressTestHelper.CreateTempDir('QuickShare');
-  // 禁用后台线程以避免测试中的竞争条件
-  FManager := TQuickShareManager.Create(FTempDir, False);
-  FManager.ClearHistory;
-end;
-
-procedure TTestQuickShareStress.TearDown;
-begin
-  FreeAndNil(FManager);
-  TStressTestHelper.CleanupTempDir(FTempDir);
-end;
-
-procedure TTestQuickShareStress.Test_SendMultipleTexts;
-begin
-  // 发送 50 条文本
-  for var I := 1 to 50 do
-  begin
-    FManager.SendText(
-      TStressTestHelper.GenerateRandomText(500),
-      Format('Test %d', [I])
-    );
-  end;
-  
-  // 检查发送队列
-  Assert.IsTrue(FManager.GetQueueCount >= 0, 'Queue count should be valid');
-end;
-
-procedure TTestQuickShareStress.Test_QueueStress;
-var
-  Items: TArray<TQuickShareItem>;
-begin
-  // 快速添加 100 个文本到队列
-  for var I := 1 to 100 do
-  begin
-    FManager.SendText(Format('Message %d', [I]));
-  end;
-  
-  Items := FManager.GetSentItems;
-  Assert.IsTrue(Length(Items) <= 100, 'Sent items should be <= 100');
-end;
-
-procedure TTestQuickShareStress.Test_HistoryCleanup;
-begin
-  // 添加一些项目
-  for var I := 1 to 20 do
-    FManager.SendText(Format('Text %d', [I]));
-  
-  // 清空历史
-  FManager.ClearHistory;
-  
-  Assert.AreEqual<Integer>(0, Length(FManager.GetSentItems), 
-    'Sent items should be empty after clear');
-end;
-
 { TTestFileOperationStress }
 
 procedure TTestFileOperationStress.Setup;
@@ -1074,7 +703,6 @@ initialization
   TDUnitX.RegisterTestFixture(TTestLargeFileTransfer);
   TDUnitX.RegisterTestFixture(TTestConcurrentConnections);
   TDUnitX.RegisterTestFixture(TTestMemoryPressure);
-  TDUnitX.RegisterTestFixture(TTestQuickShareStress);
   TDUnitX.RegisterTestFixture(TTestFileOperationStress);
 
 end.

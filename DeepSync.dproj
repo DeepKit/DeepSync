@@ -116,7 +116,7 @@
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;$(DCC_Namespace)</DCC_Namespace>
         <SanitizedProjectName>DeepSync</SanitizedProjectName>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
-        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\Core;..\DeepBase\VCL;..\DeepBase\Persistence;..\DeepBase\FMX;..\DeepBase\Features;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>..;src\core;src\frames;src\forms;..\DeepBase\Core;..\DeepBase\Persistence;..\DeepBase\FMX;..\DeepBase\Features;..\DeepBase\TestResults\dcu64;..\DeepBase\TestResults\dcp64;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_Define>SKIA;$(DCC_Define)</DCC_Define>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
         <AUP_ACCESS_COARSE_LOCATION>true</AUP_ACCESS_COARSE_LOCATION>
@@ -325,16 +325,6 @@
             <FormType>fmx</FormType>
             <DesignClass>TFrame</DesignClass>
         </DCCReference>
-        <DCCReference Include="src\frames\uFrameOverlayBase.pas">
-            <Form>FrameOverlayBase</Form>
-            <FormType>fmx</FormType>
-            <DesignClass>TFrame</DesignClass>
-        </DCCReference>
-        <DCCReference Include="src\frames\uFrameQuickTransmit.pas">
-            <Form>FrameQuickTransmit</Form>
-            <FormType>fmx</FormType>
-            <DesignClass>TFrame</DesignClass>
-        </DCCReference>
         <DCCReference Include="src\frames\uStatusPanelFrame.pas">
             <Form>StatusPanelFrame</Form>
             <FormType>fmx</FormType>
@@ -350,6 +340,7 @@
         <DCCReference Include="src\forms\uNewRemoteTaskForm.pas">
             <Form>NewRemoteTaskForm</Form>
         </DCCReference>
+        <DCCReference Include="src\forms\uRemoteTaskWizardForm.pas"/>
         <DCCReference Include="src\forms\uDeviceManagerForm.pas">
             <Form>DeviceManagerForm</Form>
         </DCCReference>
@@ -363,25 +354,6 @@
         <DCCReference Include="src\forms\uSyncHistoryForm.pas"/>
         <DCCReference Include="src\forms\uFilterRulesForm.pas"/>
         <DCCReference Include="src\core\uDeepSyncUnlock.pas"/>
-        <DCCReference Include="src\core\uQuickShareManager.pas"/>
-        <DCCReference Include="src\forms\uQuickShareForm.pas">
-            <Form>QuickShareForm</Form>
-        </DCCReference>
-        <DCCReference Include="src\core\uScreenCapture.pas"/>
-        <DCCReference Include="src\core\uScreenShareServer.pas"/>
-        <DCCReference Include="src\core\uScreenShareClient.pas"/>
-        <DCCReference Include="src\core\uAudioCapture.pas"/>
-        <DCCReference Include="src\forms\uScreenShareForm.pas">
-            <Form>ScreenShareForm</Form>
-        </DCCReference>
-        <DCCReference Include="src\forms\uScreenViewerForm.pas">
-            <Form>ScreenViewerForm</Form>
-        </DCCReference>
-        <DCCReference Include="src\core\uSyncthingRelay.pas"/>
-        <DCCReference Include="src\core\uScreenShareProtocol.pas"/>
-        <DCCReference Include="src\core\uSyncScreenShare.pas"/>
-        <DCCReference Include="src\core\uOneDriveClient.pas"/>
-        <DCCReference Include="src\core\uBaiduPanClient.pas"/>
         <DCCReference Include="src\core\uSentryClient.pas"/>
         <DCCReference Include="src\core\uExceptionHandler.pas"/>
         <DCCReference Include="src\core\uLanguageImporter.pas"/>

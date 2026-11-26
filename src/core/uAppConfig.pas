@@ -77,14 +77,6 @@ type
   end;
 
   /// <summary>
-  /// 快传配置
-  /// </summary>
-  TQuickShareConfig = record
-    EnableSoundNotification: Boolean; // 启用声音提示
-    EnableE2EEncryption: Boolean;     // 启用端到端加密
-    E2ESharedKey: string;             // 共享密钥（加密存储）
-    class function Default: TQuickShareConfig; static;
-  end;
 
   /// <summary>
   /// 应用程序配置管理器 (单例)
@@ -100,7 +92,6 @@ type
     FLog: TLogConfig;
     FRecycleBin: TRecycleBinConfig;
     FFileScan: TFileScanConfig;
-    FQuickShare: TQuickShareConfig;
     FDirty: Boolean;
     
     constructor Create;
@@ -140,7 +131,6 @@ type
     property Log: TLogConfig read FLog write FLog;
     property RecycleBin: TRecycleBinConfig read FRecycleBin write FRecycleBin;
     property FileScan: TFileScanConfig read FFileScan write FFileScan;
-    property QuickShare: TQuickShareConfig read FQuickShare write FQuickShare;
     property IsDirty: Boolean read FDirty;
   end;
 
@@ -222,15 +212,6 @@ begin
   Result.ProgressIntervalMs := 100;
 end;
 
-{ TQuickShareConfig }
-
-class function TQuickShareConfig.Default: TQuickShareConfig;
-begin
-  Result.EnableSoundNotification := True; // 默认启用声音提示
-  Result.EnableE2EEncryption := False;    // 默认关闭 E2E 加密
-  Result.E2ESharedKey := '';              // 默认无密钥
-end;
-
 { TAppConfig }
 
 constructor TAppConfig.Create;
@@ -296,7 +277,6 @@ begin
   FLog := TLogConfig.Default;
   FRecycleBin := TRecycleBinConfig.Default;
   FFileScan := TFileScanConfig.Default;
-  FQuickShare := TQuickShareConfig.Default;
 end;
 
 procedure TAppConfig.ResetToDefaults;
@@ -363,15 +343,6 @@ begin
   FFileScan.BatchSize := GetConfigInt('FileScan.BatchSize', FFileScan.BatchSize);
   FFileScan.ProgressIntervalMs := GetConfigInt('FileScan.ProgressIntervalMs', FFileScan.ProgressIntervalMs);
 
-  // QuickShare
-  FQuickShare.EnableSoundNotification := GetConfigBool('QuickShare.EnableSoundNotification', FQuickShare.EnableSoundNotification);
-  FQuickShare.EnableE2EEncryption := GetConfigBool('QuickShare.EnableE2EEncryption', FQuickShare.EnableE2EEncryption);
-  // E2E 共享密钥使用 DeepBase.Security 安全存储
-  try
-    FQuickShare.E2ESharedKey := LoadSecret('QuickShare.E2ESharedKey');
-  except
-    FQuickShare.E2ESharedKey := '';
-  end;
 end;
 
 function TAppConfig.SaveToDeepBase: Boolean;
@@ -424,14 +395,6 @@ begin
     SetConfigInt('FileScan.BatchSize', FFileScan.BatchSize);
     SetConfigInt('FileScan.ProgressIntervalMs', FFileScan.ProgressIntervalMs);
 
-    // QuickShare
-    SetConfigBool('QuickShare.EnableSoundNotification', FQuickShare.EnableSoundNotification);
-    SetConfigBool('QuickShare.EnableE2EEncryption', FQuickShare.EnableE2EEncryption);
-    // E2E 共享密钥使用 DeepBase.Security 安全存储
-    if FQuickShare.E2ESharedKey <> '' then
-      SaveSecret('QuickShare.E2ESharedKey', FQuickShare.E2ESharedKey, 'QuickShare E2E Shared Key')
-    else if SecretExists('QuickShare.E2ESharedKey') then
-      ; // 保留已有密钥，不删除
 
     FDirty := False;
     Result := True;

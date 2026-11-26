@@ -27,14 +27,8 @@ const
   LICENSING_UNLIMITED = -1;
 
   // 快传限制
-  QUICKSHARE_FREE_HISTORY_LIMIT    = 10;       // 免费版历史记录数量
-  QUICKSHARE_UNLOCKED_HISTORY_LIMIT = 1000;    // 解锁版历史记录数量
-  QUICKSHARE_FREE_FILESIZE_LIMIT    = 100 * 1024 * 1024;  // 免费版 100MB
-  QUICKSHARE_UNLOCKED_FILESIZE_LIMIT = High(Int64);        // 解锁版无限制（用 High(Int64) 而非 0，避免调用方误判）
 
   // 屏幕共享限制
-  SCREENSHARE_FREE_CURSOR_LIMIT     = 1;        // 免费版远程光标数量
-  SCREENSHARE_UNLOCKED_CURSOR_LIMIT = 5;        // 解锁版远程光标数量
 
 type
   /// <summary>
@@ -75,20 +69,10 @@ type
 
     // ========== 功能边界检查 ==========
 
-    /// <summary>获取历史记录数量限制</summary>
-    function GetHistoryLimit: Integer;
 
-    /// <summary>获取文件大小限制（字节，High(Int64) = 无限制）</summary>
-    function GetFileSizeLimit: Int64;
 
-    /// <summary>检查文件大小是否超限</summary>
-    function IsFileSizeExceeded(FileSize: Int64): Boolean;
 
-    /// <summary>获取远程光标数量限制</summary>
-    function GetCursorLimit: Integer;
 
-    /// <summary>检查光标数量是否超限</summary>
-    function IsCursorLimitExceeded(CurrentCount: Integer): Boolean;
 
     /// <summary>获取解锁状态描述文本</summary>
     function GetStatusText: string;
@@ -123,13 +107,8 @@ begin
     TLicensingFeatureDef.IntVal ('sync_local_count',      3,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('sync_lan_count',        3,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('remote_devices',        4,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.IntVal ('parallel_transfer',     2,   LICENSING_UNLIMITED),
     TLicensingFeatureDef.IntVal ('concurrent_tasks',      2,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.BoolVal('scheduled_sync',        True,  True),  // 免费版也提供定时同步
-    TLicensingFeatureDef.IntVal ('screen_share_cursors',  1,    5),
-    TLicensingFeatureDef.StrVal ('screen_share_quality',  'medium', 'high'),
-    TLicensingFeatureDef.IntVal ('screen_share_fps',      15,   30),
-    TLicensingFeatureDef.BoolVal('screen_share_audio',    True,  True)
+    TLicensingFeatureDef.BoolVal('scheduled_sync',        True,  True)   // 免费版也提供定时同步
   ];
 end;
 
@@ -195,45 +174,6 @@ end;
 function TDeepSyncUnlock.ValidateCode(const Code: string; out Info: TUnlockInfo): TUnlockValidationStatus;
 begin
   Result := FLicensing.ValidateUnlockCode(Code, Info);
-end;
-
-function TDeepSyncUnlock.GetHistoryLimit: Integer;
-begin
-  if IsPro then
-    Result := QUICKSHARE_UNLOCKED_HISTORY_LIMIT
-  else
-    Result := QUICKSHARE_FREE_HISTORY_LIMIT;
-end;
-
-function TDeepSyncUnlock.GetFileSizeLimit: Int64;
-begin
-  if IsPro then
-    Result := QUICKSHARE_UNLOCKED_FILESIZE_LIMIT
-  else
-    Result := QUICKSHARE_FREE_FILESIZE_LIMIT;
-end;
-
-function TDeepSyncUnlock.IsFileSizeExceeded(FileSize: Int64): Boolean;
-begin
-  if IsPro then
-    Result := False
-  else
-    Result := FileSize > QUICKSHARE_FREE_FILESIZE_LIMIT;
-end;
-
-function TDeepSyncUnlock.GetCursorLimit: Integer;
-begin
-  // 与其他 limit 函数风格一致：按 tier 走本地常量，不依赖服务器 FeatureInt 下发。
-  // 服务器下发的 screen_share_cursors 定义在 DeepSyncLicensingConfig.FeatureDefs 中仅作校验参考。
-  if IsPro then
-    Result := SCREENSHARE_UNLOCKED_CURSOR_LIMIT
-  else
-    Result := SCREENSHARE_FREE_CURSOR_LIMIT;
-end;
-
-function TDeepSyncUnlock.IsCursorLimitExceeded(CurrentCount: Integer): Boolean;
-begin
-  Result := CurrentCount >= GetCursorLimit;
 end;
 
 function TDeepSyncUnlock.GetStatusText: string;

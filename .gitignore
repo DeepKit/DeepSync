@@ -35,6 +35,8 @@ Win64/Debug/logs/
 *.swp
 *.swo
 *~
+# Gate 0 唯一临时目录（AGENTS.md 改动纪律：临时产物只写 .tmp/）
+.tmp/
 
 # Database files
 *.db
@@ -57,6 +59,8 @@ Thumbs.db
 # langs/
 
 # Test results
+*.rsm
+Win64/
 tests/dunitx-results.xml
 tests/dunitx-results-ci.xml
 tests/dunitx-results-targeted.xml
@@ -88,6 +92,9 @@ _build_output.txt
 package_*.ps1
 # Exception: test build scripts are part of the repo (cf. build_tests.bat)
 !Tests/build_*.bat
+# Scan CLI isolated build tree (scan/): build scripts tracked, outputs ignored
+!scan/build_*.bat
+scan/archive/
 
 # Development machine-specific root.txt (points to project root path)
 root.txt

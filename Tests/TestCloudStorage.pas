@@ -104,8 +104,6 @@ type
     [Test]
     procedure Test_Factory_IsSupported_WebDAV;
 
-    [Test]
-    procedure Test_Factory_IsSupported_GoogleDrive;
     
     [Test]
     procedure Test_Factory_GetSupportedTypes;
@@ -113,8 +111,6 @@ type
     [Test]
     procedure Test_Factory_CreateFromJSON_S3;
 
-    [Test]
-    procedure Test_Factory_CreateFromJSON_GoogleDrive;
     
     [Test]
     procedure Test_Factory_CreateFromJSON_Invalid;
@@ -429,10 +425,6 @@ begin
   Assert.IsFalse(TCloudStorageFactory.IsSupported(cstWebDAV));
 end;
 
-procedure TTestCloudStorageFactory.Test_Factory_IsSupported_GoogleDrive;
-begin
-  Assert.IsTrue(TCloudStorageFactory.IsSupported(cstGoogleDrive));
-end;
 
 procedure TTestCloudStorageFactory.Test_Factory_GetSupportedTypes;
 var
@@ -453,16 +445,6 @@ begin
   Assert.AreEqual(cstS3, Storage.GetStorageType);
 end;
 
-procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_GoogleDrive;
-var
-  JsonConfig: string;
-  Storage: ICloudStorage;
-begin
-  JsonConfig := '{"type":"googledrive","clientId":"test-client","clientSecret":"test-secret","redirectUri":"http://localhost","accessToken":"token","refreshToken":"refresh","rootFolderId":"root"}';
-  Storage := TCloudStorageFactory.CreateFromJSON(JsonConfig);
-  Assert.IsNotNull(Storage);
-  Assert.AreEqual(cstGoogleDrive, Storage.GetStorageType);
-end;
 
 procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_Invalid;
 begin

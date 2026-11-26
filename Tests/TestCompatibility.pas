@@ -18,8 +18,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
   System.Math, System.DateUtils, System.SyncObjs, System.Diagnostics,
   System.NetEncoding, System.RegularExpressions, System.TimeSpan,
-  DUnitX.TestFramework,
-  uTransferProtocol, uParallelTransfer, uConnectionManager;
+  DUnitX.TestFramework;
 
 type
   /// <summary>
@@ -55,17 +54,11 @@ type
     [Test]
     procedure Test_IPv6_Address_Detection;
     
-    [Test]
-    procedure Test_PrivateIP_Detection;
     
     [Test]
     procedure Test_NetworkType_Detection;
     
-    [Test]
-    procedure Test_ConnectionType_Mapping;
     
-    [Test]
-    procedure Test_HighLatency_Timeout_Settings;
   end;
   
   /// <summary>
@@ -74,23 +67,11 @@ type
   [TestFixture]
   TTestProtocolCompatibility = class
   public
-    [Test]
-    procedure Test_PacketHeader_Endianness;
     
-    [Test]
-    procedure Test_PacketType_AllValues;
     
-    [Test]
-    procedure Test_TransferState_AllValues;
     
-    [Test]
-    procedure Test_CRC32_Stability;
     
-    [Test]
-    procedure Test_GUID_Format;
     
-    [Test]
-    procedure Test_ChunkSize_Boundaries;
     
     [Test]
     procedure Test_FileSize_Boundaries;
@@ -342,140 +323,12 @@ begin
   Assert.IsNotNull(TObject(@Available), Format('IPv6 detection returned: %s', [BoolToStr(Available, True)]));
 end;
 
-procedure TTestNetworkCompatibility.Test_PrivateIP_Detection;
-begin
-  // 测试私有 IP 检测
-  Assert.IsTrue(IsPrivateIP('192.168.1.1'), '192.168.x.x should be private');
-  Assert.IsTrue(IsPrivateIP('10.0.0.1'), '10.x.x.x should be private');
-  Assert.IsTrue(IsPrivateIP('172.16.0.1'), '172.16.x.x should be private');
-  Assert.IsTrue(IsPrivateIP('127.0.0.1'), '127.x.x.x should be private (loopback)');
-  Assert.IsFalse(IsPrivateIP('8.8.8.8'), '8.8.8.8 should not be private');
-  Assert.IsFalse(IsPrivateIP('1.1.1.1'), '1.1.1.1 should not be private');
-end;
-
 procedure TTestNetworkCompatibility.Test_NetworkType_Detection;
 var
   NetType: string;
 begin
   NetType := TNetworkSimulator.GetNetworkType;
   Assert.IsNotEmpty(NetType, 'Should detect network type');
-end;
-
-procedure TTestNetworkCompatibility.Test_ConnectionType_Mapping;
-begin
-  // 测试连接类型字符串转换
-  Assert.AreEqual('TCP Direct', ConnectionTypeToString(ctTCPDirect));
-  Assert.AreEqual('WebRTC', ConnectionTypeToString(ctWebRTC));
-  Assert.AreEqual('Syncthing', ConnectionTypeToString(ctSyncthing));
-  Assert.AreEqual('None', ConnectionTypeToString(ctNone));
-end;
-
-procedure TTestNetworkCompatibility.Test_HighLatency_Timeout_Settings;
-var
-  Manager: TConnectionManager;
-begin
-  Manager := TConnectionManager.Create;
-  try
-    // 测试高延迟环境下的超时设置
-    Manager.TCPTimeout := 30000; // 30秒超时用于高延迟网络
-    Assert.AreEqual<Integer>(30000, Manager.TCPTimeout, 
-      'Should support high latency timeout');
-  finally
-    Manager.Free;
-  end;
-end;
-
-{ TTestProtocolCompatibility }
-
-procedure TTestProtocolCompatibility.Test_PacketHeader_Endianness;
-var
-  Header: TTransferPacketHeader;
-  Bytes: TBytes;
-begin
-  // 测试包头字节序
-  Header.Magic := TRANSFER_MAGIC;
-  Header.Version := TRANSFER_PROTOCOL_VERSION;
-  Header.PacketType := Ord(tptFileChunk);
-  Header.PayloadSize := $12345678;
-  
-  SetLength(Bytes, SizeOf(Header));
-  Move(Header, Bytes[0], SizeOf(Header));
-  
-  Assert.AreEqual<Integer>(SizeOf(TTransferPacketHeader), Length(Bytes), 
-    'Header size should match');
-end;
-
-procedure TTestProtocolCompatibility.Test_PacketType_AllValues;
-begin
-  // 测试所有包类型
-  Assert.AreEqual('Handshake', PacketTypeToString(tptHandshake));
-  Assert.AreEqual('FileHeader', PacketTypeToString(tptFileHeader));
-  Assert.AreEqual('FileChunk', PacketTypeToString(tptFileChunk));
-  Assert.AreEqual('FileChunkAck', PacketTypeToString(tptFileChunkAck));
-  Assert.AreEqual('FileCancel', PacketTypeToString(tptFileCancel));
-  Assert.AreEqual('FileComplete', PacketTypeToString(tptFileComplete));
-  Assert.AreEqual('Error', PacketTypeToString(tptError));
-end;
-
-procedure TTestProtocolCompatibility.Test_TransferState_AllValues;
-begin
-  // 测试所有传输状态
-  Assert.AreEqual('Idle', TransferStateToString(tsIdle));
-  Assert.AreEqual('Connecting', TransferStateToString(tsConnecting));
-  Assert.AreEqual('Transferring', TransferStateToString(tsTransferring));
-  Assert.AreEqual('Paused', TransferStateToString(tsPaused));
-  Assert.AreEqual('Completed', TransferStateToString(tsCompleted));
-  Assert.AreEqual('Error', TransferStateToString(tsError));
-  Assert.AreEqual('Cancelled', TransferStateToString(tsCancelled));
-end;
-
-procedure TTestProtocolCompatibility.Test_CRC32_Stability;
-var
-  Data: TBytes;
-  CRC1, CRC2: UInt32;
-begin
-  // 测试 CRC32 计算的稳定性
-  Data := TEncoding.UTF8.GetBytes('Test data for CRC32 stability check');
-  
-  CRC1 := CalcCRC32(Data);
-  CRC2 := CalcCRC32(Data);
-  
-  Assert.AreEqual(CRC1, CRC2, 'CRC32 should be deterministic');
-  
-  // 已知值测试
-  Data := TBytes.Create($00, $01, $02, $03);
-  CRC1 := CalcCRC32(Data);
-  CRC2 := CalcCRC32(Data);
-  Assert.AreEqual(CRC1, CRC2, 'CRC32 for known data should be stable');
-end;
-
-procedure TTestProtocolCompatibility.Test_GUID_Format;
-var
-  ID: TGUID;
-  IDStr: string;
-  Bytes: TBytes;
-begin
-  ID := GenerateTransferID;
-  IDStr := GUIDToString(ID);
-  
-  // GUID 格式: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}
-  Assert.AreEqual<Integer>(38, Length(IDStr), 'GUID string should be 38 chars');
-  Assert.AreEqual('{', IDStr[1], 'GUID should start with {');
-  Assert.AreEqual('}', IDStr[38], 'GUID should end with }');
-  
-  // 测试字节转换
-  Bytes := GUIDToTransferID(ID);
-  Assert.AreEqual<Integer>(16, Length(Bytes), 'Transfer ID should be 16 bytes');
-end;
-
-procedure TTestProtocolCompatibility.Test_ChunkSize_Boundaries;
-begin
-  // 测试分块大小边界
-  Assert.AreEqual(UInt32(64 * 1024), DEFAULT_CHUNK_SIZE, 
-    'Default chunk size should be 64KB');
-  Assert.IsTrue(DEFAULT_CHUNK_SIZE >= 1024, 'Chunk size should be >= 1KB');
-  Assert.IsTrue(DEFAULT_CHUNK_SIZE <= 10 * 1024 * 1024, 
-    'Chunk size should be <= 10MB');
 end;
 
 procedure TTestProtocolCompatibility.Test_FileSize_Boundaries;
@@ -491,9 +344,6 @@ begin
   Assert.AreEqual<Int64>(Int64(100) * 1024 * 1024 * 1024, FileSize, 
     'Should support 100GB file size');
 end;
-
-{ TTestFileSystemCompatibility }
-
 procedure TTestFileSystemCompatibility.Setup;
 begin
   FTempDir := TPath.Combine(TPath.GetTempPath, 

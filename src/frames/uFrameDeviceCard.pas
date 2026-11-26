@@ -22,9 +22,7 @@ type
     DeviceNameLabel: TLabel;
     DeviceStatusLabel: TLabel;
     HoverOverlay: TRectangle;
-    BtnQuickShare: TButton;
     BtnSync: TButton;
-    BtnScreenShare: TButton;
     FloatAnimationBorder: TFloatAnimation;
     procedure FrameMouseEnter(Sender: TObject);
     procedure FrameMouseLeave(Sender: TObject);
@@ -39,23 +37,15 @@ type
     FDeviceStatus: string;
     FState: TDeviceCardState;
     FActionsEnabled: Boolean;
-    FQuickShareEnabled: Boolean;
     FSyncEnabled: Boolean;
-    FScreenShareEnabled: Boolean;
-    FOnQuickShareClick: TNotifyEvent;
     FOnSyncClick: TNotifyEvent;
-    FOnScreenShareClick: TNotifyEvent;
     FOnFilesDropped: TDeviceFilesDroppedEvent;
-    procedure HandleQuickShareClick(Sender: TObject);
     procedure HandleSyncClick(Sender: TObject);
-    procedure HandleScreenShareClick(Sender: TObject);
     procedure ApplyLocalizedText;
     procedure UpdateUIState;
     procedure SetIsDraggingOver(const Value: Boolean);
     procedure SetActionsEnabled(const Value: Boolean);
-    procedure SetQuickShareEnabled(const Value: Boolean);
     procedure SetSyncEnabled(const Value: Boolean);
-    procedure SetScreenShareEnabled(const Value: Boolean);
   public
     constructor Create(AOwner: TComponent); override;
     procedure SetDeviceInfo(const ADeviceID, ADeviceName, ADeviceType, AStatus: string);
@@ -66,12 +56,8 @@ type
     property DeviceStatus: string read FDeviceStatus;
     property State: TDeviceCardState read FState;
     property ActionsEnabled: Boolean read FActionsEnabled write SetActionsEnabled;
-    property QuickShareEnabled: Boolean read FQuickShareEnabled write SetQuickShareEnabled;
     property SyncEnabled: Boolean read FSyncEnabled write SetSyncEnabled;
-    property ScreenShareEnabled: Boolean read FScreenShareEnabled write SetScreenShareEnabled;
-    property OnQuickShareClick: TNotifyEvent read FOnQuickShareClick write FOnQuickShareClick;
     property OnSyncClick: TNotifyEvent read FOnSyncClick write FOnSyncClick;
-    property OnScreenShareClick: TNotifyEvent read FOnScreenShareClick write FOnScreenShareClick;
     property OnFilesDropped: TDeviceFilesDroppedEvent read FOnFilesDropped write FOnFilesDropped;
   end;
 
@@ -85,32 +71,20 @@ begin
   Name := '';
   FState := dcsIdle;
   FActionsEnabled := True;
-  FQuickShareEnabled := True;
   FSyncEnabled := True;
-  FScreenShareEnabled := True;
 
   HoverOverlay.Visible := False;
   HoverOverlay.Opacity := 0;
   HoverOverlay.HitTest := True;
 
   ApplyLocalizedText;
-  BtnQuickShare.OnClick := HandleQuickShareClick;
   BtnSync.OnClick := HandleSyncClick;
-  BtnScreenShare.OnClick := HandleScreenShareClick;
 
   UpdateUIState;
 end;
 
 procedure TFrameDeviceCard.ApplyLocalizedText;
 begin
-  BtnQuickShare.Text := T('DeviceCard.QuickShare');
-  if (BtnQuickShare.Text = '') or SameText(BtnQuickShare.Text, 'DeviceCard.QuickShare') then
-    BtnQuickShare.Text := 'Quick';
-  BtnQuickShare.Hint := T('DeviceCard.QuickShareHint');
-  if (BtnQuickShare.Hint = '') or SameText(BtnQuickShare.Hint, 'DeviceCard.QuickShareHint') then
-    BtnQuickShare.Hint := 'Quick share with this computer';
-  BtnQuickShare.ShowHint := True;
-
   BtnSync.Text := T('DeviceCard.Sync');
   if (BtnSync.Text = '') or SameText(BtnSync.Text, 'DeviceCard.Sync') then
     BtnSync.Text := 'Sync';
@@ -118,14 +92,6 @@ begin
   if (BtnSync.Hint = '') or SameText(BtnSync.Hint, 'DeviceCard.SyncHint') then
     BtnSync.Hint := 'Create or manage sync with this computer';
   BtnSync.ShowHint := True;
-
-  BtnScreenShare.Text := T('DeviceCard.ScreenShare');
-  if (BtnScreenShare.Text = '') or SameText(BtnScreenShare.Text, 'DeviceCard.ScreenShare') then
-    BtnScreenShare.Text := 'Share';
-  BtnScreenShare.Hint := T('DeviceCard.ScreenShareHint');
-  if (BtnScreenShare.Hint = '') or SameText(BtnScreenShare.Hint, 'DeviceCard.ScreenShareHint') then
-    BtnScreenShare.Hint := 'Open share screen with this computer';
-  BtnScreenShare.ShowHint := True;
 end;
 
 procedure TFrameDeviceCard.SetDeviceInfo(const ADeviceID, ADeviceName,
@@ -166,15 +132,6 @@ begin
   end;
 end;
 
-procedure TFrameDeviceCard.SetQuickShareEnabled(const Value: Boolean);
-begin
-  if FQuickShareEnabled <> Value then
-  begin
-    FQuickShareEnabled := Value;
-    UpdateUIState;
-  end;
-end;
-
 procedure TFrameDeviceCard.SetSyncEnabled(const Value: Boolean);
 begin
   if FSyncEnabled <> Value then
@@ -184,21 +141,10 @@ begin
   end;
 end;
 
-procedure TFrameDeviceCard.SetScreenShareEnabled(const Value: Boolean);
-begin
-  if FScreenShareEnabled <> Value then
-  begin
-    FScreenShareEnabled := Value;
-    UpdateUIState;
-  end;
-end;
-
 procedure TFrameDeviceCard.UpdateUIState;
 var
   StrokeColor: TAlphaColor;
-  QuickEnabled: Boolean;
   SyncEnabled: Boolean;
-  ScreenEnabled: Boolean;
 begin
   BgRectangle.Fill.Color := TAppTheme.BgCard;
   BgRectangle.Stroke.Kind := TBrushKind.Solid;
@@ -226,28 +172,15 @@ begin
 
   BgRectangle.Stroke.Color := StrokeColor;
 
-  QuickEnabled := FActionsEnabled and FQuickShareEnabled;
   SyncEnabled := FActionsEnabled and FSyncEnabled;
-  ScreenEnabled := FActionsEnabled and FScreenShareEnabled;
 
-  BtnQuickShare.Enabled := QuickEnabled;
   BtnSync.Enabled := SyncEnabled;
-  BtnScreenShare.Enabled := ScreenEnabled;
-
-  if QuickEnabled then
-    BtnQuickShare.Opacity := 1
-  else
-    BtnQuickShare.Opacity := 0.45;
 
   if SyncEnabled then
     BtnSync.Opacity := 1
   else
     BtnSync.Opacity := 0.45;
 
-  if ScreenEnabled then
-    BtnScreenShare.Opacity := 1
-  else
-    BtnScreenShare.Opacity := 0.45;
 end;
 
 procedure TFrameDeviceCard.FrameMouseEnter(Sender: TObject);
@@ -266,53 +199,17 @@ end;
 procedure TFrameDeviceCard.FrameDragOver(Sender: TObject; const Data: TDragObject;
   const Point: TPointF; var Operation: TDragOperation);
 begin
-  if FActionsEnabled and FQuickShareEnabled and (Length(Data.Files) > 0) then
-  begin
-    Operation := TDragOperation.Copy;
-    SetIsDraggingOver(True);
-  end
-  else
-    Operation := TDragOperation.None;
+  Operation := TDragOperation.None;
 end;
-
 procedure TFrameDeviceCard.FrameDragDrop(Sender: TObject; const Data: TDragObject;
   const Point: TPointF);
-var
-  DroppedFiles: TArray<string>;
-  I: Integer;
 begin
   SetIsDraggingOver(False);
-  if FActionsEnabled and FQuickShareEnabled and (Length(Data.Files) > 0) then
-  begin
-    // Collect file paths
-    SetLength(DroppedFiles, Length(Data.Files));
-    for I := 0 to High(Data.Files) do
-      DroppedFiles[I] := Data.Files[I];
-
-    // Fire the OnFilesDropped event if assigned
-    if Assigned(FOnFilesDropped) then
-      FOnFilesDropped(Self, DroppedFiles)
-    else if Assigned(FOnQuickShareClick) then
-      FOnQuickShareClick(Self);
-  end;
 end;
-
-procedure TFrameDeviceCard.HandleQuickShareClick(Sender: TObject);
-begin
-  if FActionsEnabled and FQuickShareEnabled and Assigned(FOnQuickShareClick) then
-    FOnQuickShareClick(Self);
-end;
-
 procedure TFrameDeviceCard.HandleSyncClick(Sender: TObject);
 begin
   if FActionsEnabled and FSyncEnabled and Assigned(FOnSyncClick) then
     FOnSyncClick(Self);
-end;
-
-procedure TFrameDeviceCard.HandleScreenShareClick(Sender: TObject);
-begin
-  if FActionsEnabled and FScreenShareEnabled and Assigned(FOnScreenShareClick) then
-    FOnScreenShareClick(Self);
 end;
 
 procedure TFrameDeviceCard.OnTransferStateChanged(const AState: string; AProgress: Single);

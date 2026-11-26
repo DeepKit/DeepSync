@@ -13,8 +13,6 @@ uses
 const
   OMNI_PIPE_AGENT_COMMAND = '\\.\pipe\DeepSync.Agent.Command';
   OMNI_PIPE_AGENT_EVENTS = '\\.\pipe\DeepSync.Agent.Events';
-  OMNI_PIPE_SCREEN_COMMAND = '\\.\pipe\DeepSync.ScreenAgent.Command';
-  OMNI_PIPE_SCREEN_EVENTS = '\\.\pipe\DeepSync.ScreenAgent.Events';
 
   OMNI_IPC_TYPE_REQUEST = 'request';
   OMNI_IPC_TYPE_RESPONSE = 'response';
@@ -36,22 +34,14 @@ const
   OMNI_IPC_ACTION_TASK_START = 'agent.task.start';
   OMNI_IPC_ACTION_TASK_STOP = 'agent.task.stop';
   OMNI_IPC_ACTION_TASK_DELETE = 'agent.task.delete';
+  // 开机三步编排：局域网 → Syncthing 远程 → 网盘（由 UI 在暖机请求后显式发起）
+  OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER = 'agent.task.start-all-in-order';
   OMNI_IPC_ACTION_AGENT_EVENTS_POLL = 'agent.events.poll';
   OMNI_IPC_ACTION_DEVICE_LIST = 'agent.device.list';
   OMNI_IPC_ACTION_DEVICE_ADD = 'agent.device.add';
   OMNI_IPC_ACTION_DEVICE_REMOVE = 'agent.device.remove';
   OMNI_IPC_ACTION_SYNCTHING_GET_STATUS = 'agent.syncthing.get-status';
   OMNI_IPC_ACTION_SYNCTHING_WARMUP = 'agent.syncthing.warmup';
-
-  OMNI_IPC_ACTION_SCREEN_BROADCAST_START = 'screen.broadcast.start';
-  OMNI_IPC_ACTION_SCREEN_BROADCAST_STOP = 'screen.broadcast.stop';
-  OMNI_IPC_ACTION_SCREEN_BROADCAST_GET_STATUS = 'screen.broadcast.get-status';
-  OMNI_IPC_ACTION_SCREEN_BROADCAST_UPDATE_SETTINGS = 'screen.broadcast.update-settings';
-  OMNI_IPC_ACTION_SCREEN_VIEWER_START = 'screen.viewer.start';
-  OMNI_IPC_ACTION_SCREEN_VIEWER_STOP = 'screen.viewer.stop';
-  OMNI_IPC_ACTION_SCREEN_VIEWER_GET_STATUS = 'screen.viewer.get-status';
-  OMNI_IPC_ACTION_SCREEN_VIEWER_GET_FRAME = 'screen.viewer.get-frame';
-  OMNI_IPC_ACTION_SCREEN_EVENTS_POLL = 'screen.events.poll';
 
 type
   TOmniIPC = class

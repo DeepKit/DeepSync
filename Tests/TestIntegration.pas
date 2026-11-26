@@ -74,35 +74,6 @@ type
   end;
 
   [TestFixture]
-  TTestConflictManager = class
-  private
-    FTestDir: string;
-  public
-    [Setup]
-    procedure Setup;
-    [TearDown]
-    procedure TearDown;
-    
-    [Test]
-    procedure Test_AddConflict;
-    
-    [Test]
-    procedure Test_ResolveConflict;
-    
-    [Test]
-    procedure Test_ResolveAll;
-    
-    [Test]
-    procedure Test_GetPendingConflicts;
-    
-    [Test]
-    procedure Test_ClearResolved;
-    
-    [Test]
-    procedure Test_ConflictTypeText;
-  end;
-
-  [TestFixture]
   TTestSpeedLimiting = class
   private
     FTestDir: string;
@@ -124,7 +95,7 @@ type
 implementation
 
 uses
-  uFileCopyUtils, uConflictManager, uNetworkResilience;
+  uFileCopyUtils, uNetworkResilience;
 
 { TTestNetworkResilience }
 
@@ -349,109 +320,6 @@ begin
   end;
 end;
 
-{ TTestConflictManager }
-
-procedure TTestConflictManager.Setup;
-begin
-  FTestDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_Test_' + TGUID.NewGuid.ToString);
-  TDirectory.CreateDirectory(FTestDir);
-  ConflictManager.ClearAll;
-end;
-
-procedure TTestConflictManager.TearDown;
-begin
-  ConflictManager.ClearAll;
-  if TDirectory.Exists(FTestDir) then
-    TDirectory.Delete(FTestDir, True);
-end;
-
-procedure TTestConflictManager.Test_AddConflict;
-var
-  Item: TConflictItem;
-begin
-  Item := ConflictManager.AddConflict(1, 'test.txt', 
-    TPath.Combine(FTestDir, 'src\test.txt'),
-    TPath.Combine(FTestDir, 'dst\test.txt'),
-    ctModified);
-  
-  Assert.IsNotNull(Item);
-  Assert.AreEqual('test.txt', Item.RelativePath);
-  Assert.AreEqual(1, Item.TaskID);
-  Assert.AreEqual(Ord(ctModified), Ord(Item.ConflictType));
-  Assert.AreEqual(Ord(crPending), Ord(Item.Resolution));
-end;
-
-procedure TTestConflictManager.Test_ResolveConflict;
-var
-  Item: TConflictItem;
-begin
-  Item := ConflictManager.AddConflict(1, 'test.txt', '', '', ctModified);
-  ConflictManager.ResolveConflict(Item.ID, crKeepSource);
-  
-  Item := ConflictManager.GetConflict(Item.ID);
-  Assert.AreEqual(Ord(crKeepSource), Ord(Item.Resolution));
-end;
-
-procedure TTestConflictManager.Test_ResolveAll;
-var
-  I: Integer;
-  Pending: TArray<TConflictItem>;
-begin
-  for I := 1 to 5 do
-    ConflictManager.AddConflict(1, 'file' + I.ToString + '.txt', '', '', ctModified);
-  
-  Assert.AreEqual(5, ConflictManager.GetPendingCount);
-  
-  ConflictManager.ResolveAll(crSkip);
-  
-  Assert.AreEqual(0, ConflictManager.GetPendingCount);
-end;
-
-procedure TTestConflictManager.Test_GetPendingConflicts;
-var
-  Item: TConflictItem;
-  Pending: TArray<TConflictItem>;
-begin
-  ConflictManager.AddConflict(1, 'file1.txt', '', '', ctModified);
-  Item := ConflictManager.AddConflict(1, 'file2.txt', '', '', ctModified);
-  ConflictManager.AddConflict(1, 'file3.txt', '', '', ctModified);
-  
-  // Resolve one
-  ConflictManager.ResolveConflict(Item.ID, crKeepTarget);
-  
-  Pending := ConflictManager.GetPendingConflicts;
-  Assert.AreEqual(2, Length(Pending));
-end;
-
-procedure TTestConflictManager.Test_ClearResolved;
-begin
-  ConflictManager.AddConflict(1, 'file1.txt', '', '', ctModified);
-  var Item := ConflictManager.AddConflict(1, 'file2.txt', '', '', ctModified);
-  ConflictManager.AddConflict(1, 'file3.txt', '', '', ctModified);
-  
-  ConflictManager.ResolveConflict(Item.ID, crSkip);
-  Assert.AreEqual(3, ConflictManager.GetTotalCount);
-  
-  ConflictManager.ClearResolved;
-  Assert.AreEqual(2, ConflictManager.GetTotalCount);
-end;
-
-procedure TTestConflictManager.Test_ConflictTypeText;
-var
-  Item: TConflictItem;
-begin
-  Item := TConflictItem.Create;
-  try
-    Item.ConflictType := ctModified;
-    Assert.IsNotEmpty(Item.GetConflictTypeText);
-    
-    Item.ConflictType := ctDeletedSource;
-    Assert.IsNotEmpty(Item.GetConflictTypeText);
-  finally
-    Item.Free;
-  end;
-end;
-
 { TTestSpeedLimiting }
 
 procedure TTestSpeedLimiting.Setup;
@@ -522,7 +390,6 @@ end;
 initialization
   TDUnitX.RegisterTestFixture(TTestNetworkResilience);
   TDUnitX.RegisterTestFixture(TTestLargeFileTransfer);
-  TDUnitX.RegisterTestFixture(TTestConflictManager);
   TDUnitX.RegisterTestFixture(TTestSpeedLimiting);
 
 end.

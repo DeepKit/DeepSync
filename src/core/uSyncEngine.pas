@@ -48,23 +48,6 @@ type
   TSyncCompleteEvent = procedure(Success: Boolean; const Msg: string) of object;
   TSyncLogEvent = procedure(const Msg: string; Level: Integer) of object;
 
-  // 辅助结构：文件扫描上下文
-  TFileSyncContext = record
-    FromPath: string;
-    ToPath: string;
-    IsFromSource: Boolean;
-    FilesToCopy: TList<TPair<string, string>>;
-    CreatedDirs: TDictionary<string, Boolean>;
-    FileStateMap: TDictionary<string, TFileStateCache>;
-    PendingStateUpdates: TList<TFileState>;
-    LocalFilesProcessed: Integer;
-    LocalInfo: TSyncProgress;
-    LocalSuccess: Boolean;
-    LocalErrMsg: string;
-    SkippedByDB: Integer;
-    Cancelled: Boolean;
-  end;
-
   { ScanOnly 回调 — 单条变更 (规格 §3.3)。
     Action/FromPath 可空; deleted 时 Size=0/Mtime=0/Hash 空。
     用 reference to procedure 而非 TProc<T,...>(仅到4参), 支持6参签名。 }
@@ -138,7 +121,6 @@ type
     procedure HandleFsChangesEvent(Sender: TObject; const Changes: TArray<TFileChange>);
     procedure HandleWatcherStateMessage(Sender: TObject; const AMessage: string);
     procedure StartRealtime;
-    procedure StopRealtime;
     procedure ExecuteIncremental(const Changes: TArray<TFileChange>);
     function BuildAutomaticIgnorePatterns: TArray<string>;
     function ShouldIgnore(const APath: string): Boolean;
@@ -167,6 +149,14 @@ type
     procedure ExecuteThrottled(ThrottleMs: Cardinal = 5);
     procedure Start; virtual;
     procedure Stop; virtual;
+    // 有界等待防抖线程退出；True=已退出（或未在运行）。
+    // 释放本对象前必须等到 True：防抖线程会访问实例字段（锁/事件/变更缓冲），
+    // 强行释放等于 use-after-free。见 StopRealtime/Destroy 的调用。
+    function WaitForDebounceExit(AMaxWaitMs: Cardinal): Boolean;
+    { 停止实时同步。返回 True 表示防抖线程已 join、调用方可安全释放引擎；
+      返回 False 表示线程仍在运行，调用方必须继续持有引擎引用直到它退出
+      （TTaskManager 把它转入党回收集合）。调用方在另一个单元，故为 public。 }
+    function StopRealtime: Boolean;
     procedure Pause; virtual;
     procedure Resume; virtual;
     procedure Save;
@@ -313,7 +303,24 @@ begin
   FDatabase := ADatabase;
 end;
 
+function TSyncTask.WaitForDebounceExit(AMaxWaitMs: Cardinal): Boolean;
+begin
+  // 以线程对象是否存在为准：StopRealtime 成功清理时会把 FDebounceThread 置 nil，
+  // 此时无论事件状态如何都视为已退出（否则会误判成"仍在运行"）
+  if not Assigned(FDebounceThread) then
+    Exit(True);
+  if not Assigned(FDebounceFinished) then
+    Exit(False);
+  Result := FDebounceFinished.WaitFor(AMaxWaitMs) = wrSignaled;
+end;
+
 destructor TSyncTask.Destroy;
+const
+  // Destroy 是最后一道闸：停止信号已在 StopRealtime 发出、增量循环也已响应
+  // 取消，这里只兜住"最后一个文件 IO 卡住"的窗口，宁可泄漏也不无限等待。
+  DEBOUNCE_DESTROY_WAIT_MS = 15000;
+var
+  DebounceAlive: Boolean;
 begin
   try
     StopRealtime;
@@ -323,6 +330,20 @@ begin
   end;
   FreeAndNil(FWatcher);
   FreeAndNil(FWatcher2);
+
+  // 必须先取状态再决定释放哪些字段。StopRealtime 超时会保留 FDebounceThread
+  // 并提前返回，此时线程仍在访问锁/事件/缓冲，释放它们就是 use-after-free
+  // （实测表现为进程级 Runtime error 216）。
+  DebounceAlive := Assigned(FDebounceThread);
+  if DebounceAlive and not WaitForDebounceExit(DEBOUNCE_DESTROY_WAIT_MS) then
+  begin
+    Logger.LogError('SyncTask', Format(
+      'Debounce thread still alive after %d ms in Destroy; leaking debounce objects (task %d)',
+      [DEBOUNCE_DESTROY_WAIT_MS, FTaskID]));
+    inherited Destroy;
+    Exit;
+  end;
+
   FreeAndNil(FDebounceLock);
   FreeAndNil(FChangeBuffer);
   FreeAndNil(FDebounceFinished);
@@ -2035,7 +2056,10 @@ begin
   FStatus := uSyncDatabase.ssRunning;
 end;
 
-procedure TSyncTask.StopRealtime;
+{ 停止实时同步。返回 True 表示防抖线程已 join 且线程对象已释放，
+  调用方可以安全释放引擎；返回 False 表示线程仍在运行，调用方必须继续
+  持有引擎引用（见 TTaskManager.StopLocalTask 的回收集合）。 }
+function TSyncTask.StopRealtime: Boolean;
 const
   MAX_WAIT_MS = 5000;
 var
@@ -2050,8 +2074,6 @@ begin
 
   FStatus := uSyncDatabase.ssIdle;
 
-  ThreadRef := nil;
-
   // 通知防抖线程停止
   FDebounceLock.Enter;
   try
@@ -2065,11 +2087,22 @@ begin
     FDebounceLock.Leave;
   end;
 
-  // 等待防抖线程退出（优雅关闭，不强制终止）
+  // 等待防抖线程退出（有界：增量拷贝已响应取消，正常应在数百毫秒内返回；
+  // 超时说明线程卡在单个大文件 IO 上，此时绝不 WaitFor/Free——悬挂线程会让
+  // Agent 的单线程 IPC 服务假死，并把 Destroy 拖成无界等待）
   if Assigned(ThreadRef) then
   begin
-    // 等待线程自行退出
-    ThreadRef.WaitFor;
+    if not WaitForDebounceExit(MAX_WAIT_MS) then
+    begin
+      // 注意：防抖线程 FreeOnTerminate=False 且不会自释放，超时后 FDebounceThread
+      // 仍指向它。此时引擎既不能 Free（线程还在跑），也不能丢引用（否则没人再等它）。
+      // 调用方必须把引擎继续留在可追踪集合里，由后续轮次回收。
+      Logger.LogWarning('SyncTask', Format(
+        'Debounce thread did not exit within %d ms; engine must stay referenced until it exits',
+        [MAX_WAIT_MS]));
+      Exit(False);
+    end;
+
     Logger.LogDebug('SyncTask', 'Debounce thread exited');
 
     FDebounceLock.Enter;
@@ -2088,6 +2121,7 @@ begin
 
   if Assigned(FDebounceFinished) then
     FDebounceFinished.SetEvent;
+  Result := True;
 end;
 
 procedure TSyncTask.ExecuteIncremental(const Changes: TArray<TFileChange>);
@@ -2172,6 +2206,11 @@ begin
   
     for C in Changes do
     begin
+      // 停止/删除任务后立即放弃剩余变更：否则防抖线程要把整批文件拷完才退出，
+      // StopRealtime 的有界等待必然超时，Agent 的单线程 IPC 服务也会被拖死
+      if IsCancelled then
+        Break;
+
       // 跳过回收站中的文件
       if TDelayedDeleteManager.IsInRecycleBin(C.Path) then
         Continue;
@@ -2259,6 +2298,10 @@ begin
               end
               else
               begin
+                // 取消时拷贝器已中止并清理半成品：直接退出，不计失败、不报错
+                if IsCancelled then
+                  Break;
+
                 Inc(FailedCount);
                 if FailureMessage = '' then
                   FailureMessage := CopyError;
@@ -2815,6 +2858,11 @@ begin
   LastTime := 0;
   while (GetTickCount64 - StartTick) < TimeoutMs do
   begin
+    // 停止/删除任务必须立即打断稳定性等待：这一段最长可占满 TimeoutMs，
+    // 而 StopRealtime 只做有界等待，等不到就必然走到"泄漏引擎 + 删除假成功"
+    if IsCancelled then
+      Exit(False);
+
     if not TFile.Exists(APath) then Exit(False);
     try
       CurSize := TFile.GetSize(APath);
@@ -2852,21 +2900,46 @@ var
   CopyResult: TFileCopyResult;
 begin
   AErrorMessage := '';
+  if IsCancelled then
+    Exit(False);
+
   // 等待文件稳定（降低等待时间以提升增量同步响应速度，防抖已在调用方处理）
   WaitUntilStable(Src, 2000, 30000);
-  
+
   // 使用新的分块复制器
   Opts := TFileCopyOptions.Default;
-  Opts.RetryCount := 3;
-  Opts.RetryDelayMs := 10000; // 10秒重试间隔
+  Opts.RetryCount := SYNC_RETRY_COUNT;
+  Opts.RetryDelayMs := SYNC_RETRY_DELAY_MS;
   Opts.PreserveTimestamp := True;
-  
+
   Copier := TFileCopier.Create(Opts);
   try
+    // 取消已发生时不必再开拷贝：否则仍会写出并删除一个完整缓冲块
+    if IsCancelled then
+      Exit(False);
+
+    // 单个大文件的拷贝可能持续数十秒，而 StopRealtime 只做有界等待。这里把任务的
+    // 取消事件接到 copier 的取消标志上，让 CopyFileChunked/CopyWithRetry 在每个
+    // 缓冲块、每次重试前中止；否则取消只能等整个文件拷完，停止/删除必然超时，
+    // 引擎只能被泄漏、删除只能返回假成功，防抖线程还会在已释放的对象上继续跑
+    Copier.OnProgress :=
+      procedure(const ProgressSrc: string; BytesCopied, TotalBytes: Int64; var Cancel: Boolean)
+      begin
+        Cancel := IsCancelled;
+        if Cancel then
+          Copier.Cancel;
+      end;
+
+    // 进度回调只在写出第一个缓冲块之后才触发；进入拷贝前先同步一次取消状态，
+    // 保证"拷贝刚开始就收到取消"时一个字节都不落盘
+    if IsCancelled then
+      Copier.Cancel;
+
     CopyResult := Copier.CopyFile(Src, Dst);
-    Result := CopyResult.Success;
-    
-    if not Result then
+    Result := CopyResult.Success and not IsCancelled;
+
+    // 取消不是拷贝失败：留空错误信息，避免把"用户停止"记成同步错误
+    if not Result and (not IsCancelled) then
       AErrorMessage := TrFmt('SyncEngine.CopyFileFailedFmt',
         '文件拷贝失败 [%s]: %s', [ExtractFileName(Src), CopyResult.ErrorMessage]);
   finally

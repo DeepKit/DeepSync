@@ -40,7 +40,7 @@
       Align = Top
       HitTest = False
       Margins.Top = 16.000000000000000000
-      Size.Width = 168.000000000000000000
+      Size.Width = 60.000000000000000000
       Size.Height = 22.000000000000000000
       Size.PlatformDefault = False
       Text = 'Device Name'
@@ -75,14 +75,6 @@
     XRadius = 12.000000000000000000
     YRadius = 12.000000000000000000
     Corners = [TopRight, BottomRight]
-    object BtnQuickShare: TButton
-      Position.X = 8.000000000000000000
-      Position.Y = 24.000000000000000000
-      Size.Width = 48.000000000000000000
-      Size.Height = 32.000000000000000000
-      Size.PlatformDefault = False
-      Text = 'Quick'
-    end
     object BtnSync: TButton
       Position.X = 60.000000000000000000
       Position.Y = 24.000000000000000000
@@ -90,14 +82,6 @@
       Size.Height = 32.000000000000000000
       Size.PlatformDefault = False
       Text = 'Sync'
-    end
-    object BtnScreenShare: TButton
-      Position.X = 112.000000000000000000
-      Position.Y = 24.000000000000000000
-      Size.Width = 48.000000000000000000
-      Size.Height = 32.000000000000000000
-      Size.PlatformDefault = False
-      Text = 'Share'
     end
   end
 end

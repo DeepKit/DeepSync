@@ -6,17 +6,17 @@ uses
   DUnitX.TestFramework, System.SysUtils, System.IOUtils,
   System.Classes, System.Types, System.UITypes, System.Generics.Collections, System.Generics.Defaults,
   System.Math,
-  FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms,
+  FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms, FMX.Edit,
   DeepBase.i18n, DeepBase.Manager, DeepBase.FormState,
   uConflictResolveForm, uFilterRulesForm, uAppTheme, uFormStateBinder,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uTaskContracts,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
-  uScreenShareForm, uScreenViewerForm, uFlashWaitForm, uSyncthingModels,
+  uFlashWaitForm, uSyncthingModels,
   uSettingsForm,
-  uScreenCapture, uAudioCapture, uTaskManager, uMainForm, uSyncthingAPI,
+  uTaskManager, uMainForm, uSyncthingAPI,
   uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
-  FMX.Memo, FMX.ScrollBox, FMX.ListBox;
+  FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl;
 
 type
   [TestFixture]
@@ -24,16 +24,9 @@ type
   private
     FDeviceCardActions: TStringList;
     FTaskRowActions: TStringList;
-    FStatusPanelDropInvoked: Boolean;
-    FStatusPanelDropFileCount: Integer;
-    FLastScreenViewerLog: string;
     function FindButtonByName(AParent: TFmxObject; const AName: string): TButton;
-    procedure HandleDeviceCardQuickShareClick(Sender: TObject);
     procedure HandleDeviceCardSyncClick(Sender: TObject);
-    procedure HandleDeviceCardScreenShareClick(Sender: TObject);
     procedure HandleTaskRowButtonClick(Sender: TObject);
-    procedure HandleStatusPanelDrop(Sender: TObject; const Data: TDragObject);
-    procedure HandleScreenViewerLog(Sender: TObject; const Msg: string);
   public
     [Test]
     procedure Test_ConflictInfo_Record;
@@ -68,8 +61,19 @@ type
     [Test]
     procedure Test_CloudTaskForm_LoadTaskData;
 
+
+    // MASTER-006 §1（P0 回归）：云端页签必须真的被创建、可切换。
+    // 上一轮门禁全绿却放过"页签漏建"（13 处引用、0 处创建），
+    // 根因就是没有用例覆盖"页签是否被创建"。
     [Test]
-    procedure Test_CloudTaskForm_LoadTaskData_GoogleDrive;
+    procedure Test_MainForm_BuildSyncTabs_IncludesSelectableCloudTab;
+
+
+    // C-8：表单已从主界面接入，保存前必须校验；这里只验证"合法输入能通过"
+    // （失败路径会弹模态框，控制台 runner 会被阻塞，故不做点击级验证）。
+    [Test]
+    procedure Test_CloudTaskForm_OnCreateClick_ValidS3Data_SetsModalOk;
+
 
     [Test]
     procedure Test_DeviceCard_SetDeviceInfo_And_ActionCallbacks;
@@ -83,26 +87,6 @@ type
     [Test]
     procedure Test_DeviceManagerForm_AddClick_ValidInput_ClearsEditors;
 
-    [Test]
-    procedure Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection;
-
-    [Test]
-    procedure Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport;
-
-    [Test]
-    procedure Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform;
-
-    [Test]
-    procedure Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog;
-
-    [Test]
-    procedure Test_ScreenShareForm_Destroy_DetachesViewerLogBridge;
-
-    [Test]
-    procedure Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration;
-
-    [Test]
-    procedure Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration;
 
     [Test]
     procedure Test_FlashWaitForm_UpdateMessage_RendersLabelText;
@@ -122,14 +106,16 @@ type
     [Category('ui-mock')]
     procedure Test_MainForm_BuildLocalTaskOverviewText_PrefersActiveRealtimeTask;
 
+    { 源码完整性守卫：含非 ASCII 字符的 .pas/.ini 必须带 UTF-8 BOM。
+      Delphi 编译器对无 BOM 的源文件按 ANSI(CP936) 解读，中文字面量会变成乱码，
+      而编译照样通过、测试照样跑——本项目已经因此吃过一次亏（CHANGELOG 有记录），
+      且编辑工具在改写文件时会静默丢掉 BOM。此测试让该类回归立即显性失败。 }
+    [Test]
+    procedure Test_SourceFilesWithNonAscii_HaveUtf8Bom;
+
     [Test]
     procedure Test_StatusPanelFrame_SetTasks_RendersRows;
 
-    [Test]
-    procedure Test_StatusPanelForm_QuickButtons_InvokeCallbacks;
-
-    [Test]
-    procedure Test_StatusPanelForm_DragDrop_EventPassthrough;
 
     [Test]
     procedure Test_RemoteCommandDialog_BuildForm_EmptyInputs;
@@ -165,12 +151,6 @@ type
 implementation
 
 type
-  TScreenShareFormAccess = class(TScreenShareForm)
-  public
-    procedure RegisterViewerFormBridge(AViewerForm: TScreenViewerForm);
-    function ShareHasSyncthingAPIConfigured: Boolean;
-    function ShareConfiguredSyncthingBaseURL: string;
-  end;
 
   // 测试 runner 没有 FMX Application，直接调 TCommonCustomForm.Close 会在
   // Close 尾部判 Application.MainForm 时对 nil 解引用，所以只触发它内部的
@@ -181,37 +161,7 @@ type
     procedure FireOnClose;
   end;
 
-  TScreenViewerFormAccess = class(TScreenViewerForm)
-  public
-    function ViewerHasSyncthingAPIConfigured: Boolean;
-    function ViewerConfiguredSyncthingBaseURL: string;
-  end;
 
-procedure TScreenShareFormAccess.RegisterViewerFormBridge(
-  AViewerForm: TScreenViewerForm);
-begin
-  RegisterViewerForm(AViewerForm);
-end;
-
-function TScreenShareFormAccess.ShareHasSyncthingAPIConfigured: Boolean;
-begin
-  Result := HasSyncthingAPIConfigured;
-end;
-
-function TScreenShareFormAccess.ShareConfiguredSyncthingBaseURL: string;
-begin
-  Result := GetConfiguredSyncthingBaseURL;
-end;
-
-function TScreenViewerFormAccess.ViewerHasSyncthingAPIConfigured: Boolean;
-begin
-  Result := HasSyncthingAPIConfigured;
-end;
-
-function TScreenViewerFormAccess.ViewerConfiguredSyncthingBaseURL: string;
-begin
-  Result := GetConfiguredSyncthingBaseURL;
-end;
 
 function BuildTestDeviceID(const ASeed: Char): string;
 begin
@@ -605,46 +555,81 @@ begin
   end;
 end;
 
-procedure TTestUIForms.Test_CloudTaskForm_LoadTaskData_GoogleDrive;
+
+procedure TTestUIForms.Test_MainForm_BuildSyncTabs_IncludesSelectableCloudTab;
+var
+  Tabs: TTabControl;
+  LocalTab, RemoteTab, CloudTab: TTabItem;
+begin
+  // MASTER-006 §1：三个同步页签必须成对建成，云端页签不能漏。
+  // 直接测 BuildSyncTabs（CreateSyncTabs 的薄壳）即可覆盖该回归，无需实例化主窗体。
+  Tabs := TMainForm.BuildSyncTabs(nil, nil, LocalTab, RemoteTab, CloudTab);
+  try
+    Assert.IsNotNull(LocalTab, 'Local sync tab must be created');
+    Assert.IsNotNull(RemoteTab, 'Remote sync tab must be created');
+    Assert.IsNotNull(CloudTab, 'Cloud sync tab must be created (MASTER-006 P0)');
+    Assert.AreEqual(3, Tabs.TabCount, 'There must be exactly three sync tabs');
+
+    // 页签必须有本地化文案（不是空、也不是裸键名）
+    Assert.IsTrue(Trim(CloudTab.Text) <> '', 'Cloud tab must carry a caption');
+    Assert.IsFalse(SameText(CloudTab.Text, 'Main.UI.TabCloudSyncTasks'),
+      'Cloud tab caption must be localized, not the raw key');
+
+    // 可切换：切到云端页签后它必须是活动页。
+    // 注意不在这里断言 Parent：本用例用 nil 作 AParent（只为覆盖"页签被创建"），
+    // 父容器由 CreateSyncTabs 传 FTabSyncList，属 FormCreate 路径，不在此覆盖。
+    Tabs.ActiveTab := CloudTab;
+    Assert.IsTrue(Tabs.ActiveTab = CloudTab, 'Cloud tab must be selectable');
+  finally
+    Tabs.Free;
+  end;
+end;
+
+
+procedure TTestUIForms.Test_CloudTaskForm_OnCreateClick_ValidS3Data_SetsModalOk;
 var
   Form: TNewCloudTaskForm;
-  Data: TCloudTaskData;
+  CreateButton: TButton;
+  TaskNameEdit: TEdit;
+  LocalPathEdit: TEdit;
+  AccessKeyEdit: TEdit;
+  SecretKeyEdit: TEdit;
   Loaded: TCloudTaskData;
 begin
   Form := TNewCloudTaskForm.Create(nil);
   try
-    Data := Default(TCloudTaskData);
-    Data.TaskName := 'GoogleEdit';
-    Data.StorageType := cstGoogleDrive;
-    Data.LocalPath := 'C:\Data';
-    Data.RemoteBucketOrDrive := 'root';
-    Data.RemotePath := '/docs';
-    Data.Direction := ctdUpload;
-    Data.Enabled := True;
-    Data.ClientId := 'google-client';
-    Data.GoogleDriveClientSecret := 'google-secret';
-    Data.GoogleDriveRedirectUri := 'http://localhost';
-    Data.AccessToken := 'token';
-    Data.RefreshToken := 'refresh';
+    TaskNameEdit := Form.FindComponent('EditTaskName') as TEdit;
+    LocalPathEdit := Form.FindComponent('EditLocalPath') as TEdit;
+    AccessKeyEdit := Form.FindComponent('EditS3AccessKey') as TEdit;
+    SecretKeyEdit := Form.FindComponent('EditS3SecretKey') as TEdit;
+    Assert.IsNotNull(TaskNameEdit);
+    Assert.IsNotNull(LocalPathEdit);
+    Assert.IsNotNull(AccessKeyEdit);
+    Assert.IsNotNull(SecretKeyEdit);
 
-    Form.LoadTaskData(Data);
+    TaskNameEdit.Text := 'S3Task';
+    LocalPathEdit.Text := 'C:\Data';
+    AccessKeyEdit.Text := 'ak';
+    SecretKeyEdit.Text := 'sk';
+
+    CreateButton := FindButtonByName(Form, 'BtnCreate');
+    Assert.IsNotNull(CreateButton, 'Create button should be findable by name');
+    if Assigned(CreateButton.OnClick) then
+      CreateButton.OnClick(CreateButton);
+
+    // 合法输入必须放行，并把表单数据汇总进 TaskData（C-8 的校验不能误伤正常保存）
+    Assert.AreEqual(Integer(mrOk), Integer(Form.ModalResult),
+      'Valid S3 input must close the dialog with mrOk');
     Loaded := Form.TaskData;
-
-    Assert.IsTrue(Form.IsEdit, 'Google Drive load should keep edit mode');
-    Assert.AreEqual(Ord(cstGoogleDrive), Ord(Loaded.StorageType));
-    Assert.AreEqual(Data.TaskName, Loaded.TaskName);
-    Assert.AreEqual(Data.ClientId, Loaded.ClientId);
-    Assert.AreEqual(Data.GoogleDriveClientSecret, Loaded.GoogleDriveClientSecret);
+    Assert.AreEqual('S3Task', Loaded.TaskName);
+    Assert.AreEqual('C:\Data', Loaded.LocalPath);
+    Assert.AreEqual(Ord(cstS3), Ord(Loaded.StorageType));
   finally
     Form.Free;
   end;
 end;
 
-procedure TTestUIForms.HandleDeviceCardQuickShareClick(Sender: TObject);
-begin
-  if Assigned(FDeviceCardActions) then
-    FDeviceCardActions.Add('quick');
-end;
+
 
 procedure TTestUIForms.HandleDeviceCardSyncClick(Sender: TObject);
 begin
@@ -652,11 +637,6 @@ begin
     FDeviceCardActions.Add('sync');
 end;
 
-procedure TTestUIForms.HandleDeviceCardScreenShareClick(Sender: TObject);
-begin
-  if Assigned(FDeviceCardActions) then
-    FDeviceCardActions.Add('screen');
-end;
 
 procedure TTestUIForms.HandleTaskRowButtonClick(Sender: TObject);
 begin
@@ -664,77 +644,35 @@ begin
     FTaskRowActions.Add(TButton(Sender).Name);
 end;
 
-procedure TTestUIForms.HandleStatusPanelDrop(Sender: TObject; const Data: TDragObject);
-begin
-  FStatusPanelDropInvoked := True;
-  FStatusPanelDropFileCount := Length(Data.Files);
-end;
 
-procedure TTestUIForms.HandleScreenViewerLog(Sender: TObject; const Msg: string);
-begin
-  FLastScreenViewerLog := Msg;
-end;
 
 procedure TTestUIForms.Test_DeviceCard_SetDeviceInfo_And_ActionCallbacks;
 var
   Card: TFrameDeviceCard;
-  QuickButton: TButton;
   SyncButton: TButton;
-  ScreenButton: TButton;
 begin
   Card := TFrameDeviceCard.Create(nil);
   FDeviceCardActions := TStringList.Create;
   try
     Card.SetDeviceInfo('device-a', 'Office Laptop', 'desktop', '在线');
-    Card.OnQuickShareClick := HandleDeviceCardQuickShareClick;
     Card.OnSyncClick := HandleDeviceCardSyncClick;
-    Card.OnScreenShareClick := HandleDeviceCardScreenShareClick;
 
     Assert.AreEqual('device-a', Card.DeviceID);
     Assert.AreEqual('Office Laptop', Card.DeviceName);
     Assert.AreEqual('desktop', Card.DeviceType);
     Assert.AreEqual('在线', Card.DeviceStatus);
 
-    QuickButton := FindButtonByName(Card, 'BtnQuickShare');
     SyncButton := FindButtonByName(Card, 'BtnSync');
-    ScreenButton := FindButtonByName(Card, 'BtnScreenShare');
-    Assert.IsNotNull(QuickButton, 'Quick share button should exist');
     Assert.IsNotNull(SyncButton, 'Sync button should exist');
-    Assert.IsNotNull(ScreenButton, 'Screen share button should exist');
-
-    Assert.IsTrue(QuickButton.Enabled, 'Quick share button should start enabled');
     Assert.IsTrue(SyncButton.Enabled, 'Sync button should start enabled');
-    Assert.IsTrue(ScreenButton.Enabled, 'Screen share button should start enabled');
 
-    QuickButton.OnClick(QuickButton);
     SyncButton.OnClick(SyncButton);
-    ScreenButton.OnClick(ScreenButton);
-
-    Assert.AreEqual(3, FDeviceCardActions.Count);
-    Assert.AreEqual('quick', FDeviceCardActions[0]);
-    Assert.AreEqual('sync', FDeviceCardActions[1]);
-    Assert.AreEqual('screen', FDeviceCardActions[2]);
+    Assert.AreEqual(1, FDeviceCardActions.Count);
+    Assert.AreEqual('sync', FDeviceCardActions[0]);
 
     Card.ActionsEnabled := False;
-    QuickButton.OnClick(QuickButton);
     SyncButton.OnClick(SyncButton);
-    ScreenButton.OnClick(ScreenButton);
-
-    Assert.AreEqual(3, FDeviceCardActions.Count, 'Disabled device card should not emit actions');
-
-    Card.ActionsEnabled := True;
-    Card.ScreenShareEnabled := False;
-    Assert.IsTrue(QuickButton.Enabled, 'Quick share should stay enabled');
-    Assert.IsTrue(SyncButton.Enabled, 'Sync should stay enabled');
-    Assert.IsFalse(ScreenButton.Enabled, 'Screen share should be disabled');
-
-    QuickButton.OnClick(QuickButton);
-    SyncButton.OnClick(SyncButton);
-    ScreenButton.OnClick(ScreenButton);
-
-    Assert.AreEqual(5, FDeviceCardActions.Count, 'Only enabled actions should fire');
-    Assert.AreEqual('quick', FDeviceCardActions[3]);
-    Assert.AreEqual('sync', FDeviceCardActions[4]);
+    Assert.AreEqual(1, FDeviceCardActions.Count, 'Disabled device card should not emit actions');
   finally
     FreeAndNil(FDeviceCardActions);
     Card.Free;
@@ -834,193 +772,6 @@ begin
     Assert.AreEqual('', Form.EditDeviceName.Text, 'Add flow should clear the device name editor');
     Assert.AreEqual('', Form.EditAddresses.Text, 'Add flow should clear the address editor');
   finally
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenShareForm_SelectTargetDevice_UsesSingleSelection;
-var
-  Form: TScreenShareForm;
-  Devices: TObjectList<TSTDevice>;
-  DeviceA: TSTDevice;
-  DeviceB: TSTDevice;
-  CheckA: TCheckBox;
-  CheckB: TCheckBox;
-begin
-  Form := TScreenShareForm.Create(nil);
-  Devices := TObjectList<TSTDevice>.Create(True);
-  try
-    DeviceA := TSTDevice.Create;
-    DeviceA.DeviceID := 'device-a';
-    DeviceA.Name := 'Office Laptop';
-    Devices.Add(DeviceA);
-
-    DeviceB := TSTDevice.Create;
-    DeviceB.DeviceID := 'device-b';
-    DeviceB.Name := 'NAS';
-    Devices.Add(DeviceB);
-
-    Form.RefreshDeviceList(Devices);
-    CheckA := Form.ListDevices.ListItems[0].Children[0] as TCheckBox;
-    CheckB := Form.ListDevices.ListItems[1].Children[0] as TCheckBox;
-
-    Form.SelectTargetDevice('device-b');
-
-    Assert.IsFalse(CheckA.IsChecked, 'Other devices should be cleared');
-    Assert.IsTrue(CheckB.IsChecked, 'Target device should be preselected');
-    Assert.AreEqual(1, Form.ListDevices.ItemIndex, 'Selected row should track the target device');
-    Assert.IsTrue(CheckB.Text.Contains('NAS'), 'Display text should use the device label');
-
-    Form.SelectTargetDevice('device-a');
-    Assert.IsTrue(CheckA.IsChecked, 'Selecting a new target should activate that device');
-    Assert.IsFalse(CheckB.IsChecked, 'Selecting a new target should clear the previous one');
-    Assert.AreEqual(0, Form.ListDevices.ItemIndex, 'List selection should move with the new target');
-  finally
-    Devices.Free;
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenShareForm_BroadcastControls_RespectPlatformSupport;
-var
-  Form: TScreenShareForm;
-begin
-  Form := TScreenShareForm.Create(nil);
-  try
-    Assert.AreEqual(TScreenCapture.IsSupported, Form.BtnStartStop.Enabled,
-      'Broadcast start button should follow screen capture support');
-    Assert.AreEqual(TScreenCapture.IsSupported, Form.ComboSource.Enabled,
-      'Capture source selector should follow screen capture support');
-    Assert.AreEqual(TScreenCapture.IsSupported, Form.BtnRefreshSource.Enabled,
-      'Capture source refresh button should follow screen capture support');
-    Assert.AreEqual(TScreenCapture.IsSupported, Form.TrackFrameRate.Enabled,
-      'Frame rate control should follow screen capture support');
-    Assert.AreEqual(TScreenCapture.IsSupported, Form.TrackQuality.Enabled,
-      'Quality control should follow screen capture support');
-    Assert.AreEqual(TScreenCapture.IsSupported and TAudioCapture.IsSupported, Form.ChkAudio.Enabled,
-      'Audio toggle should only be available when both capture and audio are supported');
-  finally
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenViewerForm_TopMostButton_Visibility_MatchesPlatform;
-var
-  Form: TScreenViewerForm;
-begin
-  Form := TScreenViewerForm.Create(nil);
-  try
-    {$IFDEF MSWINDOWS}
-    Assert.IsTrue(Form.BtnTopMost.Visible,
-      'Top-most button should stay visible on Windows');
-    {$ELSE}
-    Assert.IsFalse(Form.BtnTopMost.Visible,
-      'Top-most button should be hidden on non-Windows platforms');
-    {$ENDIF}
-  finally
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenViewerForm_ConnectWithoutAPI_ForwardsExternalLog;
-var
-  Form: TScreenViewerForm;
-begin
-  Form := TScreenViewerForm.Create(nil);
-  try
-    FLastScreenViewerLog := '';
-    Form.OnExternalLog := HandleScreenViewerLog;
-
-    Form.ConnectToDevice('device-viewer-test', 9528);
-
-    Assert.AreEqual(T('ScreenShare.APINotInitialized'), Form.LblConnectionStatus.Text,
-      'Viewer should surface the API-not-ready error in the status bar');
-    Assert.AreEqual(T('ScreenShare.APINotInitialized'), FLastScreenViewerLog,
-      'Viewer should forward the same failure to the external log callback');
-  finally
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenShareForm_Destroy_DetachesViewerLogBridge;
-var
-  ShareForm: TScreenShareFormAccess;
-  ViewerForm: TScreenViewerForm;
-  ViewerLogMethod: TMethod;
-begin
-  ShareForm := TScreenShareFormAccess.Create(nil);
-  ViewerForm := TScreenViewerForm.Create(nil);
-  try
-    ShareForm.RegisterViewerFormBridge(ViewerForm);
-    ViewerLogMethod := TMethod(ViewerForm.OnExternalLog);
-    Assert.IsTrue(Assigned(ViewerLogMethod.Code),
-      'Viewer log callback should be attached while share form is alive');
-
-    FreeAndNil(ShareForm);
-
-    ViewerLogMethod := TMethod(ViewerForm.OnExternalLog);
-    Assert.IsFalse(Assigned(ViewerLogMethod.Code),
-      'Viewer log callback should be detached when share form is destroyed');
-  finally
-    ViewerForm.Free;
-    ShareForm.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenViewerForm_SetSyncthingAPI_ClonesConfiguration;
-var
-  Form: TScreenViewerFormAccess;
-  SourceAPI: TSyncthingAPI;
-  InitialBaseURL: string;
-begin
-  InitialBaseURL := 'http://viewer-clone-initial:8384';
-  Form := TScreenViewerFormAccess.Create(nil);
-  SourceAPI := TSyncthingAPI.Create;
-  try
-    SourceAPI.BaseURL := InitialBaseURL;
-    SourceAPI.ApiKey := 'viewer-clone-key';
-
-    Form.SetSyncthingAPI(SourceAPI);
-
-    Assert.IsTrue(Form.ViewerHasSyncthingAPIConfigured,
-      'Viewer should retain a configured Syncthing API after SetSyncthingAPI');
-    Assert.AreEqual(InitialBaseURL, Form.ViewerConfiguredSyncthingBaseURL,
-      'Viewer should capture the original Syncthing API base URL');
-
-    SourceAPI.BaseURL := 'http://viewer-clone-mutated:8384';
-    Assert.AreEqual(InitialBaseURL, Form.ViewerConfiguredSyncthingBaseURL,
-      'Viewer should keep its own API clone instead of borrowing the external instance');
-  finally
-    SourceAPI.Free;
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_ScreenShareForm_SetSyncthingAPI_ClonesConfiguration;
-var
-  Form: TScreenShareFormAccess;
-  SourceAPI: TSyncthingAPI;
-  InitialBaseURL: string;
-begin
-  InitialBaseURL := 'http://share-clone-initial:8384';
-  Form := TScreenShareFormAccess.Create(nil);
-  SourceAPI := TSyncthingAPI.Create;
-  try
-    SourceAPI.BaseURL := InitialBaseURL;
-    SourceAPI.ApiKey := 'share-clone-key';
-
-    Form.SetSyncthingAPI(SourceAPI);
-
-    Assert.IsTrue(Form.ShareHasSyncthingAPIConfigured,
-      'Share form should retain a configured Syncthing API after SetSyncthingAPI');
-    Assert.AreEqual(InitialBaseURL, Form.ShareConfiguredSyncthingBaseURL,
-      'Share form should capture the original Syncthing API base URL');
-
-    SourceAPI.BaseURL := 'http://share-clone-mutated:8384';
-    Assert.AreEqual(InitialBaseURL, Form.ShareConfiguredSyncthingBaseURL,
-      'Share form should keep its own API clone instead of borrowing the external instance');
-  finally
-    SourceAPI.Free;
     Form.Free;
   end;
 end;
@@ -1239,6 +990,76 @@ begin
   end;
 end;
 
+procedure TTestUIForms.Test_SourceFilesWithNonAscii_HaveUtf8Bom;
+
+  function HasNonAscii(const ABytes: TBytes): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    for I := 0 to High(ABytes) do
+      if ABytes[I] > 127 then
+        Exit(True);
+  end;
+
+  function StartsWithUtf8Bom(const ABytes: TBytes): Boolean;
+  begin
+    Result := (Length(ABytes) >= 3) and (ABytes[0] = $EF) and
+      (ABytes[1] = $BB) and (ABytes[2] = $BF);
+  end;
+
+  procedure ScanDirectory(const ADir: string; var AScanned: Integer);
+  var
+    Files: TArray<string>;
+    FileName: string;
+    Bytes: TBytes;
+  begin
+    if not System.IOUtils.TDirectory.Exists(ADir) then
+      Exit;
+    Files := System.IOUtils.TDirectory.GetFiles(ADir);
+    for FileName in Files do
+    begin
+      if not (FileName.EndsWith('.pas') or FileName.EndsWith('.ini') or
+              FileName.EndsWith('.dpr') or FileName.EndsWith('.dfm')) then
+        Continue;
+      // 构建产物/第三方目录不属本项目源码
+      if FileName.Contains('\__history\') or FileName.Contains('\__recovery\') or
+         FileName.Contains('\bin\') or FileName.Contains('\Win64\') or
+         FileName.Contains('\dist\') then
+        Continue;
+
+      Bytes := System.IOUtils.TFile.ReadAllBytes(FileName);
+      try
+        if not HasNonAscii(Bytes) then
+          Continue;
+        Inc(AScanned);
+        Assert.IsTrue(StartsWithUtf8Bom(Bytes),
+          Format('Non-ASCII source file must carry a UTF-8 BOM (Delphi would read it as ' +
+            'ANSI and mangle the literals): %s', [FileName]));
+      finally
+        SetLength(Bytes, 0);
+      end;
+    end;
+
+    for var SubDir in System.IOUtils.TDirectory.GetDirectories(ADir) do
+      ScanDirectory(SubDir, AScanned);
+  end;
+
+var
+  Root: string;
+  Scanned: Integer;
+begin
+  Root := GetTestRepoRoot;
+  Scanned := 0;
+  ScanDirectory(System.IOUtils.TPath.Combine(Root, 'src'), Scanned);
+  ScanDirectory(System.IOUtils.TPath.Combine(Root, 'langs'), Scanned);
+  ScanDirectory(System.IOUtils.TPath.Combine(Root, 'Tests'), Scanned);
+  // 没扫到文件说明目录假设失效，测试必须失败而不是空跑
+  Assert.IsTrue(Scanned > 20,
+    Format('BOM guard did not scan enough source files (%d) - check the repo layout assumption',
+      [Scanned]));
+end;
+
 procedure TTestUIForms.Test_StatusPanelFrame_SetTasks_RendersRows;
 var
   Frame: TStatusPanelFrame;
@@ -1268,85 +1089,6 @@ begin
   end;
 end;
 
-procedure TTestUIForms.Test_StatusPanelForm_QuickButtons_InvokeCallbacks;
-var
-  Form: TStatusPanelForm;
-  Buttons: TList<TRectangle>;
-  Order: TStringList;
-begin
-  Form := TStatusPanelForm.Create(nil);
-  Buttons := TList<TRectangle>.Create;
-  Order := TStringList.Create;
-  try
-    Form.OnQuickText :=
-      procedure(Sender: TObject)
-      begin
-        Order.Add('text');
-      end;
-    Form.OnQuickImage :=
-      procedure(Sender: TObject)
-      begin
-        Order.Add('image');
-      end;
-    Form.OnQuickFile :=
-      procedure(Sender: TObject)
-      begin
-        Order.Add('file');
-      end;
-
-    CollectQuickButtons(Form, Buttons);
-    Buttons.Sort(TComparer<TRectangle>.Construct(
-      function(const Left, Right: TRectangle): Integer
-      begin
-        Result := CompareValue(Left.Position.X, Right.Position.X);
-      end));
-
-    Assert.AreEqual(3, Integer(Buttons.Count), 'Status panel should expose exactly three quick buttons');
-
-    Buttons[0].OnClick(Buttons[0]);
-    Buttons[1].OnClick(Buttons[1]);
-    Buttons[2].OnClick(Buttons[2]);
-
-    Assert.AreEqual(3, Integer(Order.Count));
-    Assert.AreEqual('text', Order[0]);
-    Assert.AreEqual('image', Order[1]);
-    Assert.AreEqual('file', Order[2]);
-  finally
-    Order.Free;
-    Buttons.Free;
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_StatusPanelForm_DragDrop_EventPassthrough;
-var
-  Form: TStatusPanelForm;
-  Target: TControl;
-  Data: TDragObject;
-  DragDropHandler: TDragDropEvent;
-begin
-  Form := TStatusPanelForm.Create(nil);
-  try
-    FStatusPanelDropInvoked := False;
-    FStatusPanelDropFileCount := 0;
-    Form.OnPanelDrop := HandleStatusPanelDrop;
-
-    Target := FindFirstDragDropTarget(Form);
-    Assert.IsNotNull(Target, 'Status panel should expose a drag-drop target');
-
-    Data := Default(TDragObject);
-    SetLength(Data.Files, 1);
-    Data.Files[0] := 'C:\Temp\drop.txt';
-
-    DragDropHandler := Target.OnDragDrop;
-    DragDropHandler(Target, Data, System.Types.TPointF.Create(0, 0));
-
-    Assert.IsTrue(FStatusPanelDropInvoked, 'Drag-drop event should be forwarded through the status panel form');
-    Assert.AreEqual(1, FStatusPanelDropFileCount);
-  finally
-    Form.Free;
-  end;
-end;
 
 procedure CollectMemoTexts(AParent: TFmxObject; ATexts: TStrings);
 var
