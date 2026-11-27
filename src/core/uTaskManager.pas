@@ -141,6 +141,16 @@ type
     FStartAllTasksRunning: Integer;
     // True = 编排线程在关闭时仍未结束 ⇒ Destroy 不得释放共享任务状态（MASTER-006 §2）
     FOrchestrationOutlivedShutdown: Boolean;
+    // True = 暖机 worker 在关闭窗口内没能结束，已被 Evacuate 进隔离区。它仍在跑
+    // WarmupSyncthing 的工作体，会继续访问 FSyncthingWarmupLock / FSyncthingAPI /
+    // FBulkTaskOpLock / FLocalTasks / FRemoteTasks / FSyncDatabase —— 与编排线程
+    // 超时是同一类问题，取舍也一样：整块跳过释放，并由 FreeInstance 阻断 FreeMem。
+    // 只在 ReleaseSyncthingWarmupThread 的 Evacuate 分支置位。
+    FWarmupOutlivedShutdown: Boolean;
+    // 暖机 worker「已进入工作体」的握手事件。RTL 的 ThreadProc 在 Terminated 已
+    // 置位时会整段跳过 Execute，工作体没跑、Finished 永不发布，隔离区就永远扫不掉
+    // 该 worker。所以必须先等它确认已在执行，再发 Cancel（与 uAgentHost 一致）。
+    FSyncthingWarmupStarted: TEvent;
     // 暖机对象的读写锁 + "已请求未结束"标记。后者覆盖 Agent 只排队 spawn、
     // 线程对象要等 worker 轮到执行才赋值的窗口——编排线程若在那窗口里读到 nil
     // 就会整段跳过等待，与暖机并发无锁写同一批集合（MASTER-006 §3）。
@@ -247,6 +257,19 @@ type
     // 尾声调用 FreeInstance -> FreeMem(Self)。Destroy 里"编排线程还在跑就不释放"
     // 的分支必须同时阻断 FreeMem，否则后台线程写回的就是已回收内存（UAF）。
     procedure FreeInstance; override;
+    /// <summary>
+    /// 诊断口径：因后台线程（编排 / 暖机 worker）在关闭时仍未退出、主动放弃释放
+    /// 实例（阻断 FreeMem）的次数。与 TManagedWorker.QuarantinedWorkerCount 同性质，
+    /// 供门禁断言"确实走了保留路径"，而不是释放后又被后台线程继续写。
+    /// </summary>
+    class function RetainedInstanceCount: Integer; static;
+    /// <summary>
+    /// 仅供单测：把"暖机 worker 在关闭时未退出"这一状态置位，从而确定性地覆盖
+    /// Destroy / FreeInstance 的保留分支（真实触发需要一次卡住 20s 的 Syncthing
+    /// HTTP 探测，不适合放进门禁）。生产代码唯一的置位点是
+    /// ReleaseSyncthingWarmupThread 的 Evacuate 分支。
+    /// </summary>
+    procedure MarkWarmupOutlivedShutdownForTest;
     // 由 Agent 的 QueueTaskManagerWarmup 在 spawn 之前调用：把"暖机已请求"这个
     // 事实立刻置位，编排线程才能覆盖"worker 还没被调度"的窗口（MASTER-006 §3）。
     // NOTE(WO-20261028-CRASH-013): 原本声明在 private 段，但 uAgentHost 需要从
@@ -357,8 +380,20 @@ uses
   uS3SyncProvider,
   uStoragePaths;
 
+// WO-002 R3 返工2：因后台线程未退出而阻断 FreeMem 的累计次数（诊断口径）。
+// 用单元级变量而不是类字段：FreeInstance 在实现段，读它没有额外可见性代价，
+// 也不必为它改动类布局。
+var
+  GRetainedInstanceCount: Integer = 0;
+
 const
   DATA_SUBDIR = 'data';
+
+  // 暖机 worker「已进入工作体」握手的等待上界。工作体第一条语句就是上报，正常在
+  // 微秒级；500ms 只是容忍极端调度延迟。BeginShutdown 与 ReleaseSyncthingWarmupThread
+  // 共用：Terminated 早于首次调度会让 RTL 整段跳过 Execute，worker 便永不发布
+  // Finished，隔离区永远扫不掉它。
+  SYNCTHING_WARMUP_START_ACK_MS = 500;
 
   // 开机三步编排的步间超时上界：任一步卡住不得阻塞后面所有任务（用户要"自动"，
   // 不是"互相等到死"）。局域网只等"监听建立+首扫开始"，远程只等 Syncthing
@@ -807,6 +842,7 @@ begin
     FStartAllTasksCancel := nil;
     FStartAllTasksRunning := 0;
     FOrchestrationOutlivedShutdown := False;
+    FWarmupOutlivedShutdown := False;
     FDispatchLogOnMainThread := True;
     FIsDestroying := False;
     FRealtimeStartupScanLock := TCriticalSection.Create;
@@ -930,6 +966,9 @@ begin
     FSyncthingConnectLock := TCriticalSection.Create;
     FSyncthingWarmupLock := TCriticalSection.Create;
     FSyncthingWarmupBusy := False;
+    // 自动重置事件：每一代暖机 worker 在 Start 之前显式 Reset，避免上一代的
+    // SetEvent 让本代的"已启动"判断失真。
+    FSyncthingWarmupStarted := TEvent.Create(nil, False, False, '');
     FBulkTaskOpLock := TCriticalSection.Create;
     FRunningStateLock := TCriticalSection.Create;
     FSyncthingProcess := TSyncthingProcess.Create;
@@ -1071,6 +1110,12 @@ begin
   if Assigned(FSyncthingWarmupThread) then
   begin
     try
+      // 先等"已进入工作体"的握手再 Terminate。Cancel 里的 Terminate 若早于首次
+      // 调度，RTL 会整段跳过 Execute，worker 永不发布 Finished、永久滞留隔离区，
+      // 进而把整个 TTaskManager 拖进"保留不释放"路径。握手在微秒级返回，
+      // 上界 500ms，不影响"快速关闭"的定位。
+      if Assigned(FSyncthingWarmupStarted) then
+        FSyncthingWarmupStarted.WaitFor(SYNCTHING_WARMUP_START_ACK_MS);
       // Cancel = 置 CancelEvent + Terminate；工作体在入口与关键步之间检查
       // CancelEvent，因此这里不需要（也不能）用无界 WaitFor 去等它。
       FSyncthingWarmupThread.Cancel;
@@ -1247,6 +1292,16 @@ begin
   DoLog(MessageText, 2);
 end;
 
+class function TTaskManager.RetainedInstanceCount: Integer;
+begin
+  Result := GRetainedInstanceCount;
+end;
+
+procedure TTaskManager.MarkWarmupOutlivedShutdownForTest;
+begin
+  FWarmupOutlivedShutdown := True;
+end;
+
 procedure TTaskManager.ReleaseSyncthingWarmupThread;
 const
   // 暖机线程可能在一次 Syncthing HTTP 连接里（单次响应超时 30s）。给它的
@@ -1268,6 +1323,18 @@ begin
   if not Assigned(Worker) then
     Exit;
 
+  // 先握手再取消：Cancel 会 Terminate，而 RTL 的线程入口在 Terminated 已置位时
+  // 整段跳过 Execute —— 工作体没跑，Finished 永不发布，隔离区就永远扫不掉它
+  // （连带它捕获的一切）。等它确认"已在执行"之后再 Terminate 才有意义。
+  if Assigned(FSyncthingWarmupStarted) then
+    if FSyncthingWarmupStarted.WaitFor(SYNCTHING_WARMUP_START_ACK_MS) <> wrSignaled then
+      try
+        UBLogger.Warn('ReleaseSyncthingWarmupThread: warmup worker did not ' +
+          'acknowledge start within ' + IntToStr(SYNCTHING_WARMUP_START_ACK_MS) +
+          'ms; cancelling anyway', 'DeepSync.TaskManager');
+      except
+      end;
+
   Worker.Cancel;
   // 有界等待：暖机内部可能正卡在 Syncthing 的 HTTP 连接（单次响应超时 30s），
   // 原来的无界 WaitFor 让 Destroy 完全受制于一个与关闭无关的网络探测。
@@ -1276,11 +1343,16 @@ begin
   else
   begin
     // 唯一合法出口：交给 TManagedWorker 隔离区，由看护线程在其结束后回收。
-    // 本实例仍然存活（FreeInstance 会阻断 FreeMem），暖机线程访问 Self 不会 UAF。
+    // 但 worker 现在仍在跑工作体，会继续访问本实例的暖机锁、Syncthing 客户端
+    // 与任务集合 —— 所以必须先置位 FWarmupOutlivedShutdown：Destroy 据此整块
+    // 跳过释放，FreeInstance 据此阻断 FreeMem。少了这一步，Destroy 会紧接着
+    // FreeAndNil(FSyncthingWarmupLock / FSyncthingAPI / FLocalTasks ...)，
+    // worker 的下一次字段访问就是 UAF。
+    FWarmupOutlivedShutdown := True;
     try
       UBLogger.Warn(Format('Syncthing warmup thread still running after %dms; ' +
-        'evacuating it instead of blocking shutdown', [WARMUP_RELEASE_TIMEOUT_MS]),
-        'DeepSync.TaskManager');
+        'evacuating it and skipping shared-state release to avoid use-after-free',
+        [WARMUP_RELEASE_TIMEOUT_MS]), 'DeepSync.TaskManager');
     except
     end;
     Worker.Evacuate;
@@ -1695,16 +1767,19 @@ end;
 
 procedure TTaskManager.FreeInstance;
 begin
-  if FOrchestrationOutlivedShutdown then
+  if FOrchestrationOutlivedShutdown or FWarmupOutlivedShutdown then
   begin
-    // 编排线程仍在访问本实例。这里刻意不调用 inherited（即不 FreeMem）：
-    // 实例与其共享状态保持有效，线程跑完后自然退出，进程退出时由 OS 回收。
-    // 若像原来那样只在 Destroy 里 Exit，编译器尾声照样 FreeMem(Self)，
+    // 后台线程（编排 / 暖机 worker）仍在访问本实例。这里刻意不调用 inherited
+    // （即不 FreeMem）：实例与其共享状态保持有效，线程跑完后自然退出，进程退出
+    // 时由 OS 回收。若像原来那样只在 Destroy 里 Exit，编译器尾声照样 FreeMem(Self)，
     // 后台线程随后的每一次字段访问都是 UAF。
+    Inc(GRetainedInstanceCount);
     try
-      UBLogger.Warn('FreeInstance: instance retained because the start-all ' +
-        'orchestration thread outlived shutdown; FreeMem suppressed to avoid ' +
-        'use-after-free (MASTER-006 §2)', 'DeepSync.TaskManager');
+      UBLogger.Warn('FreeInstance: instance retained because a background thread ' +
+        '(orchestration=' + BoolToStr(FOrchestrationOutlivedShutdown, True) +
+        ', syncthing-warmup=' + BoolToStr(FWarmupOutlivedShutdown, True) +
+        ') outlived shutdown; FreeMem suppressed to avoid use-after-free ' +
+        '(MASTER-006 §2)', 'DeepSync.TaskManager');
     except
     end;
     Exit;
@@ -1741,6 +1816,13 @@ begin
     DestroyStage := 'wait-start-all-thread';
     ReleaseStartAllTasksThread;
 
+    // 暖机线程必须在下面任何一次释放之前收掉，而且必须排在编排线程的"整块跳过"
+    // 判断之前：它会访问 FSyncthingWarmupLock / FSyncthingAPI / FBulkTaskOpLock /
+    // 任务集合。编排线程超时那条路径若直接 Exit，暖机 worker 就永远没人取消，
+    // 而它照样在写这些成员。
+    DestroyStage := 'wait-syncthing-warmup';
+    ReleaseSyncthingWarmupThread;
+
     // MASTER-006 §2：编排线程在关闭窗口内没能结束 ⇒ 它随时可能访问下面的暖机线程
     // 对象、任务集合、取消令牌与 Syncthing 连接。此时任何释放都是 UAF，而"再等等"
     // 覆盖不了最坏情况（步内 HTTP 单次响应超时 30s，且可串多次）。
@@ -1761,9 +1843,21 @@ begin
       Exit;
     end;
 
-    DestroyStage := 'wait-syncthing-warmup';
-
-    ReleaseSyncthingWarmupThread;
+    // 暖机 worker 已被 Evacuate，但它仍在执行工作体（卡在 Syncthing HTTP 里）。
+    // 与上面同一取舍，而且是同一处漏口的两半：只置标志不跳释放，Destroy 会在
+    // 后面 FreeAndNil(FSyncthingWarmupLock/FSyncthingAPI/FLocalTasks/FSyncDatabase…)，
+    // worker 恢复运行后每一次字段访问都是 UAF。
+    if FWarmupOutlivedShutdown then
+    begin
+      try
+        UBLogger.Warn('Destroy step: skipping shared-state release because the ' +
+          'Syncthing warmup worker is still running; leaking the instance instead ' +
+          'of freeing state under a live thread (MASTER-006 §2)',
+          'DeepSync.TaskManager');
+      except
+      end;
+      Exit;
+    end;
 
     // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
     DestroyStage := 'signal-cancel';
@@ -1960,6 +2054,7 @@ begin
     FreeAndNil(FSyncthingProcess);
     DestroyStage := 'free-syncthing-connect-lock';
     FreeAndNil(FSyncthingConnectLock);
+    FreeAndNil(FSyncthingWarmupStarted);
     FreeAndNil(FSyncthingWarmupLock);
     FreeAndNil(FBulkTaskOpLock);
     FreeAndNil(FRunningStateLock);
@@ -2747,9 +2842,18 @@ begin
   FSyncthingWarmupLock.Enter;
   try
     WorkerRef := nil;
+    // 每一代 worker 单独计时：上一代的 SetEvent 不得让本代的"已启动"判断失真
+    // （自动重置事件在无人等待时会保持置位）。
+    if Assigned(FSyncthingWarmupStarted) then
+      FSyncthingWarmupStarted.ResetEvent;
     FSyncthingWarmupThread := TManagedWorker.Create(
       procedure
       begin
+        // 第一条语句：确认"已在执行"。ReleaseSyncthingWarmupThread 据此再发 Cancel，
+        // 避免 RTL 因 Terminated 早到而整段跳过 Execute，使本 worker 永不发布
+        // Finished、永久滞留隔离区。
+        if Assigned(FSyncthingWarmupStarted) then
+          FSyncthingWarmupStarted.SetEvent;
         // 注意：本线程会经 EnsureSyncthingConnected -> TryAdoptRunningConfiguration ->
         // TryLoadRuntimeConfigFromConfigDir 创建并加载 TXMLDocument。Windows 上默认 XML
         // DOM vendor 是基于 COM 的（MSXML），要求调用线程先 CoInitialize；

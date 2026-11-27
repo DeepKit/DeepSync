@@ -54,6 +54,8 @@ type
     [Test]
     procedure Test_StoreCloudSecret_FailsClosedOnEmptyName;
     [Test]
+    procedure Test_StoreCloudSecret_FailsClosedWhenSecurityUnavailable;
+    [Test]
     procedure Test_MinIODefaultsToSSL;
     [Test]
     procedure Test_BuildCloudTaskPayload_OmitsEmptySecrets;
@@ -76,6 +78,8 @@ type
     procedure Test_ManagedWorker_EvacuateReclaimsAfterFinish;
     [Test]
     procedure Test_SharedState_SurvivesHostRelease;
+    [Test]
+    procedure Test_TaskManager_WarmupOutlivedShutdown_SuppressesFreeMem;
   end;
 
 implementation
@@ -672,6 +676,51 @@ begin
     'Empty secret name must fail closed instead of writing a global secret');
 end;
 
+procedure TTestSecretHygiene.Test_StoreCloudSecret_FailsClosedWhenSecurityUnavailable;
+var
+  UB: TDeepBaseManager;
+  OriginalDBPath: string;
+  Raised: Boolean;
+  MessageText: string;
+begin
+  // WO-002 R2 返工2：密钥写入必须是 fail-closed —— 安全存储不可用时抛异常，
+  // 而不是静默降级（静默降级 = 明文留在 payload 里，或密钥根本没落库却报告成功）。
+  ConfigureQuietLogger;
+  UB := DeepBase.Manager.DeepBase;
+  Assert.IsNotNull(UB, 'DeepBase manager should be available');
+  OriginalDBPath := UB.ConfigDBPath;
+  if UB.IsInitialized then
+    UB.Finalize;
+  try
+    Raised := False;
+    MessageText := '';
+    try
+      TTaskManager.StoreCloudSecret('DeepSync.CloudTask.probe.s3SecretKey',
+        'plain-probe');
+    except
+      on E: Exception do
+      begin
+        Raised := True;
+        MessageText := E.Message;
+      end;
+    end;
+    Assert.IsTrue(Raised,
+      'StoreCloudSecret must raise when DeepBase.Security is unavailable ' +
+      'instead of silently dropping the credential');
+    Assert.IsTrue(Pos('unavailable', LowerCase(MessageText)) > 0,
+      'Failure must come from the Security-unavailable guard, got: ' + MessageText);
+  finally
+    // 后续 fixture 依赖可用的 DeepBase.Security（S3 密钥持久化），必须恢复。
+    if OriginalDBPath <> '' then
+      Assert.IsTrue(UB.InitializeWithDB(OriginalDBPath),
+        'DeepBase must be restored for later fixtures: ' + UB.LastError)
+    else
+      Assert.IsTrue(UB.Initialize,
+        'DeepBase must be restored for later fixtures: ' + UB.LastError);
+    ConfigureQuietLogger;
+  end;
+end;
+
 procedure TTestSecretHygiene.Test_MinIODefaultsToSSL;
 var
   Storage: ICloudStorage;
@@ -939,6 +988,46 @@ begin
   finally
     TDirectory.Delete(DataRoot, True);
     ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestAgentHostShutdown.Test_TaskManager_WarmupOutlivedShutdown_SuppressesFreeMem;
+var
+  DataRoot: string;
+  Manager: TTaskManager;
+  BeforeCount, AfterCount: Integer;
+begin
+  // WO-002 R3 返工2：ReleaseSyncthingWarmupThread 超时撤离暖机 worker 之后，
+  // Destroy 必须整块跳过共享状态释放，FreeInstance 必须阻断 FreeMem。
+  // 否则 worker 恢复运行后的下一次字段访问就是 UAF——这条用例直接钉住
+  // "确实走了保留路径"（诊断计数器），而不是靠"没崩"这种弱证据。
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'WarmupOutlived_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  Manager := nil;
+  try
+    Manager := TTaskManager.Create(DataRoot, True);
+    BeforeCount := TTaskManager.RetainedInstanceCount;
+
+    Manager.MarkWarmupOutlivedShutdownForTest;
+    Manager.Free;
+    Manager := nil;
+
+    AfterCount := TTaskManager.RetainedInstanceCount;
+    Assert.AreEqual(BeforeCount + 1, AfterCount,
+      'FreeInstance must suppress FreeMem when the Syncthing warmup worker ' +
+      'outlived shutdown; otherwise the still-running worker writes freed memory');
+  finally
+    Manager.Free;
+    ConfigureQuietLogger;
+    // 实例被刻意保留，它持有的 SQLite 连接与锁不会关闭 —— 临时目录删不掉是
+    // 预期结果，不能因此让用例失败。
+    try
+      if TDirectory.Exists(DataRoot) then
+        TDirectory.Delete(DataRoot, True);
+    except
+    end;
   end;
 end;
 

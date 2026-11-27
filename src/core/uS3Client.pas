@@ -149,8 +149,7 @@ function S3ProviderEndpoint(AProvider: TS3Provider; const ARegion: string): stri
 implementation
 
 uses
-  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults,
-  DeepBase.Manager, DeepBase.Security;
+  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults;
 
 const
   AWS_ALGORITHM = 'AWS4-HMAC-SHA256';

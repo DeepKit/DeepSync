@@ -32,8 +32,8 @@
 与 `DeepSync.Agent.dpr:TryAcquireSingleInstance`），残留 Agent 只阻塞同数据目录的
 实例；`Tests/TestAgentIPC.pas` 的 `WaitForEndpointReady` 已补充子进程提前退出检测。
 `run_tests.bat` 已把 `TestAgentIPC` 全量恢复为必跑门禁阶段。
-证据见 `.tmp/wo-v2-002/rework_run_tests_final.log`（返工后最新全绿门禁：
-Fast 302 passed / AgentIPC 6 passed，`TEST_GATE_EXIT=0`）与
+证据见 `.tmp/wo-v2-002/rework2_run_tests_final2.log`（两轮返工后最新全绿门禁：
+Fast 304 passed / AgentIPC 6 passed，`TEST_GATE_EXIT=0`）与
 `docs/WO-20261125-DeepSync-V2-002-开发甲-完工报告.md`。
 
 ### B. ScreenShare 桥接用例：并非"批次争用"，独立批次同样失败（未修）
