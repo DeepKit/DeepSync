@@ -12,7 +12,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
-  DeepBase.i18n,
+  DeepBase.i18n, DeepBase.FMX.HB.Dialogs,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
   uPlatformUtils, uTaskContracts;
 
@@ -186,7 +186,7 @@ end;
 procedure TNewCloudTaskForm.ApplyTheme;
 begin
   // 背景遮罩与卡片样式（与其它表单一致风格）
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   RectPanel.Fill.Color := TAppTheme.BgCard;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
@@ -242,7 +242,7 @@ begin
   RectBackground := TRectangle.Create(Self);
   RectBackground.Parent := Self;
   RectBackground.Align := TAlignLayout.Contents;
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
 
   RectPanel := TRectangle.Create(Self);
   RectPanel.Parent := Self;
@@ -422,8 +422,9 @@ begin
   // 保存就会把任务静默改写成 S3 —— 明确拒绝，不静默降级。
   if FUnsupportedStorageLoaded and (ComboStorageType.ItemIndex = 0) then
   begin
-    ShowMessage(Tr('CloudTask.UnsupportedStorageTypeEdit',
-      '该任务的存储类型暂不支持在界面编辑。请先选择一种受支持的存储类型，或删除后重新创建。'));
+    THbDialog.ShowInfo(Tr('CloudTask.TitleEdit', 'Edit Cloud Sync Task'),
+      Tr('CloudTask.UnsupportedStorageTypeEdit',
+        '该任务的存储类型暂不支持在界面编辑。请先选择一种受支持的存储类型，或删除后重新创建。'));
     Exit;
   end;
 
@@ -441,7 +442,7 @@ begin
 
   if ValidationError <> '' then
   begin
-    ShowMessage(ValidationError);
+    THbDialog.ShowInfo(Tr('CloudTask.TitleNew', 'New Cloud Sync Task'), ValidationError);
     Exit;  // 不置 ModalResult：对话框保持打开，用户改完就能直接保存
   end;
 
@@ -526,10 +527,11 @@ begin
         ResultMsg := Tr('CloudTask.TestConnectionSuccess', 'Connection successful')
       else
         ResultMsg := Format(Tr('CloudTask.TestConnectionFailedFmt', 'Connection failed: %s - %s'), [R.ErrorCode, R.ErrorMessage]);
-      ShowMessage(ResultMsg);
+      THbDialog.ShowInfo(Tr('CloudTask.TestConnection', 'Test Connection'), ResultMsg);
     except
       on E: Exception do
-        ShowMessage(Format(Tr('CloudTask.TestExceptionFmt', 'Test exception: %s'), [E.Message]));
+        THbDialog.ShowInfo(Tr('CloudTask.TestConnection', 'Test Connection'),
+          Format(Tr('CloudTask.TestExceptionFmt', 'Test exception: %s'), [E.Message]));
     end;
   finally
     Json.Free;
@@ -538,9 +540,10 @@ end;
 
 procedure TNewCloudTaskForm.OnBrowseRemoteClick(Sender: TObject);
 begin
-  ShowMessage(TrFmt('CloudTask.RemoteBrowseNotImplementedFmt',
-    'Remote browsing for %s is not implemented yet. Enter the bucket / folder ID manually.',
-    [Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS')]));
+  THbDialog.ShowInfo(Tr('CloudTask.TitleNew', 'New Cloud Sync Task'),
+    TrFmt('CloudTask.RemoteBrowseNotImplementedFmt',
+      'Remote browsing for %s is not implemented yet. Enter the bucket / folder ID manually.',
+      [Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS')]));
 end;
 
 end.

@@ -63,23 +63,25 @@ type
     // 边框 (随主题变化)
     class var Border: TAlphaColor;
     class var BorderLight: TAlphaColor;
+    class var InfoSoft: TAlphaColor;
+    class var DangerSoft: TAlphaColor;
+    class var Overlay: TAlphaColor;
+    class var Shadow: TAlphaColor;
+    class var Transparent: TAlphaColor;
   public const
-    // 尺寸常量 (不随主题变化)
     SidebarWidth  = 220;
-    CardRadius    = 12;
-    ButtonRadius  = 8;
-    InputRadius   = 17;
-    CardPadding   = 20;
     StatusBarHeight = 5;
-    
-    // 字体
-    FontFamily    = 'Segoe UI';
-    // Log area needs to display CJK reliably; keep it consistent with UI font.
-    FontFamilyLog = 'Segoe UI';
-    FontSizeTitle = 22;
-    FontSizeNormal = 14;
-    FontSizeSmall = 12;
-    FontSizeTiny  = 11;
+  public
+    class var CardRadius: Single;
+    class var ButtonRadius: Single;
+    class var InputRadius: Single;
+    class var CardPadding: Single;
+    class var FontFamily: string;
+    class var FontFamilyLog: string;
+    class var FontSizeTitle: Single;
+    class var FontSizeNormal: Single;
+    class var FontSizeSmall: Single;
+    class var FontSizeTiny: Single;
   public
     // 初始化主题系统
     class procedure Initialize;
@@ -114,7 +116,7 @@ uses
   {$IFDEF MSWINDOWS}
   Winapi.Windows, System.Win.Registry,
   {$ENDIF}
-  DeepBase.i18n, DeepBase.Config;
+  DeepBase.i18n, DeepBase.Config, DeepBase.HB.Core, DeepBase.HB.Palettes;
 
 class procedure TAppTheme.Initialize;
 var
@@ -122,22 +124,6 @@ var
 begin
   if FInitialized then Exit;
   FInitialized := True;
-  
-  // 设置不随主题变化的颜色
-  Primary := $FF0EA5E9;        // 天蓝色 #0ea5e9
-  PrimaryLight := $FFE0F2FE;   // 浅蓝背景
-  PrimaryDark := $FF0284C7;    // 深蓝
-  
-  StatusRunning := $FF22C55E;  // 绿色 - 运行中
-  StatusPaused := $FFF59E0B;   // 橙色 - 暂停
-  StatusComplete := $FF0EA5E9; // 蓝色 - 完成
-  StatusIdle := $FF94A3B8;     // 灰色 - 待机
-  StatusError := $FFEF4444;    // 红色 - 错误
-  
-  Success := $FF22C55E;
-  Warning := $FFF59E0B;
-  Error := $FFEF4444;
-  Info := $FF0EA5E9;
   
   // 从配置加载主题模式
   ModeStr := GetConfig('Theme.Mode', 'System');
@@ -189,43 +175,56 @@ end;
 {$ENDIF}
 
 class procedure TAppTheme.ApplyThemeColors;
+var
+  Tokens: THbTokens;
 begin
   if FIsDark then
-  begin
-    // 深色主题
-    BgMain := $FF1E293B;        // slate-800
-    BgSidebar := $FF0F172A;     // slate-900
-    BgCard := $FF334155;        // slate-700
-    BgLog := $FF020617;         // slate-950
-    BgInput := $FF1E293B;       // slate-800
-    
-    TextPrimary := $FFF1F5F9;   // slate-100
-    TextSecondary := $FF94A3B8; // slate-400
-    TextMuted := $FF64748B;     // slate-500
-    TextOnPrimary := $FFFFFFFF;
-    TextLog := $FF4ADE80;       // green-400
-    
-    Border := $FF475569;        // slate-600
-    BorderLight := $FF334155;   // slate-700
-  end
+    THbTheme.ApplyTheme('admin-graphite')
   else
-  begin
-    // 浅色主题
-    BgMain := $FFF8FAFC;        // slate-50
-    BgSidebar := $FFFFFFFF;     // white
-    BgCard := $FFFFFFFF;        // white
-    BgLog := $FF0F172A;         // slate-900
-    BgInput := $FFF1F5F9;       // slate-100
-    
-    TextPrimary := $FF0F172A;   // slate-900
-    TextSecondary := $FF64748B; // slate-500
-    TextMuted := $FF94A3B8;     // slate-400
-    TextOnPrimary := $FFFFFFFF;
-    TextLog := $FF22C55E;       // green-500
-    
-    Border := $FFE2E8F0;        // slate-200
-    BorderLight := $FFF1F5F9;   // slate-100
-  end;
+    THbTheme.ApplyTheme('deeparw-indigo');
+
+  Tokens := THbTheme.Tokens;
+  Primary := Tokens.Primary;
+  PrimaryLight := Tokens.InfoSoft;
+  PrimaryDark := Tokens.PrimaryPressed;
+  StatusRunning := Tokens.Success;
+  StatusPaused := Tokens.Warning;
+  StatusComplete := Tokens.Primary;
+  StatusIdle := Tokens.InkMuted;
+  StatusError := Tokens.Danger;
+  Success := Tokens.Success;
+  Warning := Tokens.Warning;
+  Error := Tokens.Danger;
+  Info := Tokens.Info;
+
+  BgMain := Tokens.Surface;
+  BgSidebar := Tokens.Surface;
+  BgCard := Tokens.SurfaceAlt;
+  BgLog := Tokens.Sunken;
+  BgInput := Tokens.Sunken;
+  TextPrimary := Tokens.Ink;
+  TextSecondary := Tokens.InkMuted;
+  TextMuted := Tokens.InkMuted;
+  TextOnPrimary := Tokens.OnPrimary;
+  TextLog := Tokens.Success;
+  Border := Tokens.Border;
+  BorderLight := Tokens.Soft;
+  InfoSoft := Tokens.InfoSoft;
+  DangerSoft := Tokens.DangerSoft;
+  Overlay := Tokens.Elevation3;
+  Shadow := Tokens.Elevation1;
+  Transparent := TAlphaColors.Null;
+
+  CardRadius := Round(Tokens.RadiusM);
+  ButtonRadius := Round(Tokens.RadiusS);
+  InputRadius := Round(Tokens.RadiusL);
+  CardPadding := Round(Tokens.SpaceL);
+  FontFamily := Tokens.FontFamily;
+  FontFamilyLog := Tokens.FontFamily;
+  FontSizeTitle := Round(Tokens.SizeXL);
+  FontSizeNormal := Round(Tokens.SizeM);
+  FontSizeSmall := Round(Tokens.SizeS);
+  FontSizeTiny := Round(Tokens.SizeXS);
 end;
 
 class procedure TAppTheme.SetThemeMode(AMode: TThemeMode);

@@ -16,7 +16,7 @@ uses
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
   FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.Platform,
   uAppTheme, uDeepSyncUnlock, uQRCode, DeepBase.i18n, DeepBase.Licensing,
-  DeepBase.Commerce.Types;
+  DeepBase.Commerce.Types, DeepBase.FMX.HB.Dialogs;
 
 type
   TUpgradeForm = class(TForm)
@@ -640,7 +640,7 @@ begin
   Code := Trim(EditUnlockCode.Text);
   if Code.IsEmpty then
   begin
-    ShowMessage(Tr('Upgrade.CodeEmpty', '请输入解锁码'));
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.CodeEmpty', '请输入解锁码'));
     Exit;
   end;
 
@@ -650,13 +650,13 @@ begin
 
     if Success then
     begin
-      ShowMessage(Tr('Upgrade.UnlockSuccess', '解锁成功！'));
+      THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.UnlockSuccess', '解锁成功！'));
       EditUnlockCode.Text := '';
       LoadCurrentStatus;
     end
     else
     begin
-      ShowMessage(Tr('Upgrade.UnlockFailed', '解锁失败：') + ErrorMsg);
+      THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.UnlockFailed', '解锁失败：') + ErrorMsg);
     end;
   finally
     BtnApplyCode.Enabled := True;

@@ -53,8 +53,9 @@ FMX 工程——使用 DeepBase.FMX.HB.* 孪生单元；建议等 VCL 端(DeepDs
 
 **军规摘要**：UI 线程禁 Sleep；跨线程必须 `TThread.ForceQueue`（严禁 Queue）；音频句柄 try..finally 确定性释放；含中文源文件必须 UTF-8 BOM；统一 Command ID 防绕审计。
 
-## 6. 决策记录（开发人员填写）
+## 6. 决策记录（M1 回填）
 
-- [ ] 是否接入 HB：____（是 / 部分 / 暂缓）　决定人：________　日期：________
-- [ ] 首批替换窗体/面板：________________
-- [ ] 预计批次：____　门禁结果：____
+- [x] 是否接入 HB：**部分（轻接入）**　决定人：主控（WO-20261128-DeepSync-V2-GA-MASTER）　日期：2026-11-28
+- [x] 首批替换窗体/面板：`uMainForm`、`uConflictResolveForm`、`uSimpleConfirmDialog`（已由前序 R4 半程落地）；M1 补齐 `uAddMachineWizardForm`、`uImportRemoteSyncWizardForm`、`uRemoteTaskWizardForm` 的 `THbFlexPanel` 按钮栏，`uConflictResolveForm` 的 `THbSummaryBar`，以及留存窗体的 `THbDialog.ShowInfo` 替换。
+- [x] 预计批次：M1 收官批次。门禁结果：Release Win64 构建 0 Error / 0 新增 W / 0 W1057-W1058；Fast 314/314 + AgentIPC 6/6；`src\` `ShowMessage(` = 0、硬编码色值 = 0；证据见 `.tmp/wo-v2-ga/m1/`。
+- [x] 红线：未触碰 7 个纯数据 HB 空壳（`Dock`/`PageControl`/`NavTree`/`Tray`/`Grid`/`Waterfall`/`AI`）及缺失的 `Inputs`；`deepbase-contract.json` 纳入 `FMX` 且 pin 为 `70749393`。

@@ -13,7 +13,7 @@
   DesignerMasterStyle = 0
   object RectBackground: TRectangle
     Align = Client
-    Fill.Color = x80000000
+    
     Size.Width = 560.000000000000000000
     Size.Height = 850.000000000000000000
     Size.PlatformDefault = False
@@ -25,7 +25,7 @@
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
-        Fill.Color = claWhite
+        
         Size.Width = 520.000000000000000000
         Size.Height = 810.000000000000000000
         Size.PlatformDefault = False
@@ -37,7 +37,7 @@
           Direction = 45.000000000000000000
           Softness = 0.400000005960464400
           Opacity = 0.150000005960464500
-          ShadowColor = claBlack
+          
         end
         object LblTitle: TLabel
           Align = Top

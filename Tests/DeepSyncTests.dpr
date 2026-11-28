@@ -29,6 +29,7 @@ uses
   TestAgentIPC in 'TestAgentIPC.pas',
   TestTaskManager in 'TestTaskManager.pas',
   TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
+  TestAsyncLifetime in 'TestAsyncLifetime.pas',
   TestSyncthingManagement in 'TestSyncthingManagement.pas',
   TestAtomicWrite in 'TestAtomicWrite.pas',
   TestAsyncLogger in 'TestAsyncLogger.pas',

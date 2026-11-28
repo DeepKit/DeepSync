@@ -15,6 +15,10 @@ type
     [Test]
     procedure HandlerExceptionReturnsJsonErrorAndServerContinuesServing;
 
+    // WO-002 R3.1（修 M3）：一条慢命令不得堵住并发的第二条命令。
+    [Test]
+    procedure SlowRequestDoesNotBlockConcurrentRequest;
+
     [Test]
     procedure ServerSecurityDescriptorUsesExplicitCurrentUserAcl;
   end;
@@ -23,6 +27,8 @@ implementation
 
 uses
   System.SysUtils,
+  System.Classes,
+  System.SyncObjs,
   System.JSON,
   Winapi.Windows,
   uOmniIPC,
@@ -51,11 +57,17 @@ type
   TPipeHandlerHost = class
   private
     FRaiseOnFirstCall: Boolean;
+    FSlowEntered: TEvent;
     function BuildResponse(const ARequestJSON, AReply: string): string;
   public
+    constructor Create;
+    destructor Destroy; override;
     function Echo(const ARequestJSON: string): string;
     function RaiseOnceThenReply(const ARequestJSON: string): string;
+    function DelayEcho(const ARequestJSON: string): string;
     property RaiseOnFirstCall: Boolean read FRaiseOnFirstCall write FRaiseOnFirstCall;
+    // 慢路径真正进入工作体时才置位，让用例能确定"慢命令已占住一个实例"。
+    property SlowEntered: TEvent read FSlowEntered;
   end;
 
 function AceSidText(AAce: Pointer): string;
@@ -83,6 +95,18 @@ begin
   if not TOmniIPC.TryParseObject(AResponseJSON, Result) then
     raise Exception.CreateFmt('Invalid JSON response for %s: %s',
       [AContext, AResponseJSON]);
+end;
+
+constructor TPipeHandlerHost.Create;
+begin
+  inherited Create;
+  FSlowEntered := TEvent.Create(nil, True, False, '');
+end;
+
+destructor TPipeHandlerHost.Destroy;
+begin
+  FSlowEntered.Free;
+  inherited;
 end;
 
 function TPipeHandlerHost.BuildResponse(const ARequestJSON, AReply: string): string;
@@ -120,6 +144,33 @@ begin
     raise Exception.Create('pipe handler boom');
   end;
   Result := BuildResponse(ARequestJSON, 'after-exception');
+end;
+
+const
+  SLOW_HANDLER_SLEEP_MS = 1200;
+
+function TPipeHandlerHost.DelayEcho(const ARequestJSON: string): string;
+var
+  RequestObj: TJSONObject;
+  Action: string;
+begin
+  Action := '';
+  RequestObj := nil;
+  if TOmniIPC.TryParseObject(ARequestJSON, RequestObj) then
+  try
+    Action := TOmniIPC.GetString(RequestObj, 'action', '');
+  finally
+    RequestObj.Free;
+  end;
+
+  // action 里带 slow 就走慢路径，模拟一次真实的慢命令占住实例。
+  if Pos('slow', Action) > 0 then
+  begin
+    FSlowEntered.SetEvent;
+    Sleep(SLOW_HANDLER_SLEEP_MS);
+  end;
+
+  Result := BuildResponse(ARequestJSON, 'ok');
 end;
 
 procedure TTestNamedPipeJsonTransport.ServerRoundTripReturnsHandlerResponse;
@@ -196,6 +247,71 @@ begin
       Response.Free;
     end;
   finally
+    Server.Free;
+    Host.Free;
+  end;
+end;
+
+procedure TTestNamedPipeJsonTransport.SlowRequestDoesNotBlockConcurrentRequest;
+var
+  PipeName: string;
+  Host: TPipeHandlerHost;
+  Server: TNamedPipeJsonServer;
+  SlowThread: TThread;
+  SlowResponse: string;
+  Response: TJSONObject;
+  FastStartTick: UInt64;
+  FastElapsedMs: UInt64;
+begin
+  // 单实例管道下，慢命令会让后续请求全部卡在 ConnectNamedPipe 上；多实例后
+  // 快命令应能在慢命令仍在执行时立刻拿到响应。
+  PipeName := BuildTestPipeName('concurrent');
+  Host := TPipeHandlerHost.Create;
+  Server := TNamedPipeJsonServer.Create(PipeName, Host.DelayEcho);
+  SlowThread := nil;
+  try
+    Server.Start;
+
+    SlowThread := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          SlowResponse := TNamedPipeJsonClient.Call(PipeName,
+            TOmniIPC.BuildRequest('test.slow'), 6000);
+        except
+          SlowResponse := '';
+        end;
+      end);
+    // CreateAnonymousThread 默认 FreeOnTerminate=True，线程退出即自毁；这里由
+    // 用例自己 WaitFor 后再释放，否则 Free 会二次释放同一对象。
+    SlowThread.FreeOnTerminate := False;
+    SlowThread.Start;
+
+    Assert.AreEqual(TWaitResult.wrSignaled,
+      Host.SlowEntered.WaitFor(3000),
+      'Slow handler should be reached before the fast request is issued');
+
+    FastStartTick := GetTickCount64;
+    Response := ParseResponseOrFail(
+      TNamedPipeJsonClient.Call(PipeName, TOmniIPC.BuildRequest('test.fast'), 3000),
+      'concurrent-fast');
+    FastElapsedMs := GetTickCount64 - FastStartTick;
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'Fast request should succeed while a slow request is still running');
+      Assert.IsTrue(FastElapsedMs < SLOW_HANDLER_SLEEP_MS,
+        Format('Fast request took %dms; it should not wait for the %dms slow handler',
+          [FastElapsedMs, SLOW_HANDLER_SLEEP_MS]));
+    finally
+      Response.Free;
+    end;
+
+    SlowThread.WaitFor;
+    SlowThread.Free;
+    SlowThread := nil;
+    Assert.IsTrue(SlowResponse <> '', 'Slow request should still complete with a response');
+  finally
+    SlowThread.Free;
     Server.Free;
     Host.Free;
   end;

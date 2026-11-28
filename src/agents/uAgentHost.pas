@@ -136,6 +136,10 @@ type
     // 而不是靠赌一次真实的 Syncthing HTTP 耗时。
     FWarmupShutdownWaitMs: Cardinal;
     FStartedAt: TDateTime;
+    FAgentInstanceID: string;
+    FLocalTasksRevision: Int64;
+    FRemoteTasksRevision: Int64;
+    FCloudTasksRevision: Int64;
     // 主线程上解析一次的数据目录，随 sys.get-info 上报给 UI 做同目录校验
     FDataPath: string;
     FMachineSnapshotFailureCount: Integer;
@@ -157,9 +161,11 @@ type
     class function MachineSnapshotPayloadLooksHealthy(const AStatusPayload,
       ADevicePayload: TJSONObject): Boolean; static;
     procedure EnsureTaskManager;
-    function BuildTaskItem(ATask: TOmniTask): TJSONObject;
+    function NextTaskListVersion(ATaskType: TOmniTaskType): TOmniAgentTaskListVersion;
+    function BuildTaskItem(ATask: TOmniTask; AAllocateRevision: Boolean = False): TJSONObject;
 
-    function BuildTaskPayload(const ATasks: TArray<TOmniTask>): TJSONObject;
+    function BuildTaskPayload(ATaskType: TOmniTaskType;
+      const ATasks: TArray<TOmniTask>): TJSONObject;
     function BuildDevicePayload: TJSONObject;
     function BuildSyncthingStatusPayload: TJSONObject;
     function BuildEventPollPayload(ASinceSequence: Int64): TJSONObject;
@@ -190,7 +196,7 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
-    procedure QueueTaskManagerWarmup;
+    function QueueTaskManagerWarmup: Boolean;
     // WO-002 R2: single redaction implementation shared by IPC and snapshots.
     class function BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject; static;
     property StopRequested: Boolean read GetStopRequested;
@@ -486,6 +492,10 @@ begin
   FStopRequested := 0;
   FWarmupShutdownWaitMs := AWarmupShutdownWaitMs;
   FStartedAt := Now;
+  FAgentInstanceID := TOmniIPC.NewRequestID;
+  FLocalTasksRevision := 0;
+  FRemoteTasksRevision := 0;
+  FCloudTasksRevision := 0;
   // 主线程上取一次数据目录并存下来：IPC/快照线程里再取 DeepBase.Manager.DeepBase
   // 可能拿不到已初始化的实例（实测返回空），导致自报的 dataPath 丢失
   DataRoot := GetDeepBaseDataPath;
@@ -622,13 +632,14 @@ begin
     Result := True;
 end;
 
-procedure TAgentHost.QueueTaskManagerWarmup;
+function TAgentHost.QueueTaskManagerWarmup: Boolean;
 var
   Worker: TManagedWorker;
   WorkerRef: TManagedWorker;
   Shared: IAgentHostSharedState;
   TaskMgr: TTaskManager;
 begin
+  Result := False;
   ResetMachineSnapshotFailureBudget;
   if not Assigned(FShared) then
     Exit;
@@ -647,6 +658,7 @@ begin
       Exit;
     end;
   end;
+  Result := True;
 
   // 暖机"已请求"必须在 spawn 之前就对编排线程可见（MASTER-006 §3）：
   // 开机编排由 UI 在 warmup IPC 之后紧接着发 start-all IPC，管道服务器串行处理，
@@ -701,16 +713,20 @@ begin
           if Assigned(TaskMgr) then
             TaskMgr.WarmupSyncthing;
 
-          Shared.RequestSnapshotRefresh;
+          // 后台失败必须同时出现在事件流和快照状态里：IPC 只回报 queued，
+          // 调用方拿不到同步错误，只能靠这两条可观测通道感知。
+          Shared.AddEvent('service', 'Syncthing warmup completed', 0);
         except
           on E: Exception do
           begin
             try
               Logger.LogError('AgentWarmup', E.ClassName + ': ' + E.Message);
+              Shared.AddEvent('service', 'Syncthing warmup failed: ' + E.Message, 2);
             except
             end;
           end;
         end;
+        Shared.RequestSnapshotRefresh;
       finally
         Shared.EndWarmup;
       end;
@@ -874,6 +890,7 @@ begin
   Result.AddPair('pid', TJSONNumber.Create(GetCurrentProcessId));
   {$ENDIF}
   Result.AddPair('startedAt', DateToISO8601(FStartedAt, True));
+  Result.AddPair('agentInstanceId', FAgentInstanceID);
   Result.AddPair('commandPipe', OMNI_PIPE_AGENT_COMMAND);
   Result.AddPair('eventPipe', OMNI_PIPE_AGENT_EVENTS);
   // 上报本进程的数据目录：UI 与 Agent 若解析出不同的 data 目录，就会各读写各的
@@ -1058,9 +1075,42 @@ begin
   end;
 end;
 
-function TAgentHost.BuildTaskItem(ATask: TOmniTask): TJSONObject;
+function TAgentHost.NextTaskListVersion(ATaskType: TOmniTaskType): TOmniAgentTaskListVersion;
+begin
+  // 命令路径已持锁，TMonitor 允许同线程重入；在这里集中加锁，避免未来新增
+  // 分配点绕过 TaskManager 访问锁而破坏 Revision 的单调性。
+  AcquireTaskManagerAccess;
+  try
+    Result := Default(TOmniAgentTaskListVersion);
+    Result.AgentInstanceID := FAgentInstanceID;
+    Result.AgentStartedAt := FStartedAt;
+    case ATaskType of
+      ottLocal:
+        begin
+          Inc(FLocalTasksRevision);
+          Result.Revision := FLocalTasksRevision;
+        end;
+      ottRemote:
+        begin
+          Inc(FRemoteTasksRevision);
+          Result.Revision := FRemoteTasksRevision;
+        end;
+      ottCloud:
+        begin
+          Inc(FCloudTasksRevision);
+          Result.Revision := FCloudTasksRevision;
+        end;
+    end;
+  finally
+    ReleaseTaskManagerAccess;
+  end;
+end;
+
+function TAgentHost.BuildTaskItem(ATask: TOmniTask; AAllocateRevision: Boolean): TJSONObject;
 begin
   Result := BuildTaskItemForSnapshot(ATask);
+  if AAllocateRevision then
+    TOmniIPC.AddTaskListVersion(Result, NextTaskListVersion(ATask.TaskType));
 end;
 
 class function TAgentHost.BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject;
@@ -1141,22 +1191,29 @@ begin
   end;
 end;
 
-function TAgentHost.BuildTaskPayload(const ATasks: TArray<TOmniTask>): TJSONObject;
+function TAgentHost.BuildTaskPayload(ATaskType: TOmniTaskType;
+  const ATasks: TArray<TOmniTask>): TJSONObject;
 var
   Root: TJSONObject;
   Items: TJSONArray;
   Task: TOmniTask;
 begin
   Root := TJSONObject.Create;
-  Items := TJSONArray.Create;
-  Root.AddPair('items', Items);
+  try
+    TOmniIPC.AddTaskListVersion(Root, NextTaskListVersion(ATaskType));
+    Items := TJSONArray.Create;
+    Root.AddPair('items', Items);
 
-  for Task in ATasks do
-    if Assigned(Task) then
-      Items.AddElement(BuildTaskItem(Task));
+    for Task in ATasks do
+      if Assigned(Task) then
+        Items.AddElement(BuildTaskItem(Task, False));
 
-  Root.AddPair('count', TJSONNumber.Create(Items.Count));
-  Result := Root;
+    Root.AddPair('count', TJSONNumber.Create(Items.Count));
+    Result := Root;
+  except
+    Root.Free;
+    raise;
+  end;
 end;
 
 function TAgentHost.BuildDevicePayload: TJSONObject;
@@ -1256,8 +1313,10 @@ begin
     if not Assigned(TaskManager) then
       Exit;
 
-    WriteSnapshotPayload(askLocalTasks, BuildTaskPayload(TaskManager.GetLocalTasks));
-    WriteSnapshotPayload(askCloudTasks, BuildTaskPayload(TaskManager.GetCloudTasks));
+    WriteSnapshotPayload(askLocalTasks,
+      BuildTaskPayload(ottLocal, TaskManager.GetLocalTasks));
+    WriteSnapshotPayload(askCloudTasks,
+      BuildTaskPayload(ottCloud, TaskManager.GetCloudTasks));
     if AIncludeHeavy then
     begin
       if CanAutoRefreshMachineSnapshots then
@@ -1292,7 +1351,8 @@ begin
           DevicePayload.Free;
         end;
       end;
-      WriteSnapshotPayload(askRemoteTasks, BuildTaskPayload(TaskManager.GetRemoteTasksSnapshot));
+      WriteSnapshotPayload(askRemoteTasks,
+        BuildTaskPayload(ottRemote, TaskManager.GetRemoteTasksSnapshot));
     end;
   finally
     ReleaseTaskManagerAccess;
@@ -1476,6 +1536,7 @@ var
   Device: TSTDevice;
   TaskID: string;
   TaskType: TOmniTaskType;
+  Queued: Boolean;
 begin
   HasTaskManagerAccess := False;
   RequestObj := nil;
@@ -1548,7 +1609,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_LOCAL) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(TaskManager.GetLocalTasks);
+      Payload := BuildTaskPayload(ottLocal, TaskManager.GetLocalTasks);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1559,7 +1620,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_REMOTE) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(TaskManager.GetRemoteTasksSnapshot);
+      Payload := BuildTaskPayload(ottRemote, TaskManager.GetRemoteTasksSnapshot);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1570,7 +1631,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_CLOUD) then
     begin
       EnsureTaskManager;
-      Payload := BuildTaskPayload(TaskManager.GetCloudTasks);
+      Payload := BuildTaskPayload(ottCloud, TaskManager.GetCloudTasks);
       try
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
       finally
@@ -1586,7 +1647,7 @@ begin
       Task := TaskManager.AddLocalTask(LocalTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create local task'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         // 立即补写快照：否则 UI 侧后台刷新读到的是最多 1 秒前的旧快照，
         // 新建的任务会被旧快照整体覆盖而闪断（D2 的缓存回写竞态）。
@@ -1608,7 +1669,7 @@ begin
       Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated local task not found'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
@@ -1625,7 +1686,7 @@ begin
       Task := TaskManager.AddRemoteTask(RemoteTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create remote task'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
@@ -1645,7 +1706,7 @@ begin
       Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated remote task not found'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
@@ -1662,7 +1723,7 @@ begin
       Task := TaskManager.AddCloudTask(CloudTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create cloud task'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
@@ -1688,7 +1749,7 @@ begin
       Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Updated cloud task not found'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
@@ -1714,7 +1775,7 @@ begin
       Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after start'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         if Task.Status <> otsRunning then
@@ -1743,7 +1804,7 @@ begin
       Task := TaskManager.GetTaskByID(TaskID);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Task not found after stop'));
-      Payload := BuildTaskItem(Task);
+      Payload := BuildTaskItem(Task, True);
       try
         RequestSnapshotRefresh;
         if Task.Status = otsRunning then
@@ -1783,8 +1844,16 @@ begin
           if not TaskManager.DeleteCloudTask(TaskID) then
             Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to delete cloud task'));
       end;
-      RequestSnapshotRefresh;
-      Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
+      Payload := TJSONObject.Create;
+      try
+        Payload.AddPair('taskId', TaskID);
+        Payload.AddPair('taskType', TaskTypeToString(TaskType));
+        TOmniIPC.AddTaskListVersion(Payload, NextTaskListVersion(TaskType));
+        RequestSnapshotRefresh;
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
     end;
 
     if SameText(Action, OMNI_IPC_ACTION_DEVICE_LIST) then
@@ -1841,8 +1910,17 @@ begin
 
     if SameText(Action, OMNI_IPC_ACTION_SYNCTHING_WARMUP) then
     begin
-      QueueTaskManagerWarmup;
-      Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
+      Queued := QueueTaskManagerWarmup;
+      Payload := TJSONObject.Create;
+      try
+        if Queued then
+          Payload.AddPair('status', TJSONString.Create('queued'))
+        else
+          Payload.AddPair('status', TJSONString.Create('coalesced'));
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
     end;
 
     if SameText(Action, OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER) then
@@ -1854,7 +1932,13 @@ begin
       // 与其它任务类 action 保持同一惯例：立刻补写快照，编排进度不必等自然刷新
       // （MASTER-006 §4.3）。
       RequestSnapshotRefresh;
-      Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
+      Payload := TJSONObject.Create;
+      try
+        Payload.AddPair('status', TJSONString.Create('queued'));
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
     end;
 
     Result := TOmniIPC.BuildResponse(RequestID, False, nil, 'Unsupported action: ' + Action);

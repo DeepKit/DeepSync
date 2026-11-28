@@ -15,7 +15,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes, System.Rtti,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls, FMX.Objects,
   FMX.Layouts, FMX.Controls.Presentation, FMX.Memo, FMX.TabControl,
-  uAppTheme, uRemoteSyncCommand;
+  uAppTheme, DeepBase.FMX.HB.Controls, uRemoteSyncCommand, DeepBase.FMX.HB.Dialogs;
 
 type
   TImportRemoteSyncWizardForm = class(TForm)
@@ -110,7 +110,7 @@ end;
 
 procedure TImportRemoteSyncWizardForm.BuildUI;
 var
-  ButtonBar: TLayout;
+  ButtonBar: THbFlexPanel;
   ContentLayout: TLayout;
 begin
   FRoot := TLayout.Create(Self);
@@ -166,39 +166,34 @@ begin
   FSubtitleLabel.StyledSettings := [];
   FSubtitleLabel.WordWrap := True;
 
-  ButtonBar := TLayout.Create(Self);
+  ButtonBar := THbFlexPanel.Create(Self);
   ButtonBar.Parent := FPanel;
   ButtonBar.Align := TAlignLayout.Bottom;
   ButtonBar.Height := 58;
   ButtonBar.Stored := False;
+  THbFlexPanel(ButtonBar).Direction := fdHorizontal;
+  THbFlexPanel(ButtonBar).Wrap := False;
+  THbFlexPanel(ButtonBar).ContentPadding := 10;
+  THbFlexPanel(ButtonBar).Gap := 8;
 
   FCancelButton := TButton.Create(Self);
   FCancelButton.Parent := ButtonBar;
-  FCancelButton.Align := TAlignLayout.Left;
   FCancelButton.Width := 96;
   FCancelButton.Height := 36;
-  FCancelButton.Margins.Left := 24;
-  FCancelButton.Margins.Top := 10;
   FCancelButton.Stored := False;
   FCancelButton.OnClick := HandleCancelClick;
 
   FNextButton := TButton.Create(Self);
   FNextButton.Parent := ButtonBar;
-  FNextButton.Align := TAlignLayout.Right;
   FNextButton.Width := 118;
   FNextButton.Height := 36;
-  FNextButton.Margins.Right := 24;
-  FNextButton.Margins.Top := 10;
   FNextButton.Stored := False;
   FNextButton.OnClick := HandleNextClick;
 
   FBackButton := TButton.Create(Self);
   FBackButton.Parent := ButtonBar;
-  FBackButton.Align := TAlignLayout.Right;
   FBackButton.Width := 92;
   FBackButton.Height := 36;
-  FBackButton.Margins.Right := 8;
-  FBackButton.Margins.Top := 10;
   FBackButton.Stored := False;
   FBackButton.OnClick := HandleBackClick;
 
@@ -410,15 +405,15 @@ begin
   RawText := Trim(FCommandMemo.Lines.Text);
   if RawText = '' then
   begin
-    ShowMessage(Tr('RemoteCommand.ClipboardEmpty',
-      'Clipboard does not contain a sync command'));
+    THbDialog.ShowInfo(Tr('RemoteCommand.ImportWizardTitle', 'Import Remote Sync'),
+      Tr('RemoteCommand.ClipboardEmpty', 'Clipboard does not contain a sync command'));
     Exit(False);
   end;
 
   Result := TRemoteSyncCommand.TryParseFromText(RawText, ACommand);
   if not Result then
-    ShowMessage(Tr('RemoteCommand.InvalidCommand',
-      'Invalid or incomplete sync command'));
+    THbDialog.ShowInfo(Tr('RemoteCommand.ImportWizardTitle', 'Import Remote Sync'),
+      Tr('RemoteCommand.InvalidCommand', 'Invalid or incomplete sync command'));
 end;
 
 class function TImportRemoteSyncWizardForm.ShortDeviceID(const ADeviceID: string): string;
@@ -449,8 +444,9 @@ begin
   if TryReadClipboardText(ClipboardText) then
     FCommandMemo.Lines.Text := ClipboardText
   else
-    ShowMessage(Tr('RemoteCommand.ClipboardNotSupported',
-      'Clipboard is not available on this platform'));
+    THbDialog.ShowInfo(Tr('RemoteCommand.ImportWizardTitle', 'Import Remote Sync'),
+      Tr('RemoteCommand.ClipboardNotSupported',
+        'Clipboard is not available on this platform'));
 end;
 
 procedure TImportRemoteSyncWizardForm.HandleBackClick(Sender: TObject);

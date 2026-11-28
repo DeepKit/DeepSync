@@ -108,7 +108,7 @@ begin
   Self.Position := TFormPosition.ScreenCenter;
   Self.BorderStyle := TFmxFormBorderStyle.None;
   Self.Fill.Kind := TBrushKind.Solid;
-  Self.Fill.Color := $00000000;
+  Self.Fill.Color := TAppTheme.Transparent;
   Self.Transparency := True;
   
   FTaskID := -1;
@@ -376,7 +376,7 @@ end;
 
 procedure TSyncHistoryForm.ApplyTheme;
 begin
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   RectPanel.Fill.Color := TAppTheme.BgCard;
   RectPanel.XRadius := TAppTheme.CardRadius;

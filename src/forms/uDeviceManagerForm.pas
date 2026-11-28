@@ -11,7 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects, FMX.Memo,
-  uAppTheme, uSyncthingModels;
+  uAppTheme, uSyncthingModels, DeepBase.FMX.HB.Dialogs;
 
 type
   TDeviceManagerForm = class(TForm)
@@ -260,7 +260,7 @@ end;
 procedure TDeviceManagerForm.ApplyTheme;
 begin
   // 背景遮罩
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
@@ -270,6 +270,7 @@ begin
   ShadowEffect.Distance := 4;
   ShadowEffect.Softness := 0.4;
   ShadowEffect.Opacity := 0.15;
+  ShadowEffect.ShadowColor := TAppTheme.Shadow;
   
   // 标题
   LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
@@ -296,13 +297,13 @@ begin
   LblBtnPaste.TextSettings.FontColor := TAppTheme.TextSecondary;
   
   // 添加按钮
-  BtnAdd.Fill.Color := $FF4CAF50;  // Green
+  BtnAdd.Fill.Color := TAppTheme.Success;
   BtnAdd.XRadius := TAppTheme.ButtonRadius;
   BtnAdd.YRadius := TAppTheme.ButtonRadius;
   LblBtnAdd.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   
   // 删除按钮
-  BtnRemove.Fill.Color := $FFF44336;  // Red
+  BtnRemove.Fill.Color := TAppTheme.Error;
   BtnRemove.XRadius := TAppTheme.ButtonRadius;
   BtnRemove.YRadius := TAppTheme.ButtonRadius;
   LblBtnRemove.TextSettings.FontColor := TAppTheme.TextOnPrimary;
@@ -407,7 +408,7 @@ begin
     // 显示格式错误
     FRectPreview.Visible := True;
     FLblPreviewTitle.Text := Tr('DeviceManager.PreviewInvalidID', 'Invalid Device ID');
-    FLblPreviewTitle.TextSettings.FontColor := $FFFF6B6B;  // 红色
+    FLblPreviewTitle.TextSettings.FontColor := TAppTheme.Error;
     FLblPreviewID.Text := Tr('DeviceManager.PreviewIDFormat',
       'Device ID must contain 56 characters (excluding hyphens).');
     FLblPreviewName.Text := '';
@@ -533,14 +534,16 @@ begin
   
   if DevID = '' then
   begin
-    ShowMessage(Tr('DeviceManager.ErrorEnterDeviceID', 'Please enter a device ID'));
+    THbDialog.ShowInfo(Tr('DeviceManager.Title', 'Manage Devices'),
+      Tr('DeviceManager.ErrorEnterDeviceID', 'Please enter a device ID'));
     EditDeviceID.SetFocus;
     Exit;
   end;
   
   if not ValidateDeviceID(DevID) then
   begin
-    ShowMessage(Tr('DeviceManager.ErrorInvalidDeviceID', 'Invalid device ID format'));
+    THbDialog.ShowInfo(Tr('DeviceManager.Title', 'Manage Devices'),
+      Tr('DeviceManager.ErrorInvalidDeviceID', 'Invalid device ID format'));
     EditDeviceID.SetFocus;
     Exit;
   end;

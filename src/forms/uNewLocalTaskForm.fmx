@@ -42,7 +42,7 @@
           Direction = 45.000000000000000000
           Softness = 0.400000005960464500
           Opacity = 0.150000005960464480
-          ShadowColor = xFF000000
+          
         end
         object LblTitle: TLabel
           Align = Top

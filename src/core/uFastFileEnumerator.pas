@@ -18,13 +18,9 @@ type
     class procedure EnumerateAll(const APath: string; ARecursive: Boolean;
       out Files, Dirs: TArray<string>);
       
-    /// <summary>迭代枚举文件（支持回调，可中断）</summary>
+    /// <summary>迭代枚举文件；回调返回 False 即中断</summary>
     class procedure EnumerateFiles(const APath: string; ARecursive: Boolean;
-      const ACallback: TProc<string, Boolean{var Continue}>); overload;
-      
-    /// <summary>迭代枚举文件（支持函数回调）</summary>
-    class procedure EnumerateFiles(const APath: string; ARecursive: Boolean;
-      const ACallback: TFunc<string, Boolean>); overload;
+      const ACallback: TFunc<string, Boolean>);
   end;
 
 implementation
@@ -112,64 +108,6 @@ begin
   finally
     FileList.Free;
     DirList.Free;
-    PendingDirs.Free;
-  end;
-end;
-
-class procedure TFastFileEnumerator.EnumerateFiles(const APath: string; ARecursive: Boolean;
-  const ACallback: TProc<string, Boolean>);
-var
-  PendingDirs: TList<string>;
-  SearchRec: TSearchRec;
-  CurrentDir: string;
-  FullPath: string;
-  SearchPath: string;
-  Continue: Boolean;
-begin
-  PendingDirs := TList<string>.Create;
-  try
-    Continue := True;
-    PendingDirs.Add(APath);
-    
-    while (PendingDirs.Count > 0) and Continue do
-    begin
-      CurrentDir := PendingDirs[0];
-      PendingDirs.Delete(0);
-      
-      if (CurrentDir <> '') and not CurrentDir.EndsWith('\') then
-        SearchPath := CurrentDir + '\*'
-      else
-        SearchPath := CurrentDir + '*';
-      
-      if FindFirst(SearchPath, faAnyFile, SearchRec) = 0 then
-      begin
-        try
-          repeat
-            if (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
-            begin
-              if CurrentDir.EndsWith('\') then
-                FullPath := CurrentDir + SearchRec.Name
-              else
-                FullPath := CurrentDir + '\' + SearchRec.Name;
-              
-              if (SearchRec.Attr and faDirectory) <> 0 then
-              begin
-                if ARecursive then
-                  PendingDirs.Add(FullPath);
-              end
-              else
-              begin
-                ACallback(FullPath, Continue);
-                if not Continue then Break;
-              end;
-            end;
-          until FindNext(SearchRec) <> 0;
-        finally
-          System.SysUtils.FindClose(SearchRec);
-        end;
-      end;
-    end;
-  finally
     PendingDirs.Free;
   end;
 end;

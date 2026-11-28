@@ -8,7 +8,7 @@ uses
   uTaskManager, uNewLocalTaskForm, uTaskContracts, uLogger,
   uAgentHost, uAgentSnapshotStore, uCloudStorageFactory,
   uCloudStorageInterface, uStoragePaths, DeepBase.Manager, DeepBase.Config,
-  DeepBase.ManagedWorker, uAgentSupervisor, uS3Client;
+  DeepBase.ManagedWorker, uAgentSupervisor, uS3Client, FireDAC.Comp.Client;
 
 type
   [TestFixture]
@@ -49,6 +49,8 @@ type
     procedure Test_BuildTaskItem_StripsSecretsAndAddsFlags;
     [Test]
     procedure Test_SnapshotDatabase_HasNoPlaintextSecret;
+    [Test]
+    procedure Test_SnapshotStore_ReusesWriteConnection;
     [Test]
     procedure Test_CloudPayloadJSON_StoresReferencesOnly;
     [Test]
@@ -586,6 +588,7 @@ end;
 procedure TTestSecretHygiene.Test_SnapshotDatabase_HasNoPlaintextSecret;
 var
   DataRoot: string;
+  DBPath: string;
   Store: TAgentSnapshotStore;
   Task: TOmniTask;
   Item: TJSONObject;
@@ -597,19 +600,26 @@ begin
   DataRoot := TPath.Combine(TPath.GetTempPath, 'SnapshotSecrets_' +
     TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(DataRoot);
-  Store := TAgentSnapshotStore.Create(DataRoot);
-  Task := MakeCloudTaskWithSecrets;
-  Item := TAgentHost.BuildTaskItemForSnapshot(Task);
-  Payload := TJSONObject.Create;
+  Store := nil;
+  Task := nil;
+  Payload := nil;
   try
+    Store := TAgentSnapshotStore.Create(DataRoot);
+    Task := MakeCloudTaskWithSecrets;
+    Item := TAgentHost.BuildTaskItemForSnapshot(Task);
+    Payload := TJSONObject.Create;
     Items := TJSONArray.Create;
     Items.AddElement(Item);
     Payload.AddPair('items', Items);
     Assert.IsTrue(Store.WriteSnapshot(askCloudTasks, Payload),
       'Cloud task snapshot should be written');
-    Assert.IsTrue(TFile.Exists(Store.GetDatabasePath),
+    DBPath := Store.GetDatabasePath;
+    Assert.IsTrue(TFile.Exists(DBPath),
       'Snapshot database file should exist');
-    Bytes := TFile.ReadAllBytes(Store.GetDatabasePath);
+    // 持久写连接会一直持有 db 句柄；先释放让 FireDAC checkpoint 并关闭文件，
+    // 再读字节，避免与 WAL 连接争抢同一个文件。
+    FreeAndNil(Store);
+    Bytes := TFile.ReadAllBytes(DBPath);
     Assert.IsFalse(ContainsUtf8Bytes(Bytes, TEST_SECRET),
       'agent_snapshot.db must not contain the plaintext S3 secret');
     Assert.IsFalse(ContainsUtf8Bytes(Bytes, 'access-token-plaintext'),
@@ -1154,6 +1164,38 @@ begin
     ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
     TDirectory.Delete(DataRoot, True);
     ConfigureQuietLogger;
+  end;
+end;
+
+
+procedure TTestSecretHygiene.Test_SnapshotStore_ReusesWriteConnection;
+var
+  DataRoot: string;
+  Store: TAgentSnapshotStore;
+  Payload: TJSONObject;
+  FirstConn, SecondConn: TFDConnection;
+begin
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'SnapshotConn_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  Store := TAgentSnapshotStore.Create(DataRoot);
+  Payload := TJSONObject.Create;
+  try
+    Payload.AddPair('kind', TJSONString.Create('probe'));
+    FirstConn := Store.GetWriteConnection;
+    Assert.IsNotNull(FirstConn, 'Write connection should be created lazily');
+    Assert.IsTrue(Store.WriteSnapshot(askLocalTasks, Payload),
+      'First snapshot write should succeed');
+    SecondConn := Store.GetWriteConnection;
+    Assert.AreSame(FirstConn, SecondConn,
+      'Snapshot writes must reuse the persistent write connection');
+    Assert.IsTrue(Store.WriteSnapshot(askRemoteTasks, Payload),
+      'Second snapshot write should succeed on the reused connection');
+  finally
+    Payload.Free;
+    Store.Free;
+    TDirectory.Delete(DataRoot, True);
   end;
 end;
 

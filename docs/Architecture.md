@@ -1,566 +1,77 @@
-﻿# DeepSync Architecture Design
+﻿# DeepSync Architecture（v2.0 GA 基线）
 
-**Version**: v1.1.0-rc.2  
-**Last Updated**: 2025-12-28
+> 本文只保留架构索引与唯一事实：进程边界、数据边界、通信边界。实现细节直接指向源码，不在本文复述。
 
----
+## 1. 进程边界
 
-## Overview
+DeepSync 是两个 Windows 进程协作的单一产品，构建入口是 [`build_all.bat`](../build_all.bat)，同时产出 `bin\DeepSync.exe` 与 `bin\DeepSync.Agent.exe`。
 
-DeepSync is a cross-device synchronization application built with Delphi FMX, designed for file transfer, text sharing, and screen sharing between devices. The architecture follows a layered design with clear separation of concerns.
+- UI 进程（`DeepSync.exe`）：FMX 界面、交互与快照展示；**不直接启动/停止 Syncthing**。
+- Agent 进程（`DeepSync.Agent.exe`）：任务编排、Syncthing 启动/预热、同步历史与快照写入；拥有高权限长生命周期资源。
+- 边界规则：UI 通过 IPC 请求 Agent 执行；触发动作后 UI 不阻塞等待，后台结果经 `IAsyncLifetime` 生命周期闸门回投 UI。
 
----
+实现索引：
 
-## System Architecture
+| 主题 | 源码 |
+|---|---|
+| UI 入口与窗口 | `src/forms/uMainForm.pas`、`src/forms/uSettingsForm.pas` |
+| Agent 入口 | `DeepSync.Agent.dpr`、`src/agents/uAgentHost.pas` |
+| UI 侧 IPC 客户端 | `src/core/uAgentSupervisor.pas` |
+| UI 异步生命周期闸门 | `src/core/uAsyncLifetime.pas` |
+| Syncthing 进程管理 | `src/core/uSyncthingProcess.pas`、`src/core/uSyncthingAPI.pas` |
 
-```
-┌─────────────────────────────────────────────────────────────────�?
-�?                       UI Layer (FMX + Skia)                    �?
-�? ┌─────────────�?┌────────────────�?┌───────────────────�?      �?
-�? �?MainForm    �?�?TFrame         �?�?TFrameOverlayBase �?      �?
-�? �?            �?�?DeviceCard     �?�?(Dialog/Settings) �?      �?
-�? └─────────────�?└────────────────�?└───────────────────�?      �?
-�?                 ┌────────────────�?┌───────────────────�?      �?
-�?                 �?TFrame         �?�?TFrameSyncFolder  �?      �?
-�?                 �?QuickTransmit  �?�?Manager           �?      �?
-�?                 └────────────────�?└───────────────────�?      �?
-└─────────────────────────────────────────────────────────────────�?
-                              �?
-                              �?
-┌─────────────────────────────────────────────────────────────────�?
-�?                    Manager Layer                                �?
-�? ┌─────────────────�?┌─────────────────�?┌──────────────────�?  �?
-�? �?QuickShare      �?�?ScreenShare     �?�?Connection       �?  �?
-�? �?Manager         �?�?Manager         �?�?Manager          �?  �?
-�? └─────────────────�?└─────────────────�?└──────────────────�?  �?
-└─────────────────────────────────────────────────────────────────�?
-                              �?
-                              �?
-┌─────────────────────────────────────────────────────────────────�?
-�?                      Core Layer                                 �?
-�? ┌─────────────�?┌─────────────�?┌─────────────�?┌───────────�? �?
-�? �?Transfer    �?�?Parallel    �?�?Screen      �?�?Thumbnail �? �?
-�? �?Protocol    �?�?Transfer    �?�?Capture     �?�?Generator �? �?
-�? └─────────────�?└─────────────�?└─────────────�?└───────────�? �?
-�? ┌─────────────�?┌─────────────�?┌─────────────�?               �?
-�? �?Adaptive    �?�?TCP         �?�?Cursor      �?               �?
-�? �?Encoder     �?�?Transfer    �?�?Overlay     �?               �?
-�? └─────────────�?└─────────────�?└─────────────�?               �?
-└─────────────────────────────────────────────────────────────────�?
-                              �?
-                              �?
-┌─────────────────────────────────────────────────────────────────�?
-�?                    Infrastructure Layer                         �?
-�? ┌─────────────────�?┌─────────────────�?┌──────────────────�?  �?
-�? �?Syncthing API   �?�?Indy TCP        �?�?Windows API      �?  �?
-�? �?                �?�?Components      �?�?(GDI/DirectX)    �?  �?
-�? └─────────────────�?└─────────────────�?└──────────────────�?  �?
-└─────────────────────────────────────────────────────────────────�?
-```
+## 2. 数据边界
 
----
+数据分两库，UI 不直接打开 Agent 的库：
 
-## Module Structure
+| 库 | 默认文件 | Owner | 用途 | 实现 |
+|---|---|---|---|---|
+| DB1 | `SyncLocal.db` | UI 进程 | 本地配置、任务定义、同步历史 | `src/core/uSyncDatabase.pas` |
+| DB2 | `agent_snapshot.db` | Agent 进程 | 任务/设备/云任务/冲突的只读快照 | `src/core/uAgentSnapshotStore.pas` |
 
-### Directory Layout
+约束：
 
-All source files use a flat layout with `u` prefix. Classification is by directory, not subdirectories.
+- UI 侧仅读 DB2 快照，写请求走 IPC；Agent 侧写 DB2 时用持久写连接 + `FWriteLock`，锁错误识别 `locked`/`busy` 并重试。
+- DB1 配置与任务数据由 `uSyncDatabase` 统一维护；UI 层不得内联 SQL。
+- 历史兼容：`TCloudStorageType` 的 6 个枚举值保留为只读契约，实际可用后端由工厂注册决定。
 
-```
-DeepSync/
-├── src/
-�?  ├── core/           # All core logic (flat, prefix-based classification)
-�?  �?  ├── uQuickShare*.pas      # Quick Share (Manager, Crypto)
-�?  �?  ├── uScreenShare*.pas     # Screen Share (Protocol, Server, Client)
-�?  �?  ├── uScreenCapture.pas    # Screen capture & delta encoding
-�?  �?  ├── uAdaptiveEncoder.pas  # Adaptive quality encoder
-�?  �?  ├── uTransferProtocol.pas # TCP transfer protocol (OSFT)
-�?  �?  ├── uTCPTransfer.pas      # TCP transfer implementation
-�?  �?  ├── uParallelTransfer.pas # Multi-threaded parallel download
-�?  �?  ├── uConnectionManager.pas# Device connection management
-�?  �?  ├── uTaskManager.pas      # Sync task management
-�?  �?  ├── uConflictManager.pas  # Sync conflict detection & resolution
-�?  �?  ├── uS3Client.pas         # S3-compatible cloud storage
-�?  �?  ├── uOneDriveClient.pas   # OneDrive API client
-�?  �?  ├── uBaiduPanClient.pas   # BaiduPan API client
-�?  �?  ├── uAliyunDriveClient.pas# AliyunDrive API client
-�?  �?  ├── uCloudStorageInterface.pas  # Unified ICloudStorage
-�?  �?  ├── uSyncthingAPI.pas     # Syncthing REST API
-�?  �?  ├── uNetworkResilience.pas# Retry + circuit breaker
-�?  �?  ├── uHealthCheck.pas      # System health monitoring
-�?  �?  ├── uGlobalHotkeys.pas    # Global hotkey registration
-�?  �?  ├── uAppTheme.pas         # Light/Dark/System theme
-�?  �?  ├── uLanguageImporter.pas # i18n import to DeepBase
-�?  �?  ├── uThumbnailGenerator.pas
-�?  �?  ├── uAtomicWrite.pas      # Atomic file write
-�?  �?  ├── uSingleInstance.pas   # Single instance enforcement
-�?  �?  └── ...                   # ~39 units total
-�?  ├── forms/          # UI forms (uMainForm - single window strategy)
-�?  └── frames/         # Reusable FMX+Skia frames (uFrameDeviceCard, uFrameOverlayBase, uFrameQuickTransmit)
-├── docs/               # Documentation
-├── tests/              # DUnitX unit tests
-└── langs/              # i18n language files (.ini, auto-imported to DeepBase)
-```
+## 3. 通信边界
 
----
+UI 与 Agent 走命名管道 JSON IPC，单元是 `src/core/uNamedPipeJsonTransport.pas` 与 `src/core/uOmniIPC.pas`。
 
-## Core Components
+- 4 实例并发管道池：请求 ID 路由，连接超时与响应超时分别计时。
+- 控制面动作：warmup、task start-all-in-order、task 写操作、history/conflict 查询（后者属于 M2 规划）。
+- 结果面：返回 JSON payload；队列化动作返回 `queued`/`coalesced`，不把后台执行结果伪装为同步完成。
+- 进程级单实例互斥体按数据目录哈希派生，见 `src/core/uStoragePaths.pas` 与 `DeepSync.Agent.dpr`。
 
-### 1. Quick Share System
+## 4. Revision 快照
 
-```
-┌────────────────────────────────────────────────────────────�?
-�?                 TQuickShareManager                         �?
-├────────────────────────────────────────────────────────────�?
-�?Responsibilities:                                           �?
-�?- File/text queuing and priority management                 �?
-�?- Background file monitoring                                �?
-�?- HiDeepDeepDeepDeepDeepStory management                                        �?
-�?- Transfer coordination                                     �?
-├────────────────────────────────────────────────────────────�?
-�?Key Components:                                             �?
-�?- FReceivedItems: TObjectList<TQuickShareItem>             �?
-�?- FSentItems: TObjectList<TQuickShareItem>                 �?
-�?- FPriorityQueue: TObjectList<TQuickShareItem>             �?
-�?- FWatchThread: TThread (directory monitoring)              �?
-�?- FQueueThread: TThread (queue processing)                  �?
-└────────────────────────────────────────────────────────────�?
-```
+Revision 是对 UI 展示层暴露的单调版本标识：
 
-**Data Flow:**
-```
-User Action �?Manager �?Priority Queue �?Transfer Thread �?Syncthing Folder
-                                    �?
-                              Status Update �?UI Callback
-```
+- Agent 每次成功写入 DB2 快照后更新 Revision；UI 按 Revision 刷新任务视图。
+- 三类任务（local/cloud/remote）的变更各自推进 Revision，避免某一个任务类型更新后 UI 不刷新。
+- 实现位置：`src/core/uAgentSnapshotStore.pas`、`src/agents/uAgentHost.pas`、`src/core/uTaskManager.pas`。
 
-### 2. Screen Share System
+## 5. 同步引擎与共享状态
 
-```
-┌────────────────────────────────────────────────────────────�?
-�?               Screen Share Architecture                    �?
-├────────────────────────────────────────────────────────────�?
-�?                                                            �?
-�? ┌──────────────�?   ┌──────────────�?   ┌──────────────�? �?
-�? �?TScreenCapture│───▶│TAdaptiveEncoder│───▶│ TScreenShare �? �?
-�? �?             �?   �?             �?   �?Server       �? �?
-�? └──────────────�?   └──────────────�?   └──────────────�? �?
-�?        �?                  �?                  �?         �?
-�?        �?                  �?                  �?         �?
-�?        �?                  �?           ┌──────────────�? �?
-�?        �?                  �?           �? TCP/WebRTC  �? �?
-�?        �?                  �?           �? Transport   �? �?
-�?        �?                  �?           └──────────────�? �?
-�?        �?                  �?                  �?         �?
-�?        �?                  �?                  �?         �?
-�? ┌──────────────�?   ┌──────────────�?   ┌──────────────�? �?
-�? │TCursorOverlay�?   �?  Quality    �?   �?TScreenShare �? �?
-�? �?             �?   �?  Feedback   �?   �?Client       �? �?
-�? └──────────────�?   └──────────────�?   └──────────────�? �?
-└────────────────────────────────────────────────────────────�?
-```
+- 同步任务：`src/core/uSyncEngine.pas`，含防抖、顺序/并行复制、失败重试与延迟删除。
+- 任务编排：`src/core/uTaskManager.pas`，共享字典统一由锁保护；Syncthing 事件处理在 `FBulkTaskOpLock` 下遍历/更新 `FRemoteTasks`。
+- 文件监控：`src/core/uFileSystemWatcher.pas`，旧监控线程超时滞留时不覆盖线程句柄。
+- UI 状态绑定：`src/forms/uFormStateBinder.pas`，绑定对象由 Owner 窗体托管释放。
 
-**Protocol Stack:**
-```
-Application Layer: DeepSync Screen Share Protocol (OSSP)
-                       �?
-Transport Layer:   TCP Direct / WebRTC / Syncthing Relay
-                       �?
-Network Layer:     IPv4 / IPv6
-```
+## 6. 视觉层
 
-### 3. Transfer Protocol
+- 主题令牌：`src/core/uAppTheme.pas`，统一使用 `DeepBase.HB.Core` / `DeepBase.HB.Palettes`，不为 UI 写死颜色。
+- 对话框 / 摘要条 / 弹性布局：使用 DeepBase FMX HB 控件（`DeepBase.FMX.HB.Dialogs`、`DeepBase.FMX.HB.Controls`）。
+- 历史约束：7 个纯数据 HB 空壳单元（`Dock`/`PageControl`/`NavTree`/`Tray`/`Grid`/`Waterfall`/`AI`）以及缺失的 `Inputs` 不在本产品使用范围内。
 
-```
-┌────────────────────────────────────────────────────────────�?
-�?             Transfer Protocol Stack                        �?
-├────────────────────────────────────────────────────────────�?
-�?                                                            �?
-�? ┌─────────────────────────────────────────────────────�?  �?
-�? �?        Application Protocol (OSFT)                  �?  �?
-�? �? ┌─────────�?┌─────────�?┌─────────�?┌──────────�?  �?  �?
-�? �? │Handshake�?│FileHeader�?│FileChunk�?�?Control  �?  �?  �?
-�? �? └─────────�?└─────────�?└─────────�?└──────────�?  �?  �?
-�? └─────────────────────────────────────────────────────�?  �?
-�?                         �?                                 �?
-�? ┌─────────────────────────────────────────────────────�?  �?
-�? �?             Packet Layer                            �?  �?
-�? �? ┌────────────────────────────────────────────�?    �?  �?
-�? �? �?Magic �?Ver �?Type �?Flags �?Size �?CRC32 �?    �?  �?
-�? �? └────────────────────────────────────────────�?    �?  �?
-�? └─────────────────────────────────────────────────────�?  �?
-�?                         �?                                 �?
-�? ┌─────────────────────────────────────────────────────�?  �?
-�? �?             Transport Layer                         �?  �?
-�? �?        TCP Socket (Indy TIdTCPClient)               �?  �?
-�? └─────────────────────────────────────────────────────�?  �?
-└────────────────────────────────────────────────────────────�?
-```
+## 7. 文档索引
 
-**Packet Structure:**
-```
-+--------+------+------+-------+--------+----------+---------+
-| Magic  | Ver  | Type | Flags |  Size  | Checksum | Payload |
-| 4 bytes| 1 byte|1 byte|2 bytes|4 bytes | 4 bytes  | N bytes |
-+--------+------+------+-------+--------+----------+---------+
-```
-
-### 4. Connection Management
-
-```
-┌────────────────────────────────────────────────────────────�?
-�?             TConnectionManager                             �?
-├────────────────────────────────────────────────────────────�?
-�?                                                            �?
-�? Device Discovery                                           �?
-�? ┌────────────────────────────────────────────────────�?   �?
-�? �?Syncthing Discovery ────�?Device Registry          �?   �?
-�? └────────────────────────────────────────────────────�?   �?
-�?                         �?                                 �?
-�? Connection Strategy                                        �?
-�? ┌────────────────────────────────────────────────────�?   �?
-�? �?1. Try TCP Direct (same LAN)                        �?   �?
-�? �?   ├─ Success �?ctTCPDirect                         �?   �?
-�? �?   └─ Fail �?Try WebRTC                             �?   �?
-�? �?2. Try WebRTC Relay                                 �?   �?
-�? �?   ├─ Success �?ctWebRTC                            �?   �?
-�? �?   └─ Fail �?Use Syncthing                          �?   �?
-�? �?3. Fallback to Syncthing Relay                      �?   �?
-�? �?   └─ ctSyncthing                                   �?   �?
-�? └────────────────────────────────────────────────────�?   �?
-�?                                                            �?
-�? Connection Pool                                            �?
-�? ┌────────────────────────────────────────────────────�?   �?
-�? �?FDevices: TDictionary<DeviceID, TDeviceInfo>       �?   �?
-�? �?FConnections: TDictionary<DeviceID, TConnectionType>�?  �?
-�? └────────────────────────────────────────────────────�?   �?
-└────────────────────────────────────────────────────────────�?
-```
-
----
-
-## Communication Protocols
-
-### 1. Screen Share Protocol (OSSP)
-
-**Frame Types (`TFrameType`):**
-| Type | Value | Description |
-|------|-------|-------------|
-| ftKeyFrame | 0 | Full JPEG key frame |
-| ftDeltaFrame | 1 | Delta frame (changed region only) |
-| ftAudio | 2 | Audio data |
-| ftCursor | 3 | Multi-cursor data (normalized coords + device/nickname) |
-| ftControl | 4 | Control message (RequestKeyFrame, Pause, Resume, SetQuality, etc.) |
-| ftHeartbeat | 5 | Heartbeat keepalive |
-
-**Packet Header (20 bytes, 28 bytes for delta frames):**
-```
-+-------+-----+-----------+-----------+--------+----------+
-| Magic | Ver | FrameType | Timestamp | SeqNum | DataSize |
-| 2 bytes| 1B  | 1 byte    | 8 bytes   | 4 bytes| 4 bytes  |
-+-------+-----+-----------+-----------+--------+----------+
-| [RegionX | RegionY | RegionW | RegionH]  (delta only, +8 bytes)
-+---------------------------------------------------+
-| Frame Data (JPEG / audio / cursor / control)       |
-+---------------------------------------------------+
-```
-
-**Constants:** Magic = `$4F53` ('OS'), Version = 1, MaxPacketSize = 1MB
-
-### 2. File Transfer Protocol (OSFT)
-
-**Transfer State Machine:**
-```
-         ┌─────────�?
-         �? Idle   �?
-         └────┬────�?
-              �?Connect
-              �?
-         ┌─────────�?
-    ┌────│Connecting│────�?
-    �?   └────┬────�?   �?
-    �?        �?Success  �?Fail
-    �?        �?         �?
-    �?   ┌─────────�?┌─────────�?
-    �?   │Handshake�?�? Error  �?
-    �?   └────┬────�?└─────────�?
-    �?        �?Ack
-    �?        �?
-    �?   ┌─────────�?
-    �?   │Transferring│◀─────────�?
-    �?   └────┬────�?            �?
-    �?        �?                  �?Resume
-    �?   ┌────┴────�?             �?
-    �?   �?        �?             �?
-    �?   �?        �?             �?
-    �?┌─────────�?┌─────────�?    �?
-    �?│Complete �?�?Paused  │─────�?
-    �?└─────────�?└─────────�?
-    �?
-    └──────────�?Cancel ──�?┌─────────�?
-                            │Cancelled�?
-                            └─────────�?
-```
-
----
-
-## Data Flow
-
-### Quick Share Flow
-
-```
-┌──────────────────────────────────────────────────────────────�?
-�?SENDER                                                        �?
-�?                                                              �?
-�? User selects file                                            �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? QuickShareManager.SendFile()                                 �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Enqueue with priority                                        �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Queue Thread picks item                                      �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Copy to Syncthing QuickShare folder                         �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Syncthing syncs to remote device                            �?
-└──────────────────────────────────────────────────────────────�?
-                              �?
-                              �?
-┌──────────────────────────────────────────────────────────────�?
-�?RECEIVER                                                      �?
-�?                                                              �?
-�? Watch Thread detects new file                                �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Parse .quicktext or copy file                               �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Create TQuickShareItem                                       �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Add to ReceivedItems                                         �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? Fire OnReceived callback                                     �?
-�?      �?                                                      �?
-�?      �?                                                      �?
-�? UI displays notification                                     �?
-└──────────────────────────────────────────────────────────────�?
-```
-
-### Screen Share Flow
-
-```
-┌─────────────────────────────────────────────────────────────────�?
-�?SERVER (Broadcaster)                                             �?
-�?                                                                 �?
-�? ┌──────────�?    ┌──────────�?    ┌──────────�?                �?
-�? �?Capture  │────▶│  Encode  │────▶│  Send    �?                �?
-�? �?Screen   �?    �? JPEG    �?    �? Frame   �?                �?
-�? └──────────�?    └──────────�?    └──────────�?                �?
-�?      �?               �?               �?                       �?
-�?      �?30 FPS         �?Quality        �?TCP/WebRTC            �?
-�?      �?Timer          �?Adaptive       �?                       �?
-�?      �?               �?               �?                       �?
-�? GDI BitBlt      Turbo JPEG       Socket Send                   �?
-�? or DXGI         Compression      Buffer Queue                   �?
-└─────────────────────────────────────────────────────────────────�?
-                              �?
-                              �?Network
-                              �?
-┌─────────────────────────────────────────────────────────────────�?
-�?CLIENT (Viewer)                                                  �?
-�?                                                                 �?
-�? ┌──────────�?    ┌──────────�?    ┌──────────�?                �?
-�? �?Receive  │────▶│  Decode  │────▶│  Display �?                �?
-�? �? Frame   �?    �? JPEG    �?    �? Image   �?                �?
-�? └──────────�?    └──────────�?    └──────────�?                �?
-�?      �?               �?               �?                       �?
-�?      �?Async          �?Turbo JPEG     �?TImage.Bitmap         �?
-�?      �?Read           �?               �?                       �?
-�?      �?               �?               �?                       �?
-�? Socket Recv      Decompress       FMX Painting                 �?
-�? Background       to TBitmap       Main Thread                   �?
-└─────────────────────────────────────────────────────────────────�?
-```
-
----
-
-## Threading Model
-
-```
-┌─────────────────────────────────────────────────────────────────�?
-�?                    Thread Architecture                          �?
-├─────────────────────────────────────────────────────────────────�?
-�?                                                                 �?
-�? Main Thread (VCL/FMX)                                          �?
-�? ├── UI Event Loop                                               �?
-�? ├── Form Rendering                                              �?
-�? └── TThread.Queue callbacks                                     �?
-�?                                                                 �?
-�? QuickShare Threads                                              �?
-�? ├── Watch Thread: Directory monitoring                         �?
-�? └── Queue Thread: Item processing                              �?
-�?                                                                 �?
-�? Screen Share Threads                                            �?
-�? ├── Capture Thread: Screen capture + encode                    �?
-�? ├── Send Thread: Frame transmission                            �?
-�? └── Receive Thread: Frame reception + decode                   �?
-�?                                                                 �?
-�? Transfer Threads                                                �?
-�? ├── Download Workers (4-8): Parallel chunk download            �?
-�? └── Upload Workers: File upload                                �?
-�?                                                                 �?
-�? Utility Threads                                                 �?
-�? ├── Thumbnail Worker: Async thumbnail generation               �?
-�? └── Syncthing Monitor: API polling                             �?
-�?                                                                 �?
-└─────────────────────────────────────────────────────────────────�?
-```
-
-**Thread Safety:**
-- All Manager classes use `TCriticalSection` for thread-safe access
-- UI updates via `TThread.Queue` or `TThread.Synchronize`
-- Shared data structures protected by locks
-- Lock-free queues where possible (`TThreadedQueue`)
-
----
-
-## Extension Points
-
-### 1. Transport Plugins
-
-New transport mechanisms can be added by implementing:
-
-```pascal
-ITransportPlugin = interface
-  function Connect(const AHost: string; APort: Word): Boolean;
-  function Send(const AData: TBytes): Boolean;
-  function Receive(var AData: TBytes; ATimeout: Integer): Boolean;
-  procedure Disconnect;
-  function GetConnectionType: TConnectionType;
-end;
-```
-
-### 2. Encoder Plugins
-
-Custom encoders can be implemented:
-
-```pascal
-IEncoderPlugin = interface
-  function Encode(ABitmap: TBitmap; AQuality: Integer): TBytes;
-  function Decode(const AData: TBytes): TBitmap;
-  function GetMimeType: string;
-end;
-```
-
-### 3. Storage Plugins
-
-Alternative storage backends:
-
-```pascal
-IStoragePlugin = interface
-  function Save(const AKey: string; const AData: TBytes): Boolean;
-  function Load(const AKey: string; var AData: TBytes): Boolean;
-  function Delete(const AKey: string): Boolean;
-  function List(const APrefix: string): TArray<string>;
-end;
-```
-
----
-
-## Security Considerations
-
-### Data Protection
-- CRC32 checksum for transport error detection (not cryptographic)
-- AES-256-CBC E2E encryption for QuickShare content
-- Cloud credentials encrypted via DPAPI/AES-256
-- File integrity verified after transfer
-- Sensitive data not logged
-
-### Network Security
-- Syncthing provides TLS 1.2+ end-to-end encryption
-- TCP connections use configured ports
-- Private IP detection for LAN optimization
-
-### Access Control
-- Viewer permission system for screen sharing
-- Device authorization via Syncthing
-
-> See [Security.md](Security.md) for full security architecture.
-
----
-
-## Performance Optimization
-
-### Memory Management
-- Memory-mapped files for large file transfers (>10MB)
-- Bitmap pooling for screen capture
-- LRU cache for thumbnails
-
-### Network Optimization
-- Adaptive quality based on bandwidth
-- Delta encoding for cursor updates
-- Parallel chunk transfers (4-8 threads)
-
-### CPU Optimization
-- Turbo JPEG for fast encoding/decoding
-- GDI BitBlt for efficient screen capture
-- Lazy loading of resources
-
----
-
-## Configuration
-
-### Storage: DeepBase ConfigDB (SQLite)
-
-All configuration is persisted via DeepBase ConfigDB. Key configuration groups:
-
-| Group | Key Examples | Description |
-|-------|-------------|-------------|
-| device | name, id | Device identity |
-| quickshare | storagePath, maxHiDeepDeepDeepDeepDeepStoryItems, maxFileSizeMB | QuickShare settings |
-| screenshare | defaultFPS, defaultQuality, maxViewers | Screen share defaults |
-| transfer | chunkSizeKB, parallelThreads, timeout | Transfer tuning |
-| syncthing | apiPort, syncPort | Syncthing ports |
-| theme | mode (light/dark/system) | UI theme |
-| e2e | enabled, sharedKey (DPAPI encrypted) | E2E encryption |
-
----
-
-## Dependencies
-
-| Component | Library | Purpose |
-|-----------|---------|---------|
-| TCP Network | Indy | Socket communication |
-| JSON Parsing | System.JSON | Configuration and API |
-| Image Processing | FMX.Graphics | Bitmap operations |
-| JPEG Codec | System.JPEG | Image compression |
-| Compression | System.ZLib | Data compression |
-| HTTP Client | Indy | Syncthing API |
-| Config/i18n/Logging | DeepBase | Unified app framework |
-| Encryption | DeepBase.Crypto, Windows CryptoAPI | AES-256, PBKDF2, DPAPI |
-
----
-
-## Future Roadmap
-
-1. **WebRTC Integration** - Direct P2P connections
-2. **Remote Control** - Mouse/keyboard input
-3. **Audio Streaming** - Real-time audio sharing
-4. **File Diff Sync** - Rsync-like delta sync
-5. **Cross-platform** - macOS and Linux support
-6. **Mobile Apps** - iOS and Android clients
-
----
-
-## Version HiDeepDeepDeepDeepDeepStory
-
-| Version | Date | Changes |
-|---------|------|---------|
-| 1.0.0 | 2025-12-13 | Initial architecture design |
+| 主题 | 文档 |
+|---|---|
+| 安全边界 | [`Security.md`](Security.md) |
+| 测试与门禁 | [`Testing.md`](Testing.md) |
+| HB 接入决策 | [`HB视觉优化指南-独立版.md`](HB视觉优化指南-独立版.md) |
+| 技术债 | [`debt.md`](debt.md) |
+| 当前 GA 工单 | [`WO-20261128-DeepSync-V2-GA-MASTER.md`](WO-20261128-DeepSync-V2-GA-MASTER.md) |
+| M1 完工报告 | [`WO-20261128-DeepSync-V2-GA-M1-完工报告.md`](WO-20261128-DeepSync-V2-GA-M1-完工报告.md) |

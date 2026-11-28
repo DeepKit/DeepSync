@@ -11,7 +11,7 @@ procedure BindFormState(AForm: TForm; const AStateName: string = '');
 implementation
 
 type
-  TFormStateBinding = class
+  TFormStateBinding = class(TComponent)
   private
     FHelper: TFMXFormStateHelper;
     FPrevOnShow: TNotifyEvent;
@@ -19,24 +19,28 @@ type
     procedure DoOnShow(Sender: TObject);
     procedure DoOnClose(Sender: TObject; var Action: TCloseAction);
   public
-    constructor Create(AForm: TForm; const AStateName: string);
+    class function CreateBinding(AForm: TForm; const AStateName: string): TFormStateBinding; static;
   end;
 
-constructor TFormStateBinding.Create(AForm: TForm; const AStateName: string);
+class function TFormStateBinding.CreateBinding(AForm: TForm;
+  const AStateName: string): TFormStateBinding;
+var
+  Binding: TFormStateBinding;
 begin
-  inherited Create;
-  FHelper := TFMXFormStateHelper.Create(AForm);
+  Binding := TFormStateBinding.Create(AForm);
+  Result := Binding;
+  Binding.FHelper := TFMXFormStateHelper.Create(AForm);
   if AStateName <> '' then
-    FHelper.FormName := AStateName;
+    Binding.FHelper.FormName := AStateName;
 
   // TFMXFormStateHelper 只在 SetParent 里挂 OnShow/OnClose，而它判的是
   // Value.Root —— 顶层窗体的 Root 恒为 nil，条件永假，钩子永远装不上
   // （Loaded 里用的是 Self.Root，那条设计期路径才是对的）。
   // 这里改用公开 API 自行接钩，并链式保留窗体原有处理器。
-  FPrevOnShow := AForm.OnShow;
-  FPrevOnClose := AForm.OnClose;
-  AForm.OnShow := DoOnShow;
-  AForm.OnClose := DoOnClose;
+  Binding.FPrevOnShow := AForm.OnShow;
+  Binding.FPrevOnClose := AForm.OnClose;
+  AForm.OnShow := Binding.DoOnShow;
+  AForm.OnClose := Binding.DoOnClose;
 end;
 
 procedure TFormStateBinding.DoOnShow(Sender: TObject);
@@ -60,7 +64,7 @@ begin
     Exit;
   if not DeepBase.Manager.DeepBase.IsInitialized then
     Exit;
-  TFormStateBinding.Create(AForm, AStateName);
+  TFormStateBinding.CreateBinding(AForm, AStateName);
 end;
 
 end.

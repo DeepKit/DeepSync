@@ -19,6 +19,7 @@ uses
   FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs,
   FireDAC.Phys.SQLiteWrapper.Stat,
+  System.SyncObjs,
   DeepBase.DB.DoQry,
   uCloudStorageInterface,
   uTaskContracts,
@@ -46,15 +47,21 @@ type
     AgentReady: Boolean;
     HeartbeatInfo: string;
     HeartbeatUpdatedAt: TDateTime;
+    HeartbeatFresh: Boolean;
+    AgentInstanceID: string;
+    AgentStartedAt: TDateTime;
     LocalTasksLoaded: Boolean;
     LocalTasksUpdatedAt: TDateTime;
     LocalTasks: TObjectList<TOmniTask>;
+    LocalTasksVersion: Int64;
     RemoteTasksLoaded: Boolean;
     RemoteTasksUpdatedAt: TDateTime;
     RemoteTasks: TObjectList<TOmniTask>;
+    RemoteTasksVersion: Int64;
     CloudTasksLoaded: Boolean;
     CloudTasksUpdatedAt: TDateTime;
     CloudTasks: TObjectList<TOmniTask>;
+    CloudTasksVersion: Int64;
     DevicesLoaded: Boolean;
     DevicesUpdatedAt: TDateTime;
     Devices: TObjectList<TSTDevice>;
@@ -69,6 +76,8 @@ type
   TAgentSnapshotStore = class
   private
     FDatabasePath: string;
+    FWriteLock: TCriticalSection;
+    FWriteConnection: TFDConnection;
     class function KindToName(AKind: TAgentSnapshotKind): string; static;
     function CreateConnection(AForWrite: Boolean): TFDConnection;
     procedure EnsureSchema(AConnection: TFDConnection);
@@ -99,9 +108,11 @@ type
       out AStatus: TOmniAgentSyncthingStatus): Boolean; static;
   public
     constructor Create(const ADataRoot: string = '');
+    destructor Destroy; override;
     // 供 UI 快照兜底路径复用：runtimePhase 的字符串契约只有这一份解析实现
     class function ParseRuntimePhase(const AValue: string): TOmniTaskRuntimePhase; static;
     function GetDatabasePath: string;
+    function GetWriteConnection: TFDConnection;
     function WriteSnapshot(AKind: TAgentSnapshotKind;
       APayload: TJSONObject): Boolean; overload;
     function WriteSnapshotJSON(AKind: TAgentSnapshotKind;
@@ -153,6 +164,40 @@ begin
   else
     DataRoot := GetDeepBaseDataPath;
   FDatabasePath := TPath.Combine(DataRoot, 'agent_snapshot.db');
+  FWriteLock := TCriticalSection.Create;
+  FWriteConnection := nil;
+end;
+
+destructor TAgentSnapshotStore.Destroy;
+begin
+  FreeAndNil(FWriteConnection);
+  FreeAndNil(FWriteLock);
+  inherited Destroy;
+end;
+
+function TAgentSnapshotStore.GetWriteConnection: TFDConnection;
+begin
+  FWriteLock.Enter;
+  try
+    if not Assigned(FWriteConnection) then
+    begin
+      try
+        FWriteConnection := CreateConnection(True);
+      except
+        on E: Exception do
+        begin
+          if not IsLockError(E.Message) then
+            raise;
+          // 首连即遇锁竞争：短暂退避后重试一次，仍失败则交给调用方重试循环
+          TThread.Sleep(AGENT_SNAPSHOT_LOCK_RETRY_DELAY_MS);
+          FWriteConnection := CreateConnection(True);
+        end;
+      end;
+    end;
+    Result := FWriteConnection;
+  finally
+    FWriteLock.Leave;
+  end;
 end;
 
 function TAgentSnapshotStore.GetDatabasePath: string;
@@ -243,19 +288,17 @@ function TAgentSnapshotStore.WriteSnapshotJSON(AKind: TAgentSnapshotKind;
   const APayloadJSON: string): Boolean;
 var
   Attempt: Integer;
-  Connection: TFDConnection;
   Query: TFDQuery;
 begin
   Result := False;
   for Attempt := 1 to AGENT_SNAPSHOT_LOCK_RETRY_COUNT do
   begin
-    Connection := nil;
     Query := nil;
+    FWriteLock.Enter;
     try
       try
-        Connection := CreateConnection(True);
         Query := TFDQuery.Create(nil);
-        Query.Connection := Connection;
+        Query.Connection := GetWriteConnection;
         Query.SQL.Text :=
           'REPLACE INTO agent_snapshots(kind, payload_json, updated_at_utc) ' +
           'VALUES (:kind, :payload_json, :updated_at_utc)';
@@ -263,22 +306,23 @@ begin
         Query.ParamByName('payload_json').AsString := APayloadJSON;
         Query.ParamByName('updated_at_utc').AsString := DateToISO8601(Now, True);
         Query.ExecSQL;
-        Query.Free;
-        Query := nil;
-        Exit(True);
+        Result := True;
+        Exit;
       except
         on E: Exception do
         begin
-          if (Attempt >= AGENT_SNAPSHOT_LOCK_RETRY_COUNT) or
-             (Pos('locked', LowerCase(E.Message)) = 0) then
+          if not IsLockError(E.Message) then
             raise;
-          TThread.Sleep(AGENT_SNAPSHOT_LOCK_RETRY_DELAY_MS * Attempt);
+          // 持久连接上的锁错误不能靠重开连接解决；短暂退避后复用同一连接重试
+          if Attempt >= AGENT_SNAPSHOT_LOCK_RETRY_COUNT then
+            raise;
         end;
       end;
     finally
       Query.Free;
-      Connection.Free;
+      FWriteLock.Leave;
     end;
+    TThread.Sleep(AGENT_SNAPSHOT_LOCK_RETRY_DELAY_MS * Attempt);
   end;
 end;
 
@@ -377,15 +421,21 @@ begin
   ABatch.AgentReady := False;
   ABatch.HeartbeatInfo := '';
   ABatch.HeartbeatUpdatedAt := 0;
+  ABatch.HeartbeatFresh := False;
+  ABatch.AgentInstanceID := '';
+  ABatch.AgentStartedAt := 0;
   ABatch.LocalTasksLoaded := False;
   ABatch.LocalTasksUpdatedAt := 0;
   ABatch.LocalTasks := nil;
+  ABatch.LocalTasksVersion := 0;
   ABatch.RemoteTasksLoaded := False;
   ABatch.RemoteTasksUpdatedAt := 0;
   ABatch.RemoteTasks := nil;
+  ABatch.RemoteTasksVersion := 0;
   ABatch.CloudTasksLoaded := False;
   ABatch.CloudTasksUpdatedAt := 0;
   ABatch.CloudTasks := nil;
+  ABatch.CloudTasksVersion := 0;
   ABatch.DevicesLoaded := False;
   ABatch.DevicesUpdatedAt := 0;
   ABatch.Devices := nil;
@@ -403,6 +453,8 @@ var
   Attempt: Integer;
   Connection: TFDConnection;
   Payload: TJSONObject;
+  Version: TOmniAgentTaskListVersion;
+  HeartbeatAgeMs: Int64;
 begin
   ABatch := Default(TAgentSnapshotBatch);
   Result := False;
@@ -421,7 +473,16 @@ begin
           ABatch.HeartbeatUpdatedAt) then
         try
           ABatch.HeartbeatInfo := BuildAgentInfoSummary(Payload);
-          ABatch.AgentReady := ABatch.HeartbeatInfo <> '';
+          if TOmniIPC.TryParseTaskListVersion(Payload, Version) then
+          begin
+            ABatch.AgentInstanceID := Version.AgentInstanceID;
+            ABatch.AgentStartedAt := Version.AgentStartedAt;
+          end;
+          HeartbeatAgeMs := MilliSecondsBetween(Now, ABatch.HeartbeatUpdatedAt);
+          ABatch.HeartbeatFresh := (ABatch.HeartbeatUpdatedAt > 0) and
+            (HeartbeatAgeMs >= 0) and
+            (HeartbeatAgeMs <= AGENT_SNAPSHOT_HEARTBEAT_MAX_AGE_MS);
+          ABatch.AgentReady := ABatch.HeartbeatFresh and (ABatch.HeartbeatInfo <> '');
         finally
           Payload.Free;
         end;
@@ -451,6 +512,8 @@ begin
         try
           ABatch.LocalTasks := BuildTaskListFromPayload(Payload);
           ABatch.LocalTasksLoaded := Assigned(ABatch.LocalTasks);
+          if TOmniIPC.TryParseTaskListVersion(Payload, Version) then
+            ABatch.LocalTasksVersion := Version.Revision;
         finally
           Payload.Free;
         end;
@@ -461,6 +524,8 @@ begin
         try
           ABatch.RemoteTasks := BuildTaskListFromPayload(Payload);
           ABatch.RemoteTasksLoaded := Assigned(ABatch.RemoteTasks);
+          if TOmniIPC.TryParseTaskListVersion(Payload, Version) then
+            ABatch.RemoteTasksVersion := Version.Revision;
         finally
           Payload.Free;
         end;
@@ -473,6 +538,8 @@ begin
           try
             ABatch.CloudTasks := BuildTaskListFromPayload(Payload);
             ABatch.CloudTasksLoaded := Assigned(ABatch.CloudTasks);
+            if TOmniIPC.TryParseTaskListVersion(Payload, Version) then
+              ABatch.CloudTasksVersion := Version.Revision;
           finally
             Payload.Free;
           end;

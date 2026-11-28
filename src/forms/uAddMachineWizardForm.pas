@@ -15,7 +15,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Rtti,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls, FMX.Objects,
   FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.TabControl,
-  uAppTheme;
+  uAppTheme, DeepBase.FMX.HB.Controls, DeepBase.FMX.HB.Dialogs;
 
 type
   TAddMachineWizardForm = class(TForm)
@@ -112,7 +112,7 @@ end;
 
 procedure TAddMachineWizardForm.BuildUI;
 var
-  ButtonBar: TLayout;
+  ButtonBar: THbFlexPanel;
   ContentLayout: TLayout;
 begin
   FRoot := TLayout.Create(Self);
@@ -168,39 +168,34 @@ begin
   FSubtitleLabel.StyledSettings := [];
   FSubtitleLabel.WordWrap := True;
 
-  ButtonBar := TLayout.Create(Self);
+  ButtonBar := THbFlexPanel.Create(Self);
   ButtonBar.Parent := FPanel;
   ButtonBar.Align := TAlignLayout.Bottom;
   ButtonBar.Height := 58;
   ButtonBar.Stored := False;
+  THbFlexPanel(ButtonBar).Direction := fdHorizontal;
+  THbFlexPanel(ButtonBar).Wrap := False;
+  THbFlexPanel(ButtonBar).ContentPadding := 10;
+  THbFlexPanel(ButtonBar).Gap := 8;
 
   FCancelButton := TButton.Create(Self);
   FCancelButton.Parent := ButtonBar;
-  FCancelButton.Align := TAlignLayout.Left;
   FCancelButton.Width := 96;
   FCancelButton.Height := 36;
-  FCancelButton.Margins.Left := 24;
-  FCancelButton.Margins.Top := 10;
   FCancelButton.Stored := False;
   FCancelButton.OnClick := HandleCancelClick;
 
   FNextButton := TButton.Create(Self);
   FNextButton.Parent := ButtonBar;
-  FNextButton.Align := TAlignLayout.Right;
   FNextButton.Width := 118;
   FNextButton.Height := 36;
-  FNextButton.Margins.Right := 24;
-  FNextButton.Margins.Top := 10;
   FNextButton.Stored := False;
   FNextButton.OnClick := HandleNextClick;
 
   FBackButton := TButton.Create(Self);
   FBackButton.Parent := ButtonBar;
-  FBackButton.Align := TAlignLayout.Right;
   FBackButton.Width := 92;
   FBackButton.Height := 36;
-  FBackButton.Margins.Right := 8;
-  FBackButton.Margins.Top := 10;
   FBackButton.Stored := False;
   FBackButton.OnClick := HandleBackClick;
 
@@ -396,8 +391,9 @@ begin
   begin
     if not ValidateDeviceID(DeviceID) then
     begin
-      ShowMessage(Tr('MachineWizard.InvalidDeviceID',
-        'Invalid device ID format. Please paste the full Syncthing device ID.'));
+      THbDialog.ShowInfo(Tr('MachineWizard.Title', 'Add Machine'),
+        Tr('MachineWizard.InvalidDeviceID',
+          'Invalid device ID format. Please paste the full Syncthing device ID.'));
       Exit;
     end;
     if Trim(FDeviceNameEdit.Text) = '' then
@@ -409,8 +405,9 @@ begin
 
   if not ValidateDeviceID(DeviceID) then
   begin
-    ShowMessage(Tr('MachineWizard.InvalidDeviceID',
-      'Invalid device ID format. Please paste the full Syncthing device ID.'));
+    THbDialog.ShowInfo(Tr('MachineWizard.Title', 'Add Machine'),
+      Tr('MachineWizard.InvalidDeviceID',
+        'Invalid device ID format. Please paste the full Syncthing device ID.'));
     FTabControl.ActiveTab := FTabDeviceID;
     UpdateStepState;
     Exit;

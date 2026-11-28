@@ -127,16 +127,8 @@ begin
   FRootRect.Parent := Self;
   FRootRect.Align := TAlignLayout.Client;
   FRootRect.Fill.Kind := TBrushKind.Gradient;
-  if TAppTheme.IsDarkTheme then
-  begin
-    FRootRect.Fill.Gradient.Color := $FF0F172A;
-    FRootRect.Fill.Gradient.Color1 := $FF1E293B;
-  end
-  else
-  begin
-    FRootRect.Fill.Gradient.Color := $FFFFFFFF;
-    FRootRect.Fill.Gradient.Color1 := $FFF1F5F9;
-  end;
+  FRootRect.Fill.Gradient.Color := TAppTheme.BgSidebar;
+  FRootRect.Fill.Gradient.Color1 := TAppTheme.BgCard;
   FRootRect.Fill.Gradient.Style := TGradientStyle.Linear;
   FRootRect.Fill.Gradient.StartPosition.Point := PointF(0, 0);
   FRootRect.Fill.Gradient.StopPosition.Point := PointF(0, 1);
@@ -154,7 +146,7 @@ begin
   FShadow.Distance := 4;
   FShadow.Opacity := 0.3;
   FShadow.Softness := 0.5;
-  FShadow.ShadowColor := $FF000000;
+  FShadow.ShadowColor := TAppTheme.Shadow;
 
   FHeaderArea := TLayout.Create(Self);
   FHeaderArea.Parent := FRootRect;
@@ -188,10 +180,7 @@ begin
   FHeaderGrip.Height := 3;
   FHeaderGrip.Position.X := FHeaderArea.Width - 32;
   FHeaderGrip.Position.Y := (HEADER_HEIGHT - FHeaderGrip.Height) * 0.5;
-  if TAppTheme.IsDarkTheme then
-    FHeaderGrip.Fill.Color := $55FFFFFF
-  else
-    FHeaderGrip.Fill.Color := $22000000;
+  FHeaderGrip.Fill.Color := TAppTheme.TextMuted;
   FHeaderGrip.Stroke.Kind := TBrushKind.None;
   FHeaderGrip.XRadius := 2;
   FHeaderGrip.YRadius := 2;
@@ -203,10 +192,7 @@ begin
   FCloseButton.Height := 12;
   FCloseButton.Position.X := FHeaderArea.Width - FCloseButton.Width;
   FCloseButton.Position.Y := (HEADER_HEIGHT - FCloseButton.Height) * 0.5;
-  if TAppTheme.IsDarkTheme then
-    FCloseButton.Fill.Color := $33FFFFFF
-  else
-    FCloseButton.Fill.Color := $11000000;
+  FCloseButton.Fill.Color := TAppTheme.BorderLight;
   FCloseButton.Stroke.Kind := TBrushKind.None;
   FCloseButton.XRadius := 4;
   FCloseButton.YRadius := 4;
@@ -282,10 +268,7 @@ begin
   NameLabel.Height := 18;
   NameLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
   NameLabel.TextSettings.Font.Size := 9;
-  if TAppTheme.IsDarkTheme then
-    NameLabel.TextSettings.FontColor := $FFF8FAFC
-  else
-    NameLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
+  NameLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
   NameLabel.TextSettings.HorzAlign := TTextAlign.Leading;
   NameLabel.TextSettings.VertAlign := TTextAlign.Center;
   NameLabel.HitTest := False;
@@ -339,10 +322,7 @@ begin
     EmptyLabel.Height := 16;
     EmptyLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
     EmptyLabel.TextSettings.Font.Size := 9;
-    if TAppTheme.IsDarkTheme then
-      EmptyLabel.TextSettings.FontColor := $88E2E8F0
-    else
-      EmptyLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
+    EmptyLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
     EmptyLabel.TextSettings.HorzAlign := TTextAlign.Leading;
     EmptyLabel.Text := T('StatusPanel.NoTasks');
     if (EmptyLabel.Text = '') or SameText(EmptyLabel.Text, 'StatusPanel.NoTasks') then

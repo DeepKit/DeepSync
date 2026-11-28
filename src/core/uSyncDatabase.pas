@@ -2847,7 +2847,7 @@ begin
     end;
     try
       CntHistory := FConnection.ExecSQL(
-        'DELETE FROM sync_history WHERE started_at < :cutoff',
+        'DELETE FROM sync_history WHERE start_time < :cutoff',
         [CutoffDate]);
       Inc(Result, CntHistory);
     except

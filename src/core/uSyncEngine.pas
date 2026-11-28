@@ -77,6 +77,7 @@ type
     FDebounceLock: TCriticalSection;
     FPendingChange: Boolean;
     FDebounceThread: TThread;
+    FDebounceOutlivedDestroy: Boolean;
     FDebounceIntervalMs: Cardinal;
     FChangeBuffer: TList<TFileChange>;
     // Realtime params
@@ -145,6 +146,7 @@ type
     constructor Create; virtual;
     constructor CreateWithDatabase(ADatabase: TSyncDatabase); virtual;
     destructor Destroy; override;
+    procedure FreeInstance; override;
     procedure Execute; virtual;
     procedure ExecuteThrottled(ThrottleMs: Cardinal = 5);
     procedure Start; virtual;
@@ -153,6 +155,8 @@ type
     // 释放本对象前必须等到 True：防抖线程会访问实例字段（锁/事件/变更缓冲），
     // 强行释放等于 use-after-free。见 StopRealtime/Destroy 的调用。
     function WaitForDebounceExit(AMaxWaitMs: Cardinal): Boolean;
+    class function RetainedInstanceCount: Integer; static;
+    procedure MarkDebounceOutlivedDestroyForTest;
     { 停止实时同步。返回 True 表示防抖线程已 join、调用方可安全释放引擎；
       返回 False 表示线程仍在运行，调用方必须继续持有引擎引用直到它退出
       （TTaskManager 把它转入党回收集合）。调用方在另一个单元，故为 public。 }
@@ -233,6 +237,9 @@ procedure FileSystemChangeHandler(const Changes: TArray<TFileChange>; Task: TSyn
 
 implementation
 
+var
+  GRetainedSyncTaskCount: Integer = 0;
+
 function Tr(const AKey, ADefault: string): string;
 begin
   Result := T(AKey);
@@ -264,6 +271,7 @@ begin
   FTaskID := -1;
   // Realtime
   FDebounceLock := TCriticalSection.Create;
+  FDebounceOutlivedDestroy := False;
   FDebounceIntervalMs := 2000;
   FChangeBuffer := TList<TFileChange>.Create;
   FDebounceStopping := False;
@@ -314,6 +322,34 @@ begin
   Result := FDebounceFinished.WaitFor(AMaxWaitMs) = wrSignaled;
 end;
 
+class function TSyncTask.RetainedInstanceCount: Integer;
+begin
+  Result := GRetainedSyncTaskCount;
+end;
+
+procedure TSyncTask.MarkDebounceOutlivedDestroyForTest;
+begin
+  FDebounceOutlivedDestroy := True;
+end;
+
+procedure TSyncTask.FreeInstance;
+begin
+  if FDebounceOutlivedDestroy then
+  begin
+    // 防抖线程仍在访问 FDebounceLock/FDebounceFinished/FChangeBuffer；
+    // 仅从 Destroy 提前返回无法阻止 destructor 尾声的 FreeMem(Self)。
+    Inc(GRetainedSyncTaskCount);
+    try
+      Logger.LogError('SyncTask', Format(
+        'FreeInstance: instance retained because the debounce thread outlived Destroy (task %d)',
+        [FTaskID]));
+    except
+    end;
+    Exit;
+  end;
+  inherited;
+end;
+
 destructor TSyncTask.Destroy;
 const
   // Destroy 是最后一道闸：停止信号已在 StopRealtime 发出、增量循环也已响应
@@ -335,11 +371,13 @@ begin
   // 并提前返回，此时线程仍在访问锁/事件/缓冲，释放它们就是 use-after-free
   // （实测表现为进程级 Runtime error 216）。
   DebounceAlive := Assigned(FDebounceThread);
-  if DebounceAlive and not WaitForDebounceExit(DEBOUNCE_DESTROY_WAIT_MS) then
+  if FDebounceOutlivedDestroy or
+     (DebounceAlive and not WaitForDebounceExit(DEBOUNCE_DESTROY_WAIT_MS)) then
   begin
     Logger.LogError('SyncTask', Format(
       'Debounce thread still alive after %d ms in Destroy; leaking debounce objects (task %d)',
       [DEBOUNCE_DESTROY_WAIT_MS, FTaskID]));
+    FDebounceOutlivedDestroy := True;
     inherited Destroy;
     Exit;
   end;
@@ -2898,13 +2936,32 @@ var
   Copier: TFileCopier;
   Opts: TFileCopyOptions;
   CopyResult: TFileCopyResult;
+  RetryMgr: TFailedFileRetryManager;
 begin
   AErrorMessage := '';
   if IsCancelled then
     Exit(False);
 
-  // 等待文件稳定（降低等待时间以提升增量同步响应速度，防抖已在调用方处理）
-  WaitUntilStable(Src, 2000, 30000);
+  // 未稳定的文件不得复制：写端尚未关闭时读到的内容可能只是半个缓冲块，
+  // 复制到目标后源端后续写入不会被识别为修改，误删风险由此产生。
+  if not WaitUntilStable(Src, 2000, 30000) then
+  begin
+    if IsCancelled then
+      Exit(False);
+    AErrorMessage := TrFmt('SyncEngine.FileNotStableFmt',
+      '文件在等待时间内未稳定，跳过本轮复制 [%s]', [ExtractFileName(Src)]);
+    if Assigned(FDatabase) then
+    begin
+      RetryMgr := TFailedFileRetryManager.Create(FDatabase.Connection);
+      try
+        RetryMgr.RecordOrRetryFailure(FTaskID, Src, Dst, ffoCopy,
+          AErrorMessage, SYNC_RETRY_MAX_ATTEMPTS, False);
+      finally
+        RetryMgr.Free;
+      end;
+    end;
+    Exit(False);
+  end;
 
   // 使用新的分块复制器
   Opts := TFileCopyOptions.Default;

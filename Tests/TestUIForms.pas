@@ -8,6 +8,7 @@ uses
   System.Math,
   FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms, FMX.Edit,
   DeepBase.i18n, DeepBase.Manager, DeepBase.FormState,
+  DeepBase.FMX.HB.Dialogs,
   uConflictResolveForm, uFilterRulesForm, uAppTheme, uFormStateBinder,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
   uTaskContracts,
@@ -130,10 +131,10 @@ type
     procedure Test_RemoteCommandDialog_BuildForm_CopyButtonState;
 
     [Test]
-    procedure Test_SimpleConfirmDialog_BuildForm_Dimensions;
+    procedure Test_SimpleConfirmDialog_Execute_UsesHbDialog;
 
     [Test]
-    procedure Test_SimpleConfirmDialog_BuildForm_ButtonTexts;
+    procedure Test_SimpleConfirmDialog_Execute_Cancel;
 
     [Test]
     procedure Test_RemoteSyncModeDialog_BuildForm_Dimensions;
@@ -1193,37 +1194,45 @@ begin
     CollectButtonTexts(AParent.Children[I], ATexts);
 end;
 
-procedure TTestUIForms.Test_SimpleConfirmDialog_BuildForm_Dimensions;
+procedure TTestUIForms.Test_SimpleConfirmDialog_Execute_UsesHbDialog;
 var
-  Form: TForm;
+  OldRunner: THbModalShowFunc;
 begin
-  Form := TSimpleConfirmDialog.BuildForm('Title', 'Message', 'Yes', 'No');
-  try
-    Assert.IsNotNull(Form, 'BuildForm should return a non-nil form');
-    Assert.AreEqual(420, Form.Width);
-    Assert.AreEqual(220, Form.Height);
-  finally
-    Form.Free;
-  end;
-end;
-
-procedure TTestUIForms.Test_SimpleConfirmDialog_BuildForm_ButtonTexts;
-var
-  Form: TForm;
-  Texts: TStringList;
-begin
-  Form := TSimpleConfirmDialog.BuildForm('T', 'M', 'ConfirmBtn', 'CancelBtn');
-  try
+  OldRunner := THbDialog.ModalRunner;
+  THbDialog.ModalRunner := function(AForm: TForm): TModalResult
+  var
+    Texts: TStringList;
+  begin
+    Assert.AreEqual('Title', AForm.Caption);
     Texts := TStringList.Create;
     try
-      CollectButtonTexts(Form, Texts);
-      Assert.IsTrue(Texts.IndexOf('ConfirmBtn') >= 0, 'Confirm button text should be present');
-      Assert.IsTrue(Texts.IndexOf('CancelBtn') >= 0, 'Cancel button text should be present');
+      CollectButtonTexts(AForm, Texts);
+      Assert.IsTrue(Texts.IndexOf('ConfirmBtn') >= 0, 'HB confirm caption should be present');
     finally
       Texts.Free;
     end;
+    Result := mrOk;
+  end;
+  try
+    Assert.IsTrue(TSimpleConfirmDialog.Execute('Title', 'Message', 'ConfirmBtn', 'CancelBtn'));
   finally
-    Form.Free;
+    THbDialog.ModalRunner := OldRunner;
+  end;
+end;
+
+procedure TTestUIForms.Test_SimpleConfirmDialog_Execute_Cancel;
+var
+  OldRunner: THbModalShowFunc;
+begin
+  OldRunner := THbDialog.ModalRunner;
+  THbDialog.ModalRunner := function(AForm: TForm): TModalResult
+  begin
+    Result := mrCancel;
+  end;
+  try
+    Assert.IsFalse(TSimpleConfirmDialog.Execute('Title', 'Message', 'Yes', 'No'));
+  finally
+    THbDialog.ModalRunner := OldRunner;
   end;
 end;
 

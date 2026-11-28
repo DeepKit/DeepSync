@@ -11,7 +11,7 @@ uses
   DeepBase.ManagedWorker,
   uTaskContracts, uSyncthingModels, uSyncthingAPI,
   uSyncthingProcess, uSyncEngine, uSyncDatabase, uCloudStorageInterface,
-  uLogger;
+  uLogger, uAsyncLifetime;
 
 type
   TOmniTaskType = (ottLocal, ottRemote, ottCloud);
@@ -180,6 +180,9 @@ type
     FLogHelpers: TObjectDictionary<string, TSyncLogHelper>;  // 日志回调辅助类
     FDispatchLogOnMainThread: Boolean;
     FIsDestroying: Boolean;
+    // WO-003 R2: worker/IPC 线程投递到主线程的回调必须绑生命周期——管理器销毁后
+    // 回调若仍解引用 Self 就是 UAF。Destroy 开头 Detach，闸门会等在途回调跑完。
+    FAsyncLifetime: IAsyncLifetime;
     FRealtimeStartupScanLock: TCriticalSection;
     FRealtimeStartupScanActive: Integer;
     FMaxConcurrentRealtimeStartupScans: Integer;
@@ -195,6 +198,7 @@ type
     FPendingConflicts: TList<TPendingTaskConflict>;
     FPendingConflictsLock: TCriticalSection;
 
+    function GetAsyncLifetime: IAsyncLifetime;
     procedure LoadLocalTasks;                // 从 DataDB 加载
     procedure SaveLocalTasks;                // 兼容旧调用，现为 no-op（任务持久化由 DataDB 负责）
     procedure LoadRemoteTasks;               // 从 Syncthing 配置/API 还原
@@ -352,6 +356,10 @@ type
     property OnTaskProgress: TTaskProgressEvent read FOnTaskProgress write FOnTaskProgress;
     property OnLog: TLogEvent read FOnLog write FOnLog;
     property DispatchLogOnMainThread: Boolean read FDispatchLogOnMainThread write FDispatchLogOnMainThread;
+    { WO-003 R2：把 worker 线程的结果投递到主线程。取代原先散落的线程内联队列调用：
+      ForceQueue 保证投递不被丢弃，生命周期闸门保证管理器销毁后回调不再执行。 }
+    procedure QueueToMainThread(const AProc: TAsyncProc);
+    procedure DetachAsyncLifetime;
     property SyncthingAPI: TSyncthingAPI read FSyncthingAPI;
   end;
 
@@ -461,10 +469,9 @@ begin
     Exit;
   end;
 
-  // 必须 Queue 到主线程（nil）：本回调运行在同步 worker 线程上，排到 worker 自己的
-  // 队列后它一直在拷文件、从不 CheckSynchronize，UI 托管路径下进度永不推进。
-  // 与 TSyncCompleteHelper.HandleComplete 的 TThread.Queue(nil, ...) 保持一致。
-  TThread.Queue(nil,
+  // 必须投递到主线程：本回调运行在同步 worker 线程上，排到 worker 自己的队列后它
+  // 一直在拷文件、从不 CheckSynchronize，UI 托管路径下进度永不推进。
+  Mgr.QueueToMainThread(
     procedure
     begin
       if Mgr.FIsDestroying then Exit;
@@ -510,7 +517,7 @@ begin
     if Assigned(Mgr.FOnTaskUpdated) then
     begin
       if Mgr.FDispatchLogOnMainThread then
-        TThread.Queue(nil,
+        Mgr.QueueToMainThread(
           procedure
           begin
             if not Mgr.FIsDestroying and Assigned(Mgr.FOnTaskUpdated) then
@@ -1082,6 +1089,35 @@ begin
   end;
 end;
 
+function TTaskManager.GetAsyncLifetime: IAsyncLifetime;
+begin
+  Result := FAsyncLifetime;
+  if not Assigned(Result) then
+  begin
+    Result := TAsyncLifetime.Create(Self,
+      function: Boolean
+      begin
+        Result := not FIsDestroying;
+      end);
+    FAsyncLifetime := Result;
+  end;
+end;
+
+procedure TTaskManager.DetachAsyncLifetime;
+var
+  Lifetime: IAsyncLifetime;
+begin
+  Lifetime := FAsyncLifetime;
+  FAsyncLifetime := nil;
+  if Assigned(Lifetime) then
+    Lifetime.Detach;
+end;
+
+procedure TTaskManager.QueueToMainThread(const AProc: TAsyncProc);
+begin
+  TAsyncLifetime.QueueGuarded(GetAsyncLifetime, AProc);
+end;
+
 procedure TTaskManager.BeginShutdown;
 var
   CancelEvent: TEvent;
@@ -1090,6 +1126,7 @@ begin
   if FIsDestroying then
     Exit;
   FIsDestroying := True;
+  DetachAsyncLifetime;
   // MASTER-007 §4.1：关闭路径上的这次读取同样纳入锁。FRunningTaskIDs 是
   // TList<string>（非线程安全），"一次性读"不等于"安全读"——与 worker 收尾回调、
   // IPC 线程的 StartLocalTask 并发时照样可能读到撕裂状态。
@@ -1131,9 +1168,16 @@ begin
   except
   end;
   try
-    if Assigned(FCancelTokens) then
-      for CancelEvent in FCancelTokens.Values do
-        CancelEvent.SetEvent;
+    if Assigned(FRunningStateLock) then
+      FRunningStateLock.Enter;
+    try
+      if Assigned(FCancelTokens) then
+        for CancelEvent in FCancelTokens.Values do
+          CancelEvent.SetEvent;
+    finally
+      if Assigned(FRunningStateLock) then
+        FRunningStateLock.Leave;
+    end;
   except
   end;
 end;
@@ -1811,6 +1855,12 @@ begin
 
     FIsDestroying := True;
 
+    // 先关生命周期闸门再释放任何共享状态：此后所有在途投递的 TryAcquire 都失败，
+    // 已在执行的回调由 Detach 等待其结束（主线程调用 Destroy 时在途计数必为 0，
+    // 因为回调只能在主线程上跑）。
+    DestroyStage := 'detach-async-lifetime';
+    DetachAsyncLifetime;
+
     // 编排线程可能正在等暖机线程或步间等待，必须先取消并回收它：否则它继续
     // 访问即将释放的任务集合/取消令牌（暖机线程与 Destroy 的竞态有 216 崩溃史）。
     DestroyStage := 'wait-start-all-thread';
@@ -1862,9 +1912,16 @@ begin
     // 先发出取消信号，确保正在执行的同步/防抖线程尽快退出
     DestroyStage := 'signal-cancel';
     try
-      if Assigned(FCancelTokens) then
-        for CancelEvent in FCancelTokens.Values do
-          CancelEvent.SetEvent;
+      if Assigned(FRunningStateLock) then
+        FRunningStateLock.Enter;
+      try
+        if Assigned(FCancelTokens) then
+          for CancelEvent in FCancelTokens.Values do
+            CancelEvent.SetEvent;
+      finally
+        if Assigned(FRunningStateLock) then
+          FRunningStateLock.Leave;
+      end;
     except
       on E: Exception do
         try
@@ -1906,10 +1963,32 @@ begin
     DestroyStage := 'free-realtime-engines';
     if Assigned(FRealtimeEngines) then
     begin
-      var LEngineIDs := FRealtimeEngines.Keys.ToArray;
+      var LEngineIDs: TArray<string>;
+      FRunningStateLock.Enter;
+      try
+        LEngineIDs := FRealtimeEngines.Keys.ToArray;
+      finally
+        FRunningStateLock.Leave;
+      end;
       for var LEngineID in LEngineIDs do
       begin
-        RealtimeEngine := FRealtimeEngines[LEngineID];
+        var LPresent: Boolean;
+        var LDb: TSyncDatabase;
+        // 锁内摘除引用：StopRealtime 可能等待防抖线程，不得在持锁期间调用。
+        FRunningStateLock.Enter;
+        try
+          LPresent := FRealtimeEngines.TryGetValue(LEngineID, RealtimeEngine);
+          LDb := nil;
+          if LPresent and Assigned(FRealtimeDatabases) then
+          begin
+            FRealtimeDatabases.TryGetValue(LEngineID, LDb);
+            FRealtimeDatabases.Remove(LEngineID);
+          end;
+        finally
+          FRunningStateLock.Leave;
+        end;
+        if not LPresent then
+          Continue;
         var LName := '';
         try
           LName := RealtimeEngine.Name;
@@ -1921,7 +2000,6 @@ begin
           UBLogger.Info('Destroy step: stopping realtime engine ' + LName, 'DeepSync.TaskManager');
         except
         end;
-        var LDb: TSyncDatabase;
         var LJoined: Boolean;
         LJoined := False;
         try
@@ -1930,12 +2008,6 @@ begin
         end;
         // 引擎未 join 时绝不能 Free：防抖线程仍在访问它的字段与 FDatabase。
         // 与 StopLocalTask 同一策略——连同 DB 一起转入党回收集合，线程退出后再释放。
-        LDb := nil;
-        if Assigned(FRealtimeDatabases) then
-        begin
-          FRealtimeDatabases.TryGetValue(LEngineID, LDb);
-          FRealtimeDatabases.Remove(LEngineID);
-        end;
         if LJoined then
         begin
           try
@@ -1958,7 +2030,12 @@ begin
           end;
         end;
       end;
-      FreeAndNil(FRealtimeEngines);
+      FRunningStateLock.Enter;
+      try
+        FreeAndNil(FRealtimeEngines);
+      finally
+        FRunningStateLock.Leave;
+      end;
     end;
     DestroyStage := 'log-realtime-engines-freed';
     try
@@ -1982,7 +2059,12 @@ begin
             end;
         end;
       end;
-      FreeAndNil(FRealtimeDatabases);
+      FRunningStateLock.Enter;
+      try
+        FreeAndNil(FRealtimeDatabases);
+      finally
+        FRunningStateLock.Leave;
+      end;
     end;
 
     // 回收集合里的引擎/DB：线程已退出的立即释放，仍未退出的只能泄漏并留痕
@@ -2010,16 +2092,29 @@ begin
     // 运行中任务可能仍在退出过程中回调 helper（特别是后台线程尚未完全退出时）。
     // 这里先释放实时引擎相关资源，最后再释放取消令牌与 helper，降低 UAF/卡死风险。
     DestroyStage := 'free-helpers';
-    FreeAndNil(FProgressHelpers);
-    FreeAndNil(FCompleteHelpers);
-    FreeAndNil(FLogHelpers);
+    FRunningStateLock.Enter;
+    try
+      FreeAndNil(FProgressHelpers);
+      FreeAndNil(FCompleteHelpers);
+      FreeAndNil(FLogHelpers);
+    finally
+      FRunningStateLock.Leave;
+    end;
 
-    // 最后清理取消令牌（已在前面 SetEvent）
+    // 最后清理取消令牌（已在前面 SetEvent）。锁内摘出全部令牌，锁外释放。
     DestroyStage := 'free-cancel-tokens';
+    var LCancelEvents: TArray<TEvent>;
+    FRunningStateLock.Enter;
     try
       if Assigned(FCancelTokens) then
-        for CancelEvent in FCancelTokens.Values do
-          CancelEvent.Free;
+        LCancelEvents := FCancelTokens.Values.ToArray;
+      FreeAndNil(FCancelTokens);
+    finally
+      FRunningStateLock.Leave;
+    end;
+    try
+      for CancelEvent in LCancelEvents do
+        CancelEvent.Free;
     except
       on E: Exception do
         try
@@ -2027,7 +2122,6 @@ begin
         except
         end;
     end;
-    FreeAndNil(FCancelTokens);
     DestroyStage := 'log-cancel-freed';
     try
       UBLogger.Info(Format('Destroy step: CancelTokens freed (%dms)', [GetTaskManagerTickCount - T0]), 'DeepSync.TaskManager');
@@ -2047,7 +2141,12 @@ begin
     DestroyStage := 'save-cloud-tasks';
     SaveCloudTasks;
     DestroyStage := 'free-running-ids';
-    FreeAndNil(FRunningTaskIDs);
+    FRunningStateLock.Enter;
+    try
+      FreeAndNil(FRunningTaskIDs);
+    finally
+      FRunningStateLock.Leave;
+    end;
     DestroyStage := 'free-syncthing-api';
     FreeAndNil(FSyncthingAPI);
     DestroyStage := 'free-syncthing-process';
@@ -2402,7 +2501,7 @@ begin
   if Assigned(FOnLog) then
   begin
     if FDispatchLogOnMainThread then
-      TThread.Queue(TThread.CurrentThread,
+      QueueToMainThread(
         procedure
         begin
           if FIsDestroying then Exit;
@@ -2430,7 +2529,7 @@ end;
 procedure TTaskManager.DoLogSync(const AMessage: string; ALevel: Integer);
 begin
   if FDispatchLogOnMainThread then
-    TThread.Queue(TThread.CurrentThread,
+    QueueToMainThread(
       procedure
       begin
         if FIsDestroying then Exit;
@@ -2465,7 +2564,7 @@ begin
     Exit;
   end;
 
-  TThread.Queue(TThread.CurrentThread,
+  QueueToMainThread(
     procedure
     var LT: TOmniTask;
     begin
@@ -2586,15 +2685,24 @@ begin
     Exit;
 
   // ExtractPair 走 cnExtracted，不会触发 TObjectDictionary 的 odRemoved 释放，
-  // 因此可以把对象从字典里摘出来而不释放，所有权随之转移给回收集合
-  if Assigned(FCancelTokens) then
-    Draining.CancelEvent := FCancelTokens.ExtractPair(TaskID).Value;
-  if Assigned(FProgressHelpers) then
-    Draining.ProgressHelper := FProgressHelpers.ExtractPair(TaskID).Value;
-  if Assigned(FCompleteHelpers) then
-    Draining.CompleteHelper := FCompleteHelpers.ExtractPair(TaskID).Value;
-  if Assigned(FLogHelpers) then
-    Draining.LogHelper := FLogHelpers.ExtractPair(TaskID).Value;
+  // 因此可以把对象从字典里摘出来而不释放，所有权随之转移给回收集合。
+  // 四个字典与 StartLocalTask/StopLocalTask 的运行登记共用 FRunningStateLock：
+  // 摘除必须与那些登记原子，否则会漏摘或释放仍被 worker 引用的 helper。
+  if Assigned(FRunningStateLock) then
+    FRunningStateLock.Enter;
+  try
+    if Assigned(FCancelTokens) then
+      Draining.CancelEvent := FCancelTokens.ExtractPair(TaskID).Value;
+    if Assigned(FProgressHelpers) then
+      Draining.ProgressHelper := FProgressHelpers.ExtractPair(TaskID).Value;
+    if Assigned(FCompleteHelpers) then
+      Draining.CompleteHelper := FCompleteHelpers.ExtractPair(TaskID).Value;
+    if Assigned(FLogHelpers) then
+      Draining.LogHelper := FLogHelpers.ExtractPair(TaskID).Value;
+  finally
+    if Assigned(FRunningStateLock) then
+      FRunningStateLock.Leave;
+  end;
 
   FRealtimeEnginesDrainingLock.Enter;
   try
@@ -2925,7 +3033,7 @@ procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEv
   begin
     if not Assigned(FOnTaskUpdated) then Exit;
     if FDispatchLogOnMainThread then
-      TThread.Queue(nil,
+      QueueToMainThread(
         procedure
         begin
           if not FIsDestroying and Assigned(FOnTaskUpdated) then
@@ -2937,55 +3045,81 @@ procedure TTaskManager.HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEv
 
 var
   Task: TOmniTask;
+  MatchedTask: TOmniTask;
   FolderID, DeviceID, DeviceName, FileName, FromState, ToState: string;
   Completion: Double;
   NeedBytes, GlobalBytes: Int64;
+  ProgressPercent: Integer;
+  LogMessage: string;
+  LogLevel: Integer;
+  ShouldNotify: Boolean;
 begin
-  // 根据事件类型更新任务状态
+  // 本回调来自 Syncthing 事件线程，FRemoteTasks 同时被 IPC/编排线程写。
+  // 临界区内只改任务字段、收集日志文本；DoLog/NotifyTaskUpdated 留到锁外。
+  FolderID := '';
+  LogMessage := '';
+  LogLevel := 0;
+  ShouldNotify := False;
+  MatchedTask := nil;
   if AEvent.EventType = TSTEventTypes.FolderCompletion then
   begin
-    // 文件夹同步进度
     FolderID := AEvent.Data.GetValue<string>('folder', '');
     Completion := AEvent.Data.GetValue<Double>('completion', 0);
     NeedBytes := AEvent.Data.GetValue<Int64>('needBytes', 0);
     GlobalBytes := AEvent.Data.GetValue<Int64>('globalBytes', 0);
-
-    for Task in FRemoteTasks do
-    begin
-      if Task.RemoteTaskData.FolderID = FolderID then
+    FBulkTaskOpLock.Enter;
+    try
+      for Task in FRemoteTasks do
       begin
+        if Task.RemoteTaskData.FolderID <> FolderID then
+          Continue;
         Task.FProgress := Completion;
         if Completion >= 100 then
         begin
           Task.FStatus := otsComplete;
-          DoLog(TFmt('TaskManager.Core.SyncthingRemoteSyncCompleted', [Task.Name]), 0);
+          LogMessage := TFmt('TaskManager.Core.SyncthingRemoteSyncCompleted', [Task.Name]);
         end
         else if Completion > 0 then
         begin
           Task.FStatus := otsRunning;
-          // 显示进度信息
           if (GlobalBytes > 0) and (NeedBytes > 0) then
-            DoLog(TFmt('TaskManager.Core.SyncthingRemoteSyncProgress',
-              [Round((GlobalBytes - NeedBytes) / GlobalBytes * 100)]), 0);
+          begin
+            ProgressPercent := Round((GlobalBytes - NeedBytes) / GlobalBytes * 100);
+            LogMessage := TFmt('TaskManager.Core.SyncthingRemoteSyncProgress',
+              [ProgressPercent]);
+          end;
         end;
-
-        NotifyTaskUpdated(Task);
+        MatchedTask := Task;
+        ShouldNotify := True;
         Break;
       end;
+    finally
+      FBulkTaskOpLock.Leave;
     end;
+    if LogMessage <> '' then
+      DoLog(LogMessage, 0);
+    if ShouldNotify then
+      NotifyTaskUpdated(MatchedTask);
   end
   else if AEvent.EventType = TSTEventTypes.FolderSummary then
   begin
-    // 文件夹摘要更新
     FolderID := AEvent.Data.GetValue<string>('folder', '');
-    for Task in FRemoteTasks do
-    begin
-      if Task.RemoteTaskData.FolderID = FolderID then
+    FBulkTaskOpLock.Enter;
+    try
+      for Task in FRemoteTasks do
       begin
-        NotifyTaskUpdated(Task);
-        Break;
+        if Task.RemoteTaskData.FolderID = FolderID then
+        begin
+          MatchedTask := Task;
+          ShouldNotify := True;
+          Break;
+        end;
       end;
+    finally
+      FBulkTaskOpLock.Leave;
     end;
+    if ShouldNotify then
+      NotifyTaskUpdated(MatchedTask);
   end
   else if AEvent.EventType = TSTEventTypes.DeviceConnected then
   begin
@@ -3000,8 +3134,6 @@ begin
   end
   else if AEvent.EventType = TSTEventTypes.ItemFinished then
   begin
-    // 文件同步完成
-    FolderID := AEvent.Data.GetValue<string>('folder', '');
     FileName := AEvent.Data.GetValue<string>('item', '');
     if FileName <> '' then
       DoLog(TFmt('TaskManager.Core.SyncthingFileSynced', [ExtractFileName(FileName)]), 0);
@@ -3011,16 +3143,17 @@ begin
     FolderID := AEvent.Data.GetValue<string>('folder', '');
     FromState := AEvent.Data.GetValue<string>('from', '');
     ToState := AEvent.Data.GetValue<string>('to', '');
-    
-    for Task in FRemoteTasks do
-    begin
-      if Task.RemoteTaskData.FolderID = FolderID then
+    LogLevel := 0;
+    FBulkTaskOpLock.Enter;
+    try
+      for Task in FRemoteTasks do
       begin
-        // 根据状态更新任务
+        if Task.RemoteTaskData.FolderID <> FolderID then
+          Continue;
         if ToState = 'syncing' then
         begin
           Task.FStatus := otsRunning;
-          DoLog(TFmt('TaskManager.Core.SyncthingSyncing', [Task.Name]), 0);
+          LogMessage := TFmt('TaskManager.Core.SyncthingSyncing', [Task.Name]);
         end
         else if ToState = 'idle' then
         begin
@@ -3030,17 +3163,24 @@ begin
             Task.FStatus := otsIdle;
         end
         else if ToState = 'scanning' then
-          DoLog(TFmt('TaskManager.Core.SyncthingScanning', [Task.Name]), 0)
+          LogMessage := TFmt('TaskManager.Core.SyncthingScanning', [Task.Name])
         else if ToState = 'error' then
         begin
           Task.FStatus := otsError;
-          DoLog(TFmt('TaskManager.Core.SyncthingError', [Task.Name]), 2);
+          LogMessage := TFmt('TaskManager.Core.SyncthingError', [Task.Name]);
+          LogLevel := 2;
         end;
-        
-        NotifyTaskUpdated(Task);
+        MatchedTask := Task;
+        ShouldNotify := True;
         Break;
       end;
+    finally
+      FBulkTaskOpLock.Leave;
     end;
+    if LogMessage <> '' then
+      DoLog(LogMessage, LogLevel);
+    if ShouldNotify then
+      NotifyTaskUpdated(MatchedTask);
   end;
 end;
 
@@ -3840,10 +3980,16 @@ begin
     Exit;
   end;
 
-  // 创建取消令牌（运行登记已由上方锁内块完成）
+  // 创建取消令牌（运行登记已由上方锁内块完成）。登记与 FCancelTokens 写入
+  // 必须在同一临界区内，避免 StopLocalTask/BeginShutdown 看到"已登记但无令牌"。
   CancelEvent := TEvent.Create(nil, True, False, '');
-  FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
-  
+  FRunningStateLock.Enter;
+  try
+    FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
+  finally
+    FRunningStateLock.Leave;
+  end;
+
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
   SetLocalTaskResumeState(TaskID, True);
@@ -3985,21 +4131,29 @@ begin
                 // 只能在主线程调用，且执行全局 SyncList 中的全部记录、不按 FThread 过滤，
                 // 因此两种写法在主线程有泵时都会执行。改为 nil 使 FThread 与
                 // WakeMainThread/RemoveQueuedEvents 的意图一致，消除"排给自己"的误导。
-                TThread.Queue(nil,
+                QueueToMainThread(
                   procedure
                   begin
                     if FIsDestroying then Exit;
                     if CancelEvent.WaitFor(0) = wrSignaled then
                       Exit;
-                    var IsNew := not FRealtimeEngines.ContainsKey(TaskID);
-                    FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
-                    FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                    var IsNew: Boolean;
+                    var WatcherHealthText: string;
+                    FRunningStateLock.Enter;
+                    try
+                      IsNew := not FRealtimeEngines.ContainsKey(TaskID);
+                      FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
+                      FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                    finally
+                      FRunningStateLock.Leave;
+                    end;
+                    WatcherHealthText := EngineTask.GetWatcherHealthText;
                     LocalTask := GetTaskByID(TaskID);
                     if Assigned(LocalTask) then
                     begin
                       LocalTask.FStatus := otsRunning;
                       LocalTask.FRuntimePhase := otrpWatchingAndScanning;
-                      LocalTask.FWatcherHealthText := EngineTask.GetWatcherHealthText;
+                      LocalTask.FWatcherHealthText := WatcherHealthText;
                       LocalTask.FLastSync := Now;
                       if Assigned(FOnTaskUpdated) then
                         FOnTaskUpdated(Self, LocalTask);
@@ -4056,28 +4210,41 @@ begin
           // MASTER-009 §1.2：队列目标改为 nil（主线程）。语义见上方引擎注册处的说明——
           // 经 RTL 源码核实，原写法在主线程有泵时同样会执行；改为 nil 使 FThread 与
           // WakeMainThread/RemoveQueuedEvents 的意图一致。
-          TThread.Queue(nil,
+          QueueToMainThread(
             procedure
             var
               Evt: TEvent;
               IsActiveRealtime: Boolean;
+              FallbackRegistered: Boolean;
             begin
               // NOTE: 这里不要在 FIsDestroying 时直接 Exit；
               // 否则删除任务/退出应用时容易留下 CancelToken/RunningIDs，导致状态卡死。
 
-              // NOTE: 由于 TThread.Queue 的执行顺序在复杂 UI 场景下可能被其它队列任务打断，
+              // NOTE: 由于主线程队列回调的执行顺序在复杂 UI 场景下可能被其它队列任务打断，
               // 这里不依赖“提前注册”的队列回调；在完成回调里做一次兜底注册，避免实时任务被误判为单次同步。
-              if IsRealtimeMode and KeepAlive and (not WasCancelled) and (not FIsDestroying) then
-              begin
-                if not FRealtimeEngines.ContainsKey(TaskID) then
+              // 五个运行态集合与 Stop/Delete/BeginShutdown 共用 FRunningStateLock；
+              // 只在这里原子地改字典，DoLog/事件回调留到锁外，避免回调重入加锁。
+              Evt := nil;
+              FallbackRegistered := False;
+              FRunningStateLock.Enter;
+              try
+                if IsRealtimeMode and KeepAlive and (not WasCancelled) and (not FIsDestroying) then
                 begin
-                  FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
-                  FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
-                  DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
+                  if not FRealtimeEngines.ContainsKey(TaskID) then
+                  begin
+                    FRealtimeEngines.AddOrSetValue(TaskID, EngineTask);
+                    FRealtimeDatabases.AddOrSetValue(TaskID, LocalDatabase);
+                    FallbackRegistered := True;
+                  end;
                 end;
-              end;
 
-              IsActiveRealtime := IsRealtimeMode and KeepAlive and (not WasCancelled) and FRealtimeEngines.ContainsKey(TaskID);
+                IsActiveRealtime := IsRealtimeMode and KeepAlive and
+                  (not WasCancelled) and FRealtimeEngines.ContainsKey(TaskID);
+              finally
+                FRunningStateLock.Leave;
+              end;
+              if FallbackRegistered then
+                DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
 
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
@@ -4131,27 +4298,31 @@ begin
                   FOnTaskUpdated(Self, LocalTask);
               end;
 
-              // 非实时保活（或已取消/停止/删除）：清理运行标记与令牌
+              // 非实时保活（或已取消/停止/删除）：清理运行标记与令牌。
+              // 令牌要从字典摘出来，锁外 Free，避免持锁析构对象。
               if WasCancelled or (not IsActiveRealtime) then
               begin
-                if Assigned(FRealtimeEngines) and FRealtimeEngines.ContainsKey(TaskID) then
-                  FRealtimeEngines.Remove(TaskID);
+                FRunningStateLock.Enter;
+                try
+                  if Assigned(FRealtimeEngines) and FRealtimeEngines.ContainsKey(TaskID) then
+                    FRealtimeEngines.Remove(TaskID);
 
-                if Assigned(FRealtimeDatabases) and FRealtimeDatabases.ContainsKey(TaskID) then
-                  FRealtimeDatabases.Remove(TaskID);
+                  if Assigned(FRealtimeDatabases) and FRealtimeDatabases.ContainsKey(TaskID) then
+                    FRealtimeDatabases.Remove(TaskID);
 
-                FRunningTaskIDs.Remove(TaskID);
+                  FRunningTaskIDs.Remove(TaskID);
 
-                if FCancelTokens.TryGetValue(TaskID, Evt) then
-                begin
-                  FCancelTokens.Remove(TaskID);
-                  Evt.Free;
+                  if FCancelTokens.TryGetValue(TaskID, Evt) then
+                    FCancelTokens.Remove(TaskID);
+
+                  // 清理 helper（字典拥有对象）
+                  FProgressHelpers.Remove(TaskID);
+                  FCompleteHelpers.Remove(TaskID);
+                  FLogHelpers.Remove(TaskID);
+                finally
+                  FRunningStateLock.Leave;
                 end;
-
-                // 清理 helper（字典拥有对象）
-                FProgressHelpers.Remove(TaskID);
-                FCompleteHelpers.Remove(TaskID);
-                FLogHelpers.Remove(TaskID);
+                Evt.Free;
               end;
 
               ReleaseLocalWorkerThread(TaskID, WorkerThread);
@@ -4163,12 +4334,34 @@ begin
             // MASTER-009 §1.2：异常收尾的队列目标同样改为 nil（主线程）。
             // 这段做的是"任务置 otsError + 摘除引擎/DB/取消令牌/三个 helper"，
             // 是异常路径唯一的清理机会；语义说明见引擎注册处。
-            TThread.Queue(nil,
+            QueueToMainThread(
               procedure
               var
                 Evt: TEvent;
               begin
                 // 同上：不要因为 FIsDestroying 直接 Exit，至少做清理
+
+                Evt := nil;
+                FRunningStateLock.Enter;
+                try
+                  if Assigned(FRealtimeEngines) and FRealtimeEngines.ContainsKey(TaskID) then
+                    FRealtimeEngines.Remove(TaskID);
+
+                  if Assigned(FRealtimeDatabases) and FRealtimeDatabases.ContainsKey(TaskID) then
+                    FRealtimeDatabases.Remove(TaskID);
+
+                  FRunningTaskIDs.Remove(TaskID);
+
+                  if FCancelTokens.TryGetValue(TaskID, Evt) then
+                    FCancelTokens.Remove(TaskID);
+
+                  FProgressHelpers.Remove(TaskID);
+                  FCompleteHelpers.Remove(TaskID);
+                  FLogHelpers.Remove(TaskID);
+                finally
+                  FRunningStateLock.Leave;
+                end;
+                Evt.Free;
 
                 LocalTask := GetTaskByID(TaskID);
                 if Assigned(LocalTask) then
@@ -4181,24 +4374,6 @@ begin
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
                 end;
-
-                if Assigned(FRealtimeEngines) and FRealtimeEngines.ContainsKey(TaskID) then
-                  FRealtimeEngines.Remove(TaskID);
-
-                if Assigned(FRealtimeDatabases) and FRealtimeDatabases.ContainsKey(TaskID) then
-                  FRealtimeDatabases.Remove(TaskID);
-
-                FRunningTaskIDs.Remove(TaskID);
-
-                if FCancelTokens.TryGetValue(TaskID, Evt) then
-                begin
-                  FCancelTokens.Remove(TaskID);
-                  Evt.Free;
-                end;
-
-                FProgressHelpers.Remove(TaskID);
-                FCompleteHelpers.Remove(TaskID);
-                FLogHelpers.Remove(TaskID);
 
                 ReleaseLocalWorkerThread(TaskID, WorkerThread);
               end);
@@ -5040,12 +5215,12 @@ begin
                 Exit;
               end;
 
-              // 捕获变量用于 TThread.Queue
+              // 捕获变量用于主线程队列回调
               LProgressItem := ACurrentItem;
               LItemIndex := AItemIndex;
               LTotalItems := ATotalItems;
 
-              TThread.Queue(nil,
+              QueueToMainThread(
                 procedure
                 var LT: TOmniTask;
                 begin
@@ -5122,7 +5297,7 @@ begin
         else
           DoLogSync('Cloud: unsupported storage type', 2);
 
-        TThread.Queue(nil,
+        QueueToMainThread(
           procedure
           var
             LocalTask: TOmniTask;
@@ -5167,7 +5342,7 @@ begin
         on E: Exception do
         begin
           FailureMessage := E.Message;
-          TThread.Queue(nil,
+          QueueToMainThread(
             procedure
             var
               LocalTask: TOmniTask;
@@ -5209,7 +5384,14 @@ begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
 
-  if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+  CancelEvent := nil;
+  FRunningStateLock.Enter;
+  try
+    FCancelTokens.TryGetValue(TaskID, CancelEvent);
+  finally
+    FRunningStateLock.Leave;
+  end;
+  if Assigned(CancelEvent) then
   begin
     CancelEvent.SetEvent;
     // 立即更新状态为暂停，不等待线程响应

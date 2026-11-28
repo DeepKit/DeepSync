@@ -10,18 +10,12 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
   FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl,
-  uAppTheme, uFormStateBinder;
+  uAppTheme, uFormStateBinder, uAsyncLifetime,
+  DeepBase.FMX.HB.Dialogs;
 
 type
   TSettingsForm = class;
   TSettingsFormSafeProc = reference to procedure(ASettingsForm: TSettingsForm);
-
-  ISettingsFormAsyncRef = interface
-    ['{3D1EA4BE-7A6B-4D6C-B07A-717530F8C23A}']
-    procedure Detach;
-    function TryGetOwner(out AOwner: TSettingsForm): Boolean;
-    procedure Queue(const AProc: TSettingsFormSafeProc);
-  end;
 
   TSettingsForm = class(TForm)
     RectBackground: TRectangle;
@@ -70,7 +64,7 @@ type
     procedure BtnResetClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
   private
-    FAsyncRef: ISettingsFormAsyncRef;
+    FAsyncRef: IAsyncLifetime;
     FIsDestroying: Boolean;
     FSettingsTabs: TTabControl;
     FTabGeneral: TTabItem;
@@ -105,8 +99,6 @@ type
     FLblBtnBrowseSyncthing: TLabel;
     FBtnRunSyncthing: TRectangle;
     FLblBtnRunSyncthing: TLabel;
-    FLblWebRTCSignalingURL: TLabel;
-    FEditWebRTCSignalingURL: TEdit;
     FLblRemoteHint: TLabel;
     // 语言设置
     FLayoutLanguage: TLayout;
@@ -156,7 +148,8 @@ type
     procedure LoadDisplaySettings;
     procedure SaveDisplaySettings;
     procedure DetachAsyncRef;
-    function GetAsyncRef: ISettingsFormAsyncRef;
+    function GetAsyncRef: IAsyncLifetime;
+    procedure QueueUI(const AProc: TSettingsFormSafeProc);
   public
     destructor Destroy; override;
   end;
@@ -170,6 +163,7 @@ implementation
 
 uses
   uAppConfig, uSyncthingAPI, uSyncthingModels, uSyncthingProcess, uQRCode,
+  uAgentSupervisor,
   {$IFDEF MSWINDOWS}
   uAutoStart,
   {$ENDIF}
@@ -208,17 +202,6 @@ const
     (Code: 'id-ID'; DisplayName: 'Bahasa Indonesia')
   );
 
-type
-  TSettingsFormAsyncRef = class(TInterfacedObject, ISettingsFormAsyncRef)
-  private
-    FOwner: TSettingsForm;
-  public
-    constructor Create(AOwner: TSettingsForm);
-    procedure Detach;
-    function TryGetOwner(out AOwner: TSettingsForm): Boolean;
-    procedure Queue(const AProc: TSettingsFormSafeProc);
-  end;
-
 function LanguageOptionIndex(const ALangCode: string): Integer;
 var
   I: Integer;
@@ -230,55 +213,6 @@ begin
       Result := I;
       Exit;
     end;
-end;
-
-constructor TSettingsFormAsyncRef.Create(AOwner: TSettingsForm);
-begin
-  inherited Create;
-  FOwner := AOwner;
-end;
-
-procedure TSettingsFormAsyncRef.Detach;
-begin
-  TMonitor.Enter(Self);
-  try
-    FOwner := nil;
-  finally
-    TMonitor.Exit(Self);
-  end;
-end;
-
-function TSettingsFormAsyncRef.TryGetOwner(out AOwner: TSettingsForm): Boolean;
-begin
-  TMonitor.Enter(Self);
-  try
-    AOwner := FOwner;
-    Result := Assigned(AOwner) and
-      not (csDestroying in AOwner.ComponentState) and
-      not AOwner.FIsDestroying;
-    if not Result then
-      AOwner := nil;
-  finally
-    TMonitor.Exit(Self);
-  end;
-end;
-
-procedure TSettingsFormAsyncRef.Queue(const AProc: TSettingsFormSafeProc);
-var
-  AsyncRef: ISettingsFormAsyncRef;
-begin
-  if not Assigned(AProc) then
-    Exit;
-
-  AsyncRef := Self;
-  TThread.ForceQueue(nil,
-    procedure
-    var
-      SettingsFormRef: TSettingsForm;
-    begin
-      if AsyncRef.TryGetOwner(SettingsFormRef) then
-        AProc(SettingsFormRef);
-    end);
 end;
 
 function Tr(const Key, Fallback: string): string;
@@ -329,7 +263,7 @@ end;
 
 procedure TSettingsForm.DetachAsyncRef;
 var
-  AsyncRef: ISettingsFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
 begin
   AsyncRef := FAsyncRef;
   FAsyncRef := nil;
@@ -337,14 +271,27 @@ begin
     AsyncRef.Detach;
 end;
 
-function TSettingsForm.GetAsyncRef: ISettingsFormAsyncRef;
+function TSettingsForm.GetAsyncRef: IAsyncLifetime;
 begin
   Result := FAsyncRef;
   if not Assigned(Result) then
   begin
-    Result := TSettingsFormAsyncRef.Create(Self);
+    Result := TAsyncLifetime.Create(Self,
+      function: Boolean
+      begin
+        Result := not (csDestroying in ComponentState) and not FIsDestroying;
+      end);
     FAsyncRef := Result;
   end;
+end;
+
+procedure TSettingsForm.QueueUI(const AProc: TSettingsFormSafeProc);
+begin
+  TAsyncLifetime.Queue(GetAsyncRef,
+    procedure(AOwner: TObject)
+    begin
+      AProc(TSettingsForm(AOwner));
+    end);
 end;
 
 procedure TSettingsForm.ConfigureWindowLayout;
@@ -437,7 +384,7 @@ begin
   else
     FLayoutRemote.Parent := ScrollContent;
   FLayoutRemote.Align := TAlignLayout.Top;
-  FLayoutRemote.Height := 550;
+  FLayoutRemote.Height := 246;
   FLayoutRemote.Margins.Bottom := 12;
   
   // 分组标题
@@ -575,24 +522,6 @@ begin
   FLblBtnRunSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnRunSyncthing.HitTest := False;
   FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
-
-  FLblWebRTCSignalingURL := TLabel.Create(Self);
-  FLblWebRTCSignalingURL.Parent := FLayoutRemote;
-  FLblWebRTCSignalingURL.Position.X := 10;
-  FLblWebRTCSignalingURL.Position.Y := 145;
-  FLblWebRTCSignalingURL.Width := 220;
-  FLblWebRTCSignalingURL.StyledSettings := [];
-  FLblWebRTCSignalingURL.TextSettings.FontColor := TAppTheme.TextPrimary;
-  FLblWebRTCSignalingURL.Text := Tr('Settings.WebRTCSignalingURL', 'WebRTC Signaling URL');
-
-  FEditWebRTCSignalingURL := TEdit.Create(Self);
-  FEditWebRTCSignalingURL.Parent := FLayoutRemote;
-  FEditWebRTCSignalingURL.Position.X := 10;
-  FEditWebRTCSignalingURL.Position.Y := 165;
-  FEditWebRTCSignalingURL.Width := 485;
-  FEditWebRTCSignalingURL.Height := 28;
-  FEditWebRTCSignalingURL.TextPrompt :=
-    Tr('Settings.WebRTCSignalingURLHint', 'Optional, e.g. http://127.0.0.1:8080');
 
   // 帮助说明
   FLblRemoteHint := TLabel.Create(Self);
@@ -772,7 +701,7 @@ end;
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
 var
   ClipboardService: IFMXClipboardService;
-  AsyncRef: ISettingsFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
 begin
   if FEditMyDeviceID.Text = '' then Exit;
 
@@ -781,15 +710,11 @@ begin
     ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
     FLblBtnCopyID.Text := '✓ ' + T('Settings.CopyIDSucceeded');
     AsyncRef := GetAsyncRef;
-    TThread.CreateAnonymousThread(procedure
-    begin
-      Sleep(2000);
-      AsyncRef.Queue(
-        procedure(AForm: TSettingsForm)
-        begin
-          AForm.FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
-        end);
-    end).Start;
+    TAsyncLifetime.QueueDelayed(2000, AsyncRef,
+      procedure(AOwner: TObject)
+      begin
+        TSettingsForm(AOwner).FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+      end);
   end;
 end;
 
@@ -805,7 +730,7 @@ begin
   DeviceID := FEditMyDeviceID.Text;
   if DeviceID = '' then
   begin
-    ShowMessage(T('Settings.MyDeviceIDUnavailable'));
+    THbDialog.ShowInfo(T('Settings.Title'), T('Settings.MyDeviceIDUnavailable'));
     Exit;
   end;
   
@@ -813,7 +738,7 @@ begin
   try
     if not QRGen.Generate(DeviceID, qrMedium) then
     begin
-      ShowMessage(T('Settings.QRCodeGenerateFailed'));
+      THbDialog.ShowInfo(T('Settings.Title'), T('Settings.QRCodeGenerateFailed'));
       Exit;
     end;
     
@@ -894,7 +819,7 @@ end;
 
 procedure TSettingsForm.LoadMyDeviceIDAsync(const APreferredSyncthingPath: string);
 var
-  AsyncRef: ISettingsFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
   PreferredPath: string;
 begin
   PreferredPath := Trim(APreferredSyncthingPath);
@@ -950,7 +875,7 @@ begin
     except
     end;
 
-    AsyncRef.Queue(
+    QueueUI(
       procedure(ASettingsForm: TSettingsForm)
       begin
         if not Assigned(ASettingsForm.FEditMyDeviceID) then
@@ -966,13 +891,12 @@ end;
 
 procedure TSettingsForm.BtnRunSyncthingClick(Sender: TObject);
 var
-  AsyncRef: ISettingsFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
   SyncthingPath: string;
 begin
   SyncthingPath := '';
   if Assigned(FEditSyncthingPath) then
     SyncthingPath := Trim(FEditSyncthingPath.Text);
-  AsyncRef := GetAsyncRef;
 
   if SyncthingPath <> '' then
     SetConfig('Syncthing.Path', SyncthingPath);
@@ -980,44 +904,48 @@ begin
   if Assigned(FLblBtnRunSyncthing) then
     FLblBtnRunSyncthing.Text := Tr('Settings.StartingSyncthing', '启动中');
 
+  AsyncRef := GetAsyncRef;
+  // 启动权归 Agent 进程：UI 侧只发 IPC 请求，避免两套进程同时拉起 Syncthing
   TThread.CreateAnonymousThread(procedure
   var
-    ProcessHelper: TSyncthingProcess;
-    Started: Boolean;
+    Supervisor: TOmniAgentSupervisor;
+    Queued: Boolean;
     ErrorText: string;
   begin
-    Started := False;
+    Queued := False;
     ErrorText := '';
+    Supervisor := TOmniAgentSupervisor.Create;
     try
-      ProcessHelper := TSyncthingProcess.Create;
       try
-        if SyncthingPath <> '' then
-          ProcessHelper.SyncthingPath := SyncthingPath;
-        ProcessHelper.FindSyncthing;
-        Started := ProcessHelper.Start;
-        if not Started then
-          ErrorText := ProcessHelper.LastError;
-      finally
-        ProcessHelper.Free;
+        Queued := Supervisor.TryWarmupSyncthing;
+        if not Queued then
+          ErrorText := Supervisor.LastError;
+      except
+        on E: Exception do
+          ErrorText := E.Message;
       end;
-    except
-      on E: Exception do
-        ErrorText := E.Message;
+    finally
+      Supervisor.Free;
     end;
 
-    AsyncRef.Queue(
-      procedure(ASettingsForm: TSettingsForm)
+    TAsyncLifetime.Queue(AsyncRef,
+      procedure(AOwner: TObject)
+      var
+        Form: TSettingsForm;
       begin
-        if Assigned(ASettingsForm.FLblBtnRunSyncthing) then
-          ASettingsForm.FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
+        Form := TSettingsForm(AOwner);
+        if Assigned(Form.FLblBtnRunSyncthing) then
+          Form.FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
 
-        if Started then
+        if Queued then
         begin
-          ASettingsForm.LoadMyDeviceIDAsync(SyncthingPath);
-          ShowMessage(Tr('Settings.SyncthingStarted', 'Syncthing 已启动，正在读取机器 ID。'));
+          Form.LoadMyDeviceIDAsync(SyncthingPath);
+          THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+            Tr('Settings.SyncthingWarmupQueued',
+              '已向设备服务请求启动 Syncthing，正在读取机器 ID。'));
         end
         else
-          ShowMessage(Format(
+          THbDialog.ShowInfo(Tr('Settings.Title', '设置'), Format(
             Tr('Settings.SyncthingStartFailedFmt', 'Syncthing 启动失败: %s'),
             [ErrorText]));
       end);
@@ -1065,7 +993,7 @@ end;
 procedure TSettingsForm.ApplyTheme;
 begin
   // 背景遮罩
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
@@ -1086,6 +1014,7 @@ begin
   ShadowEffect.Distance := 4;
   ShadowEffect.Softness := 0.4;
   ShadowEffect.Opacity := 0.15;
+  ShadowEffect.ShadowColor := TAppTheme.Shadow;
   
   // 标题
   LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
@@ -1138,7 +1067,7 @@ begin
   LblBtnSave.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   
   // 重置按钮
-  BtnReset.Fill.Color := $FFF57C00;  // Orange
+  BtnReset.Fill.Color := TAppTheme.Warning;
   BtnReset.XRadius := TAppTheme.ButtonRadius;
   BtnReset.YRadius := TAppTheme.ButtonRadius;
   LblBtnReset.TextSettings.FontColor := TAppTheme.TextOnPrimary;
@@ -1390,9 +1319,7 @@ begin
   
   if Assigned(FEditSyncthingPath) then
     FEditSyncthingPath.Text := GetConfig('Syncthing.Path', '');
-  if Assigned(FEditWebRTCSignalingURL) then
-    FEditWebRTCSignalingURL.Text := GetConfig('WebRTC.SignalingServerURL', '');
-  
+
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
     FSwitchAutoStart.IsChecked := TAutoStart.IsEnabled;
@@ -1477,8 +1404,6 @@ begin
 
   if Assigned(FEditSyncthingPath) then
     SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));
-  if Assigned(FEditWebRTCSignalingURL) then
-    SetConfig('WebRTC.SignalingServerURL', Trim(FEditWebRTCSignalingURL.Text));
 
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
@@ -1524,7 +1449,7 @@ begin
   begin
     DeepBase.Manager.DeepBase.I18n.CurrentLanguage := NewLang;
     // 提示用户重启应用以完全应用新语言
-    ShowMessage(T('Settings.LanguageChangeHint'));
+    THbDialog.ShowInfo(T('Settings.Title'), T('Settings.LanguageChangeHint'));
   end;
 end;
 

@@ -7,7 +7,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Effects,
   FMX.Graphics,
   FMX.Controls.Presentation, FMX.Ani, System.Skia, FMX.Skia,
-  uAppTheme, DeepBase.i18n;
+  uAppTheme, uAsyncLifetime, DeepBase.i18n;
 
 type
   TDeviceCardState = (dcsIdle, dcsHover, dcsDragOver, dcsTransferring, dcsError);
@@ -40,6 +40,9 @@ type
     FSyncEnabled: Boolean;
     FOnSyncClick: TNotifyEvent;
     FOnFilesDropped: TDeviceFilesDroppedEvent;
+    // WO-003 R2: 传输状态回调来自设备运行时线程，卡片可能先被释放。闸门保证
+    // 队列里的更新不再解引用已销毁的控件。
+    FAsyncLifetime: IAsyncLifetime;
     procedure HandleSyncClick(Sender: TObject);
     procedure ApplyLocalizedText;
     procedure UpdateUIState;
@@ -48,6 +51,7 @@ type
     procedure SetSyncEnabled(const Value: Boolean);
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
     procedure SetDeviceInfo(const ADeviceID, ADeviceName, ADeviceType, AStatus: string);
     procedure OnTransferStateChanged(const AState: string; AProgress: Single);
     property DeviceID: string read FDeviceID;
@@ -68,6 +72,7 @@ implementation
 constructor TFrameDeviceCard.Create(AOwner: TComponent);
 begin
   inherited;
+  FAsyncLifetime := TAsyncLifetime.Create(Self);
   Name := '';
   FState := dcsIdle;
   FActionsEnabled := True;
@@ -76,6 +81,12 @@ begin
   HoverOverlay.Visible := False;
   HoverOverlay.Opacity := 0;
   HoverOverlay.HitTest := True;
+  HoverOverlay.Fill.Color := TAppTheme.Shadow;
+  ShadowEffect.ShadowColor := TAppTheme.Shadow;
+  DeviceNameLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+  DeviceNameLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
+  DeviceStatusLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+  DeviceStatusLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
 
   ApplyLocalizedText;
   BtnSync.OnClick := HandleSyncClick;
@@ -191,7 +202,9 @@ end;
 
 procedure TFrameDeviceCard.FrameMouseLeave(Sender: TObject);
 begin
-  SetIsDraggingOver(False);
+  // 鼠标离开只撤销拖拽高亮；传输中/错误态由业务事件驱动，不能被悬停事件抹掉
+  if FState = dcsDragOver then
+    SetIsDraggingOver(False);
   HoverOverlay.Opacity := 0;
   HoverOverlay.Visible := False;
 end;
@@ -212,11 +225,20 @@ begin
     FOnSyncClick(Self);
 end;
 
-procedure TFrameDeviceCard.OnTransferStateChanged(const AState: string; AProgress: Single);
+destructor TFrameDeviceCard.Destroy;
 var
-  UpdateProc: TThreadProcedure;
+  Lifetime: IAsyncLifetime;
 begin
-  UpdateProc :=
+  Lifetime := FAsyncLifetime;
+  FAsyncLifetime := nil;
+  if Assigned(Lifetime) then
+    Lifetime.Detach;
+  inherited;
+end;
+
+procedure TFrameDeviceCard.OnTransferStateChanged(const AState: string; AProgress: Single);
+begin
+  TAsyncLifetime.QueueGuarded(FAsyncLifetime,
     procedure
     begin
       if SameText(AState, 'Transferring') then
@@ -231,8 +253,7 @@ begin
         FloatAnimationBorder.Enabled := False;
         DeviceStatusLabel.Text := FDeviceStatus;
       end;
-    end;
-  TThread.Queue(nil, UpdateProc);
+    end);
 end;
 
 end.

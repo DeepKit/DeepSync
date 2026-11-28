@@ -10,7 +10,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects, FMX.Memo,
-  uAppTheme, uTaskContracts;
+  uAppTheme, uTaskContracts, DeepBase.FMX.HB.Dialogs;
 
 type
   TNewRemoteTaskForm = class(TForm)
@@ -214,7 +214,7 @@ end;
 procedure TNewRemoteTaskForm.ApplyTheme;
 begin
   // 背景遮罩
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
@@ -498,28 +498,28 @@ begin
   
   if Trim(EditFolderLabel.Text) = '' then
   begin
-    ShowMessage(T('RemoteTask.EnterFolderLabel'));
+    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.EnterFolderLabel'));
     EditFolderLabel.SetFocus;
     Exit;
   end;
   
   if Trim(EditFolderID.Text) = '' then
   begin
-    ShowMessage(T('RemoteTask.EnterFolderID'));
+    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.EnterFolderID'));
     EditFolderID.SetFocus;
     Exit;
   end;
   
   if Trim(EditLocalPath.Text) = '' then
   begin
-    ShowMessage(T('RemoteTask.SelectLocalPath'));
+    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.SelectLocalPath'));
     EditLocalPath.SetFocus;
     Exit;
   end;
 
   if Length(GetSelectedDevices) = 0 then
   begin
-    ShowMessage(T('RemoteTask.SelectDevices'));
+    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.SelectDevices'));
     Exit;
   end;
   

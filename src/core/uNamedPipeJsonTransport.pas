@@ -8,6 +8,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.Generics.Collections,
   System.SyncObjs
   {$IFDEF MSWINDOWS}
   , Winapi.Windows
@@ -20,7 +21,7 @@ type
   private
     FPipeName: string;
     FOnRequest: TPipeRequestHandler;
-    FThread: TThread;
+    FThreads: TObjectList<TThread>;
     FStopRequested: Integer;
     function IsStopping: Boolean;
     procedure ServerLoop;
@@ -41,8 +42,14 @@ type
 
   TNamedPipeJsonClient = class
   public
+    // 单预算重载：连接与响应各给 ATimeoutMs，便于旧调用点（探活/停服 poke）不改。
     class function Call(const APipeName, ARequestJSON: string;
-      ATimeoutMs: Cardinal = 2000): string; static;
+      ATimeoutMs: Cardinal = 2000): string; overload; static;
+    // WO-002 R3.1（修 M3）：连接等待与响应等待拆成独立预算。冷启动时 Agent 还在
+    // 建首个实例，连接阶段会持续吃满预算；共享一个截止时刻会让真正发出请求的
+    // 那条命令拿到 0 剩余时间而误报超时。
+    class function Call(const APipeName, ARequestJSON: string;
+      AConnectTimeoutMs, AResponseTimeoutMs: Cardinal): string; overload; static;
   end;
 
 implementation
@@ -54,6 +61,12 @@ uses
   uLogger,
   uOmniIPC;
 
+const
+  // WO-002 R3.1（修 M3）：监听线程数就是并发上限。单实例时一条慢命令会把心跳与
+  // 查询全堵在 ConnectNamedPipe 后面；多开 N 个实例让慢命令最多占住一个。
+  PIPE_SERVER_INSTANCE_COUNT = 4;
+  PIPE_STOP_POKE_TIMEOUT_MS = 250;
+
 {$IFNDEF MSWINDOWS}
 
 constructor TNamedPipeJsonServer.Create(const APipeName: string; AOnRequest: TPipeRequestHandler);
@@ -61,10 +74,13 @@ begin
   inherited Create;
   FPipeName := APipeName;
   FOnRequest := AOnRequest;
+  FThreads := TObjectList<TThread>.Create(True);
 end;
 
 destructor TNamedPipeJsonServer.Destroy;
 begin
+  Stop;
+  FreeAndNil(FThreads);
   inherited;
 end;
 
@@ -88,6 +104,12 @@ end;
 
 class function TNamedPipeJsonClient.Call(const APipeName, ARequestJSON: string;
   ATimeoutMs: Cardinal): string;
+begin
+  raise Exception.Create('Named pipes are only supported on Windows in this build');
+end;
+
+class function TNamedPipeJsonClient.Call(const APipeName, ARequestJSON: string;
+  AConnectTimeoutMs, AResponseTimeoutMs: Cardinal): string;
 begin
   raise Exception.Create('Named pipes are only supported on Windows in this build');
 end;
@@ -330,13 +352,14 @@ begin
   inherited Create;
   FPipeName := APipeName;
   FOnRequest := AOnRequest;
-  FThread := nil;
+  FThreads := TObjectList<TThread>.Create(True);
   FStopRequested := 0;
 end;
 
 destructor TNamedPipeJsonServer.Destroy;
 begin
   Stop;
+  FreeAndNil(FThreads);
   inherited;
 end;
 
@@ -368,7 +391,7 @@ begin
           PChar(FPipeName),
           PIPE_ACCESS_DUPLEX,
           PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE or PIPE_WAIT,
-          1,
+          PIPE_SERVER_INSTANCE_COUNT,
           64 * 1024,
           64 * 1024,
           500,
@@ -384,6 +407,11 @@ begin
       try
         Connected := ConnectNamedPipe(PipeHandle, nil) or (GetLastError = ERROR_PIPE_CONNECTED);
         if not Connected then
+          Continue;
+
+        // Stop() 靠反复连接来放行阻塞在 ConnectNamedPipe 的监听线程；这类 poke
+        // 不该真的进业务处理器。
+        if IsStopping then
           Continue;
 
         RequestJSON := ReadPipeMessage(PipeHandle);
@@ -421,35 +449,72 @@ begin
 end;
 
 procedure TNamedPipeJsonServer.Start;
+var
+  I: Integer;
+  Thread: TThread;
 begin
-  if Assigned(FThread) then
+  if FThreads.Count > 0 then
     Exit;
 
   TInterlocked.Exchange(FStopRequested, 0);
-  FThread := TPipeServerThread.Create(Self);
-  FThread.Start;
+  for I := 0 to PIPE_SERVER_INSTANCE_COUNT - 1 do
+  begin
+    Thread := TPipeServerThread.Create(Self);
+    FThreads.Add(Thread);
+    Thread.Start;
+  end;
 end;
 
 procedure TNamedPipeJsonServer.Stop;
+var
+  I: Integer;
+  AllFinished: Boolean;
+  PokeBudget: Integer;
 begin
-  if not Assigned(FThread) then
+  if FThreads.Count = 0 then
     Exit;
 
   TInterlocked.Exchange(FStopRequested, 1);
-  try
-    TNamedPipeJsonClient.Call(FPipeName, '{}', 250);
-  except
+  // ConnectNamedPipe 没有超时参数，每个监听线程都阻塞在那里，而一次客户端连接
+  // 只能放行一个（它随即看到 IsStopping 并退出），所以必须按实例数逐条 poke。
+  // 正在执行处理器的线程不阻塞在 ConnectNamedPipe，它们会在处理器返回后自行
+  // 退出，由末尾的 WaitFor 收尾。
+  PokeBudget := FThreads.Count * 2 + 2;
+  while PokeBudget > 0 do
+  begin
+    AllFinished := True;
+    for I := 0 to FThreads.Count - 1 do
+      if not FThreads[I].Finished then
+        AllFinished := False;
+    if AllFinished then
+      Break;
+
+    try
+      TNamedPipeJsonClient.Call(FPipeName, '{}', PIPE_STOP_POKE_TIMEOUT_MS,
+        PIPE_STOP_POKE_TIMEOUT_MS);
+    except
+    end;
+    Dec(PokeBudget);
   end;
-  FThread.WaitFor;
-  FreeAndNil(FThread);
+
+  for I := 0 to FThreads.Count - 1 do
+    FThreads[I].WaitFor;
+  FThreads.Clear;
 end;
 
 class function TNamedPipeJsonClient.Call(const APipeName, ARequestJSON: string;
   ATimeoutMs: Cardinal): string;
+begin
+  Result := Call(APipeName, ARequestJSON, ATimeoutMs, ATimeoutMs);
+end;
+
+class function TNamedPipeJsonClient.Call(const APipeName, ARequestJSON: string;
+  AConnectTimeoutMs, AResponseTimeoutMs: Cardinal): string;
 var
   PipeHandle: THandle;
   Mode: Cardinal;
-  DeadlineTick: UInt64;
+  ConnectDeadlineTick: UInt64;
+  ResponseDeadlineTick: UInt64;
   RemainingMs: Cardinal;
   WaitMs: Cardinal;
   LastErrorCode: Cardinal;
@@ -458,18 +523,18 @@ begin
   Result := '';
   PipeHandle := INVALID_HANDLE_VALUE;
   LastErrorCode := ERROR_SUCCESS;
-  DeadlineTick := GetTickCount64 + ATimeoutMs;
+  ConnectDeadlineTick := GetTickCount64 + AConnectTimeoutMs;
 
   while PipeHandle = INVALID_HANDLE_VALUE do
   begin
-    if GetTickCount64 >= DeadlineTick then
+    if GetTickCount64 >= ConnectDeadlineTick then
     begin
       if LastErrorCode = ERROR_SUCCESS then
         LastErrorCode := ERROR_SEM_TIMEOUT;
       RaiseLastOSError(LastErrorCode);
     end;
 
-    RemainingMs := Cardinal(DeadlineTick - GetTickCount64);
+    RemainingMs := Cardinal(ConnectDeadlineTick - GetTickCount64);
     if RemainingMs > 50 then
       WaitMs := 50
     else if RemainingMs = 0 then
@@ -514,6 +579,9 @@ begin
 
     WritePipeMessage(PipeHandle, ARequestJSON);
 
+    // 响应预算从连接成功那一刻起算：连接阶段已经花掉的时间不再从这里扣。
+    ResponseDeadlineTick := GetTickCount64 + AResponseTimeoutMs;
+
     // Avoid blocking forever when the server accepted the request but the
     // handler stalls before writing a response.
     while True do
@@ -530,7 +598,7 @@ begin
           RaiseLastOSError(LastErrorCode);
       end;
 
-      if GetTickCount64 >= DeadlineTick then
+      if GetTickCount64 >= ResponseDeadlineTick then
         RaiseLastOSError(ERROR_SEM_TIMEOUT);
 
       Sleep(10);

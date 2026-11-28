@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Controls.Presentation, FMX.Effects,
-  uAppTheme, uTaskContracts;
+  DeepBase.FMX.HB.Dialogs, DeepBase.FMX.HB.Controls, uAppTheme, uTaskContracts;
 
 type
   TConflictResolveForm = class(TForm)
@@ -24,7 +24,7 @@ type
     ShadowEffect: TShadowEffect;
     LblTitle: TLabel;
     LblDescription: TLabel;
-    LblFileName: TLabel;
+    SummaryBar: THbSummaryBar;
     // 源文件信息
     RectSource: TRectangle;
     LblSourceTitle: TLabel;
@@ -42,7 +42,7 @@ type
     BtnKeepTarget: TRectangle;
     LblBtnKeepTarget: TLabel;
     // 其他按钮
-    LayoutButtons: TLayout;
+    LayoutButtons: THbFlexPanel;
     BtnKeepBoth: TRectangle;
     LblBtnKeepBoth: TLabel;
     BtnSkip: TRectangle;
@@ -105,7 +105,7 @@ begin
   Self.Position := TFormPosition.ScreenCenter;
   Self.BorderStyle := TFmxFormBorderStyle.None;
   Self.Fill.Kind := TBrushKind.Solid;
-  Self.Fill.Color := $00000000;
+  Self.Fill.Color := TAppTheme.Transparent;
   Self.Transparency := True;
   
   FResolution := crSkip;
@@ -162,14 +162,15 @@ begin
   LblDescription.Text := T('ConflictResolve.Description');
   LblDescription.StyledSettings := [];
   
-  // 文件名
-  LblFileName := TLabel.Create(Self);
-  LblFileName.Parent := RectPanel;
-  LblFileName.Position.X := 25;
-  LblFileName.Position.Y := 75;
-  LblFileName.Width := 450;
-  LblFileName.Height := 20;
-  LblFileName.StyledSettings := [];
+  // 冲突文件摘要：HB SummaryBar 把文件名与来源/目标提示合成一处展示
+  SummaryBar := THbSummaryBar.Create(Self);
+  SummaryBar.Parent := RectPanel;
+  SummaryBar.Position.X := 25;
+  SummaryBar.Position.Y := 70;
+  SummaryBar.Width := 450;
+  SummaryBar.CollapsedSize := 30;
+  SummaryBar.Title := T('ConflictResolve.FileNameTitle');
+  SummaryBar.StatusText := T('ConflictResolve.SummaryStatus');
   
   // 源文件区域
   RectSource := TRectangle.Create(Self);
@@ -292,12 +293,16 @@ begin
   LblBtnKeepTarget.HitTest := False;
   
   // 底部按钮
-  LayoutButtons := TLayout.Create(Self);
+  LayoutButtons := THbFlexPanel.Create(Self);
   LayoutButtons.Parent := RectPanel;
   LayoutButtons.Position.X := 25;
   LayoutButtons.Position.Y := 280;
   LayoutButtons.Width := 450;
   LayoutButtons.Height := 40;
+  LayoutButtons.Direction := fdHorizontal;
+  LayoutButtons.Gap := 15;
+  LayoutButtons.Wrap := False;
+  LayoutButtons.ContentPadding := 0;
   
   BtnKeepBoth := TRectangle.Create(Self);
   BtnKeepBoth.Parent := LayoutButtons;
@@ -318,7 +323,7 @@ begin
   
   BtnSkip := TRectangle.Create(Self);
   BtnSkip.Parent := LayoutButtons;
-  BtnSkip.Position.X := 155;
+  BtnSkip.Position.X := 0;
   BtnSkip.Position.Y := 0;
   BtnSkip.Width := 100;
   BtnSkip.Height := 36;
@@ -353,7 +358,7 @@ end;
 
 procedure TConflictResolveForm.ApplyTheme;
 begin
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   RectPanel.Fill.Color := TAppTheme.BgCard;
   RectPanel.XRadius := TAppTheme.CardRadius;
@@ -368,13 +373,8 @@ begin
   LblDescription.TextSettings.Font.Size := 13;
   LblDescription.TextSettings.FontColor := TAppTheme.TextSecondary;
   
-  LblFileName.TextSettings.Font.Family := TAppTheme.FontFamily;
-  LblFileName.TextSettings.Font.Size := 12;
-  LblFileName.TextSettings.Font.Style := [TFontStyle.fsBold];
-  LblFileName.TextSettings.FontColor := TAppTheme.Primary;
-  
   // 源文件区域
-  RectSource.Fill.Color := $10000000;
+  RectSource.Fill.Color := TAppTheme.BorderLight;
   RectSource.XRadius := 8;
   RectSource.YRadius := 8;
   
@@ -403,7 +403,7 @@ begin
   LblBtnKeepSource.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   
   // 目标文件区域
-  RectTarget.Fill.Color := $10000000;
+  RectTarget.Fill.Color := TAppTheme.BorderLight;
   RectTarget.XRadius := 8;
   RectTarget.YRadius := 8;
   
@@ -457,7 +457,7 @@ end;
 
 procedure TConflictResolveForm.UpdateInfo;
 begin
-  LblFileName.Text := TFmt('ConflictResolve.FileNameFmt', [TPath.GetFileName(FConflictInfo.SourcePath)]);
+  SummaryBar.SummaryText := TFmt('ConflictResolve.FileNameFmt', [TPath.GetFileName(FConflictInfo.SourcePath)]);
   
   LblSourcePath.Text := FConflictInfo.SourcePath;
   LblSourceSize.Text := TFmt('ConflictResolve.SizeFmt', [FormatFileSize(FConflictInfo.SourceSize)]);

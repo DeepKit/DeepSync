@@ -8,7 +8,8 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  System.JSON;
+  System.JSON,
+  System.DateUtils;
 
 const
   OMNI_PIPE_AGENT_COMMAND = '\\.\pipe\DeepSync.Agent.Command';
@@ -44,9 +45,23 @@ const
   OMNI_IPC_ACTION_SYNCTHING_WARMUP = 'agent.syncthing.warmup';
 
 type
+  TOmniAgentTaskListVersion = record
+    AgentInstanceID: string;
+    AgentStartedAt: TDateTime;
+    Revision: Int64;
+  end;
+
   TOmniIPC = class
   public
     class function NewRequestID: string; static;
+    class procedure AddTaskListVersion(APayload: TJSONObject;
+      const AVersion: TOmniAgentTaskListVersion); static;
+    class function TryParseTaskListVersion(AObject: TJSONObject;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload; static;
+    class function TryParseTaskListVersion(const AJson: string;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload; static;
+    class function IsSameAgentInstance(const ALeft, ARight: TOmniAgentTaskListVersion): Boolean; static;
+    class function CompareTaskListVersions(const ALeft, ARight: TOmniAgentTaskListVersion): Integer; static;
     class function BuildRequest(const AAction: string; APayload: TJSONValue = nil;
       const ARequestID: string = ''): string; static;
     class function BuildResponse(const ARequestID: string; ASuccess: Boolean;
@@ -67,6 +82,90 @@ begin
   Value := StringReplace(Value, '}', '', [rfReplaceAll]);
   Value := StringReplace(Value, '-', '', [rfReplaceAll]);
   Result := LowerCase(Value);
+end;
+
+class procedure TOmniIPC.AddTaskListVersion(APayload: TJSONObject;
+  const AVersion: TOmniAgentTaskListVersion);
+begin
+  if not Assigned(APayload) then
+    Exit;
+  APayload.AddPair('revision', TJSONNumber.Create(AVersion.Revision));
+  APayload.AddPair('agentInstanceId', AVersion.AgentInstanceID);
+  if AVersion.AgentStartedAt > 0 then
+    APayload.AddPair('agentStartedAt', DateToISO8601(AVersion.AgentStartedAt, True));
+end;
+
+class function TOmniIPC.TryParseTaskListVersion(AObject: TJSONObject;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
+  Value: TJSONValue;
+  Revision: Int64;
+  StartedAt: TDateTime;
+begin
+  AVersion := Default(TOmniAgentTaskListVersion);
+  Result := Assigned(AObject);
+  if not Result then
+    Exit;
+
+  Value := AObject.GetValue('revision');
+  if Assigned(Value) then
+  begin
+    Revision := 0;
+    if not (Value is TJSONNumber) then
+      Exit(False);
+    try
+      Revision := TJSONNumber(Value).AsInt64;
+    except
+      Exit(False);
+    end;
+    if Revision < 0 then
+      Exit(False);
+    AVersion.Revision := Revision;
+  end;
+
+  AVersion.AgentInstanceID := GetString(AObject, 'agentInstanceId', '');
+  Value := AObject.GetValue('agentStartedAt');
+  if Assigned(Value) then
+  begin
+    StartedAt := 0;
+    if not TryISO8601ToDate(Value.Value, StartedAt, True) then
+      Exit(False);
+    AVersion.AgentStartedAt := StartedAt;
+  end;
+end;
+
+class function TOmniIPC.TryParseTaskListVersion(const AJson: string;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
+  ObjectValue: TJSONObject;
+begin
+  Result := TryParseObject(AJson, ObjectValue);
+  if not Result then
+    Exit;
+  try
+    Result := TryParseTaskListVersion(ObjectValue, AVersion);
+  finally
+    ObjectValue.Free;
+  end;
+end;
+
+class function TOmniIPC.IsSameAgentInstance(const ALeft,
+  ARight: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := ALeft.AgentInstanceID = ARight.AgentInstanceID;
+end;
+
+class function TOmniIPC.CompareTaskListVersions(const ALeft,
+  ARight: TOmniAgentTaskListVersion): Integer;
+begin
+  // 不同实例的重启序号不可比较；调用方必须先依据心跳切换实例基线。
+  if not IsSameAgentInstance(ALeft, ARight) then
+    Exit(0);
+  if ALeft.Revision > ARight.Revision then
+    Exit(1);
+  if ALeft.Revision < ARight.Revision then
+    Exit(-1);
+  Result := 0;
 end;
 
 class function TOmniIPC.BuildRequest(const AAction: string; APayload: TJSONValue;

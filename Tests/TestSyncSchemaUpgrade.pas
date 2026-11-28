@@ -1,4 +1,4 @@
-unit TestSyncSchemaUpgrade;
+﻿unit TestSyncSchemaUpgrade;
 
 {*******************************************************************************
   DeepSync - sync_tasks 存量库升级契约测试

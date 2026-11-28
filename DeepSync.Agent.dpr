@@ -27,7 +27,7 @@ uses
 var
   Host: TAgentHost;
   RootPathDir: string;
-  UB: TDeepBaseManager;
+  UB: TDeepBaseManager = nil;
   InstanceMutex: THandle = 0;
 
 function TryAcquireSingleInstance(const ADataRoot: string): Boolean;

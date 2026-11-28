@@ -543,7 +543,7 @@ begin
       if Assigned(OnCompleted) then
       begin
         if FOptions.CallbackOnMainThread then
-          TThread.Queue(nil,
+          TThread.ForceQueue(nil,
             procedure
             begin
               OnCompleted(R);
@@ -696,7 +696,7 @@ begin
       if Assigned(OnCompleted) then
       begin
         if Opts.CallbackOnMainThread then
-          TThread.Queue(nil,
+          TThread.ForceQueue(nil,
             procedure
             begin
               OnCompleted(R);

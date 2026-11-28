@@ -111,6 +111,7 @@ class function TDelayedDeleteManager.MoveToRecycle(const FilePath, BasePath: str
 var
   RecyclePath, RelPath, DestPath, DestDir: string;
   TimeStamp: string;
+  Suffix: Integer;
   Item: TRecycleItem;
   FileSize: Int64;
 begin
@@ -142,10 +143,17 @@ begin
       FileSize := 0;
     end;
     
-    // 添加时间戳避免同名冲突
-    TimeStamp := FormatDateTime('yyyymmdd_hhnnss', Now);
+    // 毫秒级时间戳 + 碰撞后缀：同一秒内同名文件二次删除不能互相覆盖
+    TimeStamp := FormatDateTime('yyyymmdd_hhnnss_zzz', Now);
     DestPath := TPath.Combine(RecyclePath, TimeStamp + '_' + RelPath);
-    
+    Suffix := 1;
+    while TFile.Exists(DestPath) or TDirectory.Exists(DestPath) do
+    begin
+      DestPath := TPath.Combine(RecyclePath,
+        Format('%s_%d_%s', [TimeStamp, Suffix, RelPath]));
+      Inc(Suffix);
+    end;
+
     // 确保目标目录存在
     DestDir := TPath.GetDirectoryName(DestPath);
     if (DestDir <> '') and (not TDirectory.Exists(DestDir)) then

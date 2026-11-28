@@ -11,7 +11,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
   FMX.Effects,
-  uAppTheme, uFilterRulesForm, uTaskContracts;
+  uAppTheme, uFilterRulesForm, uTaskContracts, DeepBase.FMX.HB.Dialogs;
 
 type
   TNewLocalTaskForm = class(TForm)
@@ -355,7 +355,7 @@ end;
 procedure TNewLocalTaskForm.ApplyTheme;
 begin
   // 背景遮罩
-  RectBackground.Fill.Color := $80000000;
+  RectBackground.Fill.Color := TAppTheme.Overlay;
   
   // 面板
   RectPanel.Fill.Color := TAppTheme.BgCard;
@@ -514,7 +514,7 @@ begin
   
   if Trim(EditTaskName.Text) = '' then
   begin
-    ShowMessage(T('NewTask.EnterTaskName'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.EnterTaskName'));
     EditTaskName.SetFocus;
     Exit;
   end;
@@ -524,14 +524,14 @@ begin
   
   if SrcPath = '' then
   begin
-    ShowMessage(T('NewTask.SelectSourcePath'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.SelectSourcePath'));
     EditSourcePath.SetFocus;
     Exit;
   end;
   
   if DstPath = '' then
   begin
-    ShowMessage(T('NewTask.SelectTargetPath'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.SelectTargetPath'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -539,7 +539,7 @@ begin
   // 验证源路径存在
   if not System.IOUtils.TDirectory.Exists(SrcPath) then
   begin
-    ShowMessage(T('TaskManager.SourceNotExist'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SourceNotExist'));
     EditSourcePath.SetFocus;
     Exit;
   end;
@@ -553,7 +553,7 @@ begin
     except
       on E: Exception do
       begin
-        ShowMessage(TFmt('TaskManager.CreateTargetFailed', [E.Message]));
+        THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), TFmt('TaskManager.CreateTargetFailed', [E.Message]));
         EditTargetPath.SetFocus;
         Exit;
       end;
@@ -563,7 +563,7 @@ begin
   // 验证路径不能相同或嵌套
   if SameText(SrcPath, DstPath) then
   begin
-    ShowMessage(T('TaskManager.SamePathError'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SamePathError'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -572,7 +572,7 @@ begin
   if SrcPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(DstPath.ToLower)) or
      DstPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(SrcPath.ToLower)) then
   begin
-    ShowMessage(T('TaskManager.SamePathError'));
+    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SamePathError'));
     EditTargetPath.SetFocus;
     Exit;
   end;

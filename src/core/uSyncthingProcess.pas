@@ -659,6 +659,12 @@ begin
     if FProcessID > 0 then
     begin
       ExistingProcessHandle := OpenProcess(PROCESS_QUERY_INFORMATION or SYNCHRONIZE, False, FProcessID);
+      if ExistingProcessHandle = 0 then
+      begin
+        FLastError := Format('OpenProcess failed for PID %d (error %d)',
+          [FProcessID, GetLastError]);
+        Exit(False);
+      end;
       DetachProcessHandle;
       FProcessHandle := ExistingProcessHandle;
       FOwnsProcess := False;

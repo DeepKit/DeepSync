@@ -11,7 +11,7 @@
   DesignerMasterStyle = 0
   object RectBackground: TRectangle
     Align = Client
-    Fill.Color = x80000000
+    
     Size.Width = 540.000000000000000000
     Size.Height = 750.000000000000000000
     Size.PlatformDefault = False
@@ -23,7 +23,7 @@
       Size.PlatformDefault = False
       object RectPanel: TRectangle
         Align = Client
-        Fill.Color = claWhite
+        
         Size.Width = 500.000000000000000000
         Size.Height = 710.000000000000000000
         Size.PlatformDefault = False
@@ -35,7 +35,7 @@
           Direction = 45.000000000000000000
           Softness = 0.400000005960464500
           Opacity = 0.150000005960464500
-          ShadowColor = claBlack
+          
         end
         object LblTitle: TLabel
           Align = Top
@@ -49,7 +49,7 @@
           TextSettings.Font.Family = 'Segoe UI'
           TextSettings.Font.Size = 20.000000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          TextSettings.FontColor = xFF1A1A1A
+          
           Text = 'Settings'
         end
         object ScrollContent: TVertScrollBox
@@ -77,7 +77,7 @@
               Size.PlatformDefault = False
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
-              TextSettings.FontColor = xFF2196F3
+              
               Text = #55357#56580' Sync Settings'
             end
             object LblParallelCopy: TLabel
@@ -87,7 +87,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Enable Parallel Copy'
             end
             object SwitchParallelCopy: TSwitch
@@ -105,7 +105,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF666666
+              
               Text = 'Parallel Threads'
             end
             object SpinParallelThreads: TSpinBox
@@ -125,7 +125,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Enable Hash Compare'
             end
             object SwitchHashCompare: TSwitch
@@ -150,7 +150,7 @@
               Size.PlatformDefault = False
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
-              TextSettings.FontColor = xFF2196F3
+              
               Text = #55357#56513' File Copy'
             end
             object LblBufferSize: TLabel
@@ -160,7 +160,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Buffer Size (MB)'
             end
             object SpinBufferSize: TSpinBox
@@ -180,7 +180,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Retry Count'
             end
             object SpinRetryCount: TSpinBox
@@ -207,7 +207,7 @@
               Size.PlatformDefault = False
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
-              TextSettings.FontColor = xFF2196F3
+              
               Text = #55357#56785#65039' Recycle Bin'
             end
             object LblRetentionDays: TLabel
@@ -217,7 +217,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Retention Days'
             end
             object SpinRetentionDays: TSpinBox
@@ -237,7 +237,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Cleanup Interval (Hours)'
             end
             object SpinCleanupInterval: TSpinBox
@@ -265,7 +265,7 @@
               Size.PlatformDefault = False
               TextSettings.Font.Family = 'Segoe UI'
               TextSettings.Font.StyleExt = {00070000000000000004000000}
-              TextSettings.FontColor = xFF2196F3
+              
               Text = #55357#56541' Log'
             end
             object LblDebugOutput: TLabel
@@ -275,7 +275,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Debug Output'
             end
             object SwitchDebugOutput: TSwitch
@@ -293,7 +293,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'File Logging'
             end
             object SwitchFileLogging: TSwitch
@@ -311,7 +311,7 @@
               Size.Height = 22.000000000000000000
               Size.PlatformDefault = False
               StyledSettings = []
-              TextSettings.FontColor = xFF1A1A1A
+              
               Text = 'Log Interval (Files)'
             end
             object SpinLogInterval: TSpinBox
@@ -340,7 +340,7 @@
             Size.Height = 36.000000000000000000
             Size.PlatformDefault = False
             OnClick = BtnSaveClick
-            Fill.Color = xFF2196F3
+            
             Stroke.Kind = None
             XRadius = 6.000000000000000000
             YRadius = 6.000000000000000000
@@ -350,7 +350,7 @@
               Size.Width = 120.000000000000000000
               Size.Height = 36.000000000000000000
               Size.PlatformDefault = False
-              TextSettings.FontColor = claWhite
+              
               TextSettings.HorzAlign = Center
               Text = #55357#56510' Save'
             end
@@ -363,7 +363,7 @@
             Size.Height = 36.000000000000000000
             Size.PlatformDefault = False
             OnClick = BtnResetClick
-            Fill.Color = xFFF57C00
+            
             Stroke.Kind = None
             XRadius = 6.000000000000000000
             YRadius = 6.000000000000000000
@@ -373,7 +373,7 @@
               Size.Width = 120.000000000000000000
               Size.Height = 36.000000000000000000
               Size.PlatformDefault = False
-              TextSettings.FontColor = claWhite
+              
               TextSettings.HorzAlign = Center
               Text = #55357#56580' Reset Defaults'
             end
@@ -386,8 +386,8 @@
             Size.Height = 36.000000000000000000
             Size.PlatformDefault = False
             OnClick = BtnCancelClick
-            Fill.Color = xFFF5F5F5
-            Stroke.Color = xFFE0E0E0
+            
+            
             XRadius = 6.000000000000000000
             YRadius = 6.000000000000000000
             object LblBtnCancel: TLabel
@@ -396,7 +396,7 @@
               Size.Width = 120.000000000000000000
               Size.Height = 36.000000000000000000
               Size.PlatformDefault = False
-              TextSettings.FontColor = xFF666666
+              
               TextSettings.HorzAlign = Center
               Text = 'Cancel'
             end

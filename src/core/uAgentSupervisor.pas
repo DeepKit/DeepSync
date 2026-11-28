@@ -80,7 +80,8 @@ type
     class procedure FillDeviceFromJSON(ADevice: TSTDevice; AItem: TJSONObject); static;
     class function BuildDeviceListFromPayload(APayload: TJSONObject): TObjectList<TSTDevice>; static;
     function TryGetTaskListInternal(const AAction: string;
-      out ATasks: TObjectList<TOmniTask>; AEnsureRunning: Boolean): Boolean;
+      out ATasks: TObjectList<TOmniTask>; AEnsureRunning: Boolean;
+      out AVersion: TOmniAgentTaskListVersion): Boolean;
     function TryGetDevicesInternal(out ADevices: TObjectList<TSTDevice>;
       AEnsureRunning: Boolean): Boolean;
     function TryGetSyncthingStatusInternal(
@@ -110,12 +111,24 @@ type
     function AgentDataRootMismatch(const AUiDataRoot: string;
       out AReason: string): Boolean;
     property AgentDataPath: string read FAgentDataPath;
-    function TryGetLocalTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean;
-    function TryGetLocalTasks(out ATasks: TObjectList<TOmniTask>): Boolean;
-    function TryGetRemoteTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean;
-    function TryGetRemoteTasks(out ATasks: TObjectList<TOmniTask>): Boolean;
-    function TryGetCloudTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean;
-    function TryGetCloudTasks(out ATasks: TObjectList<TOmniTask>): Boolean;
+    function TryGetLocalTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetLocalTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryGetLocalTasks(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetLocalTasks(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryGetRemoteTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetRemoteTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryGetRemoteTasks(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetRemoteTasks(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryGetCloudTasksIfRunning(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetCloudTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryGetCloudTasks(out ATasks: TObjectList<TOmniTask>): Boolean; overload;
+    function TryGetCloudTasks(out ATasks: TObjectList<TOmniTask>;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryGetDevicesIfRunning(out ADevices: TObjectList<TSTDevice>): Boolean;
     function TryGetDevices(out ADevices: TObjectList<TSTDevice>): Boolean;
     function TryGetSyncthingStatusIfRunning(
@@ -127,20 +140,38 @@ type
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
     function TryPollAgentEvents(ASinceSequence: Int64;
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
-    function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask): Boolean;
+    function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask): Boolean; overload;
+    function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryUpdateLocalTask(const ATaskID: string; const AData: TLocalTaskData;
-      out ATask: TOmniTask): Boolean;
-    function TryAddRemoteTask(const AData: TRemoteTaskData; out ATask: TOmniTask): Boolean;
+      out ATask: TOmniTask): Boolean; overload;
+    function TryUpdateLocalTask(const ATaskID: string; const AData: TLocalTaskData;
+      out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryAddRemoteTask(const AData: TRemoteTaskData; out ATask: TOmniTask): Boolean; overload;
+    function TryAddRemoteTask(const AData: TRemoteTaskData; out ATask: TOmniTask;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryUpdateRemoteTask(const ATaskID: string; const AData: TRemoteTaskData;
-      out ATask: TOmniTask): Boolean;
-    function TryAddCloudTask(const AData: TCloudTaskData; out ATask: TOmniTask): Boolean;
+      out ATask: TOmniTask): Boolean; overload;
+    function TryUpdateRemoteTask(const ATaskID: string; const AData: TRemoteTaskData;
+      out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryAddCloudTask(const AData: TCloudTaskData; out ATask: TOmniTask): Boolean; overload;
+    function TryAddCloudTask(const AData: TCloudTaskData; out ATask: TOmniTask;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryUpdateCloudTask(const ATaskID: string; const AData: TCloudTaskData;
-      out ATask: TOmniTask): Boolean;
+      out ATask: TOmniTask): Boolean; overload;
+    function TryUpdateCloudTask(const ATaskID: string; const AData: TCloudTaskData;
+      out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryStartTask(ATaskType: TOmniTaskType; const ATaskID: string;
-      out ATask: TOmniTask): Boolean;
+      out ATask: TOmniTask): Boolean; overload;
+    function TryStartTask(ATaskType: TOmniTaskType; const ATaskID: string;
+      out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryStopTask(ATaskType: TOmniTaskType; const ATaskID: string;
-      out ATask: TOmniTask): Boolean;
-    function TryDeleteTask(ATaskType: TOmniTaskType; const ATaskID: string): Boolean;
+      out ATask: TOmniTask): Boolean; overload;
+    function TryStopTask(ATaskType: TOmniTaskType; const ATaskID: string;
+      out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
+    function TryDeleteTask(ATaskType: TOmniTaskType; const ATaskID: string): Boolean; overload;
+    function TryDeleteTask(ATaskType: TOmniTaskType; const ATaskID: string;
+      out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
     function TryAddDevice(const ADevice: TSTDevice): Boolean;
     function TryRemoveDevice(const ADeviceID: string): Boolean;
     property LastError: string read FLastError;
@@ -153,6 +184,10 @@ const
   OMNI_AGENT_INFO_CACHE_MS = 1000;
   OMNI_AGENT_STATUS_TIMEOUT_MS = 4000;
   OMNI_AGENT_WARMUP_TIMEOUT_MS = 8000;
+  // WO-002 R3.1（修 M3）：连接等待独立于响应等待。冷启动时 Agent 还在建首个管道
+  // 实例，若两者共享一个截止时刻，真正发出请求的那条命令会拿到 0 剩余时间而
+  // 误报超时。连接预算只覆盖 WaitNamedPipe/CreateFile 的重试窗口。
+  OMNI_AGENT_CONNECT_TIMEOUT_MS = 1500;
   // start-all-in-order 在 Agent 侧只派发线程就返回，超时只需覆盖 EnsureAgentRunning
   // 与一次管道往返
   OMNI_AGENT_TASK_ACTION_TIMEOUT_MS = 5000;
@@ -489,7 +524,8 @@ begin
   AResponse := nil;
   RequestJSON := TOmniIPC.BuildRequest(AAction, APayload);
   try
-    ResponseJSON := TNamedPipeJsonClient.Call(GetCommandPipeName(AKind), RequestJSON, ATimeoutMs);
+    ResponseJSON := TNamedPipeJsonClient.Call(GetCommandPipeName(AKind), RequestJSON,
+      OMNI_AGENT_CONNECT_TIMEOUT_MS, ATimeoutMs);
   except
     on E: Exception do
     begin
@@ -987,18 +1023,21 @@ begin
 end;
 
 function TOmniAgentSupervisor.TryGetTaskListInternal(const AAction: string;
-  out ATasks: TObjectList<TOmniTask>; AEnsureRunning: Boolean): Boolean;
+  out ATasks: TObjectList<TOmniTask>; AEnsureRunning: Boolean;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
 var
   Payload: TJSONObject;
 begin
   Result := False;
   ATasks := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := nil;
   try
     if AEnsureRunning and not EnsureAgentRunning then
       Exit;
     if not TryCallWithPayload(oakTask, AAction, Payload, nil, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(Payload, AVersion);
     ATasks := BuildTaskListFromPayload(Payload);
     Result := True;
   finally
@@ -1056,38 +1095,86 @@ end;
 
 function TOmniAgentSupervisor.TryGetLocalTasks(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_LOCAL, ATasks, True);
+  Result := TryGetLocalTasks(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetLocalTasks(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_LOCAL, ATasks, True, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetLocalTasksIfRunning(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_LOCAL, ATasks, False);
+  Result := TryGetLocalTasksIfRunning(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetLocalTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_LOCAL, ATasks, False, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetRemoteTasks(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_REMOTE, ATasks, True);
+  Result := TryGetRemoteTasks(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetRemoteTasks(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_REMOTE, ATasks, True, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetRemoteTasksIfRunning(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_REMOTE, ATasks, False);
+  Result := TryGetRemoteTasksIfRunning(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetRemoteTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_REMOTE, ATasks, False, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetCloudTasks(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_CLOUD, ATasks, True);
+  Result := TryGetCloudTasks(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetCloudTasks(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_CLOUD, ATasks, True, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetCloudTasksIfRunning(
   out ATasks: TObjectList<TOmniTask>): Boolean;
+var
+  Version: TOmniAgentTaskListVersion;
 begin
-  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_CLOUD, ATasks, False);
+  Result := TryGetCloudTasksIfRunning(ATasks, Version);
+end;
+
+function TOmniAgentSupervisor.TryGetCloudTasksIfRunning(out ATasks: TObjectList<TOmniTask>;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+begin
+  Result := TryGetTaskListInternal(OMNI_IPC_ACTION_TASK_LIST_CLOUD, ATasks, False, AVersion);
 end;
 
 function TOmniAgentSupervisor.TryGetDevices(
@@ -1118,17 +1205,29 @@ function TOmniAgentSupervisor.TryWarmupSyncthing: Boolean;
 var
   Response: TJSONObject;
   Payload: TJSONObject;
+  Status: string;
 begin
   Result := False;
   Response := nil;
+  Payload := nil;
   try
     if not EnsureAgentRunning then
       Exit;
     if not TryCall(oakTask, OMNI_IPC_ACTION_SYNCTHING_WARMUP, Response, nil,
       OMNI_AGENT_WARMUP_TIMEOUT_MS) then
       Exit;
-    Result := ExtractResponsePayload(Response, Payload);
+    if not ExtractResponsePayload(Response, Payload) then
+      Exit;
+
+    Status := TOmniIPC.GetString(Payload, 'status', '');
+    if (Status <> 'queued') and (Status <> 'coalesced') then
+    begin
+      FLastError := 'Unexpected Syncthing warmup status: ' + Status;
+      Exit;
+    end;
+    Result := True;
   finally
+    Payload.Free;
     Response.Free;
   end;
 end;
@@ -1209,11 +1308,20 @@ end;
 function TOmniAgentSupervisor.TryAddLocalTask(const AData: TLocalTaskData;
   out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryAddLocalTask(AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryAddLocalTask(const AData: TLocalTaskData;
+  out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildLocalTaskPayload(AData);
   ResponsePayload := nil;
   try
@@ -1221,6 +1329,7 @@ begin
       Exit;
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_ADD_LOCAL, ResponsePayload, Payload, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1232,11 +1341,21 @@ end;
 function TOmniAgentSupervisor.TryUpdateLocalTask(const ATaskID: string;
   const AData: TLocalTaskData; out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryUpdateLocalTask(ATaskID, AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryUpdateLocalTask(const ATaskID: string;
+  const AData: TLocalTaskData; out ATask: TOmniTask;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildLocalTaskPayload(AData, ATaskID);
   ResponsePayload := nil;
   try
@@ -1245,6 +1364,7 @@ begin
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_UPDATE_LOCAL, ResponsePayload, Payload,
       OMNI_AGENT_LOCAL_TASK_STOP_TIMEOUT_MS) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1256,11 +1376,20 @@ end;
 function TOmniAgentSupervisor.TryAddRemoteTask(const AData: TRemoteTaskData;
   out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryAddRemoteTask(AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryAddRemoteTask(const AData: TRemoteTaskData;
+  out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildRemoteTaskPayload(AData);
   ResponsePayload := nil;
   try
@@ -1268,6 +1397,7 @@ begin
       Exit;
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_ADD_REMOTE, ResponsePayload, Payload, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1279,11 +1409,21 @@ end;
 function TOmniAgentSupervisor.TryUpdateRemoteTask(const ATaskID: string;
   const AData: TRemoteTaskData; out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryUpdateRemoteTask(ATaskID, AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryUpdateRemoteTask(const ATaskID: string;
+  const AData: TRemoteTaskData; out ATask: TOmniTask;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildRemoteTaskPayload(AData, ATaskID);
   ResponsePayload := nil;
   try
@@ -1291,6 +1431,7 @@ begin
       Exit;
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_UPDATE_REMOTE, ResponsePayload, Payload, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1302,11 +1443,20 @@ end;
 function TOmniAgentSupervisor.TryAddCloudTask(const AData: TCloudTaskData;
   out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryAddCloudTask(AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryAddCloudTask(const AData: TCloudTaskData;
+  out ATask: TOmniTask; out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildCloudTaskPayload(AData);
   ResponsePayload := nil;
   try
@@ -1314,6 +1464,7 @@ begin
       Exit;
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_ADD_CLOUD, ResponsePayload, Payload, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1325,11 +1476,21 @@ end;
 function TOmniAgentSupervisor.TryUpdateCloudTask(const ATaskID: string;
   const AData: TCloudTaskData; out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryUpdateCloudTask(ATaskID, AData, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryUpdateCloudTask(const ATaskID: string;
+  const AData: TCloudTaskData; out ATask: TOmniTask;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildCloudTaskPayload(AData, ATaskID);
   ResponsePayload := nil;
   try
@@ -1337,6 +1498,7 @@ begin
       Exit;
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_UPDATE_CLOUD, ResponsePayload, Payload, 1500) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1348,12 +1510,22 @@ end;
 function TOmniAgentSupervisor.TryStartTask(ATaskType: TOmniTaskType;
   const ATaskID: string; out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryStartTask(ATaskType, ATaskID, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryStartTask(ATaskType: TOmniTaskType;
+  const ATaskID: string; out ATask: TOmniTask;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
   TimeoutMs: Cardinal;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildTaskActionPayload(ATaskType, ATaskID);
   ResponsePayload := nil;
   TimeoutMs := OMNI_AGENT_DEFAULT_TASK_TIMEOUT_MS;
@@ -1365,6 +1537,7 @@ begin
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_START, ResponsePayload, Payload,
       TimeoutMs) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1376,12 +1549,22 @@ end;
 function TOmniAgentSupervisor.TryStopTask(ATaskType: TOmniTaskType;
   const ATaskID: string; out ATask: TOmniTask): Boolean;
 var
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryStopTask(ATaskType, ATaskID, ATask, Version);
+end;
+
+function TOmniAgentSupervisor.TryStopTask(ATaskType: TOmniTaskType;
+  const ATaskID: string; out ATask: TOmniTask;
+  out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
   TimeoutMs: Cardinal;
 begin
   Result := False;
   ATask := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildTaskActionPayload(ATaskType, ATaskID);
   ResponsePayload := nil;
   TimeoutMs := OMNI_AGENT_DEFAULT_TASK_TIMEOUT_MS;
@@ -1393,6 +1576,7 @@ begin
     if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_STOP, ResponsePayload, Payload,
       TimeoutMs) then
       Exit;
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
     ATask := BuildTaskFromPayload(ResponsePayload);
     Result := Assigned(ATask);
   finally
@@ -1404,22 +1588,31 @@ end;
 function TOmniAgentSupervisor.TryDeleteTask(ATaskType: TOmniTaskType;
   const ATaskID: string): Boolean;
 var
-  Response: TJSONObject;
+  Version: TOmniAgentTaskListVersion;
+begin
+  Result := TryDeleteTask(ATaskType, ATaskID, Version);
+end;
+
+function TOmniAgentSupervisor.TryDeleteTask(ATaskType: TOmniTaskType;
+  const ATaskID: string; out AVersion: TOmniAgentTaskListVersion): Boolean;
+var
   Payload: TJSONObject;
   ResponsePayload: TJSONObject;
 begin
   Result := False;
-  Response := nil;
+  AVersion := Default(TOmniAgentTaskListVersion);
   Payload := BuildTaskActionPayload(ATaskType, ATaskID);
+  ResponsePayload := nil;
   try
     if not EnsureAgentRunning then
       Exit;
-    if not TryCall(oakTask, OMNI_IPC_ACTION_TASK_DELETE, Response, Payload,
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_TASK_DELETE, ResponsePayload, Payload,
       OMNI_AGENT_LOCAL_TASK_STOP_TIMEOUT_MS) then
       Exit;
-    Result := ExtractResponsePayload(Response, ResponsePayload);
+    TOmniIPC.TryParseTaskListVersion(ResponsePayload, AVersion);
+    Result := True;
   finally
-    Response.Free;
+    ResponsePayload.Free;
     Payload.Free;
   end;
 end;

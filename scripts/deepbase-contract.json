@@ -5,7 +5,7 @@
   "resolution": "sibling-by-path",
   "default_root_env": "DEEPBASE_ROOT",
   "default_root_relative": "../DeepBase",
-  "pinned_commit": "a3e3f38",
+  "pinned_commit": "70749393",
   "pinned_branch": "master",
   "pin_mode": "warn",
   "_pin_mode_why": "DeepBase 无有效发布版本 (CHANGELOG 最新仍是 [Unreleased] - 2026-05-15), 30+ 项目都从 master 吃源码, master 持续在动。故 pinned_commit 只作诊断基线: 不一致时告警并打印差异提交数, 不阻断构建 — 真正阻断的是缺单元/缺目录。",
@@ -37,9 +37,10 @@
   "unit_path_dirs": [
     "Core",
     "Features",
-    "Persistence"
+    "Persistence",
+    "FMX"
   ],
-  "_unit_path_dirs_why": "UNIT_PATHS 只该列真实存在的目录。此前列了 8 个, 其中 Services/ 与 CloudServices/ 等在 DeepBase 并不存在 (悬空路径), FMX/VCL/Libs/include 当前无被引用单元 — 保留悬空路径会让 dcc 静默跳过, 掩盖真实依赖漂移。",
+  "_unit_path_dirs_why": "UNIT_PATHS 只列真实存在且本项目有引用的目录。FMX 因 HB 呈现层接入 (DeepBase.FMX.HB.Dialogs 等) 成为实际依赖；其它不存在或无引用的目录不列入，避免 dcc 静默跳过掩盖依赖漂移。",
   "ci_checkout": {
     "action": "actions/checkout",
     "repository": "DeepKit/DeepBase",

@@ -19,7 +19,7 @@
     TabOrder = 0
     object RectBackground: TRectangle
       Align = Client
-      Fill.Color = x00F8FAFC
+      
       Size.Width = 900.00000000000000000
       Size.Height = 355.00000000000000000
       Size.PlatformDefault = False
@@ -32,7 +32,7 @@
       Size.PlatformDefault = False
       object HeaderRect: TRectangle
         Align = Client
-        Fill.Color = claWhite
+        
         Size.Width = 900.00000000000000000
         Size.Height = 60.00000000000000000
         Size.PlatformDefault = False
@@ -42,7 +42,7 @@
           Direction = 90.00000000000000000
           Softness = 0.30000001192092900
           Opacity = 0.07999999821186066
-          ShadowColor = claBlack
+          
         end
         object LblLogo: TLabel
           Align = Left
@@ -63,10 +63,11 @@
           Size.Height = 60.00000000000000000
           Size.PlatformDefault = False
           TextSettings.Font.Family = 'Segoe UI'
-          TextSettings.FontColor = claSlategray
+          
           Text = '[This PC] Windows-PC | Service pending'
         end
         object BtnAddDevice: TButton
+          Visible = False
           Align = Right
           Margins.Right = 10.00000000000000000
           Position.X = 740.00000000000000000
@@ -136,7 +137,7 @@
       Size.PlatformDefault = False
       object LogPanel: TRectangle
         Align = Client
-        Fill.Color = claWhite
+        
         Size.Width = 860.00000000000000000
         Size.Height = 165.00000000000000000
         Size.PlatformDefault = False
@@ -148,7 +149,7 @@
           Direction = 90.00000000000000000
           Softness = 0.30000001192092900
           Opacity = 0.07999999821186066
-          ShadowColor = claBlack
+          
         end
         object LblLogTitle: TLabel
           StyledSettings = []
@@ -160,17 +161,17 @@
           TextSettings.Font.Family = 'Segoe UI'
           TextSettings.Font.Size = 15.00000000000000000
           TextSettings.Font.StyleExt = {00070000000000000004000000}
-          TextSettings.FontColor = xFF0F172A
+          
           Text = 'Realtime Log'
         end
         object BtnClearLog: TRectangle
-          Fill.Color = x00F1F5F9
+          
           Position.X = 510.00000000000000000
           Position.Y = 12.00000000000000000
           Size.Width = 50.00000000000000000
           Size.Height = 24.00000000000000000
           Size.PlatformDefault = False
-          Stroke.Color = x00E2E8F0
+          
           XRadius = 5.00000000000000000
           YRadius = 5.00000000000000000
           OnClick = BtnClearLogClick
@@ -182,19 +183,19 @@
             Size.PlatformDefault = False
             TextSettings.Font.Family = 'Segoe UI'
             TextSettings.Font.Size = 10.00000000000000000
-            TextSettings.FontColor = xFF64748B
+            
             TextSettings.HorzAlign = Center
             Text = 'Clear'
           end
         end
         object BtnExportLog: TRectangle
-          Fill.Color = x00F1F5F9
+          
           Position.X = 570.00000000000000000
           Position.Y = 12.00000000000000000
           Size.Width = 50.00000000000000000
           Size.Height = 24.00000000000000000
           Size.PlatformDefault = False
-          Stroke.Color = x00E2E8F0
+          
           XRadius = 5.00000000000000000
           YRadius = 5.00000000000000000
           OnClick = BtnExportLogClick
@@ -206,13 +207,13 @@
             Size.PlatformDefault = False
             TextSettings.Font.Family = 'Segoe UI'
             TextSettings.Font.Size = 10.00000000000000000
-            TextSettings.FontColor = xFF64748B
+            
             TextSettings.HorzAlign = Center
             Text = 'Export'
           end
         end
         object LogRect: TRectangle
-          Fill.Color = xFF0F172A
+          
           Position.X = 15.00000000000000000
           Position.Y = 45.00000000000000000
           Size.Width = 610.00000000000000000
@@ -227,7 +228,7 @@
             ReadOnly = True
             StyledSettings = []
             TextSettings.Font.Family = 'Consolas'
-            TextSettings.FontColor = xFF22C55E
+            
             Align = Client
             Margins.Left = 10.00000000000000000
             Margins.Top = 10.00000000000000000

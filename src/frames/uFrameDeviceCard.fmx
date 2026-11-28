@@ -8,12 +8,12 @@
   OnDragDrop = FrameDragDrop
   object BgRectangle: TRectangle
     Align = Client
-    Fill.Color = xFFFFFFFF
+    
     HitTest = False
     Size.Width = 240.000000000000000000
     Size.Height = 80.000000000000000000
     Size.PlatformDefault = False
-    Stroke.Color = x00000000
+    
     Stroke.Join = Round
     Stroke.Kind = Solid
     XRadius = 12.000000000000000000
@@ -23,7 +23,7 @@
       Direction = 90.000000000000000000
       Softness = 0.200000000000000000
       Opacity = 0.100000000000000000
-      ShadowColor = xFF000000
+      
     end
     object DeviceIconSvg: TSkSvg
       Align = Left
@@ -65,7 +65,7 @@
   end
   object HoverOverlay: TRectangle
     Align = Right
-    Fill.Color = $33000000
+    
     HitTest = False
     Opacity = 0.000000000000000000
     Size.Width = 168.000000000000000000

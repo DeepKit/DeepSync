@@ -78,6 +78,9 @@ type
     [Test]
     procedure Test_FileScanner_ReservedDevicePathIgnored;
 
+    [Test]
+    procedure Test_DebounceThreadOutlivedDestroy_SuppressesFreeMem;
+
     // Diagnostic tests to isolate the sync failure
     [Test]
     procedure Test_Diag_ScannerFindsFiles;
@@ -85,6 +88,8 @@ type
     procedure Test_Diag_CopierCopiesFile;
     [Test]
     procedure Test_Diag_SyncFlowStepByStep;
+    [Test]
+    procedure Test_CleanupStaleRecords_RemovesOldSyncHistoryByStartTime;
   end;
 
 implementation
@@ -817,6 +822,59 @@ begin
     finally
       Task.Free;
     end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TTestSyncE2E.Test_DebounceThreadOutlivedDestroy_SuppressesFreeMem;
+var
+  BeforeCount, AfterCount: Integer;
+  Task: uSyncEngine.TSyncTask;
+begin
+  Task := uSyncEngine.TSyncTask.Create;
+  try
+    BeforeCount := uSyncEngine.TSyncTask.RetainedInstanceCount;
+    Task.MarkDebounceOutlivedDestroyForTest;
+    Task.Free;
+    Task := nil;
+    AfterCount := uSyncEngine.TSyncTask.RetainedInstanceCount;
+    Assert.AreEqual(BeforeCount + 1, AfterCount,
+      'FreeInstance must suppress FreeMem when the debounce thread outlived Destroy');
+  finally
+    Task.Free;
+  end;
+end;
+
+
+procedure TTestSyncE2E.Test_CleanupStaleRecords_RemovesOldSyncHistoryByStartTime;
+var
+  DB: uSyncDatabase.TSyncDatabase;
+  OldTS, NewTS: string;
+  Removed: Integer;
+  Remaining: Integer;
+begin
+  DB := uSyncDatabase.TSyncDatabase.Create(FDBPath);
+  try
+    Assert.IsTrue(DB.Connect, 'Test database should connect');
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_tasks (name, source_path, target_path) ' +
+      'VALUES (''cleanup regression'', :src, :dst)',
+      [TPath.Combine(FTempDir, 'src'), TPath.Combine(FTempDir, 'dst')]);
+    OldTS := FormatDateTime('yyyy-mm-dd hh:nn:ss', IncDay(Now, -45));
+    NewTS := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now);
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (1, ''manual'', :old_ts, ''success'')', [OldTS]);
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (1, ''manual'', :new_ts, ''success'')', [NewTS]);
+    Removed := DB.CleanupStaleRecords(30);
+    Assert.IsTrue(Removed >= 1, 'CleanupStaleRecords should remove the stale history row');
+    Remaining := DB.Connection.ExecSQLScalar(
+      'SELECT COUNT(*) FROM sync_history WHERE start_time = :new_ts', [NewTS]);
+    Assert.AreEqual(1, Integer(Remaining),
+      'Fresh sync_history row must survive CleanupStaleRecords');
   finally
     DB.Free;
   end;

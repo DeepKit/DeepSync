@@ -36,43 +36,24 @@
 Fast 304 passed / AgentIPC 6 passed，`TEST_GATE_EXIT=0`）与
 `docs/WO-20261125-DeepSync-V2-002-开发甲-完工报告.md`。
 
-### B. ScreenShare 桥接用例：并非"批次争用"，独立批次同样失败（未修）
+### B. ScreenShare 桥接用例：已随 WO-001 瘦身归档（2026-11-28）
 
-把跨进程用例单独成批跑（`--run:TestScreenShare.TTestRelayBridgeIntegration,TestTCPTransfer.TTestP2PCrossProcess`，
-30 条）仍失败 4 条，所以**不是**全量 495 条一起跑的时序争用，而是本环境下稳定复现的失败：
+该组用例所依赖的 ScreenShare 桥接模块已随 WO-001 瘦身删除；原失败结论
+（viewer 端 offer retry 日志断言）只作历史归档，不再作为当前未清债务。
 
-- `..._WithFirstTwoAnswersDropped`：Viewer log should expose the second offer retry that recovered from the dropped first two answers
-- `..._WithFirstSixteen...`：... at least the sixteenth offer retry ...
-- `..._WithFirstTwelve...`：... at least the twenty-fourth offer retry ...
-- `..._WithFirstSixteenOffersAndFirstSixteenAnswersDropped`：... at least the thirty-second offer retry ...
-
-全部是 **viewer 端日志断言失败**（预期出现第 N 次 offer retry，实际没有）。
-`TestTCPTransfer.TTestP2PCrossProcess` 在同一批次里是通过的，所以问题集中在
-RelayBridge 的 viewer 日志采集/重试计数上，与本次同步引擎改动无关（改动前基线即失败）。
-
-**待办**：查 viewer 进程的日志转发链路（是否因跨进程 stdout 缓冲/落盘时机导致断言读不到），
-以及重试计数是否符合预期；属 ScreenShare 子系统，未在本次范围内修。
-
-### C. 并发写共享集合（本次修复中新发现，未修）
+### C. 并发写共享集合 — 已由 M1.3 关闭（2026-11-28）
 
 `TTaskManager` 的 `FRealtimeEngines` / `FRealtimeDatabases` / `FCancelTokens` /
-`FRunningTaskIDs` / 三个 helper 字典会被两条路径并发写：Agent 的 IPC 服务线程
-（`StopLocalTask`/`DeleteLocalTask`/`StartLocalTask`）与主线程的 `TThread.Queue`
-完成回调（注册/摘除引擎与 DB）。`TDictionary` 非线程安全。UI 托管配置下这是真实的
-数据竞争/AV 风险；无头 Agent 下两条路径通常落在同一线程所以尚未爆。
-本轮只给新增的 `FRealtimeEnginesDraining` 加了锁（`FRealtimeEnginesDrainingLock`）。
-**待办**：用一把锁统一保护上述集合的两侧写入口。
+`FRunningTaskIDs` / 三个 helper 字典现由统一锁保护，Syncthing 事件处理在
+`FBulkTaskOpLock` 下遍历/更新 `FRemoteTasks`。实现见 `src/core/uTaskManager.pas`；
+M1 门禁证据见 `.tmp/wo-v2-ga/m1/`。
 
-### D. 单文件 IO 兜底路径仍可能泄漏（设计取舍，未消除）
+### D. 单文件 IO 兜底路径 — UAF 已由 M1.3 关闭（2026-11-28）
 
-`TSyncTask.Destroy` 的 15s 兜底：防抖线程仍卡在单个 IO 时，按设计泄漏引擎 +
-锁/事件/缓冲 + 线程对象并打 Error 日志。此时 `inherited Destroy` 会释放
-`TSyncTask` 实例本身，而线程可能仍在其中执行 `ExecuteIncremental`
-（访问 `FSourcePath`/`FTargetPath`/`FDatabase`/`FOnComplete`）。
->15s 的单文件 IO 仍是崩溃窗口，代码注释已声明该取舍。
-`ExecuteSequentialCopy`/`ExecuteParallelCopy` 取消时也会留下截断的目标文件
-（`CopyWithRetry` 中途 abort，不像 `CopyFileChunked` 的取消分支会删半成品）；
-后续 `DetermineNeedCopy` 以 size/mtime 比对会重拷，不丢数据。
+`TSyncTask.Destroy` 的 15s 兜底若防抖线程仍未退出，现通过覆写 `FreeInstance`
+保留实例，不再让后台线程继续解引用已释放的 `TSyncTask`。确定性回归测试见
+`Tests/TestSyncIntegration.pas` 的 `Test_DebounceThreadOutlivedDestroy_SuppressesFreeMem`。
+截断目标文件仍会在 `DetermineNeedCopy` 的 size/mtime 比对后重拷，不丢数据。
 
 ## 其他已定位未修
 

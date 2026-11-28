@@ -4,7 +4,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.Generics.Collections,
-  System.IOUtils, System.SyncObjs, uNativeFileWatcher, uFastFileEnumerator;
+  System.IOUtils, System.SyncObjs, uLogger, uNativeFileWatcher, uFastFileEnumerator;
 
 type
   TFileAction = (faAdded, faModified, faDeleted, faRenamed);
@@ -280,8 +280,32 @@ begin
 end;
 
 procedure TFileSystemWatcher.Start;
+const
+  // 与 Stop 的有界 join 对齐：上一轮超时滞留的线程可能仍在 RunNative 里，
+  // 直接覆盖 FThread 会把线程对象与它正引用的监控状态一起丢掉。
+  RECLAIM_WAIT_MS = 2000;
+var
+  ReclaimResult: Cardinal;
 begin
   if FActive then Exit;
+
+  if Assigned(FThread) then
+  begin
+    ReclaimResult := WaitForSingleObject(FThread.Handle, RECLAIM_WAIT_MS);
+    if ReclaimResult = WAIT_OBJECT_0 then
+    begin
+      FThread.Free;
+      FThread := nil;
+    end
+    else
+    begin
+      Logger.LogWarning('FileSystemWatcher', Format(
+        'Previous watch thread for %s is still running; Start suppressed to avoid overwriting it',
+        [FPath]));
+      Exit;
+    end;
+  end;
+
   FActive := True;
   FLastError := '';
   FLastEventAt := 0;
@@ -314,6 +338,10 @@ begin
 end;
 
 procedure TFileSystemWatcher.Stop;
+const
+  // 有界 join：ReadDirectoryChangesW 对挂死的网络共享（SMB/WebDAV）可能永不返回，
+  // 无界 WaitFor 会把 Agent 的单线程 IPC 服务一起拖死，停止/删除任务随之卡住。
+  JOIN_TIMEOUT_MS = 2000;
 var
   ThreadRef: TThread;
 begin
@@ -327,8 +355,20 @@ begin
   FThread := nil;
   if Assigned(ThreadRef) then
   begin
-    ThreadRef.WaitFor;
-    ThreadRef.Free;
+    // 用 Win32 有界等待：TThread.WaitFor 没有带超时的重载
+    if WaitForSingleObject(ThreadRef.Handle, JOIN_TIMEOUT_MS) = WAIT_OBJECT_0 then
+    begin
+      ThreadRef.Free;
+    end
+    else
+    begin
+      // 超时只放弃 join，不释放线程对象：它退出后会由下一次 Start/Stop 或
+      // 宿主析构回收。FStopEvent 已置位，轮询/原生循环都会在下一个检查点退出。
+      Logger.LogWarning('FileSystemWatcher', Format(
+        'Watch thread for %s did not exit within %d ms; leaving it to exit on its own',
+        [FPath, JOIN_TIMEOUT_MS]));
+      FThread := ThreadRef;
+    end;
   end;
 end;
 

@@ -18,7 +18,6 @@ uses
   uImportRemoteSyncWizardForm,
   uDeviceManagerForm, uSettingsForm, uUpgradeForm,
   uSyncthingModels,
-  uSyncthingAPI,
   uStatusPanelForm, uStatusPanelFrame,
   uNewRemoteTaskForm, uRemoteSyncCommand, uRemoteCommandDialog, uRemoteSyncModeDialog,
   uSimpleConfirmDialog, uFlashWaitForm,
@@ -28,9 +27,11 @@ uses
   uNewCloudTaskForm,
   uAgentSupervisor,
   uAgentSnapshotStore,
+  uAsyncLifetime,
+  uOmniIPC,
   DeepBase.AutoFix,
   DeepBase.AutoFix.ScenarioRunner,
-  FireDAC.Comp.Client, FireDAC.Stan.Def, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef
+  DeepBase.FMX.HB.Controls
   {$IFDEF MSWINDOWS}
   , uTrayIcon
   {$ENDIF};
@@ -39,18 +40,11 @@ type
   TMainForm = class;
   TMainFormSafeProc = reference to procedure(AMainForm: TMainForm);
 
-  IMainFormAsyncRef = interface
-    ['{83A3A51A-6D2D-485A-8304-6A2F951C73C2}']
-    procedure Detach;
-    function TryGetOwner(out AOwner: TMainForm): Boolean;
-    procedure Queue(const AProc: TMainFormSafeProc);
-    procedure QueueDelayed(ADelayMs: Cardinal; const AProc: TMainFormSafeProc);
-  end;
-
   TDeviceViewMode = (dvmCards, dvmList);
   TServiceHealthState = (shPending, shMissing, shStarting, shConnecting, shApiError, shReady);
 
-  TMainForm = class(TForm)
+  { WO-003 R1：远程任务向导的数据一律经本窗体转发到 Agent，向导不再直连本机同步服务。 }
+  TMainForm = class(TForm, IRemoteTaskWizardHost)
     LayoutRoot: TLayout;
     RectBackground: TRectangle;
     LayoutTopBar: TLayout;
@@ -111,6 +105,7 @@ type
     FMemoLogError: TMemo;
     FInfoBanner: TRectangle;
     FLblInfoBanner: TLabel;
+    FToast: THbToast;
     FMachinePageLayout: TLayout;
     FMachineActionBar: TLayout;
     FMachineStatusPanel: TRectangle;
@@ -141,21 +136,20 @@ type
     FAgentDevices: TObjectList<TSTDevice>;
     FAgentSyncthingStatus: TOmniAgentSyncthingStatus;
     FLogBuffer: TStringList;
-    FLocalSyncthingAPI: TSyncthingAPI;
     FAgentSupervisor: TOmniAgentSupervisor;
     FAgentSnapshotStore: TAgentSnapshotStore;
     FBackgroundRefreshTimer: TTimer;
     FStatusPanelForm: TStatusPanelForm;
     FFlashWaitForm: TFlashWaitForm;
     FDeviceManagerForm: TDeviceManagerForm;
-    FAsyncRef: IMainFormAsyncRef;
+    FAsyncRef: IAsyncLifetime;
     FIsDestroying: Boolean;
     FStartupAutoInitQueued: Boolean;
     FTransientActionPending: Boolean;
     FShutdownCloseQueued: Boolean;
     FAllowCloseToExit: Boolean;
     FSuspendBackgroundRefresh: Boolean;
-    FBackgroundRefreshInFlight: Integer;
+    FBackgroundRefreshInFlight: IAsyncInFlight;
     FLastServiceDiagnostic: string;
     FLastAgentServiceLog: string;
     FLastAgentServiceReady: Boolean;
@@ -168,16 +162,17 @@ type
     FLastAgentStatusErrorTick: UInt64;
     FAgentLocalTasksTick: UInt64;
     FAgentLocalTasksUpdatedAt: TDateTime;
-    // 最近一次由 IPC 返回值直接写入本地任务快照的时刻（权威值）。Agent 快照库是
-    // 该状态的缓存，updated_at 早于本时刻的快照不得覆盖它，否则新建的任务会在
-    // 列表里闪断（D2 的第二个成因：缓存回写覆盖权威值）。
-    FAgentLocalTasksAuthoritativeAt: TDateTime;
     FAgentRemoteTasksTick: UInt64;
     FAgentCloudTasksTick: UInt64;
     FAgentDevicesTick: UInt64;
     FAgentDevicesRetryTick: UInt64;
     FAgentSyncthingStatusTick: UInt64;
     FAgentSyncthingRetryTick: UInt64;
+    FAgentInstanceID: string;
+    FAgentInstanceTick: UInt64;
+    FAgentLocalTasksRevision: Int64;
+    FAgentRemoteTasksRevision: Int64;
+    FAgentCloudTasksRevision: Int64;
     FRecentAgentSyncFiles: TObjectDictionary<string, TStringList>;
     FDeviceViewMode: TDeviceViewMode;
     FSelectedDeviceID: string;
@@ -194,19 +189,21 @@ type
     procedure InitializeLanguage;
     procedure InitializeAgentSupervisor;
     procedure InitializeAgentSnapshotStore;
-    procedure InitializeLocalSyncthingAPI;
     procedure CreateBackgroundRefreshTimer;
-    function EnsureLocalSyncthingAPIReady(const AWarmupViaAgent: Boolean = True;
-      const ALogFailures: Boolean = False): Boolean;
-    function GetLocalSyncthingDeviceSnapshot: TObjectList<TSTDevice>;
-    function TryAddLocalSyncthingDevice(const ADevice: TSTDevice): Boolean;
-    function TryRemoveLocalSyncthingDevice(const ADeviceID: string): Boolean;
-    function TryLoadLocalTasksFromDatabaseSnapshot: Boolean;
-    procedure ClearAgentSnapshots;
+    function AcceptAgentTaskVersion(ATaskType: TOmniTaskType;
+      const AVersion: TOmniAgentTaskListVersion;
+      const AInstanceID: string; AHeartbeatFresh: Boolean): Boolean;
+    procedure ResetAgentTaskRevisions;
     function ReplaceAgentTaskSnapshot(var ATarget: TObjectList<TOmniTask>;
       const ASource: TObjectList<TOmniTask>): Boolean;
     procedure UpsertAgentTaskSnapshot(var ATarget: TObjectList<TOmniTask>;
       ATask: TOmniTask);
+    { 命令响应回写唯一入口：版本号先过单调闸门，通过后才允许改对应快照列表，
+      避免在飞的旧轮询把已删/已改的任务复活。ATask 非空按 ID 覆盖，否则按
+      ARemovedTaskID 移除；ATask 由调用方持有，本过程只写入克隆体。 }
+    procedure AcceptAgentTaskMutation(ATaskType: TOmniTaskType;
+      const AVersion: TOmniAgentTaskListVersion; ATask: TOmniTask;
+      const ARemovedTaskID: string = '');
     function ReplaceAgentDeviceSnapshot(const ASource: TObjectList<TSTDevice>): Boolean;
     function EnsureAgentLocalTasksLoaded: Boolean;
     function EnsureAgentRemoteTasksLoaded: Boolean;
@@ -222,7 +219,7 @@ type
     function GetAgentRunningTaskCount: Integer;
     function GetAgentPausedTaskCount: Integer;
     procedure DetachAsyncRef;
-    function GetAsyncRef: IMainFormAsyncRef;
+    function GetAsyncRef: IAsyncLifetime;
     procedure QueueUI(const AProc: TMainFormSafeProc);
     procedure QueueUIDelayed(ADelayMs: Cardinal; const AProc: TMainFormSafeProc);
     procedure QueueDeferredLanguageInitialization;
@@ -233,9 +230,6 @@ type
     procedure ConfigureTopBar;
     procedure CheckSyncthingStatus;
     procedure QueueStartupAutoInitialization;
-    procedure EnsureSyncthingRunningDirect(AAsyncRef: IMainFormAsyncRef);
-    procedure WaitForLocalSyncthingApiReady(AAsyncRef: IMainFormAsyncRef;
-      const AConfigPath: string; AMaxWaitMs: Cardinal);
     class function GetUITickCount: UInt64; static;
     function IsAgentCacheFresh(ALastTick: UInt64; AIntervalMs: Cardinal): Boolean;
     procedure InvalidateAgentDeviceSnapshot;
@@ -334,6 +328,7 @@ type
     procedure UpdateSelfStatusFromSnapshot;
     procedure UpdateStatusBarFromSnapshot;
     procedure ShowInfoBanner(const AMessage: string);
+    procedure ShowToast(const AMessage: string; AKind: THbToastKind = tkDanger);
     procedure HideInfoBanner;
     procedure AppendLogLine(AMemo: TMemo; const ALine: string);
     function IsSyncLogMessage(const AMessage: string): Boolean;
@@ -372,6 +367,14 @@ type
     procedure ShowRemoteTaskWizard;
     function WizardCreateRemoteTask(const ATaskData: TRemoteTaskData;
       out AFolderID: string): Boolean;
+    { IRemoteTaskWizardHost }
+    function SyncServiceReady(out ALocalDeviceID: string;
+      out ADetail: string): Boolean;
+    function GetDeviceList(out ADevices: TObjectList<TSTDevice>;
+      out AError: string): Boolean;
+    function AddDevice(const ADeviceID: string; out AError: string): Boolean;
+    function TaskProgress(const AFolderID: string; out AState: string;
+      out ACompletion: Double; out AHasCompletion: Boolean): Boolean;
     procedure HandleWizardOpenDeviceManager(Sender: TObject);
     procedure ShowSettingsInfo;
     procedure ShowDevicesInfoCore;
@@ -470,32 +473,26 @@ uses
   System.SyncObjs,
   System.JSON,
   DeepBase.Manager, DeepBase.Config, DeepBase.i18n,
-  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase, uOmniIPC
+  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
   {$ENDIF}
   ;
 
 type
-  TMainFormAsyncRef = class(TInterfacedObject, IMainFormAsyncRef)
-  private
-    FOwner: TMainForm;
-  public
-    constructor Create(AOwner: TMainForm);
-    procedure Detach;
-    function TryGetOwner(out AOwner: TMainForm): Boolean;
-    procedure Queue(const AProc: TMainFormSafeProc);
-    procedure QueueDelayed(ADelayMs: Cardinal; const AProc: TMainFormSafeProc);
-  end;
-
   TBackgroundRefreshResult = class
   public
     AgentReady: Boolean;
+    HeartbeatFresh: Boolean;
+    AgentInstanceID: string;
     StatusLoaded: Boolean;
     LocalTasksLoaded: Boolean;
     LocalTasksUpdatedAt: TDateTime;
+    LocalTasksVersion: Int64;
     RemoteTasksLoaded: Boolean;
+    RemoteTasksVersion: Int64;
     CloudTasksLoaded: Boolean;
+    CloudTasksVersion: Int64;
     DevicesLoaded: Boolean;
     ErrorText: string;
     DiagnosticText: string;
@@ -505,6 +502,8 @@ type
     CloudTasks: TObjectList<TOmniTask>;
     Devices: TObjectList<TSTDevice>;
     Events: TArray<TOmniAgentEvent>;
+    { 单飞闸门随载荷存活：窗体销毁后 owner 取不到，闸门仍能在析构时清零。 }
+    InFlight: IAsyncInFlight;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -513,11 +512,17 @@ constructor TBackgroundRefreshResult.Create;
 begin
   inherited Create;
   Status := Default(TOmniAgentSyncthingStatus);
+  HeartbeatFresh := False;
+  AgentInstanceID := '';
   LocalTasksUpdatedAt := 0;
+  LocalTasksVersion := 0;
+  RemoteTasksVersion := 0;
+  CloudTasksVersion := 0;
   LocalTasks := nil;
   RemoteTasks := nil;
   CloudTasks := nil;
   Devices := nil;
+  InFlight := nil;
 end;
 
 destructor TBackgroundRefreshResult.Destroy;
@@ -526,74 +531,9 @@ begin
   CloudTasks.Free;
   RemoteTasks.Free;
   LocalTasks.Free;
+  if Assigned(InFlight) then
+    InFlight.Finish;
   inherited Destroy;
-end;
-
-constructor TMainFormAsyncRef.Create(AOwner: TMainForm);
-begin
-  inherited Create;
-  FOwner := AOwner;
-end;
-
-procedure TMainFormAsyncRef.Detach;
-begin
-  TMonitor.Enter(Self);
-  try
-    FOwner := nil;
-  finally
-    TMonitor.Exit(Self);
-  end;
-end;
-
-function TMainFormAsyncRef.TryGetOwner(out AOwner: TMainForm): Boolean;
-begin
-  TMonitor.Enter(Self);
-  try
-    AOwner := FOwner;
-    Result := Assigned(AOwner) and
-      not (csDestroying in AOwner.ComponentState) and
-      not AOwner.FIsDestroying;
-    if not Result then
-      AOwner := nil;
-  finally
-    TMonitor.Exit(Self);
-  end;
-end;
-
-procedure TMainFormAsyncRef.Queue(const AProc: TMainFormSafeProc);
-var
-  AsyncRef: IMainFormAsyncRef;
-begin
-  if not Assigned(AProc) then
-    Exit;
-
-  AsyncRef := Self;
-  TThread.ForceQueue(nil,
-    procedure
-    var
-      MainForm: TMainForm;
-    begin
-      if AsyncRef.TryGetOwner(MainForm) then
-        AProc(MainForm);
-    end);
-end;
-
-procedure TMainFormAsyncRef.QueueDelayed(ADelayMs: Cardinal;
-  const AProc: TMainFormSafeProc);
-var
-  AsyncRef: IMainFormAsyncRef;
-begin
-  if not Assigned(AProc) then
-    Exit;
-
-  AsyncRef := Self;
-  TThread.CreateAnonymousThread(
-    procedure
-    begin
-      if ADelayMs > 0 then
-        Sleep(ADelayMs);
-      AsyncRef.Queue(AProc);
-    end).Start;
 end;
 
 procedure AppendStartupTrace(const AMessage: string);
@@ -758,7 +698,7 @@ begin
   FShutdownCloseQueued := False;
   FAllowCloseToExit := False;
   FSuspendBackgroundRefresh := False;
-  FBackgroundRefreshInFlight := 0;
+  FBackgroundRefreshInFlight := TAsyncInFlight.Create;
   FLastServiceDiagnostic := '';
   FLastAgentServiceLog := '';
   FLastAgentServiceReady := False;
@@ -771,7 +711,6 @@ begin
   FLastAgentStatusErrorTick := 0;
   FAgentLocalTasksTick := 0;
   FAgentLocalTasksUpdatedAt := 0;
-  FAgentLocalTasksAuthoritativeAt := 0;
   FAgentRemoteTasksTick := 0;
   FAgentCloudTasksTick := 0;
   FAgentDevicesTick := 0;
@@ -886,6 +825,11 @@ begin
   TAppTheme.Initialize;
   ConfigureTopBar;
   ApplyTheme;
+  FToast := THbToast.Create(Self);
+  FToast.Parent := LayoutRoot;
+  FToast.Width := 360;
+  FToast.Height := 44;
+  FToast.Visible := False;
 
   AppendStartupTrace('FormCreate apply-default-text');
   ApplyLocalizedText(False);
@@ -971,10 +915,10 @@ begin
   FreeAndNil(FAgentSnapshotStore);
   FreeAndNil(FStatusPanelForm);
   FreeAndNil(FFlashWaitForm);
+  FreeAndNil(FToast);
   {$IFDEF MSWINDOWS}
   FreeAndNil(FTrayIcon);
   {$ENDIF}
-  FreeAndNil(FLocalSyncthingAPI);
   FreeAndNil(FAgentLocalTasks);
   FreeAndNil(FAgentRemoteTasks);
   FreeAndNil(FAgentCloudTasks);
@@ -1194,11 +1138,8 @@ begin
 end;
 
 procedure TMainForm.QueueDeferredLanguageInitialization;
-var
-  AsyncRef: IMainFormAsyncRef;
 begin
-  AsyncRef := GetAsyncRef;
-  AsyncRef.QueueDelayed(1800,
+  QueueUIDelayed(1800,
     procedure(AMainForm: TMainForm)
     begin
       AppendStartupTrace('Deferred init-language begin');
@@ -1258,7 +1199,7 @@ begin
   FInfoBanner.Height := 0;
   FInfoBanner.Visible := False;
   FInfoBanner.Stroke.Kind := TBrushKind.None;
-  FInfoBanner.Fill.Color := $FFE0F2FE;
+  FInfoBanner.Fill.Color := TAppTheme.InfoSoft;
 
   FLblInfoBanner := TLabel.Create(Self);
   FLblInfoBanner.Parent := FInfoBanner;
@@ -1267,7 +1208,7 @@ begin
   FLblInfoBanner.Margins.Right := 16;
   FLblInfoBanner.StyledSettings := [];
   FLblInfoBanner.TextSettings.Font.Size := 11;
-  FLblInfoBanner.TextSettings.FontColor := $FF075985;
+  FLblInfoBanner.TextSettings.FontColor := TAppTheme.Primary;
   FLblInfoBanner.TextSettings.VertAlign := TTextAlign.Center;
   FLblInfoBanner.Text := '';
 end;
@@ -1803,23 +1744,23 @@ begin
   AddCard('Main.UI.FeatureIntroSyncTitle', '同步列表一眼看清',
     'Main.UI.FeatureIntroSyncBody',
     '同步列表拆分为局域网同步任务和远程同步任务。每个任务行直接展示状态、最近同步时间和常用操作，便于判断它到底是在运行、首次扫描，还是需要处理。',
-    $FF0EA5E9);
+    TAppTheme.Primary);
   AddCard('Main.UI.FeatureIntroMachinesTitle', '机器列表就是远程能力入口',
     'Main.UI.FeatureIntroMachinesBody',
     '机器列表集中展示在线状态、本机 Syncthing 服务状态、添加机器、导入远程同步和复制设备 ID，用户不再需要猜“其它电脑”按钮到底属于哪里。',
-    $FF10B981);
+    TAppTheme.Success);
   AddCard('Main.UI.FeatureIntroProxyTitle', '代理机/消费机链式代理',
     'Main.UI.FeatureIntroProxyBody',
     '一台机器可作为代理机输出海外代理，另一台消费机按规则把目标流量转给它。链式代理状态直接显示在主界面顶部，便于确认是否真正可用。',
-    $FFF59E0B);
+    TAppTheme.Warning);
   AddCard('Main.UI.FeatureIntroFastTitle', '快传与分享屏幕不打断协作',
     'Main.UI.FeatureIntroFastBody',
     '不需要建同步任务时，可直接做临时快传；需要协作时，可把本机屏幕分享给指定机器。两个能力都围绕“机器”工作流展开，不再各自为战。',
-    $FF8B5CF6);
+    TAppTheme.Info);
   AddCard('Main.UI.FeatureIntroLogTitle', '日志按场景分类，排障更快',
     'Main.UI.FeatureIntroLogBody',
     '日志窗口分为全部、同步、机器、屏幕共享和错误。用户可以直接定位是哪条链路出问题，而不是在一大段混合日志里盲找。',
-    $FFEF4444);
+    TAppTheme.Error);
 
   FFeatureIntroLayout.Height := TopPos + 8;
 end;
@@ -1838,15 +1779,6 @@ begin
   FAgentSnapshotStore := TAgentSnapshotStore.Create(GetDataRootPath);
 end;
 
-procedure TMainForm.InitializeLocalSyncthingAPI;
-begin
-  if Assigned(FLocalSyncthingAPI) then
-    Exit;
-
-  FLocalSyncthingAPI := TSyncthingAPI.Create;
-  FLocalSyncthingAPI.AutoStartEventListener := False;
-end;
-
 procedure TMainForm.CreateBackgroundRefreshTimer;
 begin
   if Assigned(FBackgroundRefreshTimer) then
@@ -1860,7 +1792,7 @@ end;
 
 procedure TMainForm.DetachAsyncRef;
 var
-  AsyncRef: IMainFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
 begin
   AsyncRef := FAsyncRef;
   FAsyncRef := nil;
@@ -1868,373 +1800,96 @@ begin
     AsyncRef.Detach;
 end;
 
-function TMainForm.GetAsyncRef: IMainFormAsyncRef;
+function TMainForm.GetAsyncRef: IAsyncLifetime;
 begin
   Result := FAsyncRef;
   if not Assigned(Result) then
   begin
-    Result := TMainFormAsyncRef.Create(Self);
+    Result := TAsyncLifetime.Create(Self,
+      function: Boolean
+      begin
+        Result := not (csDestroying in ComponentState) and not FIsDestroying;
+      end);
     FAsyncRef := Result;
   end;
 end;
 
 procedure TMainForm.QueueUI(const AProc: TMainFormSafeProc);
 begin
-  GetAsyncRef.Queue(AProc);
+  TAsyncLifetime.Queue(GetAsyncRef,
+    procedure(AOwner: TObject)
+    begin
+      AProc(TMainForm(AOwner));
+    end);
 end;
 
 procedure TMainForm.QueueUIDelayed(ADelayMs: Cardinal;
   const AProc: TMainFormSafeProc);
 begin
-  GetAsyncRef.QueueDelayed(ADelayMs, AProc);
-end;
-
-function TMainForm.EnsureLocalSyncthingAPIReady(const AWarmupViaAgent,
-  ALogFailures: Boolean): Boolean;
-begin
-  Result := False;
-  try
-    InitializeLocalSyncthingAPI;
-    if not Assigned(FLocalSyncthingAPI) then
-      Exit(False);
-
-    if FLocalSyncthingAPI.Connected and FLocalSyncthingAPI.IsRunning then
-      Exit(True);
-
-    if AWarmupViaAgent and CanUseAgentService and Assigned(FAgentSupervisor) then
-      FAgentSupervisor.TryWarmupSyncthing;
-
-    if FLocalSyncthingAPI.Connected then
-      FLocalSyncthingAPI.Disconnect;
-
-    FLocalSyncthingAPI.LoadApiKey;
-    Result := FLocalSyncthingAPI.Connect;
-    if not Result and ALogFailures then
-      LogThrottled(FLastAgentStatusError, FLastAgentStatusErrorTick,
-        TrFmt('Main.UI.ServiceStatusReadFailedFmt',
-        'Failed to load device service status: %s',
-        [FLocalSyncthingAPI.LastError]), 1, AGENT_UI_ERROR_COOLDOWN_MS);
-  except
-    on E: Exception do
+  TAsyncLifetime.QueueDelayed(ADelayMs, GetAsyncRef,
+    procedure(AOwner: TObject)
     begin
-      Result := False;
-      if ALogFailures then
-        LogThrottled(FLastAgentStatusError, FLastAgentStatusErrorTick,
-          TrFmt('Main.UI.ServiceStatusReadFailedFmt',
-          'Failed to load device service status: %s', [E.Message]), 1,
-          AGENT_UI_ERROR_COOLDOWN_MS);
-    end;
-  end;
+      AProc(TMainForm(AOwner));
+    end);
 end;
 
-function TMainForm.GetLocalSyncthingDeviceSnapshot: TObjectList<TSTDevice>;
+procedure TMainForm.ResetAgentTaskRevisions;
 begin
-  Result := nil;
-  if not EnsureLocalSyncthingAPIReady(CanUseAgentService, False) then
-    Exit;
-
-  try
-    Result := CloneDeviceListForUI(FLocalSyncthingAPI.GetDevices);
-  except
-    on E: Exception do
-    begin
-      Result.Free;
-      Result := nil;
-      LogThrottled(FLastAgentDeviceError, FLastAgentDeviceErrorTick,
-        TrFmt('Main.UI.DeviceListReadFailedFmt',
-        'Failed to load device list: %s', [E.Message]), 2,
-        AGENT_UI_ERROR_COOLDOWN_MS);
-    end;
-  end;
+  FAgentInstanceID := '';
+  FAgentInstanceTick := 0;
+  FAgentLocalTasksRevision := 0;
+  FAgentRemoteTasksRevision := 0;
+  FAgentCloudTasksRevision := 0;
 end;
 
-function TMainForm.TryAddLocalSyncthingDevice(const ADevice: TSTDevice): Boolean;
-begin
-  Result := Assigned(ADevice) and EnsureLocalSyncthingAPIReady(CanUseAgentService, False);
-  if not Result then
-    Exit(False);
-
-  try
-    Result := FLocalSyncthingAPI.AddDevice(ADevice);
-    if Result then
-      FLocalSyncthingAPI.GetDevices;
-  except
-    Result := False;
-  end;
-end;
-
-function TMainForm.TryRemoveLocalSyncthingDevice(const ADeviceID: string): Boolean;
-begin
-  Result := (Trim(ADeviceID) <> '') and
-    EnsureLocalSyncthingAPIReady(CanUseAgentService, False);
-  if not Result then
-    Exit(False);
-
-  try
-    Result := FLocalSyncthingAPI.RemoveDevice(ADeviceID);
-    if Result then
-      FLocalSyncthingAPI.GetDevices;
-  except
-    Result := False;
-  end;
-end;
-
-function TMainForm.TryLoadLocalTasksFromDatabaseSnapshot: Boolean;
+function TMainForm.AcceptAgentTaskVersion(ATaskType: TOmniTaskType;
+  const AVersion: TOmniAgentTaskListVersion;
+  const AInstanceID: string; AHeartbeatFresh: Boolean): Boolean;
 var
-  DatabasePath: string;
-  SnapshotPath: string;
-  Conn: TFDConnection;
-  Q: TFDQuery;
-  Task: TOmniTask;
-  LocalData: TLocalTaskData;
-  PayloadText: string;
-  Root: TJSONObject;
-  Items: TJSONArray;
-  Item: TJSONObject;
-  I: Integer;
-  Tasks: TObjectList<TOmniTask>;
-  UpdatedAtText: string;
-  UpdatedAt: TDateTime;
-  StatusText: string;
-  LastSyncText: string;
+  IncomingInstanceID: string;
+begin
+  IncomingInstanceID := Trim(AVersion.AgentInstanceID);
+  if IncomingInstanceID = '' then
+    IncomingInstanceID := Trim(AInstanceID);
 
-  // 裸 TFDConnection + TFDQuery 读取，与下方 deepsync.db 回退路径同构。
-  // 不能走 TAgentSnapshotStore/DoQry：那条路径会翻开 DeepBase 的进程级
-  // 预编译语句池和 DirectSQL 全局开关，而本函数在主线程被同步调用，
-  // 会与后台刷新线程及 uSyncDatabase 的写连接竞争，实测引发 Runtime error 216。
-  function OpenSnapshotQuery(const ASQL: string): Boolean;
+  if IncomingInstanceID = '' then
+    Exit(AVersion.Revision = 0);
+
+  if IncomingInstanceID <> FAgentInstanceID then
   begin
-    Result := False;
-    Conn := TFDConnection.Create(nil);
-    Q := TFDQuery.Create(nil);
-    Conn.DriverName := 'SQLite';
-    Conn.Params.Values['Database'] := SnapshotPath;
-    Conn.Params.Values['LockingMode'] := 'Normal';
-    Conn.Params.Values['JournalMode'] := 'WAL';
-    Conn.Params.Values['Synchronous'] := 'Normal';
-    Conn.Params.Values['BusyTimeout'] := '5000';
-    Conn.Params.Values['OpenMode'] := 'ReadOnly';
-    Conn.LoginPrompt := False;
-    Conn.Connected := True;
-    Q.Connection := Conn;
-    Q.SQL.Text := ASQL;
-    Q.Open;
-    Result := True;
+    // 旧实例的在飞响应不得把新实例的水位拉低；只有心跳确认的新鲜实例才可切换。
+    if not AHeartbeatFresh and (FAgentInstanceID <> '') and
+       ((GetUITickCount - FAgentInstanceTick) < 15000) then
+      Exit(False);
+    ResetAgentTaskRevisions;
+    FAgentInstanceID := IncomingInstanceID;
+    FAgentInstanceTick := GetUITickCount;
   end;
 
-begin
-  Result := False;
+  if AVersion.Revision = 0 then
+    Exit(True);
 
-  // 首选 Agent 快照库：任务状态由 Agent 实时写入（running/paused/...）。
-  // deepsync.db 只是持久层，没有运行状态，从那里读会把运行中的任务误标为
-  // 空闲，用户随后的"启动"就会与 Agent 实际状态冲突而失败。
-  // 心跳过期说明 Agent 已不在线，此时任务必然都未运行，直接走 deepsync.db。
-  SnapshotPath := System.IOUtils.TPath.Combine(GetDataRootPath, 'agent_snapshot.db');
-  if TFile.Exists(SnapshotPath) then
-  try
-    Conn := nil;
-    Q := nil;
-    try
-      if OpenSnapshotQuery(
-        'SELECT updated_at_utc, payload_json FROM agent_snapshots ' +
-        'WHERE kind = ''heartbeat''') and (not Q.IsEmpty) then
-      try
-        UpdatedAtText := Trim(Q.FieldByName('updated_at_utc').AsString);
-        if (UpdatedAtText <> '') and
-           TryISO8601ToDate(UpdatedAtText, UpdatedAt, True) and
-           (MilliSecondsBetween(Now, UpdatedAt) <=
-             AGENT_SNAPSHOT_HEARTBEAT_MAX_AGE_MS) then
-        begin
-          Q.Close;
-          Q.SQL.Text :=
-            'SELECT payload_json FROM agent_snapshots WHERE kind = ''local_tasks''';
-          Q.Open;
-          if not Q.IsEmpty then
-          begin
-            PayloadText := Trim(Q.FieldByName('payload_json').AsString);
-            if PayloadText <> '' then
-            begin
-              Root := TJSONObject.ParseJSONValue(PayloadText) as TJSONObject;
-              if Assigned(Root) then
-              try
-                Items := Root.GetValue<TJSONArray>('items');
-                if Assigned(Items) then
-                begin
-                  Tasks := TObjectList<TOmniTask>.Create(True);
-                  try
-                    for I := 0 to Items.Count - 1 do
-                    begin
-                      Item := Items.Items[I] as TJSONObject;
-                      if not Assigned(Item) then
-                        Continue;
-                      Task := TOmniTask.Create;
-                      Task.ID := TOmniIPC.GetString(Item, 'id', '');
-                      Task.TaskType := ottLocal;
-                      Task.Name := TOmniIPC.GetString(Item, 'name', '');
-                      Task.SourcePath := TOmniIPC.GetString(Item, 'sourcePath', '');
-                      Task.TargetPath := TOmniIPC.GetString(Item, 'targetPath', '');
-                      Task.Enabled := Item.GetValue<Boolean>('enabled', True);
-                      StatusText := AnsiLowerCase(TOmniIPC.GetString(Item, 'status', 'idle'));
-                      if StatusText = 'running' then
-                        Task.Status := otsRunning
-                      else if StatusText = 'paused' then
-                        Task.Status := otsPaused
-                      else if StatusText = 'error' then
-                        Task.Status := otsError
-                      else if StatusText = 'complete' then
-                        Task.Status := otsComplete
-                      else
-                        Task.Status := otsIdle;
-                      Task.Progress := Item.GetValue<Single>('progress', 0);
-                      Task.CurrentFile := TOmniIPC.GetString(Item, 'currentFile', '');
-                      // runtimePhase 决定"正在建立监听/首次扫描"等真实工作状态文案；
-                      // 不解析时恒为 otrpNone，启动头几百毫秒会把运行中的实时任务
-                      // 显示成"待机"（D8）。字符串契约由 Agent 侧单点定义。
-                      Task.RuntimePhase := TAgentSnapshotStore.ParseRuntimePhase(
-                        TOmniIPC.GetString(Item, 'runtimePhase', 'none'));
-                      LastSyncText := Trim(TOmniIPC.GetString(Item, 'lastSyncIso', ''));
-                      if LastSyncText <> '' then
-                      try
-                        Task.LastSync := ISO8601ToDate(LastSyncText, True);
-                      except
-                        // 时间戳格式异常时保留 0：UI 显示"尚未同步"比显示错误时间更好
-                        Task.LastSync := 0;
-                      end;
-                      LocalData := Default(TLocalTaskData);
-                      LocalData.TaskName := Task.Name;
-                      LocalData.SourcePath := Task.SourcePath;
-                      LocalData.TargetPath := Task.TargetPath;
-                      LocalData.SyncMode := Item.GetValue<Integer>('syncMode', 0);
-                      LocalData.SyncDirection := Item.GetValue<Integer>('syncDirection', 0);
-                      LocalData.FileCategory := Item.GetValue<Integer>('fileCategory', 0);
-                      LocalData.Enabled := Task.Enabled;
-                      LocalData.FilterRules := TOmniIPC.GetString(Item, 'filterRules', '');
-                      LocalData.UseDefaultExcludes :=
-                        Item.GetValue<Boolean>('useDefaultExcludes', True);
-                      Task.LocalTaskData := LocalData;
-                      Tasks.Add(Task);
-                    end;
-                    // ReplaceAgentTaskSnapshot 会接管并释放 ASource（见其 finally
-                    // 里的 ASource.Free）。这里必须把本地引用置空，否则下方 finally
-                    // 的 Tasks.Free 就是二次释放 —— 实测即启动路径上的
-                    // "Invalid pointer operation"（每次快照加载成功都会触发一次）。
-                    ReplaceAgentTaskSnapshot(FAgentLocalTasks, Tasks);
-                    Tasks := nil;
-                    FAgentLocalTasksTick := GetUITickCount;
-                    FAgentLocalTasksUpdatedAt := 0;
-                    Exit(True);
-                  finally
-                    Tasks.Free;
-                  end;
-                end;
-              finally
-                Root.Free;
-              end;
-            end;
-          end;
-        end;
-      finally
-      end;
-    finally
-      Q.Free;
-      Conn.Free;
-    end;
-  except
-    // 快照库损坏/被锁时回退到 deepsync.db 只读加载
-    on E: Exception do
-      AppendStartupTrace('Agent snapshot fallback failed: ' + E.Message);
-  end;
-
-  // 回退：Agent 从未写过快照（如首次启动前），从 deepsync.db 只读加载；
-  // 此时任务均为未运行状态，otsIdle 是真实状态而非猜测
-  DatabasePath := System.IOUtils.TPath.Combine(GetDataRootPath, 'deepsync.db');
-  if not TFile.Exists(DatabasePath) then
-    Exit(False);
-
-  Conn := TFDConnection.Create(nil);
-  Q := TFDQuery.Create(nil);
-  try
-    try
-      Conn.DriverName := 'SQLite';
-      Conn.Params.Values['Database'] := DatabasePath;
-      // FireDAC defaults: Exclusive locking, Delete journal, no busy timeout.
-      // Override so this read-only snapshot coexists with the Agent's
-      // write connection (both must use Normal locking + WAL).
-      Conn.Params.Values['LockingMode'] := 'Normal';
-      Conn.Params.Values['JournalMode'] := 'WAL';
-      Conn.Params.Values['Synchronous'] := 'Normal';
-      Conn.Params.Values['BusyTimeout'] := '10000';
-      Conn.Params.Values['OpenMode'] := 'ReadOnly';
-      Conn.LoginPrompt := False;
-      Conn.Connected := True;
-
-      Q.Connection := Conn;
-      Q.SQL.Text :=
-        'SELECT id, name, source_path, target_path, sync_mode, sync_direction, ' +
-        'conflict_strategy, is_enabled, auto_resume, filter_rules, preset_id, ' +
-        'file_type, use_hash_comparison, hash_option, created_at, updated_at ' +
-        'FROM sync_tasks ORDER BY name';
-      Q.Open;
-
-      if not Assigned(FAgentLocalTasks) then
-        FAgentLocalTasks := TObjectList<TOmniTask>.Create(True)
-      else
-        FAgentLocalTasks.Clear;
-
-      while not Q.Eof do
+  case ATaskType of
+    ottLocal:
       begin
-        Task := TOmniTask.Create;
-        Task.ID := IntToStr(Q.FieldByName('id').AsInteger);
-        Task.TaskType := ottLocal;
-        Task.Name := Q.FieldByName('name').AsString;
-        Task.SourcePath := Q.FieldByName('source_path').AsString;
-        Task.TargetPath := Q.FieldByName('target_path').AsString;
-        Task.Enabled := Q.FieldByName('is_enabled').AsBoolean;
-        Task.AutoResume := Q.FieldByName('auto_resume').AsBoolean;
-        Task.Status := otsIdle;
-        LocalData := Default(TLocalTaskData);
-        LocalData.TaskName := Task.Name;
-        LocalData.SourcePath := Task.SourcePath;
-        LocalData.TargetPath := Task.TargetPath;
-        LocalData.SyncMode := Q.FieldByName('sync_mode').AsInteger;
-        LocalData.SyncDirection := Q.FieldByName('sync_direction').AsInteger;
-        LocalData.FileCategory := Q.FieldByName('file_type').AsInteger;
-        LocalData.Enabled := Task.Enabled;
-        LocalData.FilterRules := Q.FieldByName('filter_rules').AsString;
-        LocalData.UseDefaultExcludes := Q.FieldByName('use_default_excludes').AsBoolean;
-        Task.LocalTaskData := LocalData;
-        FAgentLocalTasks.Add(Task);
-        Q.Next;
+        if FAgentLocalTasksRevision > AVersion.Revision then
+          Exit(False);
+        FAgentLocalTasksRevision := AVersion.Revision;
       end;
-
-      FAgentLocalTasksTick := GetUITickCount;
-      FAgentLocalTasksUpdatedAt := 0;
-      Result := True;
-    except
-      on E: Exception do
-        AppendStartupTrace('Local DB fallback failed: ' + E.Message);
-    end;
-  finally
-    Q.Free;
-    Conn.Free;
+    ottRemote:
+      begin
+        if FAgentRemoteTasksRevision > AVersion.Revision then
+          Exit(False);
+        FAgentRemoteTasksRevision := AVersion.Revision;
+      end;
+    ottCloud:
+      begin
+        if FAgentCloudTasksRevision > AVersion.Revision then
+          Exit(False);
+        FAgentCloudTasksRevision := AVersion.Revision;
+      end;
   end;
-end;
-
-procedure TMainForm.ClearAgentSnapshots;
-begin
-  if Assigned(FAgentLocalTasks) then
-    FAgentLocalTasks.Clear;
-  if Assigned(FAgentRemoteTasks) then
-    FAgentRemoteTasks.Clear;
-  if Assigned(FAgentCloudTasks) then
-    FAgentCloudTasks.Clear;
-  if Assigned(FRecentAgentSyncFiles) then
-    FRecentAgentSyncFiles.Clear;
-  FAgentLocalTasksTick := 0;
-  FAgentLocalTasksUpdatedAt := 0;
-  FAgentRemoteTasksTick := 0;
-  FAgentCloudTasksTick := 0;
-  InvalidateAgentDeviceSnapshot;
+  Result := True;
 end;
 
 function TMainForm.ReplaceAgentTaskSnapshot(var ATarget: TObjectList<TOmniTask>;
@@ -2289,6 +1944,34 @@ begin
     ATarget.Add(ClonedTask);
 end;
 
+procedure TMainForm.AcceptAgentTaskMutation(ATaskType: TOmniTaskType;
+  const AVersion: TOmniAgentTaskListVersion; ATask: TOmniTask;
+  const ARemovedTaskID: string);
+var
+  Target: TObjectList<TOmniTask>;
+  I: Integer;
+begin
+  if not AcceptAgentTaskVersion(ATaskType, AVersion, '', True) then
+    Exit;
+
+  case ATaskType of
+    ottLocal: Target := FAgentLocalTasks;
+    ottRemote: Target := FAgentRemoteTasks;
+  else
+    Target := FAgentCloudTasks;
+  end;
+  // 列表未就绪时宁可等下一轮快照，也不在空表上造出一份不完整视图
+  if not Assigned(Target) then
+    Exit;
+
+  if Assigned(ATask) then
+    UpsertAgentTaskSnapshot(Target, ATask)
+  else if ARemovedTaskID <> '' then
+    for I := Target.Count - 1 downto 0 do
+      if Assigned(Target[I]) and SameText(Target[I].ID, ARemovedTaskID) then
+        Target.Delete(I);
+end;
+
 function TMainForm.ReplaceAgentDeviceSnapshot(
   const ASource: TObjectList<TSTDevice>): Boolean;
 var
@@ -2330,9 +2013,6 @@ begin
       RequestBackgroundSnapshotRefresh;
     Exit(True);
   end;
-
-  if TryLoadLocalTasksFromDatabaseSnapshot then
-    Exit(True);
 
   RequestBackgroundSnapshotRefresh;
   Result := False;
@@ -2406,7 +2086,7 @@ begin
   if FIsDestroying or FSuspendBackgroundRefresh then
     Exit;
 
-  if TInterlocked.CompareExchange(FBackgroundRefreshInFlight, 0, 0) <> 0 then
+  if FBackgroundRefreshInFlight.Active then
     Exit;
 
   HandleBackgroundRefreshTimer(nil);
@@ -2460,9 +2140,7 @@ function TMainForm.GetOwnedDeviceSnapshot: TObjectList<TSTDevice>;
 begin
   Result := nil;
   if CanUseAgentService and EnsureAgentDevicesLoaded then
-    Exit(CloneDeviceListForUI(FAgentDevices));
-
-  Result := GetLocalSyncthingDeviceSnapshot;
+    Result := CloneDeviceListForUI(FAgentDevices);
 end;
 
 function TMainForm.GetAgentTotalTaskCount: Integer;
@@ -2726,9 +2404,8 @@ begin
   end;
   if Assigned(BtnAddDevice) then
   begin
-    BtnAddDevice.Width := 116;
-    BtnAddDevice.HitTest := True;
-    BtnAddDevice.BringToFront;
+    BtnAddDevice.Visible := False;
+    BtnAddDevice.HitTest := False;
   end;
   if Assigned(BtnWebDrop) then
   begin
@@ -2776,14 +2453,14 @@ begin
     HeaderRect.Fill.Color := TAppTheme.BgCard;
   if Assigned(FInfoBanner) then
   begin
-    FInfoBanner.Fill.Color := $FFE0F2FE;
+    FInfoBanner.Fill.Color := TAppTheme.InfoSoft;
     FInfoBanner.Stroke.Kind := TBrushKind.None;
   end;
   if Assigned(FLblInfoBanner) then
   begin
     FLblInfoBanner.StyledSettings := [];
     FLblInfoBanner.TextSettings.Font.Family := TAppTheme.FontFamily;
-    FLblInfoBanner.TextSettings.FontColor := $FF075985;
+    FLblInfoBanner.TextSettings.FontColor := TAppTheme.Primary;
   end;
   if Assigned(FTaskPanel) then
   begin
@@ -2804,7 +2481,10 @@ begin
   begin
     HeaderShadow.Opacity := 0.08;
     HeaderShadow.Softness := 0.3;
+    HeaderShadow.ShadowColor := TAppTheme.Shadow;
   end;
+  if Assigned(LogPanelShadow) then
+    LogPanelShadow.ShadowColor := TAppTheme.Shadow;
 
   if Assigned(LblLogo) then
   begin
@@ -2873,7 +2553,7 @@ begin
   if Assigned(FMemoLogMachine) then
     ApplyLogMemoTheme(FMemoLogMachine, TAppTheme.TextLog);
   if Assigned(FMemoLogError) then
-    ApplyLogMemoTheme(FMemoLogError, $FFFCA5A5);
+    ApplyLogMemoTheme(FMemoLogError, TAppTheme.Error);
 
   if Assigned(LblLogTitle) then
   begin
@@ -2936,6 +2616,16 @@ begin
     FLblMachineStatusSummary.TextSettings.FontColor := TAppTheme.TextSecondary;
   end;
 
+  if Assigned(BtnClearLog) then
+  begin
+    BtnClearLog.Fill.Color := TAppTheme.BgInput;
+    BtnClearLog.Stroke.Color := TAppTheme.Border;
+  end;
+  if Assigned(BtnExportLog) then
+  begin
+    BtnExportLog.Fill.Color := TAppTheme.BgInput;
+    BtnExportLog.Stroke.Color := TAppTheme.Border;
+  end;
   if Assigned(LblBtnClearLog) then
   begin
     LblBtnClearLog.StyledSettings := [];
@@ -3002,200 +2692,27 @@ end;
 
 procedure TMainForm.CheckSyncthingStatus;
 begin
-  if CanUseAgentService then
-  begin
-    if EnsureAgentSyncthingStatusLoaded and FAgentSyncthingStatus.Installed then
-    begin
-      Log(TrFmt('Main.Tasks.SyncthingReady', 'Syncthing ready: %s', [FAgentSyncthingStatus.Path]), 0);
-      if not FAgentSupervisor.TryWarmupSyncthing then
-        Log(TrFmt('Main.UI.ServiceStatusReadFailedFmt',
-          'Failed to load device service status: %s', [FAgentSupervisor.LastError]), 1);
-    end
-    else
-      Log(Tr('Main.Tasks.SyncthingNotReady', 'Syncthing not ready; the device list may be empty.'), 1);
-    Exit;
-  end;
-
-  if EnsureLocalSyncthingAPIReady(False, False) and Assigned(FLocalSyncthingAPI) then
+  if EnsureAgentSyncthingStatusLoaded and FAgentSyncthingStatus.Installed then
   begin
     Log(TrFmt('Main.Tasks.SyncthingReady', 'Syncthing ready: %s',
-      [FLocalSyncthingAPI.ConfigPath]), 0);
-    Exit;
-  end;
-
-  Log(Tr('Main.Tasks.SyncthingNotReady',
-    'Syncthing not ready; the device list may be empty.'), 1);
-end;
-
-{ 有界轮询等待本地 Syncthing API 就绪。就绪立即返回，不再固定空等；
-   AMaxWaitMs 只是上界，正常情况远小于它。由 EnsureSyncthingRunningDirect
-   在启动后台线程里调用，日志同样派送回主线程。 }
-procedure TMainForm.WaitForLocalSyncthingApiReady(AAsyncRef: IMainFormAsyncRef;
-  const AConfigPath: string; AMaxWaitMs: Cardinal);
-const
-  POLL_MS = 250;
-var
-  Deadline: UInt64;
-  procedure BLog(const AMessage: string; ALevel: Integer);
-  begin
-    if TThread.CurrentThread.ThreadID = MainThreadID then
-      Log(AMessage, ALevel)
-    else if Assigned(AAsyncRef) then
-      AAsyncRef.Queue(
-        procedure(AMainFormRef: TMainForm)
-        begin
-          AMainFormRef.Log(AMessage, ALevel);
-        end);
-  end;
-begin
-  if FLocalSyncthingAPI = nil then
-  begin
-    BLog(Tr('Main.UI.SyncthingAPINil', 'Syncthing API object is nil'), 1);
-    Exit;
-  end;
-
-  FLocalSyncthingAPI.BaseURL := 'http://127.0.0.1:8384';
-  FLocalSyncthingAPI.ConfigPath := AConfigPath;
-
-  Deadline := TThread.GetTickCount + AMaxWaitMs;
-  while TThread.GetTickCount < Deadline do
-  begin
-    try
-      if FLocalSyncthingAPI.IsRunning then
-      begin
-        BLog(Tr('Main.UI.SyncthingAPIReady', 'Syncthing API is ready'), 0);
-        Exit;
-      end;
-    except
-      on E: Exception do
-        BLog(Tr('Main.UI.SyncthingAPIError', 'Syncthing API error: %s') + E.Message, 1);
-    end;
-    TThread.Sleep(POLL_MS);
-  end;
-
-  BLog(Tr('Main.UI.SyncthingAPINotReady', 'Syncthing API not ready yet'), 1);
-end;
-
-procedure TMainForm.EnsureSyncthingRunningDirect(AAsyncRef: IMainFormAsyncRef);
-var
-  SyncthingExe: string;
-  ConfigPath: string;
-  WorkDir: string;
-  CmdLine: string;
-  StartupInfo: TStartupInfo;
-  ProcessInfo: TProcessInformation;
-  ExeDir: string;
-  SyncthingRunning: Boolean;
-  // 本函数在启动后台线程里执行：FMX 控件与日志缓冲只能由主线程碰，
-  // 所有日志经 IMainFormAsyncRef 派送回主线程（TryGetOwner 保证窗体已销毁时安全跳过）。
-  procedure BLog(const AMessage: string; ALevel: Integer);
-  begin
-    if TThread.CurrentThread.ThreadID = MainThreadID then
-      Log(AMessage, ALevel)
-    else if Assigned(AAsyncRef) then
-      AAsyncRef.Queue(
-        procedure(AMainFormRef: TMainForm)
-        begin
-          AMainFormRef.Log(AMessage, ALevel);
-        end);
-  end;
-begin
-  {$IFDEF MSWINDOWS}
-  try
-    BLog(Tr('Main.UI.DirectSyncthingCheck', 'Checking if Syncthing needs to be started...'), 0);
-
-    // Find Syncthing executable
-    ExeDir := System.IOUtils.TPath.GetDirectoryName(ParamStr(0));
-    SyncthingExe := System.IOUtils.TPath.Combine(System.IOUtils.TPath.Combine(ExeDir, 'syncthing'), 'syncthing.exe');
-
-    BLog(Tr('Main.UI.DirectSyncthingPath', 'Looking for Syncthing at: %s') + SyncthingExe, 0);
-
-    if not System.IOUtils.TFile.Exists(SyncthingExe) then
-    begin
-      BLog(Tr('Main.UI.SyncthingNotFound', 'Syncthing executable not found: %s') + SyncthingExe, 1);
-      Exit;
-    end;
-
-    BLog(Tr('Main.UI.SyncthingFound', 'Syncthing executable found'), 0);
-
-    // Check if already running by trying to find the process
-    SyncthingRunning := False;
-    if FLocalSyncthingAPI <> nil then
-    begin
-      try
-        SyncthingRunning := FLocalSyncthingAPI.IsRunning;
-        if SyncthingRunning then
-        begin
-          BLog(Tr('Main.UI.SyncthingAlreadyRunning', 'Syncthing is already running'), 0);
-          Exit;
-        end;
-      except
-        on E: Exception do
-          BLog(Tr('Main.UI.SyncthingCheckError', 'Error checking Syncthing status: %s') + E.Message, 1);
-      end;
-    end;
-
-    // Prepare config path
-    ConfigPath := System.IOUtils.TPath.Combine(DeepBase.Manager.DeepBase.RootPath, 'data\syncthing-config');
-    BLog(Tr('Main.UI.DirectSyncthingConfig', 'Using Syncthing config: %s') + ConfigPath, 0);
-
-    if not System.IOUtils.TDirectory.Exists(ConfigPath) then
-    begin
-      BLog(Tr('Main.UI.DirectSyncthingCreateConfig', 'Creating Syncthing config directory'), 0);
-      System.IOUtils.TDirectory.CreateDirectory(ConfigPath);
-    end;
-
-    // Start Syncthing
-    BLog(Tr('Main.UI.StartingSyncthing', 'Starting Syncthing...'), 0);
-
-    FillChar(StartupInfo, SizeOf(StartupInfo), 0);
-    StartupInfo.cb := SizeOf(StartupInfo);
-    StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
-    StartupInfo.wShowWindow := SW_HIDE;
-
-    FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
-
-    WorkDir := System.IOUtils.TPath.GetDirectoryName(SyncthingExe);
-    CmdLine := Format('"%s" serve --no-browser --no-restart --no-upgrade --gui-address=http://127.0.0.1:8384 --home="%s"',
-      [SyncthingExe, ConfigPath]);
-    UniqueString(CmdLine);
-
-    BLog(Tr('Main.UI.DirectSyncthingCmd', 'Command: %s') + CmdLine, 0);
-
-    if CreateProcess(nil, PChar(CmdLine), nil, nil, False, CREATE_NO_WINDOW, nil,
-      PChar(WorkDir), StartupInfo, ProcessInfo) then
-    begin
-      CloseHandle(ProcessInfo.hProcess);
-      CloseHandle(ProcessInfo.hThread);
-      BLog(Tr('Main.UI.SyncthingStarted', 'Syncthing started successfully'), 0);
-
-      // 轮询等待 API 就绪（有界、就绪即返回）：原来是固定 Sleep(5000)，
-      // 不管 200ms 就好了还是 30s 都好不了都一律卡 5 秒，且整段跑在 UI 线程上，
-      // 整个窗口无响应——这就是"启动慢/运行卡"的直接原因。
-      WaitForLocalSyncthingApiReady(AAsyncRef, ConfigPath, 15000);
-    end
-    else
-    begin
-      BLog(Tr('Main.UI.SyncthingStartFailed', 'Failed to start Syncthing: %s') + SysErrorMessage(GetLastError), 2);
-    end;
-  except
-    on E: Exception do
-      BLog(Tr('Main.UI.SyncthingStartError', 'Error starting Syncthing: %s') + E.Message, 2);
-  end;
-  {$ENDIF}
+      [FAgentSyncthingStatus.Path]), 0);
+    if not FAgentSupervisor.TryWarmupSyncthing then
+      Log(TrFmt('Main.UI.ServiceStatusReadFailedFmt',
+        'Failed to load device service status: %s', [FAgentSupervisor.LastError]), 1);
+  end
+  else
+    Log(Tr('Main.Tasks.SyncthingNotReady',
+      'Syncthing not ready; the device list may be empty.'), 1);
 end;
 
 procedure TMainForm.QueueStartupAutoInitialization;
 var
-  AsyncRef: IMainFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
 begin
   if FStartupAutoInitQueued then
     Exit;
 
   FStartupAutoInitQueued := True;
-
-  // Agent 探测、Syncthing 直启、暖机都放进后台线程：直启里含"等 Syncthing API
-  // 就绪"的有界轮询，放在 UI 线程上会让整个窗口在启动期间无响应。
   InitializeAgentSupervisor;
   AsyncRef := GetAsyncRef;
   TThread.CreateAnonymousThread(
@@ -3207,19 +2724,6 @@ begin
       MismatchReason: string;
     begin
       AppendStartupTrace('Startup auto-init begin');
-      // Start Syncthing directly first (bypass Agent if needed)
-      try
-        EnsureSyncthingRunningDirect(AsyncRef);
-      except
-        on E: Exception do
-          AsyncRef.Queue(
-            procedure(AMainFormRef: TMainForm)
-            begin
-              AMainFormRef.Log(Tr('Main.UI.DirectSyncthingStartError',
-                'Direct Syncthing start error: %s') + E.Message, 1);
-            end);
-      end;
-
       ProbeSupervisor := TOmniAgentSupervisor.Create;
       AgentReady := False;
       ErrorText := '';
@@ -3229,24 +2733,19 @@ begin
           if AgentReady then
           begin
             AppendStartupTrace('Startup auto-init agent-ready');
-            // 双方数据目录不一致是"Agent 一直离线"与 Agent 崩溃（Runtime error 216）
-            // 的常见上游原因，这里必须显式报出来，不能让它伪装成离线
             AppendStartupTrace(Format('Startup auto-init root-check ui=%s agent=%s',
               [GetDataRootPath, ProbeSupervisor.AgentDataPath]));
             if ProbeSupervisor.AgentDataRootMismatch(GetDataRootPath, MismatchReason) then
             begin
               AppendStartupTrace('Startup auto-init DATA ROOT MISMATCH: ' + MismatchReason);
-              AsyncRef.Queue(
-                procedure(AMainFormRef: TMainForm)
+              TAsyncLifetime.Queue(AsyncRef,
+                procedure(AOwner: TObject)
                 begin
-                  AMainFormRef.Log(MismatchReason, 2);
+                  TMainForm(AOwner).Log(MismatchReason, 2);
                 end);
             end;
             ProbeSupervisor.TryWarmupSyncthing;
             AppendStartupTrace('Startup auto-init warmup-requested');
-            // 三步编排由 UI 显式发起（不放 Agent EnsureTaskManager：mixed-runtime
-            // 阶段要求 Agent 保持被动）。Agent 侧先等暖机收尾再按
-            // 局域网→远程→网盘 启动，每步有超时，进度走 Agent 日志上屏。
             if ProbeSupervisor.TryStartAllTasksInOrder then
               AppendStartupTrace('Startup auto-init start-all-requested')
             else
@@ -3263,43 +2762,39 @@ begin
         ProbeSupervisor.Free;
       end;
 
-      AsyncRef.Queue(
-        procedure(AMainForm2: TMainForm)
+      TAsyncLifetime.Queue(AsyncRef,
+        procedure(AOwner: TObject)
         var
+          Form: TMainForm;
           LogText: string;
         begin
+          Form := TMainForm(AOwner);
           AppendStartupTrace('Startup auto-init ui-callback begin');
           if AgentReady then
           begin
             LogText := Tr('Main.UI.AgentServiceReady', 'Agent service ready.');
-            AMainForm2.FLastAgentServiceReady := True;
-            AMainForm2.FLastAgentServiceLog := LogText;
-            AMainForm2.Log(Tr('Main.UI.AutoInitStarting',
+            Form.FLastAgentServiceReady := True;
+            Form.FLastAgentServiceLog := LogText;
+            Form.Log(Tr('Main.UI.AutoInitStarting',
               'Initializing background services automatically...'), 0);
-            AMainForm2.Log(LogText, 0);
-            if AMainForm2.FAgentLocalTasksTick = 0 then
-              AMainForm2.TryLoadLocalTasksFromDatabaseSnapshot;
-            AMainForm2.RefreshLocalTaskListFromSnapshot;
-            AMainForm2.UpdateSelfStatusFromSnapshot;
-            AMainForm2.UpdateStatusBarFromSnapshot;
-            // Keep startup UI responsive. Heavy status/task/device refresh work
-            // is deferred to the regular background timer or explicit user
-            // actions instead of running synchronously on the UI thread here.
-            AppendStartupTrace('Startup auto-init ui-callback ready');
-            if Assigned(AMainForm2.FBackgroundRefreshTimer) then
-              AMainForm2.FBackgroundRefreshTimer.Enabled := True;
-            AMainForm2.HandleBackgroundRefreshTimer(nil);
+            Form.Log(LogText, 0);
+            Form.RefreshLocalTaskListFromSnapshot;
+            Form.UpdateSelfStatusFromSnapshot;
+            Form.UpdateStatusBarFromSnapshot;
+            if Assigned(Form.FBackgroundRefreshTimer) then
+              Form.FBackgroundRefreshTimer.Enabled := True;
+            Form.HandleBackgroundRefreshTimer(nil);
           end
           else
           begin
             AppendStartupTrace('Startup auto-init failed: ' + ErrorText);
-            AMainForm2.FLastAgentServiceReady := False;
-            AMainForm2.FLastAgentServiceLog := ErrorText;
-            AMainForm2.Log(TrFmt('Main.UI.TaskServiceFailedFmt',
+            Form.FLastAgentServiceReady := False;
+            Form.FLastAgentServiceLog := ErrorText;
+            Form.Log(TrFmt('Main.UI.TaskServiceFailedFmt',
               'Failed to initialize task service: %s', [ErrorText]), 2);
-            if Assigned(AMainForm2.FBackgroundRefreshTimer) then
-              AMainForm2.FBackgroundRefreshTimer.Enabled := True;
-            AMainForm2.HandleBackgroundRefreshTimer(nil);
+            if Assigned(Form.FBackgroundRefreshTimer) then
+              Form.FBackgroundRefreshTimer.Enabled := True;
+            Form.HandleBackgroundRefreshTimer(nil);
           end;
           AppendStartupTrace('Startup auto-init ui-callback end');
         end);
@@ -3601,66 +3096,23 @@ end;
 
 function TMainForm.IsSyncthingServiceReachable: Boolean;
 begin
-  if CanUseAgentService then
-  begin
-    if not FAgentSyncthingStatus.Valid then
-      EnsureAgentSyncthingStatusLoaded;
-    Exit(FAgentSyncthingStatus.Valid and FAgentSyncthingStatus.Running);
-  end;
-
-  Result := EnsureLocalSyncthingAPIReady(False, False) and
-    Assigned(FLocalSyncthingAPI) and FLocalSyncthingAPI.IsRunning;
+  if not FAgentSyncthingStatus.Valid then
+    EnsureAgentSyncthingStatusLoaded;
+  Result := FAgentSyncthingStatus.Valid and FAgentSyncthingStatus.Running;
 end;
 
 function TMainForm.IsSyncthingServiceConnected: Boolean;
 begin
-  if CanUseAgentService then
-  begin
-    if not FAgentSyncthingStatus.Valid then
-      EnsureAgentSyncthingStatusLoaded;
-    Exit(FAgentSyncthingStatus.Valid and FAgentSyncthingStatus.Connected);
-  end;
-
-  Result := EnsureLocalSyncthingAPIReady(False, False) and
-    Assigned(FLocalSyncthingAPI) and FLocalSyncthingAPI.Connected;
+  if not FAgentSyncthingStatus.Valid then
+    EnsureAgentSyncthingStatusLoaded;
+  Result := FAgentSyncthingStatus.Valid and FAgentSyncthingStatus.Connected;
 end;
 
 function TMainForm.GetServiceHealthState: TServiceHealthState;
-var
-  DetailText: string;
 begin
-  if CanUseAgentService then
-  begin
-    if not FAgentSyncthingStatus.Valid then
-      EnsureAgentSyncthingStatusLoaded;
-  end
-  else if not Assigned(FLocalSyncthingAPI) and not IsSyncthingServiceReachable then
-    Exit(shPending);
-
-  if IsSyncthingServiceConnected then
-    Exit(shReady);
-
-  if CanUseAgentService then
-  begin
-    if FAgentSyncthingStatus.Valid and not FAgentSyncthingStatus.Installed then
-      Exit(shMissing);
-  end;
-
-  DetailText := AnsiLowerCase(GetServiceDiagnosticText);
-  if (DetailText <> '') and
-     ((Pos('api', DetailText) > 0) or
-      (Pos('connection', DetailText) > 0) or
-      (Pos('connect', DetailText) > 0) or
-      (Pos('key', DetailText) > 0) or
-      (Pos('refused', DetailText) > 0) or
-      (Pos('timeout', DetailText) > 0) or
-      (Pos('retry', DetailText) > 0)) then
-    Exit(shApiError);
-
-  if IsSyncthingServiceReachable then
-    Exit(shConnecting);
-
-  Result := shStarting;
+  if not FAgentSyncthingStatus.Valid then
+    EnsureAgentSyncthingStatusLoaded;
+  Result := GetServiceHealthStateFromSnapshot;
 end;
 
 function TMainForm.GetServiceStateText: string;
@@ -3683,18 +3135,9 @@ end;
 
 function TMainForm.GetServiceDiagnosticText: string;
 begin
-  Result := '';
-  if CanUseAgentService then
-  begin
-    if not FAgentSyncthingStatus.Valid then
-      EnsureAgentSyncthingStatusLoaded;
-    if FAgentSyncthingStatus.Valid then
-      Exit(Trim(FAgentSyncthingStatus.Detail));
-    Exit;
-  end;
-
-  if Assigned(FLocalSyncthingAPI) then
-    Exit(Trim(FLocalSyncthingAPI.LastError));
+  if not FAgentSyncthingStatus.Valid then
+    EnsureAgentSyncthingStatusLoaded;
+  Result := GetServiceDiagnosticTextFromSnapshot;
 end;
 
 function TMainForm.GetSnapshotTaskCount: Integer;
@@ -3712,35 +3155,16 @@ end;
 function TMainForm.GetSnapshotOnlineDeviceCount: Integer;
 var
   Device: TSTDevice;
-  Devices: TObjectList<TSTDevice>;
 begin
   Result := 0;
-  if CanUseAgentService then
-  begin
-    // Keep status-bar and summary updates lightweight. Device refresh should
-    // only happen during startup probing, when the machine tab is opened, or
-    // after the user explicitly requests a refresh.
-    if not Assigned(FAgentDevices) then
-      Exit(FOnlineDeviceCount);
+  if not Assigned(FAgentDevices) then
+    Exit(FOnlineDeviceCount);
 
-    for Device in FAgentDevices do
-      if Assigned(Device) and Device.Connected and not IsLocalDevice(Device) then
-        Inc(Result);
-    if (Result = 0) and (FAgentDevicesTick = 0) then
-      Result := FOnlineDeviceCount;
-    Exit;
-  end;
-
-  Devices := GetLocalSyncthingDeviceSnapshot;
-  try
-    if not Assigned(Devices) then
-      Exit;
-    for Device in Devices do
-      if Assigned(Device) and Device.Connected and not IsLocalDevice(Device) then
-        Inc(Result);
-  finally
-    Devices.Free;
-  end;
+  for Device in FAgentDevices do
+    if Assigned(Device) and Device.Connected and not IsLocalDevice(Device) then
+      Inc(Result);
+  if (Result = 0) and (FAgentDevicesTick = 0) then
+    Result := FOnlineDeviceCount;
 end;
 
 function TMainForm.GetServiceHealthStateFromSnapshot: TServiceHealthState;
@@ -3988,17 +3412,10 @@ end;
 function TMainForm.GetLocalDeviceID: string;
 begin
   Result := '';
-  if CanUseAgentService then
-  begin
-    if not FAgentSyncthingStatus.Valid then
-      EnsureAgentSyncthingStatusLoaded;
-    if FAgentSyncthingStatus.Valid and (Trim(FAgentSyncthingStatus.LocalDeviceID) <> '') then
-      Exit(Trim(FAgentSyncthingStatus.LocalDeviceID));
-  end;
-
-  if EnsureLocalSyncthingAPIReady(CanUseAgentService, False) and
-     Assigned(FLocalSyncthingAPI) then
-    Exit(Trim(FLocalSyncthingAPI.SystemStatus.MyID));
+  if not FAgentSyncthingStatus.Valid then
+    EnsureAgentSyncthingStatusLoaded;
+  if FAgentSyncthingStatus.Valid then
+    Result := Trim(FAgentSyncthingStatus.LocalDeviceID);
 end;
 
 function TMainForm.IsLocalDevice(const ADevice: TSTDevice): Boolean;
@@ -4282,7 +3699,7 @@ begin
   StatusLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
   StatusLabel.TextSettings.Font.Size := 12;
   if ADevice.Connected then
-    StatusLabel.TextSettings.FontColor := $FF16A34A
+    StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning
   else
     StatusLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
   StatusLabel.Text := StatusText;
@@ -4371,65 +3788,22 @@ begin
 
   Devices := nil;
 
-  if CanUseAgentService then
+  if not EnsureAgentSyncthingStatusLoaded or not IsSyncthingServiceConnected then
   begin
-    if not EnsureAgentSyncthingStatusLoaded then
-    begin
-      ClearDeviceCards;
-      ClearDeviceList;
-      FOnlineDeviceCount := 0;
-      if FDeviceViewMode = dvmList then
-        AddPlaceholderListItem
-      else
-        AddPlaceholderCard;
-      UpdateSelfStatus;
-      UpdateStatusBar;
-      Exit;
-    end;
-
-    if not IsSyncthingServiceConnected then
-    begin
-      ClearDeviceCards;
-      ClearDeviceList;
-      FOnlineDeviceCount := 0;
-      if FDeviceViewMode = dvmList then
-        AddPlaceholderListItem
-      else
-        AddPlaceholderCard;
-      UpdateSelfStatus;
-      UpdateStatusBar;
-      Exit;
-    end;
-
-    if EnsureAgentDevicesLoaded then
-      Devices := CloneDeviceListForUI(FAgentDevices);
-  end
-  else
-  begin
-    if not IsSyncthingServiceConnected then
-    begin
-      ClearDeviceCards;
-      ClearDeviceList;
-      FOnlineDeviceCount := 0;
-      if FDeviceViewMode = dvmList then
-        AddPlaceholderListItem
-      else
-        AddPlaceholderCard;
-      UpdateSelfStatus;
-      UpdateStatusBar;
-      Exit;
-    end;
-
-    try
-      Devices := GetLocalSyncthingDeviceSnapshot;
-    except
-      on E: Exception do
-      begin
-        Devices := nil;
-        Log(TrFmt('Main.UI.DeviceListReadFailedFmt', 'Failed to load device list: %s', [E.Message]), 2);
-      end;
-    end;
+    ClearDeviceCards;
+    ClearDeviceList;
+    FOnlineDeviceCount := 0;
+    if FDeviceViewMode = dvmList then
+      AddPlaceholderListItem
+    else
+      AddPlaceholderCard;
+    UpdateSelfStatus;
+    UpdateStatusBar;
+    Exit;
   end;
+
+  if EnsureAgentDevicesLoaded then
+    Devices := CloneDeviceListForUI(FAgentDevices);
 
   // Inject local device into the list — Syncthing /rest/config/devices never
   // returns the local machine, only configured peers.  Without this the local
@@ -4995,9 +4369,9 @@ begin
   StatusLabel.TextSettings.HorzAlign := TTextAlign.Trailing;
   StatusLabel.Name := 'LblTaskStatus';
   case ATask.Status of
-    otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-    otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-    otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+    otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+    otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+    otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
   else
     StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
   end;
@@ -5163,9 +4537,9 @@ begin
   if Assigned(StatusLabel) then
   begin
     case ATask.Status of
-      otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-      otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-      otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+      otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+      otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+      otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
     else
       StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
     end;
@@ -5392,9 +4766,9 @@ begin
   StatusLabel.TextSettings.Font.Size := 9;
   StatusLabel.TextSettings.HorzAlign := TTextAlign.Trailing;
   case ATask.Status of
-    otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-    otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-    otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+    otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+    otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+    otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
   else
     StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
   end;
@@ -5507,9 +4881,9 @@ begin
   if Assigned(StatusLabel) then
   begin
     case ATask.Status of
-      otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-      otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-      otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+      otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+      otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+      otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
     else
       StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
     end;
@@ -5635,9 +5009,9 @@ begin
   StatusLabel.TextSettings.Font.Size := 9;
   StatusLabel.TextSettings.HorzAlign := TTextAlign.Trailing;
   case ATask.Status of
-    otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-    otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-    otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+    otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+    otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+    otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
   else
     StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
   end;
@@ -5772,9 +5146,9 @@ begin
   if Assigned(StatusLabel) then
   begin
     case ATask.Status of
-      otsRunning: StatusLabel.TextSettings.FontColor := $FF16A34A;
-      otsPaused: StatusLabel.TextSettings.FontColor := $FFF59E0B;
-      otsError: StatusLabel.TextSettings.FontColor := $FFDC2626;
+      otsRunning: StatusLabel.TextSettings.FontColor := TAppTheme.StatusRunning;
+      otsPaused: StatusLabel.TextSettings.FontColor := TAppTheme.Warning;
+      otsError: StatusLabel.TextSettings.FontColor := TAppTheme.StatusError;
     else
       StatusLabel.TextSettings.FontColor := TAppTheme.TextMuted;
     end;
@@ -6025,13 +5399,10 @@ begin
 
   if FAgentLocalTasksTick = 0 then
   begin
-    if not TryLoadLocalTasksFromDatabaseSnapshot then
-    begin
-      ClearTaskList;
-      AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', '正在加载本机同步任务...'));
-      UpdateTaskSummaryFromSnapshot;
-      Exit;
-    end;
+    ClearTaskList;
+    AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', '正在加载本机同步任务...'));
+    UpdateTaskSummaryFromSnapshot;
+    Exit;
   end;
 
   Tasks := FAgentLocalTasks.ToArray;
@@ -6150,46 +5521,14 @@ begin
   if not Assigned(FTaskListBox) then
     Exit;
 
-  if CanUseAgentService then
-  begin
-    if not EnsureAgentLocalTasksLoaded then
-    begin
-      if TryLoadLocalTasksFromDatabaseSnapshot then
-      begin
-        Tasks := FAgentLocalTasks.ToArray;
-        if Length(Tasks) > 0 then
-        begin
-          if TryRefreshLocalTaskListInPlace(Tasks) then
-          begin
-            UpdateTaskSummary;
-            Exit;
-          end;
-          FTaskListBox.BeginUpdate;
-          try
-            ClearTaskList;
-            for Task in Tasks do
-              AddLocalTaskListItem(Task);
-          finally
-            FTaskListBox.EndUpdate;
-          end;
-          UpdateTaskSummary;
-          Exit;
-        end;
-      end;
-      ClearTaskList;
-      AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', '正在加载本机同步任务...'));
-      UpdateTaskSummary;
-      Exit;
-    end;
-    Tasks := FAgentLocalTasks.ToArray;
-  end
-  else
+  if not EnsureAgentLocalTasksLoaded then
   begin
     ClearTaskList;
     AddTaskListPlaceholder(Tr('Main.UI.TaskListLoading', '正在加载本机同步任务...'));
     UpdateTaskSummary;
     Exit;
   end;
+  Tasks := FAgentLocalTasks.ToArray;
 
   if Length(Tasks) = 0 then
   begin
@@ -6322,32 +5661,11 @@ end;
 procedure TMainForm.UpdateSelfStatus;
 var
   OnlineCount: Integer;
-  Devices: TObjectList<TSTDevice>;
-  Device: TSTDevice;
   TaskCount: Integer;
   SummaryText: string;
 begin
-  OnlineCount := 0;
-  TaskCount := 0;
-  Devices := nil;
-  if CanUseAgentService then
-  begin
-    TaskCount := GetSnapshotTaskCount;
-    OnlineCount := GetSnapshotOnlineDeviceCount;
-  end
-  else
-  begin
-    try
-      Devices := GetLocalSyncthingDeviceSnapshot;
-      if Assigned(Devices) then
-        for Device in Devices do
-          if Device.Connected and not IsLocalDevice(Device) then
-            Inc(OnlineCount);
-    except
-      OnlineCount := 0;
-    end;
-    Devices.Free;
-  end;
+  TaskCount := GetSnapshotTaskCount;
+  OnlineCount := GetSnapshotOnlineDeviceCount;
 
   UpdateMachineStatusSummary;
 
@@ -6369,6 +5687,18 @@ begin
   FInfoBanner.BringToFront;
   if Assigned(LayoutTopBar) then
     LayoutTopBar.BringToFront;
+end;
+
+procedure TMainForm.ShowToast(const AMessage: string; AKind: THbToastKind);
+begin
+  if FIsDestroying or (csDestroying in ComponentState) or not Assigned(FToast) then
+    Exit;
+  if Width > FToast.Width + 32 then
+    FToast.Position.X := Width - FToast.Width - 24;
+  if Height > FToast.Height + 32 then
+    FToast.Position.Y := Height - FToast.Height - 24;
+  FToast.ShowToast(AMessage, AKind);
+  FToast.BringToFront;
 end;
 
 procedure TMainForm.HideInfoBanner;
@@ -6810,7 +6140,9 @@ end;
 
 procedure TMainForm.HandleBackgroundRefreshTimer(Sender: TObject);
 var
-  AsyncRef: IMainFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
+  InFlight: IAsyncInFlight;
+  Worker: TThread;
   IsMachineTabVisible: Boolean;
   IsSyncTabVisible: Boolean;
   IsRemoteSyncVisible: Boolean;
@@ -6822,43 +6154,58 @@ begin
   if FIsDestroying or FSuspendBackgroundRefresh then
     Exit;
 
-  if TInterlocked.CompareExchange(FBackgroundRefreshInFlight, 1, 0) <> 0 then
+  if not FBackgroundRefreshInFlight.TryBegin then
     Exit;
 
-  InitializeAgentSnapshotStore;
-  AppendStartupTrace('Background refresh requested');
+  try
+    InitializeAgentSnapshotStore;
+    AppendStartupTrace('Background refresh requested');
 
-  IsMachineTabVisible := Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList);
-  IsSyncTabVisible := (not Assigned(FMainTabs)) or (FMainTabs.ActiveTab = FTabSyncList);
-  IsRemoteSyncVisible := IsSyncTabVisible and Assigned(FSyncTabs) and
-    (FSyncTabs.ActiveTab = FTabRemoteSync);
-  IsCloudSyncVisible := IsSyncTabVisible and Assigned(FSyncTabs) and
-    (FSyncTabs.ActiveTab = FTabCloudSync);
-  IsLogTabVisible := Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabLogWindow);
-  LastEventSequence := FLastAgentEventSequence;
-  SnapshotDataRoot := GetDataRootPath;
-  AsyncRef := GetAsyncRef;
+    IsMachineTabVisible := Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList);
+    IsSyncTabVisible := (not Assigned(FMainTabs)) or (FMainTabs.ActiveTab = FTabSyncList);
+    IsRemoteSyncVisible := IsSyncTabVisible and Assigned(FSyncTabs) and
+      (FSyncTabs.ActiveTab = FTabRemoteSync);
+    IsCloudSyncVisible := IsSyncTabVisible and Assigned(FSyncTabs) and
+      (FSyncTabs.ActiveTab = FTabCloudSync);
+    IsLogTabVisible := Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabLogWindow);
+    LastEventSequence := FLastAgentEventSequence;
+    SnapshotDataRoot := GetDataRootPath;
+    AsyncRef := GetAsyncRef;
+    // 闸门交给载荷持有（见 TBackgroundRefreshResult.InFlight），线程不必再解引用 Self。
+    InFlight := FBackgroundRefreshInFlight;
+  except
+    on E: Exception do
+    begin
+      FBackgroundRefreshInFlight.Finish;
+      raise;
+    end;
+  end;
 
-  TThread.CreateAnonymousThread(
+  Worker := TThread.CreateAnonymousThread(
     procedure
     var
       RefreshResult: TBackgroundRefreshResult;
       SnapshotStore: TAgentSnapshotStore;
       SnapshotBatch: TAgentSnapshotBatch;
       DiagnosticText: string;
+      Version: TOmniAgentTaskListVersion;
       QueuedToUI: Boolean;
     begin
       RefreshResult := TBackgroundRefreshResult.Create;
-      SnapshotStore := TAgentSnapshotStore.Create(SnapshotDataRoot);
+      RefreshResult.InFlight := InFlight;
+      SnapshotStore := nil;
       SnapshotBatch := Default(TAgentSnapshotBatch);
       QueuedToUI := False;
       AppendStartupTrace('Background refresh thread begin');
       try
         try
+          SnapshotStore := TAgentSnapshotStore.Create(SnapshotDataRoot);
           SnapshotStore.TryReadBatch(LastEventSequence, True, IsLogTabVisible,
             SnapshotBatch);
 
           RefreshResult.AgentReady := SnapshotBatch.AgentReady;
+          RefreshResult.HeartbeatFresh := SnapshotBatch.HeartbeatFresh;
+          RefreshResult.AgentInstanceID := SnapshotBatch.AgentInstanceID;
           if not RefreshResult.AgentReady then
             RefreshResult.ErrorText := 'agent snapshot heartbeat missing'
           else
@@ -6886,6 +6233,7 @@ begin
           end;
 
           RefreshResult.LocalTasksLoaded := SnapshotBatch.LocalTasksLoaded;
+          RefreshResult.LocalTasksVersion := SnapshotBatch.LocalTasksVersion;
           if RefreshResult.LocalTasksLoaded then
           begin
             RefreshResult.LocalTasksUpdatedAt := SnapshotBatch.LocalTasksUpdatedAt;
@@ -6894,6 +6242,7 @@ begin
           end;
 
           RefreshResult.RemoteTasksLoaded := SnapshotBatch.RemoteTasksLoaded;
+          RefreshResult.RemoteTasksVersion := SnapshotBatch.RemoteTasksVersion;
           if RefreshResult.RemoteTasksLoaded then
           begin
             RefreshResult.RemoteTasks := SnapshotBatch.RemoteTasks;
@@ -6901,6 +6250,7 @@ begin
           end;
 
           RefreshResult.CloudTasksLoaded := SnapshotBatch.CloudTasksLoaded;
+          RefreshResult.CloudTasksVersion := SnapshotBatch.CloudTasksVersion;
           if RefreshResult.CloudTasksLoaded then
           begin
             RefreshResult.CloudTasks := SnapshotBatch.CloudTasks;
@@ -6912,12 +6262,15 @@ begin
           else
             SetLength(RefreshResult.Events, 0);
           AppendStartupTrace(Format(
-            'Background refresh snapshots status=%s devices=%s local=%s remote=%s cloud=%s events=%d',
+            'Background refresh snapshots status=%s devices=%s local=%s/%d remote=%s/%d cloud=%s/%d events=%d',
             [BoolToStr(RefreshResult.StatusLoaded, True),
              BoolToStr(RefreshResult.DevicesLoaded, True),
              BoolToStr(RefreshResult.LocalTasksLoaded, True),
+             RefreshResult.LocalTasksVersion,
              BoolToStr(RefreshResult.RemoteTasksLoaded, True),
+             RefreshResult.RemoteTasksVersion,
              BoolToStr(RefreshResult.CloudTasksLoaded, True),
+             RefreshResult.CloudTasksVersion,
              Length(RefreshResult.Events)]));
         except
           on E: Exception do
@@ -6928,127 +6281,160 @@ begin
           end;
         end;
 
-        QueuedToUI := True;
         AppendStartupTrace('Background refresh queue-ui');
-        AsyncRef.Queue(
-          procedure(AMainForm: TMainForm)
+        // 载荷交出后再置位：QueuePayload 抛异常时外层 finally 仍负责释放载荷并清零闸门。
+        TAsyncLifetime.QueuePayload(AsyncRef, RefreshResult,
+          procedure(AMainForm: TObject; APayload: TObject)
           var
+            Form: TMainForm;
+            Result: TBackgroundRefreshResult;
             NewDiagnosticText: string;
           begin
+            Form := TMainForm(AMainForm);
+            Result := TBackgroundRefreshResult(APayload);
             AppendStartupTrace('Background refresh ui-begin');
-            try
-              if AMainForm.FSuspendBackgroundRefresh then
-                Exit;
+            if Form.FSuspendBackgroundRefresh then
+              Exit;
 
-              AMainForm.FLastAgentServiceReady := RefreshResult.AgentReady;
-              if RefreshResult.AgentReady then
-                AMainForm.FLastAgentServiceLog := ''
-              else if Trim(RefreshResult.ErrorText) <> '' then
-                AMainForm.FLastAgentServiceLog := RefreshResult.ErrorText;
+            Form.FLastAgentServiceReady := Result.AgentReady;
+            if Result.AgentReady then
+              Form.FLastAgentServiceLog := ''
+            else if Trim(Result.ErrorText) <> '' then
+              Form.FLastAgentServiceLog := Result.ErrorText;
 
-              if RefreshResult.StatusLoaded then
+            if Result.StatusLoaded then
+            begin
+              Form.FAgentSyncthingStatus := Result.Status;
+              Form.FAgentSyncthingStatusTick := TMainForm.GetUITickCount;
+              Form.FAgentSyncthingRetryTick := 0;
+              Form.FLastAgentStatusError := '';
+              Form.FLastAgentStatusErrorTick := 0;
+            end
+            else if not Result.AgentReady then
+              Form.FAgentSyncthingRetryTick := TMainForm.GetUITickCount;
+
+            if Result.DevicesLoaded then
+            begin
+              Form.ReplaceAgentDeviceSnapshot(Result.Devices);
+              Result.Devices := nil;
+              Form.FAgentDevicesTick := TMainForm.GetUITickCount;
+              Form.FAgentDevicesRetryTick := 0;
+            end
+            else if Result.AgentReady then
+              Form.FAgentDevicesRetryTick := TMainForm.GetUITickCount;
+
+            if Result.LocalTasksLoaded then
+            begin
+              Version := Default(TOmniAgentTaskListVersion);
+              Version.AgentInstanceID := Result.AgentInstanceID;
+              Version.Revision := Result.LocalTasksVersion;
+              if Form.AcceptAgentTaskVersion(ottLocal, Version,
+                 Result.AgentInstanceID, Result.HeartbeatFresh) then
               begin
-                AMainForm.FAgentSyncthingStatus := RefreshResult.Status;
-                AMainForm.FAgentSyncthingStatusTick := TMainForm.GetUITickCount;
-                AMainForm.FAgentSyncthingRetryTick := 0;
-                AMainForm.FLastAgentStatusError := '';
-                AMainForm.FLastAgentStatusErrorTick := 0;
-              end
-              else if not RefreshResult.AgentReady then
-                AMainForm.FAgentSyncthingRetryTick := TMainForm.GetUITickCount;
-
-              if RefreshResult.DevicesLoaded then
-              begin
-                AMainForm.ReplaceAgentDeviceSnapshot(RefreshResult.Devices);
-                RefreshResult.Devices := nil;
-                AMainForm.FAgentDevicesTick := TMainForm.GetUITickCount;
-                AMainForm.FAgentDevicesRetryTick := 0;
-              end
-              else if RefreshResult.AgentReady then
-                AMainForm.FAgentDevicesRetryTick := TMainForm.GetUITickCount;
-
-              if RefreshResult.LocalTasksLoaded and
-                 (RefreshResult.LocalTasksUpdatedAt >=
-                  AMainForm.FAgentLocalTasksAuthoritativeAt) then
-              begin
-                AMainForm.ReplaceAgentTaskSnapshot(AMainForm.FAgentLocalTasks,
-                  RefreshResult.LocalTasks);
-                RefreshResult.LocalTasks := nil;
-                AMainForm.FAgentLocalTasksTick := TMainForm.GetUITickCount;
-                AMainForm.FAgentLocalTasksUpdatedAt := RefreshResult.LocalTasksUpdatedAt;
+                Form.ReplaceAgentTaskSnapshot(Form.FAgentLocalTasks,
+                  Result.LocalTasks);
+                Result.LocalTasks := nil;
+                Form.FAgentLocalTasksTick := TMainForm.GetUITickCount;
+                Form.FAgentLocalTasksUpdatedAt := Result.LocalTasksUpdatedAt;
               end;
-              // 快照比 IPC 返回值旧时跳过替换：来源列表留给 TBackgroundRefreshResult
-              // 析构释放，下一轮快照（Agent 侧已立即补写）再正常替换。
-
-              if RefreshResult.RemoteTasksLoaded then
-              begin
-                AMainForm.ReplaceAgentTaskSnapshot(AMainForm.FAgentRemoteTasks,
-                  RefreshResult.RemoteTasks);
-                RefreshResult.RemoteTasks := nil;
-                AMainForm.FAgentRemoteTasksTick := TMainForm.GetUITickCount;
-              end;
-
-              if RefreshResult.CloudTasksLoaded then
-              begin
-                AMainForm.ReplaceAgentTaskSnapshot(AMainForm.FAgentCloudTasks,
-                  RefreshResult.CloudTasks);
-                RefreshResult.CloudTasks := nil;
-                AMainForm.FAgentCloudTasksTick := TMainForm.GetUITickCount;
-              end;
-
-              if Length(RefreshResult.Events) > 0 then
-                AMainForm.ApplyAgentEvents(RefreshResult.Events);
-
-              NewDiagnosticText := RefreshResult.DiagnosticText;
-              if not SameText(NewDiagnosticText, AMainForm.FLastServiceDiagnostic) then
-              begin
-                AMainForm.FLastServiceDiagnostic := NewDiagnosticText;
-                if NewDiagnosticText <> '' then
-                  AMainForm.Log(TrFmt('Main.UI.ServiceDiagnosticFmt',
-                    'Device service detail: %s', [NewDiagnosticText]), 1);
-              end;
-
-              if IsSyncTabVisible and not IsRemoteSyncVisible and
-                 not IsCloudSyncVisible then
-                AMainForm.RefreshLocalTaskListFromSnapshot;
-
-              if IsRemoteSyncVisible then
-              begin
-                AMainForm.EnsureRemoteSyncPageCreated;
-                AMainForm.RefreshRemoteTaskListFromSnapshot;
-              end;
-
-              if IsCloudSyncVisible then
-              begin
-                AMainForm.EnsureCloudSyncPageCreated;
-                AMainForm.RefreshCloudTaskListFromSnapshot;
-              end;
-
-              if IsMachineTabVisible then
-              begin
-                AMainForm.UpdateMachineStatusSummaryFromSnapshot;
-                AMainForm.RefreshDeviceCards;
-              end;
-
-              AMainForm.UpdateSelfStatusFromSnapshot;
-              AMainForm.UpdateStatusBarFromSnapshot;
-              AppendStartupTrace('Background refresh ui-end');
-            finally
-              TInterlocked.Exchange(AMainForm.FBackgroundRefreshInFlight, 0);
-              RefreshResult.Free;
             end;
+
+            if Result.RemoteTasksLoaded then
+            begin
+              Version := Default(TOmniAgentTaskListVersion);
+              Version.AgentInstanceID := Result.AgentInstanceID;
+              Version.Revision := Result.RemoteTasksVersion;
+              if Form.AcceptAgentTaskVersion(ottRemote, Version,
+                 Result.AgentInstanceID, Result.HeartbeatFresh) then
+              begin
+                Form.ReplaceAgentTaskSnapshot(Form.FAgentRemoteTasks,
+                  Result.RemoteTasks);
+                Result.RemoteTasks := nil;
+                Form.FAgentRemoteTasksTick := TMainForm.GetUITickCount;
+              end;
+            end;
+
+            if Result.CloudTasksLoaded then
+            begin
+              Version := Default(TOmniAgentTaskListVersion);
+              Version.AgentInstanceID := Result.AgentInstanceID;
+              Version.Revision := Result.CloudTasksVersion;
+              if Form.AcceptAgentTaskVersion(ottCloud, Version,
+                 Result.AgentInstanceID, Result.HeartbeatFresh) then
+              begin
+                Form.ReplaceAgentTaskSnapshot(Form.FAgentCloudTasks,
+                  Result.CloudTasks);
+                Result.CloudTasks := nil;
+                Form.FAgentCloudTasksTick := TMainForm.GetUITickCount;
+              end;
+            end;
+
+            if Length(Result.Events) > 0 then
+              Form.ApplyAgentEvents(Result.Events);
+
+            NewDiagnosticText := Result.DiagnosticText;
+            if not SameText(NewDiagnosticText, Form.FLastServiceDiagnostic) then
+            begin
+              Form.FLastServiceDiagnostic := NewDiagnosticText;
+              if NewDiagnosticText <> '' then
+                Form.Log(TrFmt('Main.UI.ServiceDiagnosticFmt',
+                  'Device service detail: %s', [NewDiagnosticText]), 1);
+            end;
+
+            if IsSyncTabVisible and not IsRemoteSyncVisible and
+               not IsCloudSyncVisible then
+              Form.RefreshLocalTaskListFromSnapshot;
+
+            if IsRemoteSyncVisible then
+            begin
+              Form.EnsureRemoteSyncPageCreated;
+              Form.RefreshRemoteTaskListFromSnapshot;
+            end;
+
+            if IsCloudSyncVisible then
+            begin
+              Form.EnsureCloudSyncPageCreated;
+              Form.RefreshCloudTaskListFromSnapshot;
+            end;
+
+            if IsMachineTabVisible then
+            begin
+              Form.UpdateMachineStatusSummaryFromSnapshot;
+              Form.RefreshDeviceCards;
+            end;
+
+            Form.UpdateSelfStatusFromSnapshot;
+            Form.UpdateStatusBarFromSnapshot;
+            AppendStartupTrace('Background refresh ui-end');
+          end,
+          procedure(AMainForm: TObject; APayload: TObject)
+          begin
+            // 闸门在载荷析构里清零：owner 取不到（窗体已销毁）时同样放行下一轮刷新，
+            // 回调绝不解引用可能已释放的 TMainForm。
+            AppendStartupTrace('Background refresh payload-cleanup');
+            APayload.Free;
           end);
+        QueuedToUI := True;
       finally
         TAgentSnapshotStore.ReleaseBatch(SnapshotBatch);
         SnapshotStore.Free;
         if not QueuedToUI then
         begin
           AppendStartupTrace('Background refresh thread cleanup-without-ui');
-          TInterlocked.Exchange(FBackgroundRefreshInFlight, 0);
           RefreshResult.Free;
         end;
       end;
-    end).Start;
+    end);
+  try
+    Worker.Start;
+  except
+    on E: Exception do
+    begin
+      Worker.Free;
+      InFlight.Finish;
+      raise;
+    end;
+  end;
 end;
 
 procedure TMainForm.ApplyAgentEvents(const AEvents: TArray<TOmniAgentEvent>);
@@ -7163,7 +6549,7 @@ end;
 procedure TMainForm.ExecuteTransientBackgroundAction(const AWaitMessage: string;
   const AAction: TThreadProcedure; const AOnDone: TMainFormSafeProc);
 var
-  AsyncRef: IMainFormAsyncRef;
+  AsyncRef: IAsyncLifetime;
 begin
   if FIsDestroying then
     Exit;
@@ -7194,22 +6580,27 @@ begin
             ErrorText := E.Message;
         end;
       finally
-        AsyncRef.Queue(
-          procedure(AMainForm: TMainForm)
+        TAsyncLifetime.Queue(AsyncRef,
+          procedure(AOwner: TObject)
+          var
+            Form: TMainForm;
+            FailureText: string;
           begin
+            Form := TMainForm(AOwner);
+            FailureText := ErrorText;
             try
-              if ErrorText <> '' then
+              if FailureText <> '' then
               begin
-                AMainForm.Log(TrFmt('Main.UI.ActionFailedFmt',
-                  'Action failed: %s', [ErrorText]), 2);
-                ShowMessage(TrFmt('Main.UI.ActionFailedFmt',
-                  'Action failed: %s', [ErrorText]));
+                Form.Log(TrFmt('Main.UI.ActionFailedFmt',
+                  'Action failed: %s', [FailureText]), 2);
+                Form.ShowToast(TrFmt('Main.UI.ActionFailedFmt',
+                  'Action failed: %s', [FailureText]), tkDanger);
               end;
               if Assigned(AOnDone) then
-                AOnDone(AMainForm);
+                AOnDone(Form);
             finally
-              AMainForm.HideFlashWait;
-              AMainForm.FTransientActionPending := False;
+              Form.HideFlashWait;
+              Form.FTransientActionPending := False;
             end;
           end);
       end;
@@ -7390,6 +6781,7 @@ var
   Dlg: TNewLocalTaskForm;
   NewTaskData: TLocalTaskData;
   Task: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
   CreateSucceeded: Boolean;
   CreatedName: string;
   ActionError: string;
@@ -7415,13 +6807,15 @@ begin
     CreateSucceeded := False;
     CreatedName := NewTaskData.TaskName;
     ActionError := '';
+    TaskVersion := Default(TOmniAgentTaskListVersion);
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
       procedure
       begin
         Task := nil;
+        TaskVersion := Default(TOmniAgentTaskListVersion);
         try
-          CreateSucceeded := FAgentSupervisor.TryAddLocalTask(NewTaskData, Task);
+          CreateSucceeded := FAgentSupervisor.TryAddLocalTask(NewTaskData, Task, TaskVersion);
           if not CreateSucceeded then
             ActionError := FAgentSupervisor.LastError;
         except
@@ -7444,11 +6838,9 @@ begin
               'Local sync task created: %s', [CreatedName]), 0);
             // 用返回值立刻上屏：Agent 快照库约 1 秒才落一轮，删掉 Task 再等快照
             // 轮询会让新任务在保存成功后头一秒内不可见（D2）。
-            if Assigned(Task) then
-            begin
+            if Assigned(Task) and AMainForm.AcceptAgentTaskVersion(
+               ottLocal, TaskVersion, '', True) then
               AMainForm.UpsertAgentTaskSnapshot(AMainForm.FAgentLocalTasks, Task);
-              AMainForm.FAgentLocalTasksAuthoritativeAt := Now;
-            end;
             AMainForm.RequestBackgroundSnapshotRefresh;
             AMainForm.RefreshLocalTaskList;
             AMainForm.UpdateSelfStatus;
@@ -7476,6 +6868,7 @@ procedure TMainForm.ShowEditLocalTaskDialog(const ATaskID: string);
 var
   Task: TOmniTask;
   UpdatedTask: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
   NewTaskData: TLocalTaskData;
   Dlg: TNewLocalTaskForm;
   UpdateSucceeded: Boolean;
@@ -7509,14 +6902,16 @@ begin
       UpdateSucceeded := False;
       UpdatedName := NewTaskData.TaskName;
       ActionError := '';
+      TaskVersion := Default(TOmniAgentTaskListVersion);
       ExecuteTransientBackgroundAction(
         Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
         procedure
         begin
           UpdatedTask := nil;
+          TaskVersion := Default(TOmniAgentTaskListVersion);
           try
             UpdateSucceeded := FAgentSupervisor.TryUpdateLocalTask(ATaskID,
-              NewTaskData, UpdatedTask);
+              NewTaskData, UpdatedTask, TaskVersion);
             if not UpdateSucceeded then
               ActionError := FAgentSupervisor.LastError;
           except
@@ -7537,11 +6932,9 @@ begin
             begin
               AMainForm.Log(TrFmt('Main.UI.LocalTaskUpdatedFmt',
                 'Local sync task updated: %s', [UpdatedName]), 0);
-              if Assigned(UpdatedTask) then
-              begin
+              if Assigned(UpdatedTask) and AMainForm.AcceptAgentTaskVersion(
+                 ottLocal, TaskVersion, '', True) then
                 AMainForm.UpsertAgentTaskSnapshot(AMainForm.FAgentLocalTasks, UpdatedTask);
-                AMainForm.FAgentLocalTasksAuthoritativeAt := Now;
-              end;
               AMainForm.RequestBackgroundSnapshotRefresh;
               AMainForm.RefreshLocalTaskList;
               AMainForm.UpdateSelfStatus;
@@ -7573,6 +6966,7 @@ var
   Dlg: TNewCloudTaskForm;
   NewTaskData: TCloudTaskData;
   Task: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
   CreateSucceeded: Boolean;
   CreatedName: string;
   ActionError: string;
@@ -7598,13 +6992,15 @@ begin
     CreateSucceeded := False;
     CreatedName := NewTaskData.TaskName;
     ActionError := '';
+    TaskVersion := Default(TOmniAgentTaskListVersion);
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
       procedure
       begin
         Task := nil;
+        TaskVersion := Default(TOmniAgentTaskListVersion);
         try
-          CreateSucceeded := FAgentSupervisor.TryAddCloudTask(NewTaskData, Task);
+          CreateSucceeded := FAgentSupervisor.TryAddCloudTask(NewTaskData, Task, TaskVersion);
           if not CreateSucceeded then
             ActionError := FAgentSupervisor.LastError;
         except
@@ -7624,7 +7020,8 @@ begin
           begin
             AMainForm.Log(TrFmt('Main.UI.CloudTaskCreatedFmt',
               'Cloud sync task created: %s', [CreatedName]), 0);
-            if Assigned(Task) then
+            if Assigned(Task) and AMainForm.AcceptAgentTaskVersion(
+               ottCloud, TaskVersion, '', True) then
               AMainForm.UpsertAgentTaskSnapshot(AMainForm.FAgentCloudTasks, Task);
             AMainForm.RequestBackgroundSnapshotRefresh;
             AMainForm.RefreshCloudTaskList;
@@ -7653,6 +7050,7 @@ procedure TMainForm.ShowEditCloudTaskDialog(const ATaskID: string);
 var
   Task: TOmniTask;
   UpdatedTask: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
   Dlg: TNewCloudTaskForm;
   UpdateSucceeded: Boolean;
   UpdatedName: string;
@@ -7669,8 +7067,8 @@ begin
     // 表单不做假支持：明确拒绝并说明原因，保住数据不被悄悄改写。
     if Task.CloudTaskData.StorageType = cstWebDAV then
     begin
-      ShowMessage(Tr('Main.UI.CloudTaskWebDAVEditUnsupported',
-        'WebDAV 任务暂不支持在界面编辑（该存储类型尚未接入同步引擎）。'));
+      ShowToast(Tr('Main.UI.CloudTaskWebDAVEditUnsupported',
+        'WebDAV 任务暂不支持在界面编辑（该存储类型尚未接入同步引擎）。'), tkDanger);
       Exit;
     end;
 
@@ -7692,14 +7090,16 @@ begin
       ActionError := '';
       // TaskData 是只读属性，在后台线程闭包外先取快照，避免引用即将释放的对话框
       var EditTaskData := Dlg.TaskData;
+      TaskVersion := Default(TOmniAgentTaskListVersion);
       ExecuteTransientBackgroundAction(
         Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
         procedure
         begin
           UpdatedTask := nil;
+          TaskVersion := Default(TOmniAgentTaskListVersion);
           try
             UpdateSucceeded := FAgentSupervisor.TryUpdateCloudTask(ATaskID,
-              EditTaskData, UpdatedTask);
+              EditTaskData, UpdatedTask, TaskVersion);
             if not UpdateSucceeded then
               ActionError := FAgentSupervisor.LastError;
           except
@@ -7719,7 +7119,8 @@ begin
             begin
               AMainForm.Log(TrFmt('Main.UI.CloudTaskUpdatedFmt',
                 'Cloud sync task updated: %s', [UpdatedName]), 0);
-              if Assigned(UpdatedTask) then
+              if Assigned(UpdatedTask) and AMainForm.AcceptAgentTaskVersion(
+                 ottCloud, TaskVersion, '', True) then
                 AMainForm.UpsertAgentTaskSnapshot(AMainForm.FAgentCloudTasks, UpdatedTask);
               AMainForm.RequestBackgroundSnapshotRefresh;
               AMainForm.RefreshCloudTaskList;
@@ -7807,16 +7208,11 @@ begin
 
   NewDevice := FDeviceManagerForm.GetNewDevice;
   try
-    if CanUseAgentService and FAgentSupervisor.TryAddDevice(NewDevice) then
+    if FAgentSupervisor.TryAddDevice(NewDevice) then
     begin
       Log(TrFmt('Main.Tasks.DeviceAddedSuccess', 'Device added successfully: %s', [NewDevice.Name]), 0);
-      ClearAgentSnapshots;
-      RefreshDeviceManagerList;
-      RefreshDeviceCards;
-    end
-    else if TryAddLocalSyncthingDevice(NewDevice) then
-    begin
-      Log(TrFmt('Main.Tasks.DeviceAddedSuccess', 'Device added successfully: %s', [NewDevice.Name]), 0);
+      InvalidateAgentDeviceSnapshot;
+      RequestBackgroundSnapshotRefresh;
       RefreshDeviceManagerList;
       RefreshDeviceCards;
     end
@@ -7838,16 +7234,11 @@ begin
   if SelectedID = '' then
     Exit;
 
-  if CanUseAgentService and FAgentSupervisor.TryRemoveDevice(SelectedID) then
+  if FAgentSupervisor.TryRemoveDevice(SelectedID) then
   begin
     Log(TrFmt('Main.Tasks.DeviceRemovedSuccess', 'Device removed successfully: %s...', [Copy(SelectedID, 1, 7)]), 0);
-    ClearAgentSnapshots;
-    RefreshDeviceManagerList;
-    RefreshDeviceCards;
-  end
-  else if TryRemoveLocalSyncthingDevice(SelectedID) then
-  begin
-    Log(TrFmt('Main.Tasks.DeviceRemovedSuccess', 'Device removed successfully: %s...', [Copy(SelectedID, 1, 7)]), 0);
+    InvalidateAgentDeviceSnapshot;
+    RequestBackgroundSnapshotRefresh;
     RefreshDeviceManagerList;
     RefreshDeviceCards;
   end
@@ -7941,6 +7332,8 @@ var
   Task: TOmniTask;
   ExistingTask: TOmniTask;
   StartedTask: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
+  StartedVersion: TOmniAgentTaskListVersion;
 begin
   DismissTransientUI(True);
   Devices := GetOwnedDeviceSnapshot;
@@ -7948,7 +7341,7 @@ begin
     HideFlashWait;
     if (Devices = nil) or (Devices.Count = 0) then
     begin
-      ShowMessage(Tr('Main.UI.AddPeerFirst', 'Add another computer first.'));
+      ShowToast(Tr('Main.UI.AddPeerFirst', 'Add another computer first.'), tkDanger);
       HandleMachineAddClick(nil);
       Exit;
     end;
@@ -7978,11 +7371,13 @@ begin
       ExistingTask := nil;
       Task := nil;
       StartedTask := nil;
+      TaskVersion := Default(TOmniAgentTaskListVersion);
+      StartedVersion := Default(TOmniAgentTaskListVersion);
       TryGetTaskSnapshot(Dlg.TaskData.FolderID, ExistingTask);
       if CanUseAgentService then
       begin
         if not Assigned(ExistingTask) then
-          FAgentSupervisor.TryAddRemoteTask(Dlg.TaskData, Task)
+          FAgentSupervisor.TryAddRemoteTask(Dlg.TaskData, Task, TaskVersion)
         else
           Task := CloneTaskForUI(ExistingTask);
       end;
@@ -7990,15 +7385,22 @@ begin
       if Assigned(Task) then
       begin
         if Assigned(ExistingTask) and (ExistingTask.TaskType = ottRemote) then
-          ShowMessage(Tr('RemoteCommand.DuplicateFolder',
-            'A remote task with the same folder ID already exists. Import cancelled'))
+          ShowToast(Tr('RemoteCommand.DuplicateFolder',
+            'A remote task with the same folder ID already exists. Import cancelled'), tkDanger)
         else
         begin
           if CanUseAgentService then
-            FAgentSupervisor.TryStartTask(ottRemote, Task.ID, StartedTask);
+          begin
+            if TaskVersion.Revision > 0 then
+              AcceptAgentTaskVersion(ottRemote, TaskVersion, '', True);
+            if Assigned(Task) then
+              UpsertAgentTaskSnapshot(FAgentRemoteTasks, Task);
+            if FAgentSupervisor.TryStartTask(ottRemote, Task.ID, StartedTask, StartedVersion) then
+              AcceptAgentTaskMutation(ottRemote, StartedVersion, StartedTask);
+          end;
           Log(TrFmt('Main.UI.RemoteTaskCreatedFmt', 'Created remote sync task: %s -> %s',
             [Dlg.TaskData.FolderLabel, ADeviceName]), 0);
-          ClearAgentSnapshots;
+          RequestBackgroundSnapshotRefresh;
           ShowGeneratedRemoteCommands(Dlg.TaskData);
         end;
         UpdateStatusBar;
@@ -8099,43 +7501,29 @@ function TMainForm.FindSyncthingDevice(const ADeviceID: string;
 var
   Devices: TObjectList<TSTDevice>;
   Device: TSTDevice;
-  UseAgent: Boolean;
 begin
   Result := False;
   ADevice := nil;
-  Devices := nil;
-  UseAgent := CanUseAgentService;
-  if UseAgent then
+  if not EnsureAgentDevicesLoaded then
+    Exit;
+  Devices := FAgentDevices;
+  if not Assigned(Devices) then
+    Exit;
+
+  for Device in Devices do
   begin
-    if not EnsureAgentDevicesLoaded then
-      Exit;
-    Devices := FAgentDevices;
-  end
-  else
-    Devices := GetLocalSyncthingDeviceSnapshot;
-
-  try
-    if Devices = nil then
-      Exit;
-
-    for Device in Devices do
+    if SameText(Device.DeviceID, ADeviceID) then
     begin
-      if SameText(Device.DeviceID, ADeviceID) then
-      begin
-        ADevice := TSTDevice.Create;
-        ADevice.DeviceID := Device.DeviceID;
-        ADevice.Name := Device.Name;
-        ADevice.Addresses := Copy(Device.Addresses);
-        ADevice.Connected := Device.Connected;
-        ADevice.Paused := Device.Paused;
-        ADevice.LastSeen := Device.LastSeen;
-        ADevice.ConnectionState := Device.ConnectionState;
-        Exit(True);
-      end;
+      ADevice := TSTDevice.Create;
+      ADevice.DeviceID := Device.DeviceID;
+      ADevice.Name := Device.Name;
+      ADevice.Addresses := Copy(Device.Addresses);
+      ADevice.Connected := Device.Connected;
+      ADevice.Paused := Device.Paused;
+      ADevice.LastSeen := Device.LastSeen;
+      ADevice.ConnectionState := Device.ConnectionState;
+      Exit(True);
     end;
-  finally
-    if not UseAgent then
-      Devices.Free;
   end;
 end;
 
@@ -8171,17 +7559,14 @@ begin
     Addresses[0] := 'dynamic';
     NewDevice.Addresses := Addresses;
 
-    if CanUseAgentService then
-      Result := FAgentSupervisor.TryAddDevice(NewDevice)
-    else
-      Result := TryAddLocalSyncthingDevice(NewDevice);
+    Result := FAgentSupervisor.TryAddDevice(NewDevice);
   finally
     NewDevice.Free;
   end;
 
   if not Result then
   begin
-    ShowMessage(Tr('RemoteCommand.AddDeviceFailed',
+    ShowToast(Tr('RemoteCommand.AddDeviceFailed',
       'Failed to add device. Please add it in Device Manager'));
     Exit(False);
   end;
@@ -8202,6 +7587,8 @@ var
   Task: TOmniTask;
   ExistingTask: TOmniTask;
   StartedTask: TOmniTask;
+  TaskVersion: TOmniAgentTaskListVersion;
+  StartedVersion: TOmniAgentTaskListVersion;
   I: Integer;
   IsUpdate: Boolean;
 begin
@@ -8209,16 +7596,16 @@ begin
   LocalDeviceID := GetLocalDeviceID;
   if LocalDeviceID = '' then
   begin
-    ShowMessage(Tr('RemoteCommand.MyIdUnavailable',
-      'Cannot read local Syncthing ID. Please make sure Syncthing is running'));
+    ShowToast(Tr('RemoteCommand.MyIdUnavailable',
+      'Cannot read local Syncthing ID. Please make sure Syncthing is running'), tkDanger);
     Exit;
   end;
 
   if not SameText(LocalDeviceID, ACommand.TargetDeviceID) then
   begin
-    ShowMessage(TrFmt('RemoteCommand.TargetMismatchFmt',
+    ShowToast(TrFmt('RemoteCommand.TargetMismatchFmt',
       'This command is not for this device (local ID: %s...)',
-      [Copy(LocalDeviceID, 1, 7)]));
+      [Copy(LocalDeviceID, 1, 7)]), tkDanger);
     Exit;
   end;
 
@@ -8226,8 +7613,8 @@ begin
   TryGetTaskSnapshot(ACommand.FolderID, ExistingTask);
   if Assigned(ExistingTask) and (ExistingTask.TaskType <> ottRemote) then
   begin
-    ShowMessage(Tr('RemoteCommand.DuplicateFolder',
-      'A remote task with the same folder ID already exists. Import cancelled'));
+    ShowToast(Tr('RemoteCommand.DuplicateFolder',
+      'A remote task with the same folder ID already exists. Import cancelled'), tkDanger);
     ExistingTask.Free;
     Exit;
   end;
@@ -8249,8 +7636,8 @@ begin
   begin
     Devices.Free;
     ExistingTask.Free;
-    ShowMessage(Tr('RemoteCommand.NoDevicesForCreate',
-      'No sync devices found. Please add devices in Device Manager first'));
+    ShowToast(Tr('RemoteCommand.NoDevicesForCreate',
+      'No sync devices found. Please add devices in Device Manager first'), tkDanger);
     Exit;
   end;
 
@@ -8283,8 +7670,8 @@ begin
       except
         on E: Exception do
         begin
-          ShowMessage(TrFmt('RemoteCommand.PathCreateFailedFmt',
-            'Failed to create directory: %s', [E.Message]));
+          ShowToast(TrFmt('RemoteCommand.PathCreateFailedFmt',
+            'Failed to create directory: %s', [E.Message]), tkDanger);
           Exit;
         end;
       end;
@@ -8292,18 +7679,22 @@ begin
 
     Task := nil;
     StartedTask := nil;
+    TaskVersion := Default(TOmniAgentTaskListVersion);
+    StartedVersion := Default(TOmniAgentTaskListVersion);
     if IsUpdate then
     begin
       if CanUseAgentService then
       begin
-        if not FAgentSupervisor.TryUpdateRemoteTask(ExistingTask.ID, Dlg.TaskData, Task) then
+        if not FAgentSupervisor.TryUpdateRemoteTask(ExistingTask.ID, Dlg.TaskData, Task, TaskVersion) then
           Exit;
+        if TaskVersion.Revision > 0 then
+          AcceptAgentTaskVersion(ottRemote, TaskVersion, '', True);
         FreeAndNil(Task);
       end
       else
         Exit;
-      ShowMessage(TrFmt('TaskManager.Core.UpdatedRemoteTask', 'Remote task updated: %s',
-        [Dlg.TaskData.FolderLabel]));
+      ShowToast(TrFmt('TaskManager.Core.UpdatedRemoteTask', 'Remote task updated: %s',
+        [Dlg.TaskData.FolderLabel]), tkSuccess);
     end
     else
     begin
@@ -8312,29 +7703,32 @@ begin
       TryGetTaskSnapshot(Dlg.TaskData.FolderID, ExistingTask);
       if Assigned(ExistingTask) then
       begin
-        ShowMessage(Tr('RemoteCommand.DuplicateFolder',
-          'A remote task with the same folder ID already exists. Import cancelled'));
+        ShowToast(Tr('RemoteCommand.DuplicateFolder',
+          'A remote task with the same folder ID already exists. Import cancelled'), tkDanger);
         Exit;
       end;
 
       if CanUseAgentService then
       begin
-        if not FAgentSupervisor.TryAddRemoteTask(Dlg.TaskData, Task) then
+        if not FAgentSupervisor.TryAddRemoteTask(Dlg.TaskData, Task, TaskVersion) then
           Exit;
+        if TaskVersion.Revision > 0 then
+          AcceptAgentTaskVersion(ottRemote, TaskVersion, '', True);
       end;
       if not Assigned(Task) then
         Exit;
 
       if CanUseAgentService then
       begin
-        if not FAgentSupervisor.TryStartTask(ottRemote, Task.ID, StartedTask) then
+        if not FAgentSupervisor.TryStartTask(ottRemote, Task.ID, StartedTask, StartedVersion) then
           Exit;
+        AcceptAgentTaskMutation(ottRemote, StartedVersion, StartedTask);
       end;
-      ShowMessage(Tr('RemoteCommand.ImportSuccess',
-        'Remote sync created and started'));
+      ShowToast(Tr('RemoteCommand.ImportSuccess',
+        'Remote sync created and started'), tkSuccess);
     end;
 
-    ClearAgentSnapshots;
+    RequestBackgroundSnapshotRefresh;
     UpdateStatusBar;
     UpdateSelfStatus;
     Result := True;
@@ -8356,14 +7750,14 @@ var
 begin
   if Length(ATaskData.DeviceIDs) = 0 then
   begin
-    ShowMessage(Tr('RemoteCommand.NoDevicesForCreate',
+    ShowToast(Tr('RemoteCommand.NoDevicesForCreate',
       'No sync devices found. Please add devices in Device Manager first'));
     Exit;
   end;
 
   if GetLocalDeviceID = '' then
   begin
-    ShowMessage(Tr('RemoteCommand.MyIdUnavailable',
+    ShowToast(Tr('RemoteCommand.MyIdUnavailable',
       'Cannot read local Syncthing ID. Please make sure Syncthing is running'));
     Exit;
   end;
@@ -8391,7 +7785,7 @@ begin
 
     if SameText(DeviceID, GetLocalDeviceID) then
     begin
-      ShowMessage(Tr('MachineWizard.CannotAddSelf',
+      ShowToast(Tr('MachineWizard.CannotAddSelf',
         'This device ID belongs to the current machine and cannot be added again.'));
       Exit;
     end;
@@ -8400,7 +7794,7 @@ begin
     if FindSyncthingDevice(DeviceID, ExistingDevice) then
     begin
       try
-        ShowMessage(TrFmt('MachineWizard.AlreadyExistsFmt',
+        ShowToast(TrFmt('MachineWizard.AlreadyExistsFmt',
           'Machine "%s" already exists in the machine list.', [ExistingDevice.Name]));
       finally
         ExistingDevice.Free;
@@ -8417,25 +7811,14 @@ begin
       Addresses[0] := 'dynamic';
       NewDevice.Addresses := Addresses;
 
-      if CanUseAgentService then
+      if not FAgentSupervisor.TryAddDevice(NewDevice) then
       begin
-        if not FAgentSupervisor.TryAddDevice(NewDevice) then
-        begin
-          Log(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]), 2);
-          ShowMessage(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]));
-          Exit;
-        end;
-        ClearAgentSnapshots;
-      end
-      else
-      begin
-        if not TryAddLocalSyncthingDevice(NewDevice) then
-        begin
-          Log(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]), 2);
-          ShowMessage(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]));
-          Exit;
-        end;
+        Log(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]), 2);
+        ShowToast(TrFmt('Main.UI.AddDeviceFailed', 'Failed to add device: %s', [DeviceName]));
+        Exit;
       end;
+      InvalidateAgentDeviceSnapshot;
+      RequestBackgroundSnapshotRefresh;
     finally
       NewDevice.Free;
     end;
@@ -8449,7 +7832,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8466,7 +7849,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8484,7 +7867,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8510,7 +7893,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8523,7 +7906,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8535,13 +7918,13 @@ begin
   LocalID := GetLocalDeviceID;
   if LocalID = '' then
   begin
-    ShowMessage(Tr('RemoteCommand.MyIdUnavailable',
+    ShowToast(Tr('RemoteCommand.MyIdUnavailable',
       'Cannot read local Syncthing ID. Please make sure Syncthing is running'));
     Exit;
   end;
   if not TryCopyTextToClipboard(LocalID) then
   begin
-    ShowMessage(Tr('Common.ClipboardAccessFailed', 'Cannot access clipboard'));
+    ShowToast(Tr('Common.ClipboardAccessFailed', 'Cannot access clipboard'));
 
     Exit;
   end;
@@ -8635,7 +8018,7 @@ var
 begin
   EnsureRemoteSyncPageCreated;
 
-  if TRemoteTaskWizardForm.Execute(Self, FLocalSyncthingAPI,
+  if TRemoteTaskWizardForm.Execute(Self, Self,
     HandleWizardOpenDeviceManager, WizardCreateRemoteTask, TaskData) then
   begin
     // 创建与启动已在回调内同步完成（向导第 1 步已验证同步服务在线，IPC 走本地
@@ -8643,7 +8026,6 @@ begin
     Log(TrFmt('Main.UI.RemoteTaskCreatedFmt',
       'Created remote sync task: %s -> %s',
       [TaskData.LocalPath, TaskData.FolderLabel]), 0);
-    ClearAgentSnapshots;
     RequestBackgroundSnapshotRefresh;
     RefreshRemoteTaskList;
     UpdateSelfStatus;
@@ -8657,40 +8039,193 @@ var
   AddedTask: TOmniTask;
   StartedTask: TOmniTask;
   TaskID: string;
+  TaskVersion: TOmniAgentTaskListVersion;
+  StartedVersion: TOmniAgentTaskListVersion;
 begin
   // 向导"创建并启动"：同步完成创建 + 启动，FolderID 回传给向导用于展示首轮进度。
-  // 向导第 1 步已确认本机 Syncthing 在线，两条 IPC 都是本地管道调用。
+  // 向导第 1 步已确认本机同步服务在线，两条 IPC 都是本地管道调用。
   AFolderID := '';
   Result := False;
   AddedTask := nil;
   StartedTask := nil;
   TaskID := '';
+  TaskVersion := Default(TOmniAgentTaskListVersion);
+  StartedVersion := Default(TOmniAgentTaskListVersion);
   if not CanUseAgentService or not Assigned(FAgentSupervisor) then
     Exit;
 
-  if not FAgentSupervisor.TryAddRemoteTask(ATaskData, AddedTask) then
+  if not FAgentSupervisor.TryAddRemoteTask(ATaskData, AddedTask, TaskVersion) then
     Exit;
   if not Assigned(AddedTask) then
     Exit;
   try
     AFolderID := AddedTask.RemoteTaskData.FolderID;
     TaskID := AddedTask.ID;
-    // 立刻上屏（不等快照轮询，与 D2 同路径）
-    UpsertAgentTaskSnapshot(FAgentRemoteTasks, AddedTask);
+    // 立刻上屏（不等快照轮询，与 D2 同路径）；仅在版本号通过单调闸门后才落快照。
+    if AcceptAgentTaskVersion(ottRemote, TaskVersion, '', True) then
+      UpsertAgentTaskSnapshot(FAgentRemoteTasks, AddedTask);
   finally
     AddedTask.Free;
   end;
 
   // 注意：TryStartTask 的 out 参数会整体覆盖传入引用，必须用独立变量，
   // 否则上面已释放所有权的 AddedTask 引用被丢掉变成泄漏。
-  Result := FAgentSupervisor.TryStartTask(ottRemote, TaskID, StartedTask);
+  Result := FAgentSupervisor.TryStartTask(ottRemote, TaskID, StartedTask, StartedVersion);
   if Assigned(StartedTask) then
     StartedTask.Free;
+  if Result then
+    AcceptAgentTaskVersion(ottRemote, StartedVersion, '', True);
 
   RequestBackgroundSnapshotRefresh;
   RefreshRemoteTaskList;
   UpdateSelfStatus;
   UpdateStatusBar;
+end;
+
+{ ---- IRemoteTaskWizardHost：向导的数据一律经 Agent，UI 进程不直连同步服务 ---- }
+
+function TMainForm.SyncServiceReady(out ALocalDeviceID: string;
+  out ADetail: string): Boolean;
+const
+  // 暖机是异步派发（Agent 侧拉起进程 + 建 REST 客户端），这里给有界的复检窗口；
+  // 向导是模态窗，原来的 TSyncthingAPI.Connect 同样阻塞 UI 线程。
+  WIZARD_READY_WAIT_MS = 6000;
+  WIZARD_READY_POLL_MS = 250;
+var
+  Status: TOmniAgentSyncthingStatus;
+  Deadline: UInt64;
+begin
+  ALocalDeviceID := '';
+  ADetail := '';
+  Result := False;
+  if not CanUseAgentService or not Assigned(FAgentSupervisor) then
+  begin
+    ADetail := Tr('Main.UI.AgentUnavailable', '本地同步服务不可用');
+    Exit;
+  end;
+
+  if not FAgentSupervisor.TryGetSyncthingStatus(Status) then
+  begin
+    ADetail := FAgentSupervisor.LastError;
+    Exit;
+  end;
+
+  if not Status.Connected then
+  begin
+    FAgentSupervisor.TryWarmupSyncthing;
+    Deadline := GetTickCount64 + WIZARD_READY_WAIT_MS;
+    while GetTickCount64 < Deadline do
+    begin
+      Sleep(WIZARD_READY_POLL_MS);
+      if FAgentSupervisor.TryGetSyncthingStatus(Status) and Status.Connected then
+        Break;
+    end;
+  end;
+
+  if not Status.Connected then
+  begin
+    ADetail := Trim(Status.Detail);
+    if ADetail = '' then
+      ADetail := FAgentSupervisor.LastError;
+    Exit;
+  end;
+
+  ALocalDeviceID := Trim(Status.LocalDeviceID);
+  Result := ALocalDeviceID <> '';
+  if not Result then
+    ADetail := Tr('RemoteWizard.ServiceNoLocalId', '本机设备 ID 尚未就绪，请稍后重试。');
+end;
+
+function TMainForm.GetDeviceList(out ADevices: TObjectList<TSTDevice>;
+  out AError: string): Boolean;
+begin
+  ADevices := nil;
+  AError := '';
+  if not CanUseAgentService or not Assigned(FAgentSupervisor) then
+  begin
+    AError := Tr('Main.UI.AgentUnavailable', '本地同步服务不可用');
+    Exit(False);
+  end;
+  if not FAgentSupervisor.TryGetDevices(ADevices) then
+  begin
+    AError := FAgentSupervisor.LastError;
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function TMainForm.AddDevice(const ADeviceID: string;
+  out AError: string): Boolean;
+var
+  Device: TSTDevice;
+begin
+  AError := '';
+  Result := False;
+  if not CanUseAgentService or not Assigned(FAgentSupervisor) then
+  begin
+    AError := Tr('Main.UI.AgentUnavailable', '本地同步服务不可用');
+    Exit;
+  end;
+
+  Device := TSTDevice.Create;
+  try
+    Device.DeviceID := Trim(ADeviceID);
+    Device.Name := Copy(StringReplace(Device.DeviceID, '-', '', [rfReplaceAll]), 1, 7);
+    if not FAgentSupervisor.TryAddDevice(Device) then
+    begin
+      AError := FAgentSupervisor.LastError;
+      Exit;
+    end;
+  finally
+    Device.Free;
+  end;
+  InvalidateAgentDeviceSnapshot;
+  RequestBackgroundSnapshotRefresh;
+  Result := True;
+end;
+
+function TMainForm.TaskProgress(const AFolderID: string; out AState: string;
+  out ACompletion: Double; out AHasCompletion: Boolean): Boolean;
+var
+  Tasks: TObjectList<TOmniTask>;
+  Task: TOmniTask;
+  Matched: Boolean;
+begin
+  AState := '';
+  ACompletion := 0;
+  AHasCompletion := False;
+  Result := False;
+  if (AFolderID = '') or not CanUseAgentService or not Assigned(FAgentSupervisor) then
+    Exit;
+
+  Tasks := nil;
+  Matched := False;
+  try
+    if not FAgentSupervisor.TryGetRemoteTasks(Tasks) then
+      Exit;
+    for Task in Tasks do
+    begin
+      if Assigned(Task) and SameText(Task.ID, AFolderID) then
+      begin
+        Matched := True;
+        case Task.Status of
+          otsError: AState := 'error';
+          otsComplete: AState := 'idle';
+        else
+          AState := 'syncing';
+        end;
+        // Agent 侧只在拿到真实 completion 时写 FProgress；0 既可能是刚起步也可能
+        // 是尚无数据，因此用状态而非数值判断有没有可展示的百分比。
+        ACompletion := Task.Progress;
+        AHasCompletion := (Task.Status = otsComplete) or (Task.Progress > 0);
+        Break;
+      end;
+    end;
+  finally
+    if Assigned(Tasks) then
+      Tasks.Free;
+  end;
+  Result := Matched;
 end;
 
 procedure TMainForm.HandleCloudTaskRefreshClick(Sender: TObject);
@@ -8717,7 +8252,7 @@ begin
 
   if not TDirectory.Exists(Button.TagString) and not TFile.Exists(Button.TagString) then
   begin
-    ShowMessage(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]));
+    ShowToast(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]));
     Log(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]), 2);
     Exit;
   end;
@@ -8734,6 +8269,8 @@ var
   WasRunning: Boolean;
   ActionSucceeded: Boolean;
   ActionError: string;
+  ActionVersion: TOmniAgentTaskListVersion;
+  ActionSnapshot: TOmniTask;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -8765,6 +8302,8 @@ begin
     WasRunning := Task.Status = otsRunning;
     ActionSucceeded := False;
     ActionError := '';
+    ActionVersion := Default(TOmniAgentTaskListVersion);
+    ActionSnapshot := nil;
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
       procedure
@@ -8774,10 +8313,12 @@ begin
         UpdatedTask := nil;
         try
           if WasRunning then
-            ActionSucceeded := FAgentSupervisor.TryStopTask(ottCloud, TaskID, UpdatedTask)
+            ActionSucceeded := FAgentSupervisor.TryStopTask(ottCloud, TaskID, UpdatedTask, ActionVersion)
           else
-            ActionSucceeded := FAgentSupervisor.TryStartTask(ottCloud, TaskID, UpdatedTask);
-          if not ActionSucceeded then
+            ActionSucceeded := FAgentSupervisor.TryStartTask(ottCloud, TaskID, UpdatedTask, ActionVersion);
+          if ActionSucceeded then
+            ActionSnapshot := CloneTaskForUI(UpdatedTask)
+          else
             ActionError := FAgentSupervisor.LastError;
         finally
           UpdatedTask.Free;
@@ -8795,7 +8336,14 @@ begin
           AMainForm.Log(TrFmt('TaskManager.Core.StartedCloudTask',
             'Started cloud task: %s', [TaskName]), 0);
 
-        AMainForm.ClearAgentSnapshots;
+        // 就地更新这一行并抬高水位，不清空快照：清空会让在飞的旧轮询把已删/已改的任务
+        // 复活，也让列表瞬间闪空。
+        if Assigned(ActionSnapshot) then
+          try
+            AMainForm.AcceptAgentTaskMutation(ottCloud, ActionVersion, ActionSnapshot);
+          finally
+            ActionSnapshot.Free;
+          end;
         AMainForm.RequestBackgroundSnapshotRefresh;
         AMainForm.RefreshCloudTaskList;
         AMainForm.UpdateSelfStatus;
@@ -8816,7 +8364,7 @@ begin
   try
     if Trim(Button.TagString) = '' then
     begin
-      ShowMessage(Tr('Main.UI.TaskIdentityMissing', 'Task identity is missing'));
+      ShowToast(Tr('Main.UI.TaskIdentityMissing', 'Task identity is missing'));
       Exit;
     end;
     ShowEditCloudTaskDialog(Button.TagString);
@@ -8824,7 +8372,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -8836,6 +8384,7 @@ var
   TaskID: string;
   TaskName: string;
   DeleteSucceeded: Boolean;
+  DeleteVersion: TOmniAgentTaskListVersion;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -8864,17 +8413,19 @@ begin
       Exit;
 
     DeleteSucceeded := False;
+    DeleteVersion := Default(TOmniAgentTaskListVersion);
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskDeleteProcessing', '正在删除任务...'),
       procedure
       begin
-        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottCloud, TaskID);
+        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottCloud, TaskID, DeleteVersion);
       end,
       procedure(AMainForm: TMainForm)
       begin
         if DeleteSucceeded then
         begin
-          AMainForm.ClearAgentSnapshots;
+          // 删除响应把水位抬到删除后的版本：任何更早的在飞快照都无法再把该任务写回来
+          AMainForm.AcceptAgentTaskMutation(ottCloud, DeleteVersion, nil, TaskID);
           AMainForm.RequestBackgroundSnapshotRefresh;
           AMainForm.Log(TrFmt('Main.UI.CloudTaskDeletedFmt',
             'Cloud sync task deleted: %s', [TaskName]), 1);
@@ -8905,7 +8456,7 @@ begin
   end;
   if not TDirectory.Exists(Button.TagString) and not TFile.Exists(Button.TagString) then
   begin
-    ShowMessage(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]));
+    ShowToast(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]));
     Log(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]), 2);
     Exit;
   end;
@@ -8926,7 +8477,7 @@ begin
   end;
   if not TDirectory.Exists(Button.TagString) and not TFile.Exists(Button.TagString) then
   begin
-    ShowMessage(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]));
+    ShowToast(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]));
     Log(TrFmt('Main.UI.PathNotFoundFmt', 'Path not found: %s', [Button.TagString]), 2);
     Exit;
   end;
@@ -8942,6 +8493,8 @@ var
   WasRunning: Boolean;
   ActionSucceeded: Boolean;
   ActionError: string;
+  ActionVersion: TOmniAgentTaskListVersion;
+  ActionSnapshot: TOmniTask;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -8974,6 +8527,8 @@ begin
     WasRunning := Task.Status = otsRunning;
     ActionSucceeded := False;
     ActionError := '';
+    ActionVersion := Default(TOmniAgentTaskListVersion);
+    ActionSnapshot := nil;
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
       procedure
@@ -8983,10 +8538,12 @@ begin
         UpdatedTask := nil;
         try
           if WasRunning then
-            ActionSucceeded := FAgentSupervisor.TryStopTask(ottLocal, TaskID, UpdatedTask)
+            ActionSucceeded := FAgentSupervisor.TryStopTask(ottLocal, TaskID, UpdatedTask, ActionVersion)
           else
-            ActionSucceeded := FAgentSupervisor.TryStartTask(ottLocal, TaskID, UpdatedTask);
-          if not ActionSucceeded then
+            ActionSucceeded := FAgentSupervisor.TryStartTask(ottLocal, TaskID, UpdatedTask, ActionVersion);
+          if ActionSucceeded then
+            ActionSnapshot := CloneTaskForUI(UpdatedTask)
+          else
             ActionError := FAgentSupervisor.LastError;
         finally
           UpdatedTask.Free;
@@ -9004,7 +8561,12 @@ begin
           AMainForm.Log(TrFmt('TaskManager.Core.StartedLocalTask',
             'Started local task: %s', [TaskName]), 0);
 
-        AMainForm.ClearAgentSnapshots;
+        if Assigned(ActionSnapshot) then
+          try
+            AMainForm.AcceptAgentTaskMutation(ottLocal, ActionVersion, ActionSnapshot);
+          finally
+            ActionSnapshot.Free;
+          end;
         AMainForm.RequestBackgroundSnapshotRefresh;
         AMainForm.RefreshLocalTaskList;
         AMainForm.UpdateSelfStatus;
@@ -9025,7 +8587,7 @@ begin
   try
     if Trim(Button.TagString) = '' then
     begin
-      ShowMessage(Tr('Main.UI.TaskIdentityMissing', 'Task identity is missing'));
+      ShowToast(Tr('Main.UI.TaskIdentityMissing', 'Task identity is missing'));
       Exit;
     end;
     ShowEditLocalTaskDialog(Button.TagString);
@@ -9033,7 +8595,7 @@ begin
     on E: Exception do
     begin
       Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
-      ShowMessage(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
     end;
   end;
 end;
@@ -9045,6 +8607,7 @@ var
   TaskID: string;
   TaskName: string;
   DeleteSucceeded: Boolean;
+  DeleteVersion: TOmniAgentTaskListVersion;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -9056,12 +8619,13 @@ begin
   try
     if not Assigned(Task) or (Task.TaskType <> ottLocal) then
     begin
-      ShowMessage(Tr('Main.UI.TaskNotFound', 'Task not found. Refresh the list and try again.'));
+      ShowToast(Tr('Main.UI.TaskNotFound', 'Task not found. Refresh the list and try again.'));
       Exit;
     end;
     TaskName := Task.Name;
     TaskID := Task.ID;
     DeleteSucceeded := False;
+    DeleteVersion := Default(TOmniAgentTaskListVersion);
 
     if not CanUseAgentService or not Assigned(FAgentSupervisor) then
     begin
@@ -9073,13 +8637,14 @@ begin
       Tr('Main.UI.TaskDeleteProcessing', '正在删除任务...'),
       procedure
       begin
-        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottLocal, TaskID);
+        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottLocal, TaskID, DeleteVersion);
       end,
       procedure(AMainForm: TMainForm)
       begin
         if DeleteSucceeded then
         begin
-          AMainForm.ClearAgentSnapshots;
+          // 删除响应把水位抬到删除后的版本：任何更早的在飞快照都无法再把该任务写回来
+          AMainForm.AcceptAgentTaskMutation(ottLocal, DeleteVersion, nil, TaskID);
           AMainForm.RequestBackgroundSnapshotRefresh;
           AMainForm.Log(TrFmt('Main.UI.LocalTaskDeletedFmt',
             'Local sync task deleted: %s', [TaskName]), 1);
@@ -9113,7 +8678,7 @@ begin
 
   if not TDirectory.Exists(Button.TagString) and not TFile.Exists(Button.TagString) then
   begin
-    ShowMessage(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]));
+    ShowToast(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]));
     Log(TrFmt('Main.UI.PathNotFoundFmt', '路径不存在: %s', [Button.TagString]), 2);
     Exit;
   end;
@@ -9130,6 +8695,8 @@ var
   WasRunning: Boolean;
   ActionSucceeded: Boolean;
   ActionError: string;
+  ActionVersion: TOmniAgentTaskListVersion;
+  ActionSnapshot: TOmniTask;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -9161,6 +8728,8 @@ begin
     WasRunning := Task.Status = otsRunning;
     ActionSucceeded := False;
     ActionError := '';
+    ActionVersion := Default(TOmniAgentTaskListVersion);
+    ActionSnapshot := nil;
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskActionProcessing', '正在处理任务...'),
       procedure
@@ -9170,10 +8739,12 @@ begin
         UpdatedTask := nil;
         try
           if WasRunning then
-            ActionSucceeded := FAgentSupervisor.TryStopTask(ottRemote, TaskID, UpdatedTask)
+            ActionSucceeded := FAgentSupervisor.TryStopTask(ottRemote, TaskID, UpdatedTask, ActionVersion)
           else
-            ActionSucceeded := FAgentSupervisor.TryStartTask(ottRemote, TaskID, UpdatedTask);
-          if not ActionSucceeded then
+            ActionSucceeded := FAgentSupervisor.TryStartTask(ottRemote, TaskID, UpdatedTask, ActionVersion);
+          if ActionSucceeded then
+            ActionSnapshot := CloneTaskForUI(UpdatedTask)
+          else
             ActionError := FAgentSupervisor.LastError;
         finally
           UpdatedTask.Free;
@@ -9191,7 +8762,12 @@ begin
           AMainForm.Log(TrFmt('TaskManager.Core.StartedRemoteTask',
             'Started remote task: %s', [TaskName]), 0);
 
-        AMainForm.ClearAgentSnapshots;
+        if Assigned(ActionSnapshot) then
+          try
+            AMainForm.AcceptAgentTaskMutation(ottRemote, ActionVersion, ActionSnapshot);
+          finally
+            ActionSnapshot.Free;
+          end;
         AMainForm.RequestBackgroundSnapshotRefresh;
         AMainForm.RefreshRemoteTaskList;
         AMainForm.UpdateSelfStatus;
@@ -9209,6 +8785,7 @@ var
   TaskID: string;
   TaskName: string;
   DeleteSucceeded: Boolean;
+  DeleteVersion: TOmniAgentTaskListVersion;
 begin
   if not (Sender is TButton) then
     Exit;
@@ -9238,17 +8815,19 @@ begin
       Exit;
 
     DeleteSucceeded := False;
+    DeleteVersion := Default(TOmniAgentTaskListVersion);
     ExecuteTransientBackgroundAction(
       Tr('Main.UI.TaskDeleteProcessing', '正在删除任务...'),
       procedure
       begin
-        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottRemote, TaskID);
+        DeleteSucceeded := FAgentSupervisor.TryDeleteTask(ottRemote, TaskID, DeleteVersion);
       end,
       procedure(AMainForm: TMainForm)
       begin
         if DeleteSucceeded then
         begin
-          AMainForm.ClearAgentSnapshots;
+          // 删除响应把水位抬到删除后的版本：任何更早的在飞快照都无法再把该任务写回来
+          AMainForm.AcceptAgentTaskMutation(ottRemote, DeleteVersion, nil, TaskID);
           AMainForm.RequestBackgroundSnapshotRefresh;
           AMainForm.Log(TrFmt('Main.UI.RemoteTaskDeletedFmt',
             'Remote sync task deleted: %s', [TaskName]), 1);
@@ -9275,7 +8854,7 @@ begin
   Card := TFrameDeviceCard(Sender);
   if SameText(Card.DeviceID, GetLocalDeviceID) then
   begin
-    ShowMessage(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
+    ShowToast(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
     Exit;
   end;
   OpenRemoteTaskDialogForDevice(Card.DeviceID, Card.DeviceName);
@@ -9300,7 +8879,7 @@ begin
   Device := nil;
   if SameText(Button.TagString, GetLocalDeviceID) then
   begin
-    ShowMessage(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
+    ShowToast(Tr('Main.UI.CannotSyncWithSelf', 'Cannot sync with the local machine'));
     Exit;
   end;
   if FindSyncthingDevice(Button.TagString, Device) then
@@ -9337,39 +8916,29 @@ begin
     Exit;
   DeviceID := Button.TagString;
   DeviceHint := Button.Hint;
-  if CanUseAgentService and Assigned(FAgentSupervisor) then
-  begin
-    RemoveSucceeded := False;
-    ExecuteTransientBackgroundAction(
-      Tr('Main.UI.DeviceRemoveProcessing', '正在移除设备...'),
-      procedure
+  RemoveSucceeded := False;
+  ExecuteTransientBackgroundAction(
+    Tr('Main.UI.DeviceRemoveProcessing', '正在移除设备...'),
+    procedure
+    begin
+      RemoveSucceeded := FAgentSupervisor.TryRemoveDevice(DeviceID);
+    end,
+    procedure(AMainForm: TMainForm)
+    begin
+      if RemoveSucceeded then
       begin
-        RemoveSucceeded := FAgentSupervisor.TryRemoveDevice(DeviceID);
-      end,
-      procedure(AMainForm: TMainForm)
-      begin
-        if RemoveSucceeded then
-        begin
-          AMainForm.ClearAgentSnapshots;
-          AMainForm.RequestBackgroundSnapshotRefresh;
-          AMainForm.Log(TrFmt('Main.UI.DeviceRemovedFmt',
-            'Removed machine: %s', [DeviceHint]), 1);
-        end;
-        if not RemoveSucceeded then
-          AMainForm.Log(Tr('Main.UI.DeviceRemoveFailed',
-            'Failed to remove machine'), 2);
-        AMainForm.RefreshDeviceCards;
-        AMainForm.UpdateSelfStatus;
-        AMainForm.UpdateStatusBar;
-      end);
-  end
-  else if TryRemoveLocalSyncthingDevice(DeviceID) then
-  begin
-    Log(TrFmt('Main.UI.DeviceRemovedFmt', 'Removed machine: %s', [DeviceHint]), 1);
-    RefreshDeviceCards;
-    UpdateSelfStatus;
-    UpdateStatusBar;
-  end;
+        AMainForm.InvalidateAgentDeviceSnapshot;
+        AMainForm.RequestBackgroundSnapshotRefresh;
+        AMainForm.Log(TrFmt('Main.UI.DeviceRemovedFmt',
+          'Removed machine: %s', [DeviceHint]), 1);
+      end
+      else
+        AMainForm.Log(Tr('Main.UI.DeviceRemoveFailed',
+          'Failed to remove machine'), 2);
+      AMainForm.RefreshDeviceCards;
+      AMainForm.UpdateSelfStatus;
+      AMainForm.UpdateStatusBar;
+    end);
 end;
 
 class function TMainForm.ShortDisplayDeviceID(const ADeviceID: string): string;
@@ -9505,6 +9074,7 @@ var
   UpdatedTask: TOmniTask;
   Count: Integer;
   UseAgent: Boolean;
+  ActionVersion: TOmniAgentTaskListVersion;
 begin
   UseAgent := CanUseAgentService;
   if UseAgent then
@@ -9546,8 +9116,11 @@ begin
           if UseAgent then
           begin
             UpdatedTask := nil;
+            ActionVersion := Default(TOmniAgentTaskListVersion);
             try
-              FAgentSupervisor.TryStartTask(Task.TaskType, Task.ID, UpdatedTask);
+              if FAgentSupervisor.TryStartTask(Task.TaskType, Task.ID, UpdatedTask,
+                 ActionVersion) then
+                AcceptAgentTaskMutation(Task.TaskType, ActionVersion, UpdatedTask);
             finally
               UpdatedTask.Free;
             end;
@@ -9556,7 +9129,6 @@ begin
     end;
   end;
 
-  ClearAgentSnapshots;
   RefreshLocalTaskList;
   if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
   begin
@@ -9579,6 +9151,7 @@ var
   UpdatedTask: TOmniTask;
   Count: Integer;
   UseAgent: Boolean;
+  ActionVersion: TOmniAgentTaskListVersion;
 begin
   UseAgent := CanUseAgentService;
   if UseAgent then
@@ -9618,8 +9191,11 @@ begin
           if UseAgent then
           begin
             UpdatedTask := nil;
+            ActionVersion := Default(TOmniAgentTaskListVersion);
             try
-              FAgentSupervisor.TryStopTask(Task.TaskType, Task.ID, UpdatedTask);
+              if FAgentSupervisor.TryStopTask(Task.TaskType, Task.ID, UpdatedTask,
+                 ActionVersion) then
+                AcceptAgentTaskMutation(Task.TaskType, ActionVersion, UpdatedTask);
             finally
               UpdatedTask.Free;
             end;
@@ -9628,7 +9204,6 @@ begin
     end;
   end;
 
-  ClearAgentSnapshots;
   RefreshLocalTaskList;
   if Assigned(FSyncTabs) and (FSyncTabs.ActiveTab = FTabRemoteSync) then
   begin

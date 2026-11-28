@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Classes, System.JSON, System.Net.HttpClient,
   System.Net.URLClient, System.Generics.Collections, System.SyncObjs,
   Xml.XMLIntf, Xml.XMLDom, Xml.OmniXmlDom,
-  uSyncthingModels;
+  uSyncthingModels, uAsyncLifetime;
 
 type
   TSyncthingAPIError = class(Exception);
@@ -172,6 +172,9 @@ type
     FSender: TObject;
     FLastEventID: Int64;
     FDispatchOnMainThread: Boolean;
+    // WO-003 R2: 线程停止后队列里仍可能留有已投递的回调。闸门让它们在接收方销毁时
+    // 直接跳过，载荷版本保证事件对象无论闸门是否放行都被释放。
+    FAsyncLifetime: IAsyncLifetime;
     function DoEventGet(const APath: string): string;
     procedure ProcessEvents(const AEventsJson: string);
     procedure QueueError(const AError: string);
@@ -232,10 +235,18 @@ begin
   FOnError := AOnError;
   FDispatchOnMainThread := ADispatchOnMainThread;
   FLock := TCriticalSection.Create;
+  FAsyncLifetime := TAsyncLifetime.Create(Self);
 end;
 
 destructor TSyncthingEventListenerThread.Destroy;
+var
+  Lifetime: IAsyncLifetime;
 begin
+  // 先关闸再释放：此后任何在途回调都不会再解引用本线程与接收方。
+  Lifetime := FAsyncLifetime;
+  FAsyncLifetime := nil;
+  if Assigned(Lifetime) then
+    Lifetime.Detach;
   FreeAndNil(FLock);
   inherited;
 end;
@@ -347,10 +358,9 @@ begin
     Exit;
 
   if DispatchOnMainThread then
-    TThread.Queue(Self,
+    TAsyncLifetime.QueueGuarded(FAsyncLifetime,
       procedure
       begin
-
         if Assigned(ErrorCallback) then
           ErrorCallback(ErrorSender, ErrorMessage);
       end)
@@ -398,20 +408,16 @@ begin
           begin
             EventCopy := TSTEvent.Create;
             EventCopy.CopyFrom(Event);
-            var QueuedEvent := EventCopy;
 
-            TThread.Queue(Self,
-              procedure
-              var
-                LocalEvent: TSTEvent;
+            TAsyncLifetime.QueuePayload(FAsyncLifetime, EventCopy,
+              procedure(AOwner: TObject; APayload: TObject)
               begin
-                LocalEvent := QueuedEvent;
-                try
-                  if Assigned(EventCallback) then
-                    EventCallback(EventSender, LocalEvent);
-                finally
-                  LocalEvent.Free;
-                end;
+                if Assigned(EventCallback) then
+                  EventCallback(EventSender, TSTEvent(APayload));
+              end,
+              procedure(AOwner: TObject; APayload: TObject)
+              begin
+                APayload.Free;
               end);
           end
           else
