@@ -875,16 +875,19 @@ begin
     except
     end;
 
-    QueueUI(
-      procedure(ASettingsForm: TSettingsForm)
+    TAsyncLifetime.Queue(AsyncRef,
+      procedure(AOwner: TObject)
+      var
+        Form: TSettingsForm;
       begin
-        if not Assigned(ASettingsForm.FEditMyDeviceID) then
+        Form := TSettingsForm(AOwner);
+        if not Assigned(Form.FEditMyDeviceID) then
           Exit;
 
         if MyID <> '' then
-          ASettingsForm.FEditMyDeviceID.Text := MyID
+          Form.FEditMyDeviceID.Text := MyID
         else
-          ASettingsForm.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+          Form.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
       end);
   end).Start;
 end;

@@ -1235,18 +1235,30 @@ end;
 function TOmniAgentSupervisor.TryStartAllTasksInOrder: Boolean;
 var
   Response: TJSONObject;
+  Payload: TJSONObject;
+  Status: string;
 begin
   // Agent 侧只派发编排线程就返回，超时给到 EnsureAgentRunning + 管道往返即可
   Result := False;
   Response := nil;
+  Payload := nil;
   try
     if not EnsureAgentRunning then
       Exit;
     if not TryCall(oakTask, OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER, Response, nil,
       OMNI_AGENT_TASK_ACTION_TIMEOUT_MS) then
       Exit;
+    if not ExtractResponsePayload(Response, Payload) then
+      Exit;
+    Status := TOmniIPC.GetString(Payload, 'status', '');
+    if (Status <> 'queued') and (Status <> 'coalesced') then
+    begin
+      FLastError := 'Unexpected start-all-in-order status: ' + Status;
+      Exit;
+    end;
     Result := True;
   finally
+    Payload.Free;
     Response.Free;
   end;
 end;

@@ -133,18 +133,30 @@ procedure TTestAsyncLifetime.Test_Queue_RejectedCallbackStillReleasesPayload;
 var
   Owner, Payload: TObject;
   Lifetime: IAsyncLifetime;
+  CleanupCount: Integer;
+  Called: Boolean;
 begin
   Owner := TObject.Create;
   Payload := TObject.Create;
   Lifetime := TAsyncLifetime.Create(Owner);
+  CleanupCount := 0;
+  Called := False;
   try
-    TAsyncLifetime.Queue(Lifetime,
-      procedure(AOwner: TObject)
+    TAsyncLifetime.QueuePayload(Lifetime, Payload,
+      procedure(AOwner: TObject; APayload: TObject)
       begin
-        Payload.Free;
+        Called := True;
+      end,
+      procedure(AOwner: TObject; APayload: TObject)
+      begin
+        Inc(CleanupCount);
+        APayload.Free;
       end);
+    Payload := nil;
     Lifetime.Detach;
     CheckSynchronize(1000);
+    Assert.IsFalse(Called);
+    Assert.AreEqual(1, CleanupCount);
   finally
     Payload.Free;
     Lifetime := nil;
@@ -158,12 +170,14 @@ var
   Lifetime: IAsyncLifetime;
   Acquired: TEvent;
   Finish: TEvent;
-  Worker: TThread;
+  DetachDone: TEvent;
+  Worker, Detacher: TThread;
 begin
   Owner := TObject.Create;
   Lifetime := TAsyncLifetime.Create(Owner);
   Acquired := TEvent.Create;
   Finish := TEvent.Create;
+  DetachDone := TEvent.Create;
   Worker := TThread.CreateAnonymousThread(
     procedure
     var
@@ -172,7 +186,7 @@ begin
       if Lifetime.TryAcquire(LeaseOwner) then
       begin
         Acquired.SetEvent;
-        Finish.WaitFor(1000);
+        Finish.WaitFor(5000);
         Lifetime.Release;
       end;
     end);
@@ -180,25 +194,30 @@ begin
   try
     Worker.Start;
     Assert.AreEqual(wrSignaled, Acquired.WaitFor(1000));
-    Worker.WaitFor;
-    FreeAndNil(Worker);
-    Finish.SetEvent;
-    Worker := TThread.CreateAnonymousThread(
+    Detacher := TThread.CreateAnonymousThread(
       procedure
       begin
         Lifetime.Detach;
+        DetachDone.SetEvent;
       end);
-    Worker.FreeOnTerminate := False;
-    Worker.Start;
-    Worker.WaitFor;
+    Detacher.FreeOnTerminate := False;
+    try
+      Detacher.Start;
+      Assert.AreEqual(wrTimeout, DetachDone.WaitFor(100));
+      Finish.SetEvent;
+      Assert.AreEqual(wrSignaled, DetachDone.WaitFor(3000));
+      Worker.WaitFor;
+      Detacher.WaitFor;
+    finally
+      Finish.SetEvent;
+      Detacher.WaitFor;
+      Detacher.Free;
+    end;
   finally
     Finish.SetEvent;
-    if Assigned(Worker) then
-    begin
-      Worker.WaitFor;
-      Worker.Free;
-      Worker := nil;
-    end;
+    Worker.WaitFor;
+    Worker.Free;
+    DetachDone.Free;
     Finish.Free;
     Acquired.Free;
     Lifetime := nil;

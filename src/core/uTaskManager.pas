@@ -3943,7 +3943,7 @@ var
   IsRealtimeMode: Boolean;
   WorkerThread: TThread;
   EffectiveLogInterval: Integer;
-  BlockReason: Integer;  // 0=可启动并已登记 1=已在运行表 2=已有实时引擎
+  BlockReason: Integer;  // 0=可启动并已登记 1=已在运行表 2=已有/回收中的实时引擎
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottLocal) then Exit;
@@ -3957,6 +3957,8 @@ begin
       BlockReason := 1
     else if FRealtimeEngines.ContainsKey(TaskID) then
       BlockReason := 2
+    else if IsRealtimeEngineDraining(TaskID) then
+      BlockReason := 2
     else
       FRunningTaskIDs.Add(TaskID);
   finally
@@ -3969,14 +3971,6 @@ begin
       DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1)
     else
       DoLog(TFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', [Task.Name]), 1);
-    Exit;
-  end;
-
-  // 上一次停止的防抖线程还没退出：此时启动会让新旧两个引擎同时跑，
-  // 且 StartLocalTask 的 AddOrSetValue 会释放旧 helper（旧线程正在用）
-  if IsRealtimeEngineDraining(TaskID) then
-  begin
-    DoLog(TFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', [Task.Name]), 1);
     Exit;
   end;
 
@@ -4432,23 +4426,32 @@ begin
   WorkerStillRunning := Assigned(FLocalWorkerThreads) and
     FLocalWorkerThreads.TryGetValue(TaskID, WorkerThread) and Assigned(WorkerThread);
 
-  // 检查是否有实时同步引擎在运行
-  // MASTER-009 §1.1：FRealtimeEngines / FRealtimeDatabases / FCancelTokens / 三个 helper
-  // 字典的读写统一纳入 FRunningStateLock。下面把"读引擎 → 摘引擎 → 摘 DB → 摘令牌与
-  // helper"整段包进一把锁，避免过去那种零散小块之间被其它线程插入改写的窗口。
-  // 锁内只做字典操作与对象摘除，不做 IO/Sleep/无界等待；StopRealtime 的 join 在锁外。
-  // 注意：不能用 Exit 提前跳出——引擎不存在时必须继续走下面的"普通同步任务"分支。
+  // 锁内只摘取局部引用与状态，不做 StopRealtime(5s join)、DoLog 回调或对象释放。
   FRunningStateLock.Enter;
   try
     HasRealtimeEngine := FRealtimeEngines.TryGetValue(TaskID, RealtimeEngine);
     if HasRealtimeEngine then
-    begin
-      DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 1);
-      SetLocalTaskResumeState(TaskID, False);
+      FRealtimeEngines.Remove(TaskID);
+    RealtimeDb := nil;
+    FRealtimeDatabases.TryGetValue(TaskID, RealtimeDb);
+    if HasRealtimeEngine then
+      FRealtimeDatabases.Remove(TaskID);
+  finally
+    FRunningStateLock.Leave;
+  end;
 
-    // 先发出取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来。
-    // SetEvent 是即返回的系统调用，不构成锁内阻塞。
-    if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+  if HasRealtimeEngine then
+  begin
+    // 先发取消信号，避免实时任务正在执行 Execute/ExecuteIncremental 时停不下来。
+    // 令牌暂留在字典里：未 join 时由 RetainDrainingRealtimeEngine 连同引擎一起转移。
+    CancelEvent := nil;
+    FRunningStateLock.Enter;
+    try
+      FCancelTokens.TryGetValue(TaskID, CancelEvent);
+    finally
+      FRunningStateLock.Leave;
+    end;
+    if Assigned(CancelEvent) then
       CancelEvent.SetEvent;
 
     EngineStopped := False;
@@ -4456,74 +4459,48 @@ begin
       EngineStopped := RealtimeEngine.StopRealtime;
     except
     end;
-    FRealtimeEngines.Remove(TaskID);
 
-    // 释放对应的数据库连接：引擎未 join 时 DB 也必须留着——防抖线程的
-    // ExecuteIncremental 仍在用 FDatabase.Connection 删除回收站文件
-    RealtimeDb := nil;
-    if FRealtimeDatabases.TryGetValue(TaskID, RealtimeDb) then
-    begin
-      // 无论是否释放都要先摘除：留着指向已释放对象的条目会让 Destroy 二次释放
-      FRealtimeDatabases.Remove(TaskID);
+    RetainToDrain := False;
+    CancelEvent := nil;
+    FRunningStateLock.Enter;
+    try
       if EngineStopped and (not WorkerStillRunning) then
       begin
-        try
-          RealtimeDb.Free;
-        except
-        end;
+        if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
+          FCancelTokens.Remove(TaskID);
+        FProgressHelpers.Remove(TaskID);
+        FCompleteHelpers.Remove(TaskID);
+        FLogHelpers.Remove(TaskID);
+        FRunningTaskIDs.Remove(TaskID);
       end
-      // EngineStopped 且 worker 仍在跑 -> worker 自己释放；
-      // 未 join -> 所有权移交给回收集合，下面随引擎一起保留
+      else if not WorkerStillRunning then
+      begin
+        FRunningTaskIDs.Remove(TaskID);
+        RetainToDrain := True;
+      end
+      else
+      begin
+        // 初始补偿扫描线程仍在跑：它自己的完成路径负责 join 或转回收集合
+        FRunningTaskIDs.Remove(TaskID);
+        Result := False;
+      end;
+    finally
+      FRunningStateLock.Leave;
     end;
 
-    // 取消令牌与回调 helper 的所有权归引擎：引擎的防抖线程会调 IsCancelled
-    // （读取消事件）与 OnProgress/OnComplete/OnLog（调到 helper 的 method）。
-    // 引擎未 join 时它们必须跟着引擎一起活下去，否则就是本轮要消灭的
-    // Runtime error 216 同类——因此在引擎真正释放前一律不得摘除/释放。
     if EngineStopped and (not WorkerStillRunning) then
     begin
-      if FCancelTokens.TryGetValue(TaskID, CancelEvent) then
-      begin
-        FCancelTokens.Remove(TaskID);
-        CancelEvent.Free;
-      end;
-
-      FProgressHelpers.Remove(TaskID);
-      FCompleteHelpers.Remove(TaskID);
-      FLogHelpers.Remove(TaskID);
-      FRunningTaskIDs.Remove(TaskID);
-
-      // StopRealtime 内部已 join 过防抖线程，这里无需再等一轮
+      CancelEvent.Free;
+      RealtimeDb.Free;
       RealtimeEngine.Free;
     end
-    else if not WorkerStillRunning then
+    else if RetainToDrain then
     begin
-      // 引擎的防抖线程还活着：引擎、DB、取消令牌、helper 一起转入回收集合，
-      // 由 ReclaimDrainedRealtimeEngines 在线程退出后统一释放
-      FRunningTaskIDs.Remove(TaskID);
-      RetainToDrain := True;
-    end
-    else
-    begin
-      // 初始补偿扫描线程仍在跑：它自己的完成路径会做"join 或转回收集合"，
-      // 这里只从运行字典摘除，绝不重复释放
-      FRunningTaskIDs.Remove(TaskID);
-      Result := False;
-    end;
-  end;   // if HasRealtimeEngine then begin ... end（锁内整段）
-  finally
-    FRunningStateLock.Leave;
-  end;
-
-  // 所有权转移与日志放到锁外：RetainDrainingRealtimeEngine 内部要取
-  // FRealtimeEnginesDrainingLock（与本锁顺序获取、不嵌套）；DoLog 会回调 UI
-  // 事件处理器，持锁回调有锁顺序反转风险。
-  if HasRealtimeEngine then
-  begin
-    if RetainToDrain then
       if RetainDrainingRealtimeEngine(TaskID, Task.Name, RealtimeEngine, RealtimeDb) then
         Result := False;
+    end;
 
+    SetLocalTaskResumeState(TaskID, False);
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
     Task.FWatcherHealthText := '';
@@ -5128,7 +5105,12 @@ begin
   end;
 
   CancelEvent := TEvent.Create(nil, True, False, '');
-  FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
+  FRunningStateLock.Enter;
+  try
+    FCancelTokens.AddOrSetValue(TaskID, CancelEvent);
+  finally
+    FRunningStateLock.Leave;
+  end;
 
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
@@ -5326,17 +5308,16 @@ begin
                 FOnTaskUpdated(Self, LocalTask);
             end;
 
+            Evt := nil;
             FRunningStateLock.Enter;
             try
               FRunningTaskIDs.Remove(TaskID);
+              if FCancelTokens.TryGetValue(TaskID, Evt) then
+                FCancelTokens.Remove(TaskID);
             finally
               FRunningStateLock.Leave;
             end;
-            if FCancelTokens.TryGetValue(TaskID, Evt) then
-            begin
-              FCancelTokens.Remove(TaskID);
-              Evt.Free;
-            end;
+            Evt.Free;
           end);
       except
         on E: Exception do
@@ -5359,17 +5340,16 @@ begin
                 FOnTaskUpdated(Self, LocalTask);
             end;
 
+            Evt := nil;
             FRunningStateLock.Enter;
             try
               FRunningTaskIDs.Remove(TaskID);
+              if FCancelTokens.TryGetValue(TaskID, Evt) then
+                FCancelTokens.Remove(TaskID);
             finally
               FRunningStateLock.Leave;
             end;
-            if FCancelTokens.TryGetValue(TaskID, Evt) then
-            begin
-              FCancelTokens.Remove(TaskID);
-              Evt.Free;
-            end;
+            Evt.Free;
             end);
         end;
       end;

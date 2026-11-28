@@ -52,6 +52,10 @@ type
     [Test]
     procedure Test_SnapshotStore_ReusesWriteConnection;
     [Test]
+    procedure Test_SnapshotStore_LockErrorClassification;
+    [Test]
+    procedure Test_SnapshotStore_RebuildsDisconnectedWriteConnection;
+    [Test]
     procedure Test_CloudPayloadJSON_StoresReferencesOnly;
     [Test]
     procedure Test_StoreCloudSecret_FailsClosedOnEmptyName;
@@ -630,6 +634,52 @@ begin
     Store.Free;
     TDirectory.Delete(DataRoot, True);
     ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestSecretHygiene.Test_SnapshotStore_LockErrorClassification;
+begin
+  Assert.IsTrue(TAgentSnapshotStore.IsLockError('database is locked'),
+    'SQLite locked must be classified as a lock error');
+  Assert.IsTrue(TAgentSnapshotStore.IsLockError('SQLITE_BUSY: database is busy'),
+    'SQLite busy must be classified as a lock error');
+  Assert.IsFalse(TAgentSnapshotStore.IsLockError('disk I/O error'),
+    'Unrelated errors must not be treated as lock contention');
+end;
+
+procedure TTestSecretHygiene.Test_SnapshotStore_RebuildsDisconnectedWriteConnection;
+var
+  DataRoot: string;
+  Store: TAgentSnapshotStore;
+  Payload: TJSONObject;
+  FirstConn, RebuiltConn: TFDConnection;
+begin
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'SnapshotReconnect_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  Store := TAgentSnapshotStore.Create(DataRoot);
+  Payload := TJSONObject.Create;
+  try
+    Payload.AddPair('kind', TJSONString.Create('probe'));
+    FirstConn := Store.GetWriteConnection;
+    Assert.IsNotNull(FirstConn, 'Write connection should be created lazily');
+    Assert.IsTrue(FirstConn.Connected, 'Fresh write connection should be connected');
+    Assert.IsTrue(Store.WriteSnapshot(askLocalTasks, Payload),
+      'Baseline snapshot write should succeed');
+    FirstConn.Tag := 20261128;
+    FirstConn.Close;
+    RebuiltConn := Store.GetWriteConnection;
+    Assert.IsNotNull(RebuiltConn, 'Disconnected write connection should be rebuilt');
+    Assert.IsTrue(RebuiltConn.Connected, 'Rebuilt write connection should be connected');
+    Assert.AreNotEqual(20261128, Integer(RebuiltConn.Tag),
+      'GetWriteConnection must replace a closed connection');
+    Assert.IsTrue(Store.WriteSnapshot(askRemoteTasks, Payload),
+      'Snapshot write after disconnection should succeed');
+  finally
+    Payload.Free;
+    Store.Free;
+    TDirectory.Delete(DataRoot, True);
   end;
 end;
 

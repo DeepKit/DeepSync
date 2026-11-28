@@ -80,6 +80,9 @@ type
     procedure Test_DeviceCard_SetDeviceInfo_And_ActionCallbacks;
 
     [Test]
+    procedure Test_DeviceCard_MouseLeave_PreservesTransferAndErrorState;
+
+    [Test]
     procedure Test_DeviceManagerForm_LoadDevices_RendersListAndSelection;
 
     [Test]
@@ -676,6 +679,31 @@ begin
     Assert.AreEqual(1, FDeviceCardActions.Count, 'Disabled device card should not emit actions');
   finally
     FreeAndNil(FDeviceCardActions);
+    Card.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_DeviceCard_MouseLeave_PreservesTransferAndErrorState;
+var
+  Card: TFrameDeviceCard;
+begin
+  Card := TFrameDeviceCard.Create(nil);
+  try
+    Card.SetStateForTest(dcsDragOver);
+    Card.FrameMouseLeave(Card);
+    Assert.AreEqual(dcsIdle, Card.State,
+      'Mouse leave must clear the transient drag-over highlight');
+
+    Card.SetStateForTest(dcsTransferring);
+    Card.FrameMouseLeave(Card);
+    Assert.AreEqual(dcsTransferring, Card.State,
+      'Mouse leave must not clear the transfer state');
+
+    Card.SetStateForTest(dcsError);
+    Card.FrameMouseLeave(Card);
+    Assert.AreEqual(dcsError, Card.State,
+      'Mouse leave must not clear the error state');
+  finally
     Card.Free;
   end;
 end;

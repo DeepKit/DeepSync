@@ -114,6 +114,8 @@ type
     // Throttle for background compensating scan
     FThrottleMs: Cardinal;
     FFileStatePreloadLimitOverride: Integer;
+    FStableQuietMsOverride: Cardinal;
+    FStableTimeoutMsOverride: Cardinal;
     // Debounce thread safe stop
     FDebounceStopping: Boolean;
     FDebounceFinished: TEvent;
@@ -157,6 +159,11 @@ type
     function WaitForDebounceExit(AMaxWaitMs: Cardinal): Boolean;
     class function RetainedInstanceCount: Integer; static;
     procedure MarkDebounceOutlivedDestroyForTest;
+    function WaitUntilStableForTest(const APath: string;
+      QuietMs, TimeoutMs: Cardinal): Boolean;
+    function SafeCopyWithRetryForTest(const Src, Dst: string;
+      out AErrorMessage: string): Boolean;
+    procedure SetStableWaitForTest(AQuietMs, ATimeoutMs: Cardinal);
     { 停止实时同步。返回 True 表示防抖线程已 join、调用方可安全释放引擎；
       返回 False 表示线程仍在运行，调用方必须继续持有引擎引用直到它退出
       （TTaskManager 把它转入党回收集合）。调用方在另一个单元，故为 public。 }
@@ -303,6 +310,8 @@ begin
   // Throttle (0 = no throttle, used by ExecuteThrottled)
   FThrottleMs := 0;
   FFileStatePreloadLimitOverride := 0;
+  FStableQuietMsOverride := 0;
+  FStableTimeoutMsOverride := 0;
 end;
 
 constructor TSyncTask.CreateWithDatabase(ADatabase: TSyncDatabase);
@@ -330,6 +339,24 @@ end;
 procedure TSyncTask.MarkDebounceOutlivedDestroyForTest;
 begin
   FDebounceOutlivedDestroy := True;
+end;
+
+function TSyncTask.WaitUntilStableForTest(const APath: string;
+  QuietMs, TimeoutMs: Cardinal): Boolean;
+begin
+  Result := WaitUntilStable(APath, QuietMs, TimeoutMs);
+end;
+
+function TSyncTask.SafeCopyWithRetryForTest(const Src, Dst: string;
+  out AErrorMessage: string): Boolean;
+begin
+  Result := SafeCopyWithRetry(Src, Dst, AErrorMessage);
+end;
+
+procedure TSyncTask.SetStableWaitForTest(AQuietMs, ATimeoutMs: Cardinal);
+begin
+  FStableQuietMsOverride := AQuietMs;
+  FStableTimeoutMsOverride := ATimeoutMs;
 end;
 
 procedure TSyncTask.FreeInstance;
@@ -2933,6 +2960,7 @@ end;
 
 function TSyncTask.SafeCopyWithRetry(const Src, Dst: string; out AErrorMessage: string): Boolean;
 var
+  StableOK: Boolean;
   Copier: TFileCopier;
   Opts: TFileCopyOptions;
   CopyResult: TFileCopyResult;
@@ -2944,7 +2972,11 @@ begin
 
   // 未稳定的文件不得复制：写端尚未关闭时读到的内容可能只是半个缓冲块，
   // 复制到目标后源端后续写入不会被识别为修改，误删风险由此产生。
-  if not WaitUntilStable(Src, 2000, 30000) then
+  if FStableTimeoutMsOverride > 0 then
+    StableOK := WaitUntilStable(Src, FStableQuietMsOverride, FStableTimeoutMsOverride)
+  else
+    StableOK := WaitUntilStable(Src, 2000, 30000);
+  if not StableOK then
   begin
     if IsCancelled then
       Exit(False);

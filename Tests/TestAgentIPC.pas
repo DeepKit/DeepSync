@@ -23,6 +23,9 @@ type
     procedure AgentSupportsCloudTaskWriteCommands;
 
     [Test, Category('Subprocess')]
+    procedure AgentWarmupAndStartAllInOrderReturnQueuedStatus;
+
+    [Test, Category('Subprocess')]
     procedure SpawnedProcess_EarlyExit_IsDetected;
 
     [Test, Category('Subprocess')]
@@ -368,6 +371,7 @@ var
   SourceDir: string;
   TargetDir: string;
   UpdatedName: string;
+  Status: string;
   WaitResult: Cardinal;
   ReadyReason: string;
 begin
@@ -477,6 +481,11 @@ begin
     Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_SYNCTHING_WARMUP);
     try
       Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'syncthing.warmup should succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'warmup payload should exist');
+      Status := TOmniIPC.GetString(Payload, 'status', '');
+      Assert.IsTrue((Status = 'queued') or (Status = 'coalesced'),
+        'warmup status should be queued/coalesced, got: ' + Status);
     finally
       Response.Free;
     end;
@@ -843,6 +852,70 @@ begin
     Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
   finally
     if (ProcessRef.ProcessHandle <> 0) and (WaitForSingleObject(ProcessRef.ProcessHandle, 0) <> WAIT_OBJECT_0) then
+      TerminateProcess(ProcessRef.ProcessHandle, 1);
+    CloseChildProcess(ProcessRef);
+    if TDirectory.Exists(TempRoot) then
+      TDirectory.Delete(TempRoot, True);
+  end;
+end;
+
+procedure TTestAgentIPC.AgentWarmupAndStartAllInOrderReturnQueuedStatus;
+var
+  ExePath: string;
+  ProcessRef: TChildProcess;
+  Response: TJSONObject;
+  Payload: TJSONObject;
+  Status: string;
+  WaitResult: Cardinal;
+  ReadyReason: string;
+  TempRoot: string;
+begin
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-ipc-' + TOmniIPC.NewRequestID);
+  ForceDirectories(TempRoot);
+  ProcessRef := StartChildProcess(ExePath, TempRoot);
+  try
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
+
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_SYNCTHING_WARMUP);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'warmup should succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'warmup payload should exist');
+      Status := TOmniIPC.GetString(Payload, 'status', '');
+      Assert.IsTrue((Status = 'queued') or (Status = 'coalesced'),
+        'warmup status should be queued/coalesced, got: ' + Status);
+    finally
+      Response.Free;
+    end;
+
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+      OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'start-all-in-order should succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'start-all-in-order payload should exist');
+      Status := TOmniIPC.GetString(Payload, 'status', '');
+      Assert.IsTrue((Status = 'queued') or (Status = 'coalesced'),
+        'start-all-in-order status should be queued/coalesced, got: ' + Status);
+    finally
+      Response.Free;
+    end;
+
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_STOP);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'stop should succeed');
+    finally
+      Response.Free;
+    end;
+    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 5000);
+    Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
+  finally
+    if (ProcessRef.ProcessHandle <> 0) and
+       (WaitForSingleObject(ProcessRef.ProcessHandle, 0) <> WAIT_OBJECT_0) then
       TerminateProcess(ProcessRef.ProcessHandle, 1);
     CloseChildProcess(ProcessRef);
     if TDirectory.Exists(TempRoot) then

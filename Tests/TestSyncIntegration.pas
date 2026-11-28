@@ -81,6 +81,15 @@ type
     [Test]
     procedure Test_DebounceThreadOutlivedDestroy_SuppressesFreeMem;
 
+    [Test]
+    procedure Test_FileSystemWatcherOutlivedDestroy_SuppressesFreeMem;
+
+    [Test]
+    procedure Test_UnstableSource_IsNotCopied;
+
+    [Test]
+    procedure Test_MoveToRecycle_SameNameCollisions_KeepBothFiles;
+
     // Diagnostic tests to isolate the sync failure
     [Test]
     procedure Test_Diag_ScannerFindsFiles;
@@ -95,8 +104,8 @@ type
 implementation
 
 uses
-  uSyncEngine, uSyncDatabase, uFileScanner, uFileCopyUtils,
-  System.Generics.Collections;
+  uSyncEngine, uSyncDatabase, uFileScanner, uFileCopyUtils, uFileSystemWatcher,
+  uDelayedDelete, System.Generics.Collections;
 
 { TTestSyncE2E }
 
@@ -846,6 +855,105 @@ begin
   end;
 end;
 
+procedure TTestSyncE2E.Test_FileSystemWatcherOutlivedDestroy_SuppressesFreeMem;
+var
+  BeforeCount, AfterCount: Integer;
+  Watcher: uFileSystemWatcher.TFileSystemWatcher;
+begin
+  Watcher := uFileSystemWatcher.TFileSystemWatcher.Create(nil);
+  try
+    BeforeCount := uFileSystemWatcher.TFileSystemWatcher.RetainedInstanceCount;
+    Watcher.MarkWatchThreadOutlivedDestroyForTest;
+    Watcher.Free;
+    Watcher := nil;
+    AfterCount := uFileSystemWatcher.TFileSystemWatcher.RetainedInstanceCount;
+    Assert.AreEqual(BeforeCount + 1, AfterCount,
+      'FreeInstance must suppress FreeMem when the watch thread outlived Destroy');
+  finally
+    Watcher.Free;
+  end;
+end;
+
+procedure TTestSyncE2E.Test_UnstableSource_IsNotCopied;
+var
+  Task: uSyncEngine.TSyncTask;
+  Src, Dst, Err: string;
+  StopWrite: TEvent;
+  Writer: TThread;
+  Copied: Boolean;
+begin
+  Src := TPath.Combine(FSourceDir, 'unstable.bin');
+  Dst := TPath.Combine(FTargetDir, 'unstable.bin');
+  TFile.WriteAllText(Src, 'partial');
+  StopWrite := TEvent.Create(nil, True, False, '');
+  Writer := TThread.CreateAnonymousThread(
+    procedure
+    var
+      S: TFileStream;
+      B: Byte;
+    begin
+      B := Ord('x');
+      while StopWrite.WaitFor(40) <> wrSignaled do
+      begin
+        try
+          S := TFileStream.Create(Src, fmOpenWrite or fmShareDenyNone);
+          try
+            S.Position := S.Size;
+            S.WriteBuffer(B, 1);
+          finally
+            S.Free;
+          end;
+        except
+        end;
+      end;
+    end);
+  Writer.FreeOnTerminate := False;
+  Task := uSyncEngine.TSyncTask.Create;
+  try
+    Task.SetStableWaitForTest(1000, 400);
+    Writer.Start;
+    Assert.IsFalse(Task.WaitUntilStableForTest(Src, 1000, 400),
+      'Continuously written source must never be reported as stable');
+    Copied := Task.SafeCopyWithRetryForTest(Src, Dst, Err);
+    Assert.IsFalse(Copied, 'Unstable source must not be copied');
+    Assert.IsFalse(TFile.Exists(Dst), 'No partial file should be written to target');
+    Assert.IsTrue(Err <> '', 'An instability error must be reported');
+  finally
+    StopWrite.SetEvent;
+    Writer.WaitFor;
+    Writer.Free;
+    StopWrite.Free;
+    Task.Free;
+  end;
+end;
+
+procedure TTestSyncE2E.Test_MoveToRecycle_SameNameCollisions_KeepBothFiles;
+var
+  BasePath, FilePath: string;
+  I, Count: Integer;
+  Files: TArray<string>;
+  F: string;
+begin
+  BasePath := TPath.Combine(FTempDir, 'recycle_base');
+  TDirectory.CreateDirectory(BasePath);
+  FilePath := TPath.Combine(BasePath, 'same_name.txt');
+
+  for I := 1 to 2 do
+  begin
+    TFile.WriteAllText(FilePath, 'content-' + IntToStr(I));
+    Assert.IsTrue(TDelayedDeleteManager.MoveToRecycle(FilePath, BasePath),
+      'MoveToRecycle should succeed for pass ' + IntToStr(I));
+    Assert.IsFalse(TFile.Exists(FilePath), 'Source should be moved away');
+  end;
+
+  Files := TDelayedDeleteManager.GetRecycledFiles(BasePath);
+  Count := 0;
+  for F in Files do
+    if Pos('same_name.txt', TPath.GetFileName(F)) > 0 then
+      Inc(Count);
+  Assert.AreEqual(2, Count,
+    'Both same-name deletions must survive in the recycle bin without overwriting');
+end;
 
 procedure TTestSyncE2E.Test_CleanupStaleRecords_RemovesOldSyncHistoryByStartTime;
 var

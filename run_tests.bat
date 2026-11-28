@@ -73,6 +73,14 @@ set UNIT_PATHS=%ROOT%;%ROOT%\src\core;%ROOT%\src\agents;%ROOT%\src\frames;%ROOT%
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
+REM AgentIPC tests spawn DeepSync.Agent.exe from OUT_DIR. build_all.bat writes
+REM the shippable agent to bin\; copy it here so the gate never runs a stale one.
+copy /y "%ROOT%\bin\DeepSync.Agent.exe" "%OUT_DIR%\DeepSync.Agent.exe" >nul
+if errorlevel 1 (
+    echo [TEST] FATAL: cannot sync DeepSync.Agent.exe into %OUT_DIR%; run build_all.bat Release Win64 first.
+    exit /b 1
+)
+
 echo Building DeepSyncTests...
 dcc64.exe -Q -B -CC -NSSystem;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;DUnitX;DUnitX.Loggers -U"%UNIT_PATHS%" -E"%OUT_DIR%" -N0"%OUT_DIR%" -DDEBUG "%TESTS_DIR%\DeepSyncTests.dpr"
 

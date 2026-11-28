@@ -44,6 +44,7 @@ type
     FLastError: string;
     FNativeRestartCount: Integer;
     FOnStateMessageEvent: TWatcherStateMessageEvent;
+    FThreadOutlivedDestroy: Boolean;
     function TakeSnapshot: TDictionary<string, TSnapshotItem>;
     procedure DiffAndNotify(const OldSnap, NewSnap: TDictionary<string, TSnapshotItem>);
     procedure RunPolling;
@@ -56,6 +57,9 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    procedure FreeInstance; override;
+    class function RetainedInstanceCount: Integer; static;
+    procedure MarkWatchThreadOutlivedDestroyForTest;
     procedure Start;
     procedure Stop;
     property Path: string read FPath write FPath;
@@ -78,6 +82,9 @@ implementation
 uses
   uFileScanner;
 
+var
+  GRetainedWatcherInstanceCount: Integer = 0;
+
 constructor TFileSystemWatcher.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
@@ -89,6 +96,7 @@ begin
   FLastEventAt := 0;
   FLastError := '';
   FNativeRestartCount := 0;
+  FThreadOutlivedDestroy := False;
   SetLength(FIgnorePatterns, 0);
   FStopEvent := TEvent.Create(nil, True, False, '');
   FSnapshot := TDictionary<string, TSnapshotItem>.Create;
@@ -96,9 +104,66 @@ begin
   FNativeWatcher := TNativeFileWatcher.Create;
 end;
 
+class function TFileSystemWatcher.RetainedInstanceCount: Integer;
+begin
+  Result := GRetainedWatcherInstanceCount;
+end;
+
+procedure TFileSystemWatcher.MarkWatchThreadOutlivedDestroyForTest;
+begin
+  FThreadOutlivedDestroy := True;
+end;
+
+procedure TFileSystemWatcher.FreeInstance;
+begin
+  if FThreadOutlivedDestroy then
+  begin
+    Inc(GRetainedWatcherInstanceCount);
+    try
+      Logger.LogError('FileSystemWatcher', Format(
+        'FreeInstance: instance retained because the watch thread outlived Destroy (path %s)',
+        [FPath]));
+    except
+    end;
+    Exit;
+  end;
+  inherited;
+end;
+
 destructor TFileSystemWatcher.Destroy;
+const
+  DESTROY_JOIN_MS = 2000;
+var
+  ThreadRef: TThread;
 begin
   Stop;
+  // Stop 超时留下的 FActive=False 但 FThread<>nil 场景：再给一次有界回收，
+  // 仍不退就让实例存活，避免线程继续访问 FStopEvent/FLock/FSnapshot 造成 UAF。
+  ThreadRef := FThread;
+  FThread := nil;
+  if Assigned(ThreadRef) then
+  begin
+    if WaitForSingleObject(ThreadRef.Handle, DESTROY_JOIN_MS) = WAIT_OBJECT_0 then
+      ThreadRef.Free
+    else
+    begin
+      FThread := ThreadRef;
+      FThreadOutlivedDestroy := True;
+      try
+        Logger.LogError('FileSystemWatcher', Format(
+          'Destroy: watch thread for %s still alive after %d ms; retaining instance',
+          [FPath, DESTROY_JOIN_MS]));
+      except
+      end;
+    end;
+  end;
+
+  if FThreadOutlivedDestroy then
+  begin
+    inherited Destroy;
+    Exit;
+  end;
+
   FreeAndNil(FNativeWatcher);
   FreeAndNil(FLock);
   FreeAndNil(FSnapshot);

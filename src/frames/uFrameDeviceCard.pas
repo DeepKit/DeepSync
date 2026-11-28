@@ -54,6 +54,7 @@ type
     destructor Destroy; override;
     procedure SetDeviceInfo(const ADeviceID, ADeviceName, ADeviceType, AStatus: string);
     procedure OnTransferStateChanged(const AState: string; AProgress: Single);
+    procedure SetStateForTest(AState: TDeviceCardState);
     property DeviceID: string read FDeviceID;
     property DeviceName: string read FDeviceName;
     property DeviceType: string read FDeviceType;
@@ -103,6 +104,12 @@ begin
   if (BtnSync.Hint = '') or SameText(BtnSync.Hint, 'DeviceCard.SyncHint') then
     BtnSync.Hint := 'Create or manage sync with this computer';
   BtnSync.ShowHint := True;
+end;
+
+procedure TFrameDeviceCard.SetStateForTest(AState: TDeviceCardState);
+begin
+  FState := AState;
+  UpdateUIState;
 end;
 
 procedure TFrameDeviceCard.SetDeviceInfo(const ADeviceID, ADeviceName,

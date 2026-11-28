@@ -81,7 +81,6 @@ type
     class function KindToName(AKind: TAgentSnapshotKind): string; static;
     function CreateConnection(AForWrite: Boolean): TFDConnection;
     procedure EnsureSchema(AConnection: TFDConnection);
-    function IsLockError(const AMessage: string): Boolean;
     function TryReadSnapshotInternal(AConnection: TFDConnection;
       AKind: TAgentSnapshotKind; out APayload: TJSONObject;
       out AUpdatedAt: TDateTime): Boolean; overload;
@@ -111,6 +110,7 @@ type
     destructor Destroy; override;
     // 供 UI 快照兜底路径复用：runtimePhase 的字符串契约只有这一份解析实现
     class function ParseRuntimePhase(const AValue: string): TOmniTaskRuntimePhase; static;
+    class function IsLockError(const AMessage: string): Boolean; static;
     function GetDatabasePath: string;
     function GetWriteConnection: TFDConnection;
     function WriteSnapshot(AKind: TAgentSnapshotKind;
@@ -179,6 +179,8 @@ function TAgentSnapshotStore.GetWriteConnection: TFDConnection;
 begin
   FWriteLock.Enter;
   try
+    if Assigned(FWriteConnection) and not FWriteConnection.Connected then
+      FreeAndNil(FWriteConnection);
     if not Assigned(FWriteConnection) then
     begin
       try
@@ -312,7 +314,10 @@ begin
         on E: Exception do
         begin
           if not IsLockError(E.Message) then
+          begin
+            FreeAndNil(FWriteConnection);
             raise;
+          end;
           // 持久连接上的锁错误不能靠重开连接解决；短暂退避后复用同一连接重试
           if Attempt >= AGENT_SNAPSHOT_LOCK_RETRY_COUNT then
             raise;
@@ -326,7 +331,7 @@ begin
   end;
 end;
 
-function TAgentSnapshotStore.IsLockError(const AMessage: string): Boolean;
+class function TAgentSnapshotStore.IsLockError(const AMessage: string): Boolean;
 var
   Normalized: string;
 begin
