@@ -4,7 +4,7 @@
 |---|---|
 | 工单 | `WO-20261128-DeepSync-V2-GA-MASTER` · Milestone 2 |
 | 执行日期 | 2026-11-28 至 2026-11-30（Asia/Shanghai） |
-| 状态 | 待主控审核（未 CLOSE；终态 GUI/Air-Gap 复跑按用户操作约束待批） |
+| 状态 | 待主控复审（未 CLOSE；四项安全阻断已返工，终态 GUI/Air-Gap 复跑按用户操作约束待批） |
 | 证据目录 | `.tmp/wo-v2-ga/m2/` |
 
 ## 0. Gate 0 三行准入（新建文件）
@@ -47,12 +47,17 @@
 
 - `Network.AirGappedMode` / `Network.DiscoveryServer` / `Network.RelayServer` 纳入 `TAppConfig` 与 DB1 配置读写。
 - Syncthing 启动前、运行中、启动后强制落盘 Air-Gap 策略：关闭公网公告、公共中继、NAT、遥测、自动升级；仅接受显式私网 discovery/relay 字面量。
+- 私网 host 先经 `InetPtonW` 解析，再按 RFC1918、链路本地、ULA 与 IPv4-mapped 数值范围判定；回环仅放行 `127.0.0.1`/`::1`，只接受精确 `localhost`，括号形式只允许 IPv6。
+- Discovery endpoint 仅允许 `http`/`https`、私网 host 与端口、空路径或 `/`；拒绝 userinfo、query、fragment、FQDN、公网 IP、畸形 IP 与 zone ID。
+- Syncthing 配置写入复用 `TAtomicWrite.WriteAllText`；临时写或替换失败时保留旧配置并返回失败。
 - S3 在 Air-Gap 下仅接受私网 endpoint，禁用重定向，强制 path-style，并在最终请求 URL 上复核私网 host。
 - Sentry 在 Air-Gap 下初始化与发送两端均禁用；授权不足时 Syncthing 启动/恢复路径 fail-closed。
 
 ### M2.2｜离线 `.lic` 与商业化收口
 
-- 新增 RSA-SHA256 `.lic` 验签、字段校验、生产 SPKI 公钥内嵌、14 天离线试用与防回拨水位。
+- 新增 RSA-SHA256 `.lic` 验签、字段校验、生产 SPKI 公钥内嵌、14 天离线试用与防普通系统时钟回拨水位。
+- `machine_fingerprint` 必填且必须匹配 `TMachineIdentityProvider.Fingerprint`；`site_id` 仅作签名元数据，site-only 许可证 fail-closed。
+- 生产验签入口始终使用真实机器指纹；测试公钥或 DEBUG 测试指纹均不能注入生产期望身份。
 - `uDeepSyncUnlock` 权限矩阵对齐 Free / Pro / Enterprise；S3 新建与测试连接在 IPC/UI 边界校验授权。
 - `uUpgradeForm` 增加离线 `.lic` 导入、14 天离线试用入口，补齐购买下单与支付轮询；硬编码中文字符串字面量为 0。
 - 测试公钥与生产公钥隔离；私钥未入仓、未写日志、未进入报告。
@@ -74,27 +79,31 @@
 - 新增 `agent.history.list`、`agent.conflicts.list`、`agent.conflicts.resolve`、`agent.network.apply` 及 Supervisor 代理。
 - 主窗体轮询待决冲突、去重后调起 `uConflictResolveForm`，按稳定 `ConflictID` 回传裁决并消费出队。
 - 待决队列保持 1000 条上限；错误 ID/重复裁决 fail-closed；AgentIPC 与真实 TaskManager 用例通过。
+- 当前闭环为“冲突裁决决策通道已接线”；`conflicts.resolve` 只出队并记录事件，文件落盘重放仍由同步引擎决策回路承担。
 
 ## 2. 门禁证据
 
 | 门禁 | 原始证据 | 终态结果 |
 |---|---|---|
-| Release 构建 | `.tmp/wo-v2-ga/m2/build_final.log` | `BUILD ALL SUCCESSFUL`；GUI + Agent 均产出 |
-| Fast 测试 | `.tmp/wo-v2-ga/m2/tests_final.log` | 382 found / 4 ignored / 378 passed / 0 failed / 0 errored |
-| AgentIPC 测试 | `.tmp/wo-v2-ga/m2/tests_final.log` | 9 found / 9 passed / 0 failed / 0 errored |
-| 静态红线 | `.tmp/wo-v2-ga/m2/static_gates.log` | Queue/ShowMessage/View SQL/硬编码颜色/Upgrade 中文字面量/私钥特征/HB 空壳均为 0；29 个代码文件 BOM 全合规 |
-| 警告审计 | `.tmp/wo-v2-ga/m2/warning_delta.log` | 基线 4 条 W*，终态 4 条 W*，新增 0；W1057/W1058 为 0 |
-| 产物哈希 | `.tmp/wo-v2-ga/m2/artifact_hashes.log` | 终态 GUI/Agent/sk4d/Syncthing SHA-256 已存档 |
+| 网络/原子写红测 | `.tmp/wo-v2-ga/m2/rework_network_red_tests.log` | 干净重跑 389 found / 383 passed / 2 failed，退出码 1，未进入 AgentIPC；失败项覆盖 `*.localhost` 与非 IPv6 括号 |
+| Discovery userinfo 红测 | `.tmp/wo-v2-ga/m2/rework_userinfo_red_tests.log` | 389 found / 384 passed / 1 failed，退出码 1；失败项为空 userinfo 未被拒绝 |
+| 许可红测 | `.tmp/wo-v2-ga/m2/rework_license_red_tests.log` | 382 passed / 1 failed；失败项为 site-only 许可证未按机器绑定拒绝 |
+| Release 构建 | `.tmp/wo-v2-ga/m2/rework_build_final3.log` | `BUILD ALL SUCCESSFUL`；GUI + Agent 均产出；DeepBase 契约检查 21/21 |
+| Fast 测试 | `.tmp/wo-v2-ga/m2/rework_tests_final4.log` | 389 found / 4 ignored / 385 passed / 0 failed / 0 errored |
+| AgentIPC 测试 | `.tmp/wo-v2-ga/m2/rework_tests_final4.log` | 9 found / 9 passed / 0 failed / 0 errored |
+| 静态红线 | `.tmp/wo-v2-ga/m2/rework_static_gates.log` | Queue/ShowMessage/View SQL/硬编码颜色/Upgrade 中文字面量/私钥特征/HB 空壳均为 0；29 个代码文件 BOM 全合规 |
+| 警告审计 | `.tmp/wo-v2-ga/m2/rework_warning_delta.log` | build 4→4、test 2→2，新增 0；W1057/W1058 为 0 |
+| 产物哈希 | `.tmp/wo-v2-ga/m2/rework_artifact_hashes.log` | 终态 GUI/Agent/sk4d/Syncthing SHA-256 已存档 |
 | QR 独立解码 | `.tmp/wo-v2-ga/m2/qr_decode_verify.log` | 14/14 byte-exact，`OVERALL=PASS` |
 | QR ISO 对照 | `.tmp/wo-v2-ga/m2/qr_iso_decode.log` | 8/8 mask，`grid_diff_vs_iso=0`，`OVERALL=PASS` |
 | QR 格式/容量 | `.tmp/wo-v2-ga/m2/qr_iso_conformance.log` | `OVERALL=PASS` |
-| Air-Gap 窗口监控 | `.tmp/wo-v2-ga/m2/airgap_verify.log` | 181 秒窗口、50 次采样、TCP 77/UDP 129 观察、外联 0；**早于最终 QR 默认色重构，不冒充终态证据** |
+| Air-Gap 窗口监控 | `.tmp/wo-v2-ga/m2/airgap_verify.log` | 181 秒窗口、50 次采样、TCP 77/UDP 129 观察、外联 0；**早于最终 QR 默认色重构与本次安全返工，不冒充终态证据** |
 | 服务脚本 WhatIf | `.tmp/wo-v2-ga/m2/service_install_whatif.log`、`service_uninstall_whatif.log` | 安装/卸载 WhatIf 通过；未实际安装/卸载服务 |
 
 终态二进制 SHA-256：
 
-- `bin/DeepSync.exe`：`0a0323f08d4c8b2dc82d8a84e002bb25d260804ac691f51fa909cef9e6d4b898`
-- `bin/DeepSync.Agent.exe`：`561ba899882554c4560e8457884be22af829a3302c1c21599870fb2d74338819`
+- `bin/DeepSync.exe`：`3bb94c33e5e5bdc41badec4df94040222582da8db3d077bd88665cbcab860ffe`
+- `bin/DeepSync.Agent.exe`：`34279f8935eff251a649d243c3eca59ea5456774be65f4d29ffb5a60231168ec`
 
 ## 3. 红线与隔离
 
@@ -102,20 +111,23 @@
 - 配置导出明文密钥：0；仅 `UBP1|` 密文。
 - 7 个 FMX HB 空壳：0 改动；`TCloudStorageType` 枚举未改。
 - 生产/测试私钥：未入仓、未粘贴、未记录日志；报告只包含公钥指纹与测试载荷。
-- 编码：29 个 M2 代码文件全部 UTF-8 BOM；未新增/修改 `.bat`。
+- 编码：29 个 M2 代码文件全部 UTF-8 BOM；未新增 `.bat`，`run_tests.bat` 仅更新契约检查注释，门禁逻辑未改。
 - 无关工作区脏文件保持未暂存、未提交，包括 `bugfix.md`、`docs/CHANGELOG.md`、扫描 CLI/SPW 文件、历史 WO 文档、`.workbuddy*`、`config/scan-policy.yaml`、`scan/` 等。
 
 ## 4. 已知残余与审核关注
 
-1. **Air-Gap 终态复跑未执行**：现有 181 秒零外联证据来自最终 QR 默认色重构之前。用户已明确要求鼠标键盘/界面测试须提前批准，故未擅自启动 GUI 或重跑进程监控；本报告不宣告该终态门禁 CLOSE。
+1. **Air-Gap 终态复跑未执行**：现有 181 秒零外联证据来自最终 QR 默认色重构与本次安全返工之前。用户已明确要求鼠标键盘/界面测试须提前批准，故未擅自启动 GUI 或重跑进程监控；本报告不宣告该终态门禁 CLOSE。
 2. **历史入口 UI smoke 未完成**：窗体与 IPC/CSV 单测通过，但主窗体历史入口的真实点击弹窗未取得可靠终态证据，保持“未实测/待批准”。
-3. **冲突裁决落盘重放残余**：M2.5 已按工单完成 IPC 列表、UI 回传与 Agent 消费出队；当前 `conflicts.resolve` 只出队并记录 `conflict.resolved`，Keep Source / Keep Target / Keep Both 的文件落盘重放仍由同步引擎决策回路承担，不能宣称端到端文件裁决已完成。该口径已写入 `docs/debt.md`。
-4. **设置保存顺序**：`SaveSettings` 先落配置再应用网络策略；若策略应用失败会返回错误，但配置已落盘。后续启动授权检查仍 fail-closed，审核时可关注是否需要在后续 WP 收敛为原子保存。
-5. **服务脚本仅 WhatIf**：未实际安装/卸载 Windows 服务；真实系统级操作需单独批准后执行。
+3. **冲突裁决落盘重放残余**：M2.5 已接通 IPC 列表、UI 回传与 Agent 消费出队；当前 `conflicts.resolve` 只出队并记录 `conflict.resolved`，Keep Source / Keep Target / Keep Both 的文件落盘重放仍由同步引擎决策回路承担，不能宣称端到端文件裁决已完成。该口径已写入 `docs/debt.md`。
+4. **设置保存顺序另立 WP**：`SaveSettings` 先落配置再应用网络策略；若策略应用失败会返回错误，但配置已落盘。后续启动授权检查仍 fail-closed；该问题不混入本次四项安全契约返工。
+5. **离线许可导入回滚另立 WP**：`ImportOfflineLicenseFile` 在策略落盘失败时可能恢复到刚封存的新许可证，而非导入前旧许可证；当前 `FOfflineLicenseValid` 亦被直接置为 `False`。该范围外残余已写入 `docs/debt.md`，未混入本次返工。
+6. **试用防回拨边界**：当前水位仅防普通系统时钟回拨，不宣称强防本地篡改。
+7. **服务脚本仅 WhatIf**：未实际安装/卸载 Windows 服务；真实系统级操作需单独批准后执行。
 
 ## 5. 审核与下一步
 
-- 本报告状态为“待主控审核”，不是 CLOSE。
-- M2 独立 Commit 仅包含本报告列出的 M2 文件；提交前核对 `git diff --cached --name-only`。
-- 主控审核重点：Air-Gap 授权/传输边界、离线许可 fail-closed、QR 独立解码证据、配置导出零明文、冲突 IPC 出队语义与上述残余口径。
-- M2 审核通过前不启动 M3。
+- 本报告状态为“待主控复审”，不是 CLOSE；M2 审核通过前不启动 M3。
+- 本次返工仅覆盖主控指定的四项安全契约：地址解析、endpoint 规范、原子配置写入、许可绑定；设置保存顺序、冲突文件重放与许可导入回滚分别另立 WP。
+- M2 返工 Commit 仅包含本报告列出的 M2 文件；不得 amend 原提交 `4812ad3`，提交前核对 `git diff --cached --name-only`。
+- 主控复审重点：私网地址数值判定与边界、Discovery URL 严格契约、配置原子写失败保留旧值、许可证强制机器绑定，以及 QR 独立解码、配置导出零明文、冲突决策通道语义与上述残余口径。
+- 终态 Air-Gap 监控与历史入口 UI smoke 须在用户批准后，使用本报告所列最终二进制哈希另行实测并留存证据。

@@ -40,6 +40,9 @@ type
     class procedure PersistWatermark(const ASecret: string; AOnlyIfExists: Boolean); static;
     class function ValidateFeatureSet(AEdition: TDeepSyncEdition;
       const AFeatures: TArray<string>; out AError: string): Boolean; static;
+    class function VerifyInternal(const ALicenseJson: string;
+      out AInfo: TDeepSyncLicenseInfo; out AError: string;
+      const APublicKeyPEM, AExpectedMachineFingerprint: string): Boolean; static;
   public
     const TRIAL_DAYS = 14;
     const TRIAL_START_SECRET = 'deepsync.offline.trial.started';
@@ -56,6 +59,11 @@ type
       AIssuedAt, AExpiresAt: TDateTime; const AFeatures: TArray<string>): string; overload; static;
     class function Verify(const ALicenseJson: string; out AInfo: TDeepSyncLicenseInfo;
       out AError: string; const APublicKeyPEM: string = ''): Boolean; static;
+    {$IFDEF DEBUG}
+    class function VerifyForTest(const ALicenseJson: string;
+      out AInfo: TDeepSyncLicenseInfo; out AError: string;
+      const APublicKeyPEM, AExpectedMachineFingerprint: string): Boolean; static;
+    {$ENDIF}
     class function ImportFile(const AFileName: string; out AInfo: TDeepSyncLicenseInfo;
       out AError: string): Boolean; static;
     class function LoadStored(out AInfo: TDeepSyncLicenseInfo;
@@ -444,6 +452,23 @@ end;
 class function TDeepSyncOfflineLicense.Verify(const ALicenseJson: string;
   out AInfo: TDeepSyncLicenseInfo; out AError: string;
   const APublicKeyPEM: string): Boolean;
+begin
+  Result := VerifyInternal(ALicenseJson, AInfo, AError, APublicKeyPEM, '');
+end;
+
+{$IFDEF DEBUG}
+class function TDeepSyncOfflineLicense.VerifyForTest(const ALicenseJson: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string;
+  const APublicKeyPEM, AExpectedMachineFingerprint: string): Boolean;
+begin
+  Result := VerifyInternal(ALicenseJson, AInfo, AError, APublicKeyPEM,
+    AExpectedMachineFingerprint);
+end;
+{$ENDIF}
+
+class function TDeepSyncOfflineLicense.VerifyInternal(const ALicenseJson: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string;
+  const APublicKeyPEM, AExpectedMachineFingerprint: string): Boolean;
 var
   LObject: TJSONObject;
   LVerifier: TRSAVerifier;
@@ -451,7 +476,7 @@ var
   LAppID, LEditionText, LMachine, LSite, LIssuedText, LExpiresText, LSignature: string;
   LFeatures: TArray<string>;
   LMaxDevices: Integer;
-  LCanonical, LPublicKey: string;
+  LCanonical, LPublicKey, LExpectedMachine: string;
   LEditionValue: TDeepSyncEdition;
   LIssuedAt, LExpiresAt, LNow: TDateTime;
   I: Integer;
@@ -556,31 +581,26 @@ begin
       Exit;
     end;
 
-    if LMachine <> '' then
+    if not IsHexFingerprint(LMachine) then
     begin
-      if not IsHexFingerprint(LMachine) then
+      AError := 'License requires a valid machine_fingerprint';
+      Exit;
+    end;
+    try
+      LExpectedMachine := AExpectedMachineFingerprint;
+      if LExpectedMachine = '' then
+        LExpectedMachine := TMachineIdentityProvider.Fingerprint;
+      if not SameText(LMachine, LExpectedMachine) then
       begin
-        AError := 'License machine_fingerprint is invalid';
+        AError := 'License machine fingerprint does not match';
         Exit;
       end;
-      try
-        if not SameText(LMachine, TMachineIdentityProvider.Fingerprint) then
-        begin
-          AError := 'License machine fingerprint does not match';
-          Exit;
-        end;
-      except
-        on E: Exception do
-        begin
-          AError := 'Machine identity is unavailable: ' + E.Message;
-          Exit;
-        end;
+    except
+      on E: Exception do
+      begin
+        AError := 'Machine identity is unavailable: ' + E.Message;
+        Exit;
       end;
-    end
-    else if LSite = '' then
-    begin
-      AError := 'License requires machine_fingerprint or site_id';
-      Exit;
     end;
     if Length(LSite) > 128 then
     begin

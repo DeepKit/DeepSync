@@ -186,6 +186,16 @@ type
     [Test]
     procedure Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
     [Test]
+    procedure Test_PrivateHostPolicy_UsesParsedAddressRanges;
+    [Test]
+    procedure Test_PrivateHostPolicy_RejectsNonIpv6Brackets;
+    [Test]
+    procedure Test_DiscoveryEndpointPolicy_RejectsPathQueryAndFragment;
+    [Test]
+    procedure Test_AirGappedOptions_TempWriteFailurePreservesConfig;
+    [Test]
+    procedure Test_AirGappedOptions_ReplaceFailurePreservesConfig;
+    [Test]
     procedure Test_SentryWithDSN_DisabledInAirGappedMode;
   end;
 
@@ -1500,7 +1510,7 @@ var
   Api: TSyncthingAPI;
   Xml: string;
 begin
-  SetConfig('Network.DiscoveryServer', 'https://192.168.1.10:8443/?id=SERVER_ID');
+  SetConfig('Network.DiscoveryServer', 'https://192.168.1.10:8443');
   SetConfig('Network.RelayServer',
     'relay://10.0.0.10:22067/?id=' + StringOfChar('A', 56));
   WriteConfig('<configuration/>');
@@ -1518,7 +1528,7 @@ begin
     Assert.IsTrue(Xml.Contains('<urAccepted>-1</urAccepted>'));
     Assert.IsTrue(Xml.Contains('<autoUpgradeIntervalH>0</autoUpgradeIntervalH>'));
     Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>true</localAnnounceEnabled>'));
-    Assert.IsTrue(Xml.Contains('<globalAnnounceServer>https://192.168.1.10:8443/?id=SERVER_ID</globalAnnounceServer>'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceServer>https://192.168.1.10:8443</globalAnnounceServer>'));
     Assert.IsTrue(Xml.Contains('<listenAddress>tcp://0.0.0.0:22000</listenAddress>'));
     Assert.IsTrue(Xml.Contains('<listenAddress>relay://10.0.0.10:22067/?id=' +
       StringOfChar('A', 56) + '</listenAddress>'));
@@ -1578,11 +1588,11 @@ end;
 procedure TTestAirGap.Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
 begin
   Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer(''));
-  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://10.0.0.8:8443/?id=ID'));
-  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://localhost:8080/?id=ID'));
-  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://[fd00::1]:8080/?id=ID'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://10.0.0.8:8443'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://localhost:8080'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://[fd00::1]:8080'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://discovery.example.com'));
-  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://stdiscosrv.local/?id=ID'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://stdiscosrv.local'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://8.8.8.8:8080'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('ftp://10.0.0.8/discovery'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://10.0.0.8,http://10.0.0.9'));
@@ -1610,6 +1620,118 @@ begin
   Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('https://10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
   Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
     'relay://user:pass@10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
+end;
+
+procedure TTestAirGap.Test_PrivateHostPolicy_UsesParsedAddressRanges;
+begin
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('10.0.0.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('172.16.0.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('172.31.255.255'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('192.168.1.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('169.254.1.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('127.0.0.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('::1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('[::1]'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('fc00::1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('fd00::1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('fe80::1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('febf::1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('::ffff:10.0.0.1'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('::ffff:127.0.0.1'));
+
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('8.8.8.8'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('172.15.0.1'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('172.32.0.1'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('127.0.0.2'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('169.253.0.1'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('2001:4860:4860::8888'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('fec0::1'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('::'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('::ffff:8.8.8.8'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('fd00::gg'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('fc'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('fe80not-an-address'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('fe80::1%12'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('service.localhost'));
+end;
+
+procedure TTestAirGap.Test_PrivateHostPolicy_RejectsNonIpv6Brackets;
+begin
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('[10.0.0.1]'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('[127.0.0.1]'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateHost('[localhost]'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('[::1]'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateHost('[fd00::1]'));
+end;
+
+procedure TTestAirGap.Test_DiscoveryEndpointPolicy_RejectsPathQueryAndFragment;
+begin
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/discovery'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443?id=ID'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/?id=ID'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443?'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443#fragment'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443#'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://user:pass@10.0.0.8:8443'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://@10.0.0.8:8443'));
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_TempWriteFailurePreservesConfig;
+const
+  OriginalXml = '<configuration><options><listenAddress>tcp://10.0.0.5:22000</listenAddress></options></configuration>';
+var
+  Api: TSyncthingAPI;
+  FileName, TempPath: string;
+begin
+  FileName := TPath.Combine(FTempDir, 'config.xml');
+  TempPath := FileName + '.tmp';
+  WriteConfig(OriginalXml);
+  TDirectory.CreateDirectory(TempPath);
+  SetConfig('Network.DiscoveryServer', 'https://10.0.0.8:8443');
+  SetConfig('Network.RelayServer', '');
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsFalse(Api.EnsureAirGappedOptions,
+      'A failed temporary-file write must fail closed');
+    Assert.AreEqual(OriginalXml, TFile.ReadAllText(FileName),
+      'A failed configuration write must preserve the original bytes');
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_ReplaceFailurePreservesConfig;
+const
+  OriginalXml = '<configuration><options><listenAddress>tcp://10.0.0.5:22000</listenAddress></options></configuration>';
+var
+  Api: TSyncthingAPI;
+  FileName: string;
+  Lock: TFileStream;
+begin
+  FileName := TPath.Combine(FTempDir, 'config.xml');
+  WriteConfig(OriginalXml);
+  SetConfig('Network.DiscoveryServer', 'https://10.0.0.8:8443');
+  SetConfig('Network.RelayServer', '');
+  Lock := TFileStream.Create(FileName, fmOpenRead, fmShareDenyWrite);
+  try
+    Api := TSyncthingAPI.Create;
+    try
+      Api.ConfigPath := FTempDir;
+      Assert.IsFalse(Api.EnsureAirGappedOptions,
+        'A failed atomic replacement must fail closed');
+    finally
+      Api.Free;
+    end;
+  finally
+    Lock.Free;
+  end;
+  Assert.AreEqual(OriginalXml, TFile.ReadAllText(FileName),
+    'A failed atomic replacement must preserve the original bytes');
+  Assert.IsFalse(TFile.Exists(FileName + '.tmp'),
+    'A failed atomic replacement must clean up its temporary file');
 end;
 
 procedure TTestAirGap.Test_SentryWithDSN_DisabledInAirGappedMode;

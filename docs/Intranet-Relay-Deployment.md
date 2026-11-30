@@ -33,12 +33,11 @@ Air-Gapped 模式下，Syncthing 不得访问任何公网：全局公告、公�
 
 ### 2.1 准备设备证书与发现 ID
 
-发现服务器以设备证书识别。用 Syncthing 生成证书后，取其设备 ID 作为发现服务器 ID；下文用占位符 `<YOUR_DISCOVERY_SERVER_ID>` 表示，**切勿把真实设备 ID 或任何密钥提交到仓库**。
+发现服务器以设备证书识别。客户端当前严格 URL 契约不携带 query，因此不要把 Device ID 拼接到发现服务器 URL；设备证书与私钥仍仅存于服务端主机。
 
 ```
-# 设备证书由 Syncthing 自身生成，路径因平台而异；以下为示意
+# 发现服务器设备证书由 Syncthing 自身生成，路径因平台而异；以下为示意
 syncthing --generate=<config_dir>
-# 发现服务器 ID = 该证书的 Device ID（即 <YOUR_DISCOVERY_SERVER_ID>）
 ```
 
 ### 2.2 启动发现服务器（stdiscosrv）
@@ -68,14 +67,15 @@ strelaysrv -listen=":22067" -status-srv=":22070" -pools="" -global-rate=0
 
 | 设置窗体字段 | DB1 配置键 | 对应 Syncthing `<options>` | 填写内容 |
 |---|---|---|---|
-| 私有发现服务器 | `Network.DiscoveryServer` | `globalAnnounceServer` | `https://192.168.x.x:8443/?id=<YOUR_DISCOVERY_SERVER_ID>`；留空 = 无公网发现 |
+| 私有发现服务器 | `Network.DiscoveryServer` | `globalAnnounceServer` | `https://192.168.x.x:8443`；只允许 scheme/host/port 与可选的根路径 `/`，不得带路径参数、query 或 fragment；留空 = 无公网发现 |
 | 私有中继地址 | `Network.RelayServer` | `listenAddress`（另加默认 TCP 监听） | `relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>`；留空 = 不启用 relay 支持 |
 | Air-Gapped 模式 | `Network.AirGappedMode` | 触发 `EnsureAirGappedOptions` | `true` = 强制写入 §1 六项选项，仅放行上面两个显式地址 |
 
 - 三个键均为 `DeepSyncConfig.db`（DB1）中的 `Network.*` 键，读写见 `src/core/uAppConfig.pas`（`TAirGapConfig`）与 `src/core/uDatabaseConfig.pas`；实际写入 `<options>` 见 `src/core/uSyncthingAPI.pas` 的 `EnsureAirGappedOptions`。
 - `globalAnnounceEnabled=false`、`localAnnounceEnabled=true` 始终强制；`relaysEnabled` 按上表条件设置。发现/中继只允许指向内网地址，任何公网地址均视为配置错误。
 - `<RELAY_DEVICE_ID>` 是 strelaysrv 服务证书对应的 56 位 Syncthing Device ID（可带分组连字符），不是客户端 Device ID，也不是 TCP 同步端口。错误或缺失 `id` 时配置 fail-closed。
-- 为杜绝校验阶段自身触发 DNS 外联，端点只接受 RFC1918、回环、链路本地、IPv6 ULA 字面量与 `localhost`；任意主机名/FQDN 均拒绝。设置窗体保存前与 Syncthing 启动写盘前双重 fail-closed。
+- 为杜绝校验阶段自身触发 DNS 外联，端点只接受 RFC1918、`127.0.0.1`/`::1` 回环、链路本地、IPv6 ULA 与 IPv4-mapped IPv6 的私网/回环字面量，以及 `localhost`；任意主机名/FQDN、公网 IP、畸形 IP 与带 zone ID 的 IPv6 均拒绝。设置窗体保存前与 Syncthing 启动写盘前双重 fail-closed。
+- 私有发现 URL 仅允许 `http`/`https` 的 scheme、私网 host 与端口；路径只能是空或 `/`，query 与 fragment 必须为空。私有中继沿用独立的 `relay://host:port/?id=<56 位 Device ID>` 契约。
 - **修改后必须重启 Syncthing 才会生效**：设置落盘仅更新配置，Syncthing 在启动时读取 `<options>`。
 
 ## 4. 安装/卸载 Agent Windows 服务

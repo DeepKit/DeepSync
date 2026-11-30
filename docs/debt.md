@@ -146,6 +146,12 @@ dproj 搜索路径改序 hunk 已验证并暂存（`git diff --cached` 仅 1 hun
   `0804:{CLSID}{CLSID}`）会静默漏项，同键 .NET/reg query 可见全部值——读该键必须走
   WinAPI 直接枚举（`uImeGuard.pas` 已是此写法）。
 
+## 2026-11-30 M2 安全返工范围外残余：离线许可导入回滚
+
+`TDeepSyncUnlock.ImportOfflineLicenseFile` 先通过 `TDeepSyncOfflineLicense.ImportFile` 封存新许可证，再激活 Air-Gap 策略；若后续策略落盘失败，当前 `RestoreStoredLicense` 读到的是刚封存的新许可证，而不是导入前的旧许可证，且 `FOfflineLicenseValid` 被直接置为 `False`。该问题不属于本轮审查指定的“地址解析 / endpoint 规范 / 原子配置写入 / 许可绑定”四项安全契约范围，未混入本次返工。
+
+后续独立 WP 应在导入前快照旧许可证密文与内存授权状态，在激活失败时恢复旧值并补失败注入回归；实现定位见 `src/core/uDeepSyncUnlock.pas` 的 `ImportOfflineLicenseFile` / `RestoreStoredLicense`。
+
 ## 2026-11-27 待决冲突队列：决策通道已接线（WO-002 R4 → WO-20261128-DeepSync-V2-GA-M2.5 关闭）
 
 `TTaskManager.FPendingConflicts` 的 1000 条硬上限（超限淘汰最旧并记 Warning，见

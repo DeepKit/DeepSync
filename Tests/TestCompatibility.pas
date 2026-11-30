@@ -224,6 +224,8 @@ type
     [Test]
     procedure Test_MachineMismatchFailsClosed;
     [Test]
+    procedure Test_SiteOnlyLicenseFailsClosed;
+    [Test]
     procedure Test_FutureIssuedAtFailsClosed;
     [Test]
     procedure Test_WrongAppIDFailsClosed;
@@ -237,6 +239,8 @@ type
     procedure Test_ExpiredLicenseFailsClosed;
     [Test]
     procedure Test_TestSignedLicenseRejectedByProductionKey;
+    [Test]
+    procedure Test_PublicKeyOverrideCannotBypassMachineBinding;
     [Test]
     procedure Test_Trial14DayWindowAndRollback;
     [Test]
@@ -285,15 +289,18 @@ const
     'AwIDAQAB' + sLineBreak +
     '-----END PUBLIC KEY-----';
 
-  LicenseEnterpriseValid = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"kTCbAOwxfo6/f+ZhmD/tDKHzJ7XGRgf3yyUg+bFSW+B8p7hA0RloLLJhcHjU3Lpfr+Ht9tF7uMbSx3GSA+qGw8lNeBmyUXL1UmFVUwBHFvAewf0GGxWYZb1tYUW24QGj0hen6FLDcZxQaHYQtY88L/42IRVW86kd0wfQKaoP2edoxSDetpIyQN8RmDVSjOs93lR/E9YumlVVKoR3GzsmT4PkQ6NSlKYgzfXK0dZYS3dm0P4iZc8sWkm2aELgHEY6QnlTUzLeRDxouAn1o//l8KA9dpIQkk5PaBcSMwNt6jCjCi+XXa+LDPhI+WpbRJSBqQtv4K0nvp3oG1B4gSPXYg=="}';
-  LicenseProValid = '{"app_id":"deepsync","edition":"pro","max_devices":10,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","unlimited_sync"],"signature":"KHC/6o6u4QTXeuWRHwcRO/8BJtApGSswDfwr9jmvEOTRmbCZzSHsyt5wLte2xPqOSiCm/52LfCwdfH7uzLF93KoFeqNBaZ2J58TOK65tHm44tPJfvnKDJnSq74s1s09rAe24qR6B7lbeAgrUsfZRhR388J9/RTFpG1vaSPOjQrNooMGskrbqopp41dJOfLCKhQiD1OhGsZ/WxFErGHaJP0HX12Jrqj/HzHqRA3g9JpByUo1h1rRy+n8iKJ8hFmaD4RXkB672gHAh3hoheS39U8Nz24Zj1g4aLJrKbATCkwvEUdvKhOK22ftXibFt4TGqOfW9Kd5aWJzVHHdnWnsL1g=="}';
+  LicenseTestMachineFingerprint =
+    '1111111111111111111111111111111111111111111111111111111111111111';
+  LicenseSiteOnly = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"kTCbAOwxfo6/f+ZhmD/tDKHzJ7XGRgf3yyUg+bFSW+B8p7hA0RloLLJhcHjU3Lpfr+Ht9tF7uMbSx3GSA+qGw8lNeBmyUXL1UmFVUwBHFvAewf0GGxWYZb1tYUW24QGj0hen6FLDcZxQaHYQtY88L/42IRVW86kd0wfQKaoP2edoxSDetpIyQN8RmDVSjOs93lR/E9YumlVVKoR3GzsmT4PkQ6NSlKYgzfXK0dZYS3dm0P4iZc8sWkm2aELgHEY6QnlTUzLeRDxouAn1o//l8KA9dpIQkk5PaBcSMwNt6jCjCi+XXa+LDPhI+WpbRJSBqQtv4K0nvp3oG1B4gSPXYg=="}';
+  LicenseEnterpriseValid = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"Mtbphhlkr+jM/eUTSfKRrlfHY03wL05MQR7kfykh6Pl/d0TfZXfuXqSwXj0zsU3OuudEwR8YwlgdUsU3MocC0mOr5kIV2JUpHRPErQMFhQcLmQfX2UTw/46mAxlAu906YpbY9RwPYC09aDPRWcC5vd2PtK0JwuEfsrbsD/+n6o8sD6DSx+I+AMlDZarf0MBKNwruJLeYiSv8o2uQ/RyYdoVO84vVvWXXuOl+q3+Wj+jpAeWnugAiKO3OwY5IUD0P2kka88dG5T51UiaaiMU7s8cKikJ2GlXcfZYD+x/ocvVnsUiTY+SYF2GdoO9OaWpxf0HTxnd73rW5IEewaZFEWw=="}';
+  LicenseProValid = '{"app_id":"deepsync","edition":"pro","max_devices":10,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","unlimited_sync"],"signature":"jHj1mUJm0t0+0wC3uQ6eOzyCVNxVutd4VweJOiEgApdh6DDtHt6bKW4MPdM7lG6bl5Hf3wOCPxaswMlxJ7Urmyh0p3B2hbmqjIm7L34/CvQaUo5XfRhJuZ8AMMYHjlSyPdDC90FcaJMjjUi8UhZvLTWfbn9mQs509HY8UXkgcgcJN5qwNrnm0Tfwp7SvMT7uD5rfXroS0YdTwCSb4FI4I1Zr3qRh1nGQIRIkhcbLG8DESu/aDuKhlETeqvGOKihQFvI47P06N2UnYA8UgGj6J9PVVYlKKZt5bMg9zNliaIwYZClFzzDmNdHT4K6hddcj/CuZVrrLyN4OhW44gbFsDA=="}';
   LicenseWrongMachine = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","site_id":"","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"DDh15kVLQ66qcsEDpjMIolfjUtwtVLC4HaVY2pNMMhd7oY0sSVyYOub2Q5ddVnMKoJT0yi/6vXhzciYqRV7K2R+BVXV1WeLcY7TWHIha1UMPzPzlpzNyouAaISIOLjeGeLTBXAF+jLHfLHo0FuM41ULKCczhZAjTZvSGLdAESqnQ+OmHJ1qVRfnB9nUKUaYUzTJ+6KOUhznSru6/Z8L+cVTcJkbaNkDkEWBNkgnBPSYCdNwIR0YaWKx1dP2A4c1pBN8maWACq//owz3zZiswrZIVP5Bb1PxIKFRJJoU4tCO2V80S58SxhRPm9NkqcPFrITYeZOvCkklODfZeMT07pw=="}';
-  LicenseFutureIssued = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2999-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"SrKZ7g0mZqfr3BjA8RQhjxtdhm3sgYm36Q8aceW1OQj331q7Xv09ka8luVU71Qxrlb1jZ2vPdTa4hgtxftJlMN5c1u1Fp2Ih/vwnUGe1QMokMp9JSqK5f1mAwdropa0bZjDKwoWygteiJZRp6O4Rdpdp1Odo+THK0UGRLU8J0ojzHA6IAHm+X21X4VNeczydFdPL5NxWJNMHLY4T6WKVPeMo171/wvyHwObtLerwb+TzApP0Gca4qkGO4FmEiCPRLCHwU27kenvWmKxmkFa2tLohKEktfgiSgP8tjKll9PHQeFpOaXPucKrzZB+zEZbeR6nKYQ2Sf+ZoXE0EJDxSeA=="}';
-  LicenseWrongApp = '{"app_id":"other-app","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"UZHD4uJDVTWDwSq/fKxzqSgHy6Tu7/KKOxPrrCsGKCAK0TDG0xdgNJeF/ouFFZmC5RspHp8AcyNEs9/13VVsBdBz1HL4FTfIJaZwreBNcVA0IHhQ5r1auXgDancx5P2TIhcLtnSJsn9PvIaCftOejkqxy4sjGsZrwFglVxMEzpbrU7F78B7I8R2nYlUmRJTmR3QRevrUQ4dEbY4jORwxU1TGA/6DgrS2Eg7Ej/y/uMM3uGVuCnvAj8vkMh5FlzG+OTyIcc766MsTqjewTuJlByanmrul0RqhA2kW4wcYX7X0uLQIUkU+DiN7NRUDcYxppHB98PFpK0ZM2J35rh0yBA=="}';
+  LicenseFutureIssued = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2999-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"2D3f2XM4EtG9CLTQn95Bhkba3shVunI3FOdcclK+G+j4LkcdQyed8lPOIkxXTinkxD/UyyHBKsGRM2K6Y6X2SCMOcpzqoMOBWIejyiA1qe3QqLRn9Zs2mFihbRNX/TIrP/bRUMqCx0DiV/skdaemobVA2se4ehGKXglz3Ai6hmvuZ1PPDUR1JH20yH+6gGuzbPRalMMx7/V6OZYAey1Skcx9KynrxQpDYMFZB0CXqRbuk7oDE2sNs/83m5zU/5iT1X9vRyGd04HGWKg9JeXmFFYO0tuNOr5f18u/jeP7NHUH32b3wrIf5n47VqT5HFQoW5DsrW/7+3LtPAACDAyqfQ=="}';
+  LicenseWrongApp = '{"app_id":"other-app","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"JqPlbnQMQ59emCIJF1dGnibbA7UqOzoczBoApinIwKPTrHfjerwloX2ZoSwMPy4iHlLsPD+L9p0hqSAdl48UvHkGE64hqXVAEp8DlnSyIgAMte2rxWA+x0qD5Pb8kU2SjUL6An93dnKK/mKhERrsK46Od0eO9hrwox4Nl589DZ3N8EdjQNS51fWXVauazcFq4sub88MU4eV64KMm0cTvtjMY1i7RN7iA83r+/6nqNLlO0YRDP7TXiOEqsdcYOcLagIkw76VS9xdsiGU3mmbl5mDNBHd74mNmqf3A/BptpOJw+oVEo/tQiUrbRC3VDNReYi82Kb+Wy2xT9oSr/BKvbw=="}';
   LicenseMissingBinding = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"yVxe6qvbTcx5ucBhDJ0gYGTOPOYXaRw/EVj+jIZ4em95yNHH85KgTLB0ufPfPMTFnbaI/7ZsxaC7u8xWrAZSxou+RUmrSDZUEKQdBOqnRaNFFb06BKBMPodauDVPlSo6bTEY24BaywcWyx2R7oC1MNe5WrDCO72CoMaHFpoSXJT2e86pwzwsTfIirqw4b4ij3S/CjU4iPnU1hFtMg4GMfGR+ccwBwfFbTi/giV+U7vRAb3QfkCECwAUFY7BX90qlSluaodW4I4bMDsSgr7pbfiEUZF0qPeyVFTZG4FW5O2E7Y/nwZ10lIDfHIwXqgYtspCAD+II22sHfSOZBXR4vsw=="}';
-  LicenseUnknownFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync","unknown_feature"],"signature":"hrisul6YrD2iWx2IbnOKtKij+WPJZIdvCTpwBGLz2kR+mleiv+61QSOYQBfZFq361metvGB2d73LnZ0yDvGTAOAndegjEfpMJswsX56qNu54bPFMlZf9u9ZxhJUXl4AeYCV3jQ1EAjZ1gLEudkONLWGPqlmL5tDmWQxnVPiR3/7qj8TfpKS70aSKw+bra4IrHCP68dRd5+MSTNOstI2LmzMvadgRICPlv2WIcbxeJDfkwAcZKmO6gM6y0rm+Q5ZeRPTH/y+QavUakcOPAYt4emRQ6wWJJMoahtLj9kfA1tt6tb5OocgVfvWnbn/5IOYr2kmCaF995MSFu3djMfnlWA=="}';
-  LicenseMissingFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","private_discovery","unlimited_sync"],"signature":"ZLNtavk6lEuVqx1uLkDknEHWLiwejYlm8itxnAX87FvhitHiGbi76Upikb/c9yjUCB0wZPFtPPfFHBJ0zzeZ+B/K5PJRN5W1b76dGY9ezmM6weX09XEH27ADz40IPRLzf1JQc4ORGyDz+I4nB+tM/PLt7ahoNs/wGUHWoj5UuoXPso7K93aEZZ+2xhwr2i3AKB6nsAYP2pSrTVheiK5uTu7T21wqxOfzftM3yT8+JGERu8quG5wTZ0gbjqlkTP92d1tHgkEfNPZKkLlLpUCFyGl5Qn3NMfmPmNqpfQhXxiZ0WSXcTNj3e3QVbGkcbDEdJQd4Jl+sHIfT2dPapOnO7g=="}';
-  LicenseExpired = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2020-01-01T00:00:00.000Z","expires_at":"2021-01-01T00:00:00.000Z","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"Av5REKgLDFW5EwdTT951CoBs5LvZDNOpgHc4IAFNye9vKQoXac19vOSXqreBJQyL2ax0RgB1YFq6vqMdy7M1LXQvgEVssgGTuDWp8by3ShYLEX5kIHJHJq6zF1J/GmjMOsvCpPcqaB7iEFHwkB1kJDY+VaEzPWurBkT0nPadEyjyLlG21QAeWCrNjHqEB58Lvj49LgVci+p/Jl+KGzLSpqeGHvUWO26AQfUBp+703ZKcsJWCPk/Uxt2pcNFPDl7Q27ofeEknl3pe+WqaGsxJOxgfQHLWYgeLfNB8mJZVmJdYlT/AODx4ee1rfqRKxepww0xzmw9PLinuo01uaP54vQ=="}';
+  LicenseUnknownFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync","unknown_feature"],"signature":"D35ev+IFr4azERZSVq1kmrOZJ1m10v9wkjH4by+O1EbusFMEtQHC5K1+2dHIx7yL4gEa4J0WpkWC6LsY4T1GqD+VdyqTdklx7PAiBk5KEztqkHJCbOxbW0HNwvWp6h01oUXTCMm14BdzSN9L+3+RCYC1fc3IZ12Udkj5ae4mv3f22umHLONPwEv3Bf5hBlJHtc5GMZx0DAJ4xPdrRrKw2toaDjZqJqYoo7uV/I2DOS5FuvFK6jm3xWo/c6GfoDOxhjg8WL0jAdXn9RKHk44b0dbIE0zdyTSmt0Q0eg4+n+UAVVZjRjc9WNT1RMxhsW42VcHkeyEZRybZO+COwDF2IA=="}';
+  LicenseMissingFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","private_discovery","unlimited_sync"],"signature":"hi7Av0nCJEsfR2TGKK1/gk95110jvP4rSe62/HvF1zAY2FhMsqBSxdxDVr2dgWMk6G46WRwSk0eohASJZJyOUfrX8dCi33fdt05D1I4jG4WLoy2iL3JMurTt3K0KTt6pUxOwQReZ6FJ4EezikDp2BYT9s4Ggc0W+ZfvkkyWnkJCv7yDX3tB6kcFPYE3N8zbsoMCyPJ+8kbuX7eBE4SFUi5OKfZfaIZFO/0x4FOsEZz/n0s6oZ4D7le+ty5kLDaEe2nH27l2gKn2RfwQxfp+qccNTrdyiquNKX4bMvIvKXolK+bPfHlOSBUYn2YLlFpX7XG1HstHNW/nSWxTZdSLywQ=="}';
+  LicenseExpired = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","site_id":"TEST-SITE-001","issued_at":"2020-01-01T00:00:00.000Z","expires_at":"2021-01-01T00:00:00.000Z","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"IflSX6xcurRbSg+6JzuF5TQ7CANUkLNEF//5NVeRMQ8RUDh+1uSgdDKCRCWIT6fnzhSVO5KleWZjW1sVb31qemev3yeoI1RmVh8S43fAuraph2/RAqSBU8XbX7V/d0l3vf/G43GOPxAS9F9KYiNinyQgx2ecY7zOG94NmCAnXCJOug04ZG0QcRD6dP8Zy8r2IHsW3oT+TbIBWJGBTmuTbV1BdiuJkNkUnniiEp0iaehD0UMS1b53KclVxRwQnpKx6EG2UfVsWRCQ199S4wpXtb9C7ntBV0/CeeWRLcO1cmFj9o0nkwNMVq4nwNyd0RyOl+Q1TncIsqD0hCB0spo+mQ=="}';
 
 procedure InitQRTestGF;
 var
@@ -629,8 +636,8 @@ end;
 function TTestOfflineLicense.VerifyFixture(const ALicense: string;
   out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
 begin
-  Result := TDeepSyncOfflineLicense.Verify(ALicense, AInfo, AError,
-    LicenseTestPublicKeyPEM);
+  Result := TDeepSyncOfflineLicense.VerifyForTest(ALicense, AInfo, AError,
+    LicenseTestPublicKeyPEM, LicenseTestMachineFingerprint);
 end;
 
 procedure TTestOfflineLicense.Test_ProductionPublicKeyIsReadOnlySPKI;
@@ -688,6 +695,16 @@ begin
   Assert.IsTrue(Pos('machine fingerprint', LError) > 0);
 end;
 
+procedure TTestOfflineLicense.Test_SiteOnlyLicenseFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseSiteOnly, LInfo, LError));
+  Assert.IsTrue(Pos('machine_fingerprint', LError) > 0,
+    'site-only license rejection must identify the missing binding');
+end;
+
 procedure TTestOfflineLicense.Test_FutureIssuedAtFailsClosed;
 var
   LInfo: TDeepSyncLicenseInfo;
@@ -712,7 +729,7 @@ var
   LError: string;
 begin
   Assert.IsFalse(VerifyFixture(LicenseMissingBinding, LInfo, LError));
-  Assert.IsTrue(Pos('machine_fingerprint or site_id', LError) > 0);
+  Assert.IsTrue(Pos('machine_fingerprint', LError) > 0);
 end;
 
 procedure TTestOfflineLicense.Test_UnknownFeatureFailsClosed;
@@ -750,6 +767,17 @@ begin
   Assert.IsFalse(TDeepSyncOfflineLicense.Verify(LicenseEnterpriseValid,
     LInfo, LError));
   Assert.IsTrue(Pos('signature', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_PublicKeyOverrideCannotBypassMachineBinding;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(TDeepSyncOfflineLicense.Verify(LicenseEnterpriseValid,
+    LInfo, LError, LicenseTestPublicKeyPEM));
+  Assert.IsTrue(Pos('machine fingerprint', LError) > 0,
+    'Public-key injection must not inject or bypass the expected machine');
 end;
 
 procedure TTestOfflineLicense.Test_Trial14DayWindowAndRollback;
@@ -874,11 +902,13 @@ begin
   SetLength(LFeatures, 2);
   LFeatures[0] := 's3_sync';
   LFeatures[1] := 'airgap';
-  LPayload := TDeepSyncOfflineLicense.BuildPayload('deepsync', 'pro', 10, '',
-    'TEST-SITE-001', '2026-01-01T00:00:00.000Z', '', LFeatures);
+  LPayload := TDeepSyncOfflineLicense.BuildPayload('deepsync', 'pro', 10,
+    LicenseTestMachineFingerprint, 'TEST-SITE-001',
+    '2026-01-01T00:00:00.000Z', '', LFeatures);
   Assert.AreEqual<string>(
     '{"app_id":"deepsync","edition":"pro","max_devices":10,' +
-    '"machine_fingerprint":"","site_id":"TEST-SITE-001",' +
+    '"machine_fingerprint":"1111111111111111111111111111111111111111111111111111111111111111",' +
+    '"site_id":"TEST-SITE-001",' +
     '"issued_at":"2026-01-01T00:00:00.000Z","expires_at":"",' +
     '"features":["s3_sync","airgap"]}', LPayload);
 end;

@@ -5,8 +5,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.JSON, System.Net.HttpClient,
   System.Net.URLClient, System.Generics.Collections, System.SyncObjs,
-  Xml.XMLIntf, Xml.XMLDom, Xml.OmniXmlDom,
-  uSyncthingModels, uAsyncLifetime;
+  Xml.XMLIntf, Xml.XMLDom, Xml.OmniXmlDom, Winapi.Winsock2,
+  uSyncthingModels, uAsyncLifetime, uAtomicWrite;
 
 type
   TSyncthingAPIError = class(Exception);
@@ -161,6 +161,10 @@ implementation
 uses
   System.IOUtils, System.NetEncoding, System.Variants, Xml.XMLDoc,
   DeepBase.Config, DeepBase.i18n, uNetworkResilience, uStoragePaths;
+
+function InetPtonW(Family: Integer; AddressString: PWideChar;
+  AddressBuffer: Pointer): Integer; stdcall;
+  external 'ws2_32.dll';
 
 const
   EVENT_POLL_INTERVAL_MS = 250;
@@ -846,19 +850,14 @@ begin
 end;
 
 function TSyncthingAPI.SaveConfigXml(const ADoc: IXMLDocument): Boolean;
-var
-  ConfigDir: string;
 begin
   Result := False;
   if not Assigned(ADoc) then
     Exit(False);
 
   try
-    ConfigDir := TPath.GetDirectoryName(GetConfigFilePath);
-    if ConfigDir <> '' then
-      ForceDirectories(ConfigDir);
-    ADoc.SaveToFile(GetConfigFilePath);
-    Result := True;
+    ADoc.Encoding := 'UTF-8';
+    Result := TAtomicWrite.WriteAllText(GetConfigFilePath, ADoc.XML.Text, TEncoding.UTF8);
   except
     Result := False;
   end;
@@ -900,15 +899,21 @@ class function TSyncthingAPI.IsPrivateEndpoint(const AValue: string;
   const ASchemes: array of string): Boolean;
 var
   Uri: TUri;
-  Scheme: string;
+  Scheme, RawValue: string;
 begin
   Result := False;
-  if Trim(AValue) = '' then
+  RawValue := Trim(AValue);
+  if RawValue = '' then
     Exit(True);
+  if (Pos('?', RawValue) > 0) or (Pos('#', RawValue) > 0) or
+     (Pos('@', RawValue) > 0) then
+    Exit(False);
 
   try
-    Uri := TUri.Create(Trim(AValue));
-    if (Uri.UserName <> '') or (Uri.Password <> '') then
+    Uri := TUri.Create(RawValue);
+    if (Uri.UserName <> '') or (Uri.Password <> '') or
+       ((Uri.Path <> '') and (Uri.Path <> '/')) or
+       (Uri.Query <> '') or (Uri.Fragment <> '') then
       Exit(False);
 
     for Scheme in ASchemes do
@@ -923,68 +928,74 @@ end;
 
 class function TSyncthingAPI.IsPrivateHost(const AHost: string): Boolean;
 var
-  Host, LowerHost, Part: string;
-  Parts: TArray<string>;
-  I, J, Octet: Integer;
+  Host: string;
+  V4: array [0..3] of Byte;
+  V6: array [0..15] of Byte;
+  I: Integer;
+  IsMapped, IsLoopback: Boolean;
 begin
   // DNS 查询本身可能离开内网，因此只接受可离线判定的私网字面量与 localhost。
   Result := False;
   Host := Trim(AHost);
-  while (Length(Host) > 0) and ((Host[1] = '[') or (Host[1] = ']')) do
-    Host := Copy(Host, 2, MaxInt);
-  while (Length(Host) > 0) and (Host[Length(Host)] = ']') do
-    Host := Copy(Host, 1, Length(Host) - 1);
-  if Host = '' then
+  if (Length(Host) >= 2) and (Host[1] = '[') and (Host[Length(Host)] = ']') then
+  begin
+    Host := Copy(Host, 2, Length(Host) - 2);
+    if Pos(':', Host) = 0 then
+      Exit(False);
+  end;
+  if (Host = '') or (Pos('[', Host) > 0) or (Pos(']', Host) > 0) then
     Exit(False);
 
-  LowerHost := LowerCase(Host);
-  if SameText(Host, 'localhost') or
-     ((Length(Host) >= 10) and
-      (LowerCase(Copy(Host, Length(Host) - 9, 10)) = '.localhost')) then
+  if SameText(Host, 'localhost') then
     Exit(True);
 
   if Pos(':', Host) > 0 then
   begin
-    if Pos('%', Host) > 0 then
-      Host := Copy(Host, 1, Pos('%', Host) - 1);
-    LowerHost := LowerCase(Host);
-    if LowerHost = '::1' then
-      Exit(True);
-    if (Copy(LowerHost, 1, 2) = 'fc') or (Copy(LowerHost, 1, 2) = 'fd') then
-      Exit(True);
-    if (Copy(LowerHost, 1, 3) = 'fe8') or (Copy(LowerHost, 1, 3) = 'fe9') or
-       (Copy(LowerHost, 1, 3) = 'fea') or (Copy(LowerHost, 1, 3) = 'feb') then
-      Exit(True);
-    if Copy(LowerHost, 1, 7) = '::ffff:' then
-      Exit(IsPrivateHost(Copy(LowerHost, 8, MaxInt)));
-    Exit(False);
-  end;
+    if (Pos('%', Host) > 0) or
+       (InetPtonW(AF_INET6, PWideChar(Host), @V6) <> 1) then
+      Exit(False);
 
-  Parts := Host.Split(['.']);
-  if Length(Parts) <> 4 then
-    Exit(False);
-  for I := 0 to High(Parts) do
+    IsMapped := True;
+    for I := 0 to 9 do
+      if V6[I] <> 0 then
+        IsMapped := False;
+    if IsMapped and (V6[10] = $FF) and (V6[11] = $FF) then
+    begin
+      V4[0] := V6[12];
+      V4[1] := V6[13];
+      V4[2] := V6[14];
+      V4[3] := V6[15];
+    end
+    else
+    begin
+      IsLoopback := True;
+      for I := 0 to 14 do
+        if V6[I] <> 0 then
+          IsLoopback := False;
+      if IsLoopback and (V6[15] = 1) then
+        Exit(True);
+      if (V6[0] and $FE) = $FC then
+        Exit(True);
+      if (V6[0] = $FE) and ((V6[1] and $C0) = $80) then
+        Exit(True);
+      Exit(False);
+    end;
+  end
+  else
   begin
-    Part := Parts[I];
-    if Part = '' then
-      Exit(False);
-    for J := 1 to Length(Part) do
-      if (Part[J] < '0') or (Part[J] > '9') then
-        Exit(False);
-    if not TryStrToInt(Part, Octet) or (Octet < 0) or (Octet > 255) then
+    if InetPtonW(AF_INET, PWideChar(Host), @V4) <> 1 then
       Exit(False);
   end;
 
-  if Parts[0] = '10' then
+  if V4[0] = 10 then
     Exit(True);
-  if Parts[0] = '127' then
+  if (V4[0] = 127) and (V4[1] = 0) and (V4[2] = 0) and (V4[3] = 1) then
     Exit(True);
-  if (Parts[0] = '169') and (Parts[1] = '254') then
+  if (V4[0] = 169) and (V4[1] = 254) then
     Exit(True);
-  if (Parts[0] = '172') and (StrToInt(Parts[1]) >= 16) and
-     (StrToInt(Parts[1]) <= 31) then
+  if (V4[0] = 172) and (V4[1] >= 16) and (V4[1] <= 31) then
     Exit(True);
-  if (Parts[0] = '192') and (Parts[1] = '168') then
+  if (V4[0] = 192) and (V4[1] = 168) then
     Exit(True);
 end;
 

@@ -7,9 +7,9 @@
 | 用途 | 公钥 | 私钥 | 客户端行为 |
 |---|---|---|---|
 | 生产许可 | `deepsync-license-public.pem` | `deepsync-license-signing-private.pem` | 接受 |
-| 自动化测试 | `deepsync-test-public.pem` | `deepsync-test-signing-private.pem` | 明确拒绝 |
+| 自动化测试 | `deepsync-test-public.pem` | `deepsync-test-signing-private.pem` | 生产构建拒绝；仅 DEBUG 测试入口使用测试公钥与固定测试指纹 |
 
-生产公钥以只读 SPKI 形式内嵌于 `src/core/uDeepSyncUnlock.pas`。测试公钥、测试私钥与静态签名夹具只允许出现在隔离测试环境；生产构建不得引用测试密钥。
+生产公钥以只读 SPKI 形式内嵌于 `src/core/uDeepSyncUnlock.pas`。测试公钥与静态签名夹具仅存在于 `Tests/TestCompatibility.pas`；测试私钥只保存在仓库外的隔离环境，严禁入仓、复制到工作目录或写入日志。生产构建不包含测试指纹注入入口。
 
 公钥指纹（SPKI DER SHA-256）：
 
@@ -38,8 +38,8 @@ aa602754f0e75d7f6a14f17941ad50d3121d06c38fa146909d8727029298af5e
 - `edition` 允许值：`pro`、`enterprise`；公用免费版不签发付费许可证。
 - `features` 允许值：`s3_sync`、`airgap`、`config_transfer`、`service_install`、`audit_export`、`private_discovery`、`unlimited_sync`。
 - 专业版必须包含 `s3_sync`、`airgap`、`config_transfer`，不得包含企业专属功能；企业版必须包含全部七项功能。
-- `machine_fingerprint` 与 `site_id` 至少填写一个；填写 `machine_fingerprint` 时必须与本机指纹匹配。
-`expires_at` 为空字符串表示买断；非空时必须晚于 `issued_at`。
+- `machine_fingerprint` 必填，必须为 64 位十六进制，且与目标机器的 `TMachineIdentityProvider.Fingerprint` 匹配；`site_id` 仅作为签名元数据，不能替代机器绑定。
+- `expires_at` 为空字符串表示买断；非空时必须晚于 `issued_at`。
 客户端验签实现见 `src/core/uDeepSyncUnlock.pas`，载荷契约与负向用例见 `Tests/TestCompatibility.pas`。
 
 ## 3. 签发流程

@@ -56,7 +56,7 @@ REM this repo, so "DeepBase missing" is reported instead of silently compiling a
 REM a stranger's checkout.
 if not exist "%DEEPBASE_ROOT%\Core" set "DEEPBASE_ROOT=%ROOT%\..\DeepBase"
 
-REM Contract check (fail-fast): required dirs + 18 required units + commit baseline.
+REM Contract check (fail-fast): required dirs + required units + commit baseline.
 REM Replaces the old "does Core\ exist" guard, which a stale/partial/wrong-branch
 REM DeepBase could satisfy and then surface as bogus dcc64 errors.
 python -X utf8 "%~dp0scripts\check-deepbase.py" "%DEEPBASE_ROOT%"
