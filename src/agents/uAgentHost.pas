@@ -169,6 +169,8 @@ type
     function BuildDevicePayload: TJSONObject;
     function BuildSyncthingStatusPayload: TJSONObject;
     function BuildEventPollPayload(ASinceSequence: Int64): TJSONObject;
+    function BuildHistoryPayload(ARequestPayload: TJSONObject): TJSONObject;
+    function BuildConflictsPayload: TJSONObject;
     function BuildHeartbeatPayload: TJSONObject;
     procedure WriteSnapshotPayload(AKind: TAgentSnapshotKind; APayload: TJSONObject);
     procedure UpdateSnapshots(AIncludeHeavy: Boolean);
@@ -188,8 +190,6 @@ type
     class function CommandNeedsTaskManagerLock(const AAction: string): Boolean; static;
     function HandleCommand(const ARequestJSON: string): string;
     function BuildInfoPayload: TJSONObject;
-    // 任务管理器实例的唯一持有者是 FShared；宿主只读引用。
-    property TaskManager: TTaskManager read GetTaskManager;
     property SharedWakeEvent: TEvent read GetSharedWakeEvent;
   public
     constructor Create(AWarmupShutdownWaitMs: Cardinal = R3_WARMUP_SHUTDOWN_WAIT_MS);
@@ -200,6 +200,7 @@ type
     // WO-002 R2: single redaction implementation shared by IPC and snapshots.
     class function BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject; static;
     property StopRequested: Boolean read GetStopRequested;
+    property TaskManager: TTaskManager read GetTaskManager;
   end;
 
 implementation
@@ -211,7 +212,9 @@ uses
   System.DateUtils,
   DeepBase.Manager,
   DeepBase.Config,
-  uLogger;
+  uSyncDatabase,
+  uLogger,
+  uDeepSyncUnlock;
 
 { TAgentHostSharedState }
 
@@ -903,6 +906,90 @@ begin
   except
     // 取不到就不上报该字段，UI 侧按"未知"处理，不影响其它信息
   end;
+end;
+
+function TAgentHost.BuildHistoryPayload(ARequestPayload: TJSONObject): TJSONObject;
+var
+  Items: TJSONArray;
+  Entry: TJSONObject;
+  TaskID: Integer;
+  Limit: Integer;
+  History: uSyncDatabase.TSyncHistory;
+begin
+  Result := TJSONObject.Create;
+  Items := TJSONArray.Create;
+  Result.AddPair('items', Items);
+
+  if not Assigned(TaskManager) then
+  begin
+    Result.AddPair('count', TJSONNumber.Create(0));
+    Exit;
+  end;
+
+  TaskID := 0;
+  Limit := 100;
+  if Assigned(ARequestPayload) then
+  begin
+    TaskID := ARequestPayload.GetValue<Integer>('taskId', 0);
+    Limit := ARequestPayload.GetValue<Integer>('limit', 100);
+  end;
+  if Limit < 1 then
+    Limit := 100;
+  if Limit > 500 then
+    Limit := 500;
+
+  for History in TaskManager.GetSyncHistory(TaskID, Limit) do
+  begin
+    Entry := TJSONObject.Create;
+    Entry.AddPair('id', TJSONNumber.Create(History.ID));
+    Entry.AddPair('taskId', TJSONNumber.Create(History.TaskID));
+    Entry.AddPair('syncType', History.SyncType);
+    Entry.AddPair('startTime', DateToISO8601(History.StartTime, True));
+    Entry.AddPair('endTime', DateToISO8601(History.EndTime, True));
+    Entry.AddPair('filesScanned', TJSONNumber.Create(History.FilesScanned));
+    Entry.AddPair('filesCopied', TJSONNumber.Create(History.FilesCopied));
+    Entry.AddPair('filesUpdated', TJSONNumber.Create(History.FilesUpdated));
+    Entry.AddPair('filesDeleted', TJSONNumber.Create(History.FilesDeleted));
+    Entry.AddPair('filesSkipped', TJSONNumber.Create(History.FilesSkipped));
+    Entry.AddPair('bytesTransferred', TJSONNumber.Create(History.BytesTransferred));
+    Entry.AddPair('errorMessage', History.ErrorMessage);
+    Entry.AddPair('status', History.Status);
+    Items.AddElement(Entry);
+  end;
+  Result.AddPair('count', TJSONNumber.Create(Items.Count));
+end;
+
+function TAgentHost.BuildConflictsPayload: TJSONObject;
+var
+  Items: TJSONArray;
+  Entry: TJSONObject;
+  Pending: TPendingTaskConflict;
+begin
+  Result := TJSONObject.Create;
+  Items := TJSONArray.Create;
+  Result.AddPair('items', Items);
+
+  if not Assigned(TaskManager) then
+  begin
+    Result.AddPair('count', TJSONNumber.Create(0));
+    Exit;
+  end;
+
+  for Pending in TaskManager.GetPendingConflicts do
+  begin
+    Entry := TJSONObject.Create;
+    Entry.AddPair('conflictId', Pending.ConflictID);
+    Entry.AddPair('taskId', Pending.TaskID);
+    Entry.AddPair('sourcePath', Pending.Info.SourcePath);
+    Entry.AddPair('targetPath', Pending.Info.TargetPath);
+    Entry.AddPair('sourceSize', TJSONNumber.Create(Pending.Info.SourceSize));
+    Entry.AddPair('targetSize', TJSONNumber.Create(Pending.Info.TargetSize));
+    Entry.AddPair('sourceTime', DateToISO8601(Pending.Info.SourceTime, True));
+    Entry.AddPair('targetTime', DateToISO8601(Pending.Info.TargetTime, True));
+    Entry.AddPair('detectedAt', DateToISO8601(Pending.DetectedAt, True));
+    Items.AddElement(Entry);
+  end;
+  Result.AddPair('count', TJSONNumber.Create(Items.Count));
 end;
 
 function TAgentHost.BuildHeartbeatPayload: TJSONObject;
@@ -1606,6 +1693,59 @@ begin
       end;
     end;
 
+    if SameText(Action, OMNI_IPC_ACTION_HISTORY_LIST) then
+    begin
+      // 只读：Agent 用自己的连接读历史，UI 绝不直连 SyncLocal.db。
+      EnsureTaskManager;
+      Payload := BuildHistoryPayload(RequestPayload);
+      try
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
+    end;
+
+    if SameText(Action, OMNI_IPC_ACTION_CONFLICTS_LIST) then
+    begin
+      EnsureTaskManager;
+      Payload := BuildConflictsPayload;
+      try
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
+    end;
+
+    if SameText(Action, OMNI_IPC_ACTION_CONFLICTS_RESOLVE) then
+    begin
+      EnsureTaskManager;
+      if not Assigned(RequestPayload) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing conflicts.resolve payload'));
+      var ConflictID := Trim(TOmniIPC.GetString(RequestPayload, 'conflictId', ''));
+      var ResolutionOrdinal := RequestPayload.GetValue<Integer>('resolution', -1);
+      if (ConflictID = '') or (Length(ConflictID) > 128) or
+         (ResolutionOrdinal < Ord(Low(TConflictResolution))) or
+         (ResolutionOrdinal > Ord(High(TConflictResolution))) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Invalid conflict decision'));
+      var ApplyToAll := RequestPayload.GetValue<Boolean>('applyToAll', False);
+      var Settled: TPendingTaskConflict;
+      if not TaskManager.ResolvePendingConflict(ConflictID, Settled) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Conflict already resolved'));
+      // 决策一经按稳定 ID 出队即生效；真正的落盘重放由同步引擎决策回路承担。
+      AddEvent('conflict.resolved', Format('Conflict resolved for task %s (decision=%d, applyToAll=%s)',
+        [Settled.TaskID, ResolutionOrdinal, BoolToStr(ApplyToAll, True)]), 0);
+      Payload := TJSONObject.Create;
+      try
+        Payload.AddPair('settled', TJSONBool.Create(True));
+        Payload.AddPair('applyToAll', TJSONBool.Create(ApplyToAll));
+        Payload.AddPair('resolution', TJSONNumber.Create(ResolutionOrdinal));
+        Payload.AddPair('remaining', TJSONNumber.Create(Length(TaskManager.GetPendingConflicts)));
+        Exit(TOmniIPC.BuildResponse(RequestID, True, Payload));
+      finally
+        Payload.Free;
+      end;
+    end;
+
     if SameText(Action, OMNI_IPC_ACTION_TASK_LIST_LOCAL) then
     begin
       EnsureTaskManager;
@@ -1720,6 +1860,10 @@ begin
       EnsureTaskManager;
       if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task payload'));
+      if (CloudTaskData.StorageType = cstS3) and
+         not DeepSyncUnlock.HasFeature(dfS3Sync) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil,
+          'S3 sync requires a Professional or Enterprise license'));
       Task := TaskManager.AddCloudTask(CloudTaskData);
       if not Assigned(Task) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to create cloud task'));
@@ -1744,6 +1888,10 @@ begin
       CloudTaskData := Task.CloudTaskData;
       if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task update payload'));
+      if (CloudTaskData.StorageType = cstS3) and
+         not DeepSyncUnlock.HasFeature(dfS3Sync) then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil,
+          'S3 sync requires a Professional or Enterprise license'));
       if not TaskManager.UpdateCloudTask(TaskID, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Failed to update cloud task'));
       Task := TaskManager.GetTaskByID(TaskID);
@@ -1921,6 +2069,16 @@ begin
       finally
         Payload.Free;
       end;
+    end;
+
+    if SameText(Action, OMNI_IPC_ACTION_NETWORK_APPLY) then
+    begin
+      EnsureTaskManager;
+      if not TaskManager.EnsureSyncthingProcessReady then
+        Exit(TOmniIPC.BuildResponse(RequestID, False, nil,
+          'Failed to apply network policy'));
+      RequestSnapshotRefresh;
+      Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
     end;
 
     if SameText(Action, OMNI_IPC_ACTION_TASK_START_ALL_IN_ORDER) then

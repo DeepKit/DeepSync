@@ -149,7 +149,8 @@ function S3ProviderEndpoint(AProvider: TS3Provider; const ARegion: string): stri
 implementation
 
 uses
-  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults;
+  System.NetConsts, System.StrUtils, System.Math, System.Generics.Defaults,
+  DeepBase.Config, uSyncthingAPI;
 
 const
   AWS_ALGORITHM = 'AWS4-HMAC-SHA256';
@@ -298,7 +299,8 @@ end;
 
 function TS3Client.GetHost(const ABucket: string): string;
 begin
-  if FConfig.UsePathStyle or (ABucket = '') then
+  if FConfig.UsePathStyle or (ABucket = '') or
+     GetConfigBool('Network.AirGappedMode', False) then
     Result := FConfig.Endpoint
   else
     Result := ABucket + '.' + FConfig.Endpoint;
@@ -306,7 +308,7 @@ end;
 
 function TS3Client.GetCanonicalUri(const ABucket, AKey: string): string;
 begin
-  if FConfig.UsePathStyle then
+  if FConfig.UsePathStyle or GetConfigBool('Network.AirGappedMode', False) then
   begin
     if ABucket = '' then
       Result := '/'
@@ -326,19 +328,79 @@ end;
 
 function TS3Client.BuildURL(const ABucket, AKey: string; const AQueryParams: string): string;
 var
-  Protocol, Host, Uri: string;
+  Protocol, Host, UriText: string;
+  EndpointUri, RequestUri: TUri;
+  AirGapped: Boolean;
+  I: Integer;
 begin
   if FConfig.UseSSL then
     Protocol := 'https://'
   else
     Protocol := 'http://';
-    
+
+  AirGapped := GetConfigBool('Network.AirGappedMode', False);
+  FHttpClient.HandleRedirects := not AirGapped;
+  if AirGapped then
+  begin
+    if Trim(FConfig.Endpoint) = '' then
+      raise ECloudStorageException.Create('AIRGAP_ENDPOINT_REQUIRED',
+        'Air-gapped S3 requires an explicit private endpoint');
+    try
+      EndpointUri := TUri.Create(Protocol + Trim(FConfig.Endpoint));
+    except
+      raise ECloudStorageException.Create('AIRGAP_ENDPOINT_INVALID',
+        'Air-gapped S3 endpoint is invalid');
+    end;
+    if (EndpointUri.UserName <> '') or (EndpointUri.Password <> '') or
+       (EndpointUri.Query <> '') or (EndpointUri.Fragment <> '') or
+       ((EndpointUri.Path <> '') and (EndpointUri.Path <> '/')) or
+       not TSyncthingAPI.IsPrivateHost(EndpointUri.Host) then
+      raise ECloudStorageException.Create('AIRGAP_ENDPOINT_FORBIDDEN',
+        'Air-gapped S3 only accepts private network literals or localhost');
+
+    // 桶名为空是 ListBuckets/TestConnection 的合法形态：请求目标只有 endpoint 本身。
+    if ABucket <> '' then
+    begin
+      if (Length(ABucket) < 3) or (Length(ABucket) > 63) or
+         (Pos('..', ABucket) > 0) then
+        raise ECloudStorageException.Create('AIRGAP_BUCKET_FORBIDDEN',
+          'Air-gapped S3 requires a valid path-style bucket name');
+      if not (((ABucket[1] >= 'a') and (ABucket[1] <= 'z')) or
+              ((ABucket[1] >= '0') and (ABucket[1] <= '9'))) or
+         not (((ABucket[Length(ABucket)] >= 'a') and
+               (ABucket[Length(ABucket)] <= 'z')) or
+              ((ABucket[Length(ABucket)] >= '0') and
+               (ABucket[Length(ABucket)] <= '9'))) then
+        raise ECloudStorageException.Create('AIRGAP_BUCKET_FORBIDDEN',
+          'Air-gapped S3 bucket must start and end with a letter or digit');
+      for I := 1 to Length(ABucket) do
+        if not (((ABucket[I] >= 'a') and (ABucket[I] <= 'z')) or
+                ((ABucket[I] >= '0') and (ABucket[I] <= '9')) or
+                (ABucket[I] = '.') or (ABucket[I] = '-')) then
+          raise ECloudStorageException.Create('AIRGAP_BUCKET_FORBIDDEN',
+            'Air-gapped S3 bucket contains forbidden characters');
+    end;
+  end;
+
   Host := GetHost(ABucket);
-  Uri := GetCanonicalUri(ABucket, AKey);
-  
-  Result := Protocol + Host + Uri;
+  UriText := GetCanonicalUri(ABucket, AKey);
+
+  Result := Protocol + Host + UriText;
   if AQueryParams <> '' then
     Result := Result + '?' + AQueryParams;
+
+  if AirGapped then
+  begin
+    try
+      RequestUri := TUri.Create(Result);
+    except
+      raise ECloudStorageException.Create('AIRGAP_ENDPOINT_INVALID',
+        'Air-gapped S3 request URL is invalid');
+    end;
+    if not TSyncthingAPI.IsPrivateHost(RequestUri.Host) then
+      raise ECloudStorageException.Create('AIRGAP_ENDPOINT_FORBIDDEN',
+        'Air-gapped S3 request resolved to a non-private host');
+  end;
 end;
 
 function TS3Client.GetAmzDate: string;

@@ -41,6 +41,36 @@ type
     Level: Integer;
   end;
 
+  { M2.4/M2.5: UI 侧只读 DTO。字段与 uSyncDatabase.TSyncHistory /
+    uTaskManager.TPendingTaskConflict 经 JSON 对齐，UI 不直接依赖数据库单元。 }
+  TOmniHistoryItem = record
+    ID: Integer;
+    TaskID: Integer;
+    SyncType: string;
+    StartTime: TDateTime;
+    EndTime: TDateTime;
+    FilesScanned: Integer;
+    FilesCopied: Integer;
+    FilesUpdated: Integer;
+    FilesDeleted: Integer;
+    FilesSkipped: Integer;
+    BytesTransferred: Int64;
+    ErrorMessage: string;
+    Status: string;
+  end;
+
+  TOmniConflictItem = record
+    ConflictID: string;
+    TaskID: string;
+    SourcePath: string;
+    TargetPath: string;
+    SourceSize: Int64;
+    TargetSize: Int64;
+    SourceTime: TDateTime;
+    TargetTime: TDateTime;
+    DetectedAt: TDateTime;
+  end;
+
   TOmniAgentSupervisor = class
   private
     FLastError: string;
@@ -135,11 +165,25 @@ type
       out AStatus: TOmniAgentSyncthingStatus): Boolean;
     function TryGetSyncthingStatus(out AStatus: TOmniAgentSyncthingStatus): Boolean;
     function TryWarmupSyncthing: Boolean;
+    function TryApplyNetworkPolicy: Boolean;
     function TryStartAllTasksInOrder: Boolean;
     function TryPollAgentEventsIfRunning(ASinceSequence: Int64;
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
     function TryPollAgentEvents(ASinceSequence: Int64;
       out AEvents: TArray<TOmniAgentEvent>): Boolean;
+    function TryGetSyncHistoryIfRunning(ATaskID: Integer; ALimit: Integer;
+      out AItems: TArray<TOmniHistoryItem>): Boolean;
+    function TryGetSyncHistory(ATaskID: Integer; ALimit: Integer;
+      out AItems: TArray<TOmniHistoryItem>): Boolean;
+    function TryGetPendingConflictsIfRunning(
+      out AItems: TArray<TOmniConflictItem>): Boolean;
+    function TryGetPendingConflicts(out AItems: TArray<TOmniConflictItem>): Boolean;
+    function TryResolveConflictIfRunning(const AConflictID: string;
+      AResolution: TConflictResolution; AApplyToAll: Boolean;
+      out ASettled: Boolean): Boolean;
+    function TryResolveConflict(const AConflictID: string;
+      AResolution: TConflictResolution; AApplyToAll: Boolean;
+      out ASettled: Boolean): Boolean;
     function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask): Boolean; overload;
     function TryAddLocalTask(const AData: TLocalTaskData; out ATask: TOmniTask;
       out AVersion: TOmniAgentTaskListVersion): Boolean; overload;
@@ -585,9 +629,15 @@ begin
     Exit;
   end;
 
+  // 所有调用方都直接解引用 payload（GetString/GetValue）；缺 payload 或类型不对
+  // 在这里就判失败，不能返回 True 让上层拿着 nil 继续读。
   PayloadValue := AResponse.GetValue('payload');
-  if Assigned(PayloadValue) and (PayloadValue is TJSONObject) then
-    APayload := TJSONObject(PayloadValue);
+  if not (PayloadValue is TJSONObject) then
+  begin
+    FLastError := 'IPC response is missing a payload object';
+    Exit;
+  end;
+  APayload := TJSONObject(PayloadValue);
 
   FLastError := '';
   Result := True;
@@ -1232,6 +1282,24 @@ begin
   end;
 end;
 
+function TOmniAgentSupervisor.TryApplyNetworkPolicy: Boolean;
+var
+  Payload: TJSONObject;
+begin
+  Result := False;
+  Payload := nil;
+  try
+    if not EnsureAgentRunning then
+      Exit;
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_NETWORK_APPLY, Payload, nil,
+      OMNI_AGENT_WARMUP_TIMEOUT_MS) then
+      Exit;
+    Result := True;
+  finally
+    Payload.Free;
+  end;
+end;
+
 function TOmniAgentSupervisor.TryStartAllTasksInOrder: Boolean;
 var
   Response: TJSONObject;
@@ -1315,6 +1383,149 @@ begin
   if not EnsureAgentRunning then
     Exit(False);
   Result := TryPollAgentEventsIfRunning(ASinceSequence, AEvents);
+end;
+
+function TOmniAgentSupervisor.TryGetSyncHistoryIfRunning(ATaskID, ALimit: Integer;
+  out AItems: TArray<TOmniHistoryItem>): Boolean;
+var
+  RequestPayload: TJSONObject;
+  Payload: TJSONObject;
+  Items: TJSONArray;
+  Item: TJSONObject;
+  I: Integer;
+begin
+  Result := False;
+  SetLength(AItems, 0);
+  RequestPayload := TJSONObject.Create;
+  Payload := nil;
+  try
+    RequestPayload.AddPair('taskId', TJSONNumber.Create(ATaskID));
+    RequestPayload.AddPair('limit', TJSONNumber.Create(ALimit));
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_HISTORY_LIST,
+      Payload, RequestPayload, 1500) then
+      Exit;
+
+    Items := Payload.GetValue<TJSONArray>('items');
+    if Assigned(Items) then
+    begin
+      SetLength(AItems, Items.Count);
+      for I := 0 to Items.Count - 1 do
+      begin
+        if not (Items.Items[I] is TJSONObject) then
+          Continue;
+        Item := TJSONObject(Items.Items[I]);
+        AItems[I].ID := Item.GetValue<Integer>('id', 0);
+        AItems[I].TaskID := Item.GetValue<Integer>('taskId', 0);
+        AItems[I].SyncType := TOmniIPC.GetString(Item, 'syncType', '');
+        TryParseIsoDateTime(TOmniIPC.GetString(Item, 'startTime', ''), AItems[I].StartTime);
+        TryParseIsoDateTime(TOmniIPC.GetString(Item, 'endTime', ''), AItems[I].EndTime);
+        AItems[I].FilesScanned := Item.GetValue<Integer>('filesScanned', 0);
+        AItems[I].FilesCopied := Item.GetValue<Integer>('filesCopied', 0);
+        AItems[I].FilesUpdated := Item.GetValue<Integer>('filesUpdated', 0);
+        AItems[I].FilesDeleted := Item.GetValue<Integer>('filesDeleted', 0);
+        AItems[I].FilesSkipped := Item.GetValue<Integer>('filesSkipped', 0);
+        AItems[I].BytesTransferred := Item.GetValue<Int64>('bytesTransferred', 0);
+        AItems[I].ErrorMessage := TOmniIPC.GetString(Item, 'errorMessage', '');
+        AItems[I].Status := TOmniIPC.GetString(Item, 'status', '');
+      end;
+    end;
+    Result := True;
+  finally
+    Payload.Free;
+    RequestPayload.Free;
+  end;
+end;
+
+function TOmniAgentSupervisor.TryGetSyncHistory(ATaskID, ALimit: Integer;
+  out AItems: TArray<TOmniHistoryItem>): Boolean;
+begin
+  if not EnsureAgentRunning then
+    Exit(False);
+  Result := TryGetSyncHistoryIfRunning(ATaskID, ALimit, AItems);
+end;
+
+function TOmniAgentSupervisor.TryGetPendingConflictsIfRunning(
+  out AItems: TArray<TOmniConflictItem>): Boolean;
+var
+  Payload: TJSONObject;
+  Items: TJSONArray;
+  Item: TJSONObject;
+  I: Integer;
+begin
+  Result := False;
+  SetLength(AItems, 0);
+  Payload := nil;
+  try
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_CONFLICTS_LIST, Payload) then
+      Exit;
+
+    Items := Payload.GetValue<TJSONArray>('items');
+    if Assigned(Items) then
+    begin
+      SetLength(AItems, Items.Count);
+      for I := 0 to Items.Count - 1 do
+      begin
+        if not (Items.Items[I] is TJSONObject) then
+          Continue;
+        Item := TJSONObject(Items.Items[I]);
+        AItems[I].ConflictID := TOmniIPC.GetString(Item, 'conflictId', '');
+        AItems[I].TaskID := TOmniIPC.GetString(Item, 'taskId', '');
+        AItems[I].SourcePath := TOmniIPC.GetString(Item, 'sourcePath', '');
+        AItems[I].TargetPath := TOmniIPC.GetString(Item, 'targetPath', '');
+        AItems[I].SourceSize := Item.GetValue<Int64>('sourceSize', 0);
+        AItems[I].TargetSize := Item.GetValue<Int64>('targetSize', 0);
+        TryParseIsoDateTime(TOmniIPC.GetString(Item, 'sourceTime', ''), AItems[I].SourceTime);
+        TryParseIsoDateTime(TOmniIPC.GetString(Item, 'targetTime', ''), AItems[I].TargetTime);
+        TryParseIsoDateTime(TOmniIPC.GetString(Item, 'detectedAt', ''), AItems[I].DetectedAt);
+      end;
+    end;
+    Result := True;
+  finally
+    Payload.Free;
+  end;
+end;
+
+function TOmniAgentSupervisor.TryGetPendingConflicts(
+  out AItems: TArray<TOmniConflictItem>): Boolean;
+begin
+  if not EnsureAgentRunning then
+    Exit(False);
+  Result := TryGetPendingConflictsIfRunning(AItems);
+end;
+
+function TOmniAgentSupervisor.TryResolveConflictIfRunning(const AConflictID: string;
+  AResolution: TConflictResolution; AApplyToAll: Boolean;
+  out ASettled: Boolean): Boolean;
+var
+  RequestPayload: TJSONObject;
+  Payload: TJSONObject;
+begin
+  Result := False;
+  ASettled := False;
+  RequestPayload := TJSONObject.Create;
+  Payload := nil;
+  try
+    RequestPayload.AddPair('conflictId', AConflictID);
+    RequestPayload.AddPair('resolution', TJSONNumber.Create(Ord(AResolution)));
+    RequestPayload.AddPair('applyToAll', TJSONBool.Create(AApplyToAll));
+    if not TryCallWithPayload(oakTask, OMNI_IPC_ACTION_CONFLICTS_RESOLVE,
+      Payload, RequestPayload, 1500) then
+      Exit;
+    ASettled := Payload.GetValue<Boolean>('settled', False);
+    Result := True;
+  finally
+    Payload.Free;
+    RequestPayload.Free;
+  end;
+end;
+
+function TOmniAgentSupervisor.TryResolveConflict(const AConflictID: string;
+  AResolution: TConflictResolution; AApplyToAll: Boolean;
+  out ASettled: Boolean): Boolean;
+begin
+  if not EnsureAgentRunning then
+    Exit(False);
+  Result := TryResolveConflictIfRunning(AConflictID, AResolution, AApplyToAll, ASettled);
 end;
 
 function TOmniAgentSupervisor.TryAddLocalTask(const AData: TLocalTaskData;

@@ -18,7 +18,8 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
   System.Math, System.DateUtils, System.SyncObjs, System.Diagnostics,
   System.NetEncoding, System.RegularExpressions, System.TimeSpan,
-  DUnitX.TestFramework;
+  DUnitX.TestFramework, FMX.Graphics, uQRCode, uDeepSyncUnlock,
+  DeepBase.Manager, DeepBase.Security, DeepBase.TimeSource;
 
 type
   /// <summary>
@@ -185,6 +186,66 @@ type
   end;
   
   /// <summary>
+  /// ISO/IEC 18004 QR encoder verification (uQRCode).
+  /// </summary>
+  [TestFixture]
+  TTestQRCodeEncoder = class
+  public
+    [Test]
+    procedure Test_V1M_KnownVector_RSRemainder;
+    [Test]
+    procedure Test_UTF8_Chinese_DataCodewords;
+    [Test]
+    procedure Test_VersionCapacity_Table;
+    [Test]
+    procedure Test_FormatInfo_And_DarkModule;
+    [Test]
+    procedure Test_PNG_Export_RealPayloads;
+    [Test]
+    procedure Test_Penalty_FinderPatternAtEdges;
+    [Test]
+    procedure Test_Penalty_InteriorWindowAndClippedEdge;
+  end;
+
+  [TestFixture]
+  TTestOfflineLicense = class
+  private
+    function VerifyFixture(const ALicense: string; out AInfo: TDeepSyncLicenseInfo;
+      out AError: string): Boolean;
+  public
+    [Test]
+    procedure Test_ProductionPublicKeyIsReadOnlySPKI;
+    [Test]
+    procedure Test_EnterpriseLicenseVerifies;
+    [Test]
+    procedure Test_ProLicenseVerifies;
+    [Test]
+    procedure Test_TamperedLicenseFailsClosed;
+    [Test]
+    procedure Test_MachineMismatchFailsClosed;
+    [Test]
+    procedure Test_FutureIssuedAtFailsClosed;
+    [Test]
+    procedure Test_WrongAppIDFailsClosed;
+    [Test]
+    procedure Test_MissingBindingFailsClosed;
+    [Test]
+    procedure Test_UnknownFeatureFailsClosed;
+    [Test]
+    procedure Test_MissingRequiredFeatureFailsClosed;
+    [Test]
+    procedure Test_ExpiredLicenseFailsClosed;
+    [Test]
+    procedure Test_TestSignedLicenseRejectedByProductionKey;
+    [Test]
+    procedure Test_Trial14DayWindowAndRollback;
+    [Test]
+    procedure Test_EntitlementWatermarksSurviveColdStartRollback;
+    [Test]
+    procedure Test_CanonicalPayloadStable;
+  end;
+
+  /// <summary>
   /// 时间与时区兼容性测试
   /// </summary>
   [TestFixture]
@@ -207,6 +268,280 @@ implementation
 
 uses
   Winapi.Windows, Winapi.Winsock2, Winapi.IpHlpApi, Winapi.IpTypes;
+
+var
+  QRTestGFExp: array[0..254] of Byte;
+  QRTestGFLog: array[0..255] of Integer;
+
+const
+  LicenseTestPublicKeyPEM =
+    '-----BEGIN PUBLIC KEY-----' + sLineBreak +
+    'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2g7PqBE0t4RbBx0yHcaf' + sLineBreak +
+    '4IReRETHIDDtbmH+QxHV5pW/e97KLGHakUSxWlTYNpMH5WTAGqVe0pFGpeoJNKMn' + sLineBreak +
+    '1ljZryk9l39hkup/4+oAm7Sznn9iXqvamRsNS4Wrv9NMVJKG3yjikBTB5J9i6Iy7' + sLineBreak +
+    'RCzZSyP7Wt7IZ9Cutt5A0GXkIY47wcP6l/3Ll0R95NWmXJzqVxf9YcDYqt66aWA8' + sLineBreak +
+    'qvR6y5tDFnOq16+IrkiNVAOsfLMofYPHsUn3CV11IWwBQirzU5skrCWPFBr82bRP' + sLineBreak +
+    '+naS3dxGYYr/1nqY3h0My5Tubvn4tRwcV2jDGPHxA3ihD/P3o87xSiezpMOM3wAc' + sLineBreak +
+    'AwIDAQAB' + sLineBreak +
+    '-----END PUBLIC KEY-----';
+
+  LicenseEnterpriseValid = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"kTCbAOwxfo6/f+ZhmD/tDKHzJ7XGRgf3yyUg+bFSW+B8p7hA0RloLLJhcHjU3Lpfr+Ht9tF7uMbSx3GSA+qGw8lNeBmyUXL1UmFVUwBHFvAewf0GGxWYZb1tYUW24QGj0hen6FLDcZxQaHYQtY88L/42IRVW86kd0wfQKaoP2edoxSDetpIyQN8RmDVSjOs93lR/E9YumlVVKoR3GzsmT4PkQ6NSlKYgzfXK0dZYS3dm0P4iZc8sWkm2aELgHEY6QnlTUzLeRDxouAn1o//l8KA9dpIQkk5PaBcSMwNt6jCjCi+XXa+LDPhI+WpbRJSBqQtv4K0nvp3oG1B4gSPXYg=="}';
+  LicenseProValid = '{"app_id":"deepsync","edition":"pro","max_devices":10,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","unlimited_sync"],"signature":"KHC/6o6u4QTXeuWRHwcRO/8BJtApGSswDfwr9jmvEOTRmbCZzSHsyt5wLte2xPqOSiCm/52LfCwdfH7uzLF93KoFeqNBaZ2J58TOK65tHm44tPJfvnKDJnSq74s1s09rAe24qR6B7lbeAgrUsfZRhR388J9/RTFpG1vaSPOjQrNooMGskrbqopp41dJOfLCKhQiD1OhGsZ/WxFErGHaJP0HX12Jrqj/HzHqRA3g9JpByUo1h1rRy+n8iKJ8hFmaD4RXkB672gHAh3hoheS39U8Nz24Zj1g4aLJrKbATCkwvEUdvKhOK22ftXibFt4TGqOfW9Kd5aWJzVHHdnWnsL1g=="}';
+  LicenseWrongMachine = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","site_id":"","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"DDh15kVLQ66qcsEDpjMIolfjUtwtVLC4HaVY2pNMMhd7oY0sSVyYOub2Q5ddVnMKoJT0yi/6vXhzciYqRV7K2R+BVXV1WeLcY7TWHIha1UMPzPzlpzNyouAaISIOLjeGeLTBXAF+jLHfLHo0FuM41ULKCczhZAjTZvSGLdAESqnQ+OmHJ1qVRfnB9nUKUaYUzTJ+6KOUhznSru6/Z8L+cVTcJkbaNkDkEWBNkgnBPSYCdNwIR0YaWKx1dP2A4c1pBN8maWACq//owz3zZiswrZIVP5Bb1PxIKFRJJoU4tCO2V80S58SxhRPm9NkqcPFrITYeZOvCkklODfZeMT07pw=="}';
+  LicenseFutureIssued = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2999-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"SrKZ7g0mZqfr3BjA8RQhjxtdhm3sgYm36Q8aceW1OQj331q7Xv09ka8luVU71Qxrlb1jZ2vPdTa4hgtxftJlMN5c1u1Fp2Ih/vwnUGe1QMokMp9JSqK5f1mAwdropa0bZjDKwoWygteiJZRp6O4Rdpdp1Odo+THK0UGRLU8J0ojzHA6IAHm+X21X4VNeczydFdPL5NxWJNMHLY4T6WKVPeMo171/wvyHwObtLerwb+TzApP0Gca4qkGO4FmEiCPRLCHwU27kenvWmKxmkFa2tLohKEktfgiSgP8tjKll9PHQeFpOaXPucKrzZB+zEZbeR6nKYQ2Sf+ZoXE0EJDxSeA=="}';
+  LicenseWrongApp = '{"app_id":"other-app","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"UZHD4uJDVTWDwSq/fKxzqSgHy6Tu7/KKOxPrrCsGKCAK0TDG0xdgNJeF/ouFFZmC5RspHp8AcyNEs9/13VVsBdBz1HL4FTfIJaZwreBNcVA0IHhQ5r1auXgDancx5P2TIhcLtnSJsn9PvIaCftOejkqxy4sjGsZrwFglVxMEzpbrU7F78B7I8R2nYlUmRJTmR3QRevrUQ4dEbY4jORwxU1TGA/6DgrS2Eg7Ej/y/uMM3uGVuCnvAj8vkMh5FlzG+OTyIcc766MsTqjewTuJlByanmrul0RqhA2kW4wcYX7X0uLQIUkU+DiN7NRUDcYxppHB98PFpK0ZM2J35rh0yBA=="}';
+  LicenseMissingBinding = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"yVxe6qvbTcx5ucBhDJ0gYGTOPOYXaRw/EVj+jIZ4em95yNHH85KgTLB0ufPfPMTFnbaI/7ZsxaC7u8xWrAZSxou+RUmrSDZUEKQdBOqnRaNFFb06BKBMPodauDVPlSo6bTEY24BaywcWyx2R7oC1MNe5WrDCO72CoMaHFpoSXJT2e86pwzwsTfIirqw4b4ij3S/CjU4iPnU1hFtMg4GMfGR+ccwBwfFbTi/giV+U7vRAb3QfkCECwAUFY7BX90qlSluaodW4I4bMDsSgr7pbfiEUZF0qPeyVFTZG4FW5O2E7Y/nwZ10lIDfHIwXqgYtspCAD+II22sHfSOZBXR4vsw=="}';
+  LicenseUnknownFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync","unknown_feature"],"signature":"hrisul6YrD2iWx2IbnOKtKij+WPJZIdvCTpwBGLz2kR+mleiv+61QSOYQBfZFq361metvGB2d73LnZ0yDvGTAOAndegjEfpMJswsX56qNu54bPFMlZf9u9ZxhJUXl4AeYCV3jQ1EAjZ1gLEudkONLWGPqlmL5tDmWQxnVPiR3/7qj8TfpKS70aSKw+bra4IrHCP68dRd5+MSTNOstI2LmzMvadgRICPlv2WIcbxeJDfkwAcZKmO6gM6y0rm+Q5ZeRPTH/y+QavUakcOPAYt4emRQ6wWJJMoahtLj9kfA1tt6tb5OocgVfvWnbn/5IOYr2kmCaF995MSFu3djMfnlWA=="}';
+  LicenseMissingFeature = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2026-01-01T00:00:00.000Z","expires_at":"","features":["s3_sync","airgap","config_transfer","service_install","private_discovery","unlimited_sync"],"signature":"ZLNtavk6lEuVqx1uLkDknEHWLiwejYlm8itxnAX87FvhitHiGbi76Upikb/c9yjUCB0wZPFtPPfFHBJ0zzeZ+B/K5PJRN5W1b76dGY9ezmM6weX09XEH27ADz40IPRLzf1JQc4ORGyDz+I4nB+tM/PLt7ahoNs/wGUHWoj5UuoXPso7K93aEZZ+2xhwr2i3AKB6nsAYP2pSrTVheiK5uTu7T21wqxOfzftM3yT8+JGERu8quG5wTZ0gbjqlkTP92d1tHgkEfNPZKkLlLpUCFyGl5Qn3NMfmPmNqpfQhXxiZ0WSXcTNj3e3QVbGkcbDEdJQd4Jl+sHIfT2dPapOnO7g=="}';
+  LicenseExpired = '{"app_id":"deepsync","edition":"enterprise","max_devices":100,"machine_fingerprint":"","site_id":"TEST-SITE-001","issued_at":"2020-01-01T00:00:00.000Z","expires_at":"2021-01-01T00:00:00.000Z","features":["s3_sync","airgap","config_transfer","service_install","audit_export","private_discovery","unlimited_sync"],"signature":"Av5REKgLDFW5EwdTT951CoBs5LvZDNOpgHc4IAFNye9vKQoXac19vOSXqreBJQyL2ax0RgB1YFq6vqMdy7M1LXQvgEVssgGTuDWp8by3ShYLEX5kIHJHJq6zF1J/GmjMOsvCpPcqaB7iEFHwkB1kJDY+VaEzPWurBkT0nPadEyjyLlG21QAeWCrNjHqEB58Lvj49LgVci+p/Jl+KGzLSpqeGHvUWO26AQfUBp+703ZKcsJWCPk/Uxt2pcNFPDl7Q27ofeEknl3pe+WqaGsxJOxgfQHLWYgeLfNB8mJZVmJdYlT/AODx4ee1rfqRKxepww0xzmw9PLinuo01uaP54vQ=="}';
+
+procedure InitQRTestGF;
+var
+  I, X: Integer;
+begin
+  X := 1;
+  for I := 0 to 255 do
+    QRTestGFLog[I] := -1;
+  for I := 0 to 254 do
+  begin
+    QRTestGFExp[I] := Byte(X);
+    QRTestGFLog[Byte(X)] := I;
+    X := X shl 1;
+    if (X and $100) <> 0 then X := X xor $11D;
+  end;
+end;
+
+function GFExp(Power: Integer): Byte;
+begin
+  Result := QRTestGFExp[Power mod 255];
+end;
+
+{ TTestQRCodeEncoder }
+
+procedure TTestQRCodeEncoder.Test_V1M_KnownVector_RSRemainder;
+var
+  Words: TBytes;
+  I, Pos, Syn, JIndex: Integer;
+begin
+  Words := TQRCodeGenerator.GetAllCodewordsForTest('HELLO WORLD', qrMedium);
+  Assert.AreEqual<Integer>(26, Length(Words), 'V1-M must emit 26 total codewords');
+  { The interleaved stream is 16 data + 10 EC codewords for a single V1-M block.
+    Recompute the 10 RS syndromes over all 26 codewords: GF(256) primitive 0x11D. }
+  for JIndex := 1 to 10 do
+  begin
+    Syn := 0;
+    for I := 0 to High(Words) do
+    begin
+      if Words[I] = 0 then
+        Continue;
+      Pos := QRTestGFLog[Words[I]];
+      Syn := Syn xor GFExp((Pos + JIndex) mod 255);
+    end;
+    Assert.AreEqual<Integer>(0, Syn, Format('RS syndrome %d must be zero', [JIndex]));
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_UTF8_Chinese_DataCodewords;
+var
+  Words, UTF8: TBytes;
+  I, Pos: Integer;
+begin
+  Words := TQRCodeGenerator.GetDataCodewordsForTest('中文测试', qrMedium);
+  UTF8 := TEncoding.UTF8.GetBytes('中文测试');
+  Assert.IsTrue(Length(Words) > Length(UTF8) + 2, 'data codewords must exist');
+  { Byte-mode header: 4-bit mode 0100 + 8-bit count occupy the first 12 bits;
+    the UTF-8 payload therefore starts at bit 12 (byte 1, high nibble). }
+  Assert.AreEqual<Integer>(4, Words[0] shr 4, 'byte-mode indicator must be 0100');
+  Assert.AreEqual<Integer>(Length(UTF8), ((Words[0] and $0F) shl 4) or (Words[1] shr 4),
+    'character count must equal UTF-8 byte length');
+  for I := 0 to High(UTF8) do
+  begin
+    { payload byte k spans bits 12+8k .. 19+8k }
+    if I + 2 < Length(Words) then
+      Pos := ((Words[1 + I] and $0F) shl 4) or (Words[2 + I] shr 4)
+    else
+      Pos := (Words[1 + I] and $0F) shl 4;
+    Assert.AreEqual<Integer>(UTF8[I], Pos,
+      Format('UTF-8 byte %d must survive encoding', [I]));
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_VersionCapacity_Table;
+var
+  G: TQRCodeGenerator;
+begin
+  G := TQRCodeGenerator.Create;
+  try
+    Assert.IsTrue(G.Generate(StringOfChar('A', 14), qrMedium), 'V1-M 14 bytes');
+    Assert.AreEqual(1, G.Version, '14 bytes -> V1');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 26), qrMedium), 'V2-M 26 bytes');
+    Assert.AreEqual(2, G.Version, '26 bytes -> V2');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 42), qrMedium), 'V3-M 42 bytes');
+    Assert.AreEqual(3, G.Version, '42 bytes -> V3');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 213), qrMedium), 'V10-M 213 bytes');
+    Assert.AreEqual(10, G.Version, '213 bytes -> V10');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 17), qrLow), 'V1-L 17 bytes');
+    Assert.AreEqual(1, G.Version, 'V1-L 17 bytes');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 11), qrQuartile), 'V1-Q 11 bytes');
+    Assert.AreEqual(1, G.Version, 'V1-Q 11 bytes');
+    Assert.IsTrue(G.Generate(StringOfChar('A', 7), qrHigh), 'V1-H 7 bytes');
+    Assert.AreEqual(1, G.Version, 'V1-H 7 bytes');
+    { One byte over each V1 limit must not silently stay at V1. }
+    Assert.IsTrue(G.Generate(StringOfChar('A', 18), qrLow), 'V1-L 17 exceeded');
+    Assert.AreEqual(2, G.Version, '18 bytes -> V2-L');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_FormatInfo_And_DarkModule;
+var
+  G: TQRCodeGenerator;
+  Mask: Integer;
+begin
+  G := TQRCodeGenerator.Create;
+  try
+    Assert.IsTrue(G.Generate('format-info-check', qrMedium), 'Generate must succeed');
+    Assert.IsTrue(G.Modules[8, G.Size - 8], 'dark module at (8, size-8) must be set');
+    Mask := TQRCodeGenerator.GetChosenMaskForTest('format-info-check', qrMedium);
+    Assert.IsTrue((Mask >= 0) and (Mask <= 7), 'chosen mask must be 0..7');
+    { Placed format = BCH(data) xor $5412; the 5 data bits sit at bit positions
+      10..14 (EC indicator in 13..14, mask pattern in 10..12). }
+    Assert.IsTrue((((G.ReadFormatBits xor $5412) shr 10) and 7) = Mask,
+      'placed format info must encode the chosen mask');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_PNG_Export_RealPayloads;
+var
+  Dir: string;
+  Payloads: array[0..2] of string;
+  I: Integer;
+  QR: TQRCodeGenerator;
+  Bmp: FMX.Graphics.TBitmap;
+begin
+  Dir := TPath.Combine(TPath.GetTempPath, 'DeepSync-qr-verify');
+  ForceDirectories(Dir);
+  Payloads[0] := '中文测试';
+  Payloads[1] := 'https://example.com/path?a=1?v=2';
+  Payloads[2] := 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  for I := 0 to High(Payloads) do
+  begin
+    QR := TQRCodeGenerator.Create;
+    try
+      Assert.IsTrue(QR.Generate(Payloads[I], qrMedium), 'Generate must succeed');
+      Bmp := QR.ToBitmap(8, 4);
+      try
+        Assert.IsTrue(Bmp.Width > 0, 'bitmap must have width');
+        Bmp.SaveToFile(TPath.Combine(Dir, Format('qr_%d.png', [I])));
+      finally
+        Bmp.Free;
+      end;
+    finally
+      QR.Free;
+    end;
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_Penalty_FinderPatternAtEdges;
+var
+  G: TQRCodeGenerator;
+begin
+  { Every symbol's three finder patterns expose their 1:1:3:1:1 core on both
+    axes, and ISO §7.8.3.1 charges the pattern when the light window lies in
+    the quiet zone once the run touches the border: the finder cores at
+    x=0..6 / x=18..24 and y=0..6 / y=18..24 therefore count even where the
+    four trailing modules fall outside the symbol. The score is pinned so a
+    regression in the edge handling shows up here. }
+  G := TQRCodeGenerator.Create;
+  try
+    G.SetForcedMaskForTest(0);
+    Assert.IsTrue(G.Generate('penalty-edge-probe', qrLow), 'Generate must succeed');
+    Assert.AreEqual(1225, G.Penalty,
+      'mask 0 of the probe symbol; scored 20 rule-3 runs including the finder cores');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TTestQRCodeEncoder.Test_Penalty_InteriorWindowAndClippedEdge;
+const
+  { 1:1:3:1:1, the rule-3 sequence. }
+  FinderLike7: array[0..6] of Boolean =
+    (True, False, True, True, True, False, True);
+  Size21 = 21;
+  PatternRow = 10;
+var
+  G: TQRCodeGenerator;
+
+  procedure Fill(Value: Boolean);
+  var
+    C, R: Integer;
+  begin
+    for R := 0 to Size21 - 1 do
+      for C := 0 to Size21 - 1 do
+        G.Modules[C, R] := Value;
+  end;
+
+  procedure PutFinderLike(ACol: Integer);
+  var
+    K: Integer;
+  begin
+    for K := 0 to 6 do
+      G.Modules[ACol + K, PatternRow] := FinderLike7[K];
+  end;
+
+  procedure DarkRange(AFrom, ATo: Integer);
+  var
+    K: Integer;
+  begin
+    for K := AFrom to ATo do
+      G.Modules[K, PatternRow] := True;
+  end;
+
+begin
+  { Each grid below is fully specified, so the total penalty is pinned against
+    an independent ISO/IEC 18004 scorer. The mask is pinned so the data cells
+    outside the scratch row stay reproducible. }
+  G := TQRCodeGenerator.Create;
+  try
+    G.SetForcedMaskForTest(0);
+    Assert.IsTrue(G.Generate('HELLO WORLD', qrMedium), 'Generate must succeed');
+    Assert.AreEqual(Size21, G.Size, 'payload must land on a 21x21 symbol');
+
+    { Rules 1-3 cannot distinguish an all-light from an all-dark map: both are a
+      single 441-module run per axis, and neither carries a 2x2 or rule-3 hit.
+      Rule 4 is symmetric too, so the two totals must agree. }
+    Fill(False);
+    Assert.AreEqual(2098, G.Penalty, 'all light');
+    Fill(True);
+    Assert.AreEqual(2098, G.Penalty, 'all dark');
+
+    { Interior 1:1:3:1:1 with light windows on both sides: one rule-3 hit. }
+    Fill(False);
+    PutFinderLike(4);
+    Assert.AreEqual(2054, G.Penalty, 'interior 1:1:3:1:1 with light windows');
+
+    { Same run with the eight flanking modules dark, so no light window remains
+      and rule 3 must stay silent. }
+    Fill(False);
+    PutFinderLike(4);
+    DarkRange(0, 3);
+    DarkRange(11, 14);
+    Assert.AreEqual(1950, G.Penalty, '1:1:3:1:1 without a light window');
+
+    { Same run pressed against the right edge: the four trailing modules fall
+      outside the symbol and count as light, so the rule-3 hit survives. }
+    Fill(False);
+    PutFinderLike(Size21 - 7);
+    DarkRange(10, 13);
+    Assert.AreEqual(2027, G.Penalty, '1:1:3:1:1 clipped by the right edge');
+  finally
+    G.Free;
+  end;
+end;
 
 { TNetworkSimulator }
 
@@ -287,6 +622,265 @@ class function TNetworkSimulator.GetLocalIPv6: string;
 begin
   // IPv6 地址获取需要更复杂的实现
   Result := '::1';
+end;
+
+{ TTestOfflineLicense }
+
+function TTestOfflineLicense.VerifyFixture(const ALicense: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
+begin
+  Result := TDeepSyncOfflineLicense.Verify(ALicense, AInfo, AError,
+    LicenseTestPublicKeyPEM);
+end;
+
+procedure TTestOfflineLicense.Test_ProductionPublicKeyIsReadOnlySPKI;
+var
+  LPublicKey: string;
+begin
+  LPublicKey := TDeepSyncOfflineLicense.ProductionPublicKeyPEM;
+  Assert.IsTrue(Pos('-----BEGIN PUBLIC KEY-----', LPublicKey) > 0);
+  Assert.IsTrue(Pos('-----END PUBLIC KEY-----', LPublicKey) > 0);
+  Assert.IsFalse(Pos('PRIVATE KEY', LPublicKey) > 0);
+  Assert.AreNotEqual<string>(LicenseTestPublicKeyPEM, LPublicKey);
+end;
+
+procedure TTestOfflineLicense.Test_EnterpriseLicenseVerifies;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsTrue(VerifyFixture(LicenseEnterpriseValid, LInfo, LError), LError);
+  Assert.AreEqual<TDeepSyncEdition>(deEnterprise, LInfo.Edition);
+  Assert.AreEqual<Integer>(100, LInfo.MaxDevices);
+  Assert.AreEqual<string>('TEST-SITE-001', LInfo.SiteID);
+  Assert.AreEqual<Integer>(7, Length(LInfo.Features));
+end;
+
+procedure TTestOfflineLicense.Test_ProLicenseVerifies;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsTrue(VerifyFixture(LicenseProValid, LInfo, LError), LError);
+  Assert.AreEqual<TDeepSyncEdition>(dePro, LInfo.Edition);
+  Assert.AreEqual<Integer>(10, LInfo.MaxDevices);
+  Assert.AreEqual<Integer>(4, Length(LInfo.Features));
+end;
+
+procedure TTestOfflineLicense.Test_TamperedLicenseFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError, LTampered: string;
+begin
+  LTampered := StringReplace(LicenseEnterpriseValid, '"max_devices":100',
+    '"max_devices":999', []);
+  Assert.AreNotEqual<string>(LicenseEnterpriseValid, LTampered);
+  Assert.IsFalse(VerifyFixture(LTampered, LInfo, LError));
+  Assert.IsTrue(Pos('signature', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_MachineMismatchFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseWrongMachine, LInfo, LError));
+  Assert.IsTrue(Pos('machine fingerprint', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_FutureIssuedAtFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseFutureIssued, LInfo, LError));
+  Assert.IsTrue(Pos('future', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_WrongAppIDFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseWrongApp, LInfo, LError));
+  Assert.IsTrue(Pos('app_id', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_MissingBindingFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseMissingBinding, LInfo, LError));
+  Assert.IsTrue(Pos('machine_fingerprint or site_id', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_UnknownFeatureFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseUnknownFeature, LInfo, LError));
+  Assert.IsTrue(Pos('Unknown license feature', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_MissingRequiredFeatureFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseMissingFeature, LInfo, LError));
+  Assert.IsTrue(Pos('missing feature', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_ExpiredLicenseFailsClosed;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(VerifyFixture(LicenseExpired, LInfo, LError));
+  Assert.IsTrue(Pos('expired', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_TestSignedLicenseRejectedByProductionKey;
+var
+  LInfo: TDeepSyncLicenseInfo;
+  LError: string;
+begin
+  Assert.IsFalse(TDeepSyncOfflineLicense.Verify(LicenseEnterpriseValid,
+    LInfo, LError));
+  Assert.IsTrue(Pos('signature', LError) > 0);
+end;
+
+procedure TTestOfflineLicense.Test_Trial14DayWindowAndRollback;
+var
+  LClock: TDeepBaseTimeSource;
+  LStart: TDateTime;
+  LReading: TDateTime;
+begin
+  LStart := EncodeDateTime(2026, 1, 1, 0, 0, 0, 0);
+  Assert.IsTrue(TDeepSyncOfflineLicense.TrialActiveAt(LStart, LStart));
+  Assert.IsTrue(TDeepSyncOfflineLicense.TrialActiveAt(LStart, LStart + 13));
+  Assert.IsFalse(TDeepSyncOfflineLicense.TrialActiveAt(LStart, LStart + 14));
+  Assert.AreEqual<Integer>(14,
+    TDeepSyncOfflineLicense.TrialDaysRemainingAt(LStart, LStart));
+  Assert.AreEqual<Integer>(1,
+    TDeepSyncOfflineLicense.TrialDaysRemainingAt(LStart, LStart + 14 - 1 / 86400));
+  Assert.AreEqual<Integer>(0,
+    TDeepSyncOfflineLicense.TrialDaysRemainingAt(LStart, LStart + 14));
+
+  LClock := TDeepBaseTimeSource.Create;
+  try
+    LReading := LStart + 1;
+    LClock.SetNowFunc(function: TDateTime
+      begin
+        Result := LReading;
+      end);
+    LClock.SeedWatermark(LStart + 14);
+    Assert.AreEqual<Double>(LStart + 14, LClock.Now);
+    Assert.IsTrue(LClock.RollbackCount > 0);
+    Assert.IsFalse(TDeepSyncOfflineLicense.TrialActiveAt(LStart, LClock.Now));
+  finally
+    LClock.Free;
+  end;
+end;
+
+procedure TTestOfflineLicense.Test_EntitlementWatermarksSurviveColdStartRollback;
+var
+  UB: TDeepBaseManager;
+  OriginalDBPath, TempDir, ErrorText: string;
+  WasInitialized: Boolean;
+  TrialStart, Reading: TDateTime;
+begin
+  UB := DeepBase.Manager.DeepBase;
+  WasInitialized := UB.IsInitialized;
+  OriginalDBPath := UB.ConfigDBPath;
+  TempDir := TPath.Combine(TPath.GetTempPath,
+    'DeepSync_LicenseWatermark_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(TempDir);
+  if UB.IsInitialized then
+    UB.Finalize;
+  Assert.IsTrue(UB.InitializeWithDB(TPath.Combine(TempDir, 'deepbase.db')),
+    'Unable to initialize isolated watermark store: ' + UB.LastError);
+  try
+    TDeepBaseTimeSource.Shared.Reset;
+    Reading := EncodeDateTime(2026, 1, 1, 0, 0, 0, 0);
+    TDeepBaseTimeSource.Shared.SetNowFunc(function: TDateTime
+      begin
+        Result := Reading;
+      end);
+    Assert.AreEqual<Double>(Reading, TDeepBaseTimeSource.Shared.Now,
+      'The shared clock must use the injected reading');
+    Assert.IsTrue(TDeepSyncOfflineLicense.StartTrial(ErrorText), ErrorText);
+    Assert.IsTrue(TDeepSyncOfflineLicense.TrialStart(TrialStart));
+    Assert.AreEqual<Double>(Reading, TrialStart,
+      'The trial start must use the shared clock reading');
+
+    Reading := TrialStart + TDeepSyncOfflineLicense.TRIAL_DAYS;
+    Assert.IsFalse(TDeepSyncOfflineLicense.IsTrialActive,
+      'Trial must expire at the fourteen-day boundary; lastSeen=' +
+      DateTimeToStr(TDeepBaseTimeSource.Shared.LastSeen) +
+      ', stored=' + DeepBase.Security.LoadSecret(
+        TDeepSyncOfflineLicense.TRIAL_WATERMARK_SECRET));
+
+    TDeepBaseTimeSource.Shared.Reset;
+    Reading := TrialStart + 1;
+    TDeepBaseTimeSource.Shared.SetNowFunc(function: TDateTime
+      begin
+        Result := Reading;
+      end);
+    Assert.IsFalse(TDeepSyncOfflineLicense.IsTrialActive,
+      'A cold process must restore the persisted post-expiry watermark');
+    Assert.IsTrue(TDeepBaseTimeSource.Shared.RollbackCount > 0,
+      'The rolled-back reading must be observed, not used to renew the trial; ' +
+      'rollbackCount=' + IntToStr(TDeepBaseTimeSource.Shared.RollbackCount) +
+      ', lastSeen=' + DateTimeToStr(TDeepBaseTimeSource.Shared.LastSeen) +
+      ', stored=' + DeepBase.Security.LoadSecret(
+        TDeepSyncOfflineLicense.TRIAL_WATERMARK_SECRET));
+
+    DeepBase.Security.SaveSecret(TDeepSyncOfflineLicense.LICENSE_WATERMARK_SECRET,
+      DateToISO8601(TTimeZone.Local.ToUniversalTime(
+        TDeepBaseTimeSource.Shared.LastSeen), True));
+    TDeepBaseTimeSource.Shared.Reset;
+    Reading := TrialStart + 1;
+    TDeepBaseTimeSource.Shared.SetNowFunc(function: TDateTime
+      begin
+        Result := Reading;
+      end);
+    Assert.AreEqual<Double>(TrialStart + TDeepSyncOfflineLicense.TRIAL_DAYS,
+      TDeepSyncOfflineLicense.LicenseNow,
+      'License checks must also restore the persisted watermark after a cold start');
+  finally
+    TDeepBaseTimeSource.Shared.Reset;
+    UB.Finalize;
+    if WasInitialized then
+    begin
+      if OriginalDBPath <> '' then
+        Assert.IsTrue(UB.InitializeWithDB(OriginalDBPath),
+          'Unable to restore DeepBase: ' + UB.LastError)
+      else
+        Assert.IsTrue(UB.Initialize, 'Unable to restore DeepBase: ' + UB.LastError);
+    end;
+    if TDirectory.Exists(TempDir) then
+      TDirectory.Delete(TempDir, True);
+  end;
+end;
+
+procedure TTestOfflineLicense.Test_CanonicalPayloadStable;
+var
+  LFeatures: TArray<string>;
+  LPayload: string;
+begin
+  SetLength(LFeatures, 2);
+  LFeatures[0] := 's3_sync';
+  LFeatures[1] := 'airgap';
+  LPayload := TDeepSyncOfflineLicense.BuildPayload('deepsync', 'pro', 10, '',
+    'TEST-SITE-001', '2026-01-01T00:00:00.000Z', '', LFeatures);
+  Assert.AreEqual<string>(
+    '{"app_id":"deepsync","edition":"pro","max_devices":10,' +
+    '"machine_fingerprint":"","site_id":"TEST-SITE-001",' +
+    '"issued_at":"2026-01-01T00:00:00.000Z","expires_at":"",' +
+    '"features":["s3_sync","airgap"]}', LPayload);
 end;
 
 { TTestNetworkCompatibility }
@@ -797,6 +1391,9 @@ end;
 
 initialization
   Randomize;
+  InitQRTestGF;
+  TDUnitX.RegisterTestFixture(TTestQRCodeEncoder);
+  TDUnitX.RegisterTestFixture(TTestOfflineLicense);
   TDUnitX.RegisterTestFixture(TTestNetworkCompatibility);
   TDUnitX.RegisterTestFixture(TTestProtocolCompatibility);
   TDUnitX.RegisterTestFixture(TTestFileSystemCompatibility);

@@ -924,7 +924,10 @@ begin
             
           Item := SyncPlan[I];
           ReportProgress(Item.LocalPath, I + 1, Result.TotalItems, 0, 0);
-          
+          // 回调里取消（关闭窗口/吊销授权）必须在动这一项之前生效。
+          if IsCancelled then
+            Break;
+
           if ExecuteSyncItem(Item) then
           begin
             case Item.Action of

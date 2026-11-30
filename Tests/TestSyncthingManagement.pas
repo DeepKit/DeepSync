@@ -12,6 +12,10 @@ uses
   , Winapi.Windows, Winapi.Winsock2
   {$ENDIF};
 
+function FindBundledSyncthingExe: string;
+function AcquireFreeTcpPort: Word;
+procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer = 5);
+
 type
   [TestFixture, Category('SyncthingIntegration')]
   TTestSyncthingManagement = class
@@ -152,7 +156,7 @@ end;
 // DataPath\syncthing-bin\syncthing.exe。Manager.Free 走的是 REST /rest/system/shutdown
 // 优雅关闭，实测会把这父子两个一起收掉；但只要有任何一个活着，下面的目录删除必然
 // 失败。所以删除带重试，并且最后断言目录真的没了 —— 孤儿进程从"静默漏水"变成红灯。
-procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer = 5);
+procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer);
 var
   I: Integer;
 begin

@@ -19,6 +19,11 @@ type
     procedure Detach;
     function TryAcquire(out AOwner: TObject): Boolean;
     procedure Release;
+    { 工作线程在发起异步动作前登记、把结果投递进队列后核销。Detach 只等 UI
+      队列里的令牌，不等这些线程；窗体销毁时据此确认已没有线程还持有宿主对象。 }
+    procedure BeginWork;
+    procedure EndWork;
+    function WaitForWorkers(ATimeoutMs: Cardinal): Boolean;
   end;
 
   { 单飞（in-flight）闸门：与 IAsyncLifetime 配对使用。宿主窗体销毁后，异步回调
@@ -49,12 +54,16 @@ type
     FIsAlive: TAsyncLifetimePredicate;
     FDetached: Boolean;
     FActiveCount: Integer;
+    FWorkerCount: Integer;
   public
     constructor Create(AOwner: TObject;
       const AIsAlive: TAsyncLifetimePredicate = nil);
     procedure Detach;
     function TryAcquire(out AOwner: TObject): Boolean;
     procedure Release;
+    procedure BeginWork;
+    procedure EndWork;
+    function WaitForWorkers(ATimeoutMs: Cardinal): Boolean;
     class procedure Queue(const ALifetime: IAsyncLifetime;
       const AAction: TAsyncOwnerProc);
     { 回调体不引用 owner（闭包已捕获宿主自身）时的闸门版本：仍然走 ForceQueue，
@@ -139,6 +148,50 @@ begin
     Dec(FActiveCount);
     if FActiveCount = 0 then
       TMonitor.PulseAll(Self);
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+procedure TAsyncLifetime.BeginWork;
+begin
+  TMonitor.Enter(Self);
+  try
+    Inc(FWorkerCount);
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+procedure TAsyncLifetime.EndWork;
+begin
+  TMonitor.Enter(Self);
+  try
+    Dec(FWorkerCount);
+    if FWorkerCount = 0 then
+      TMonitor.PulseAll(Self);
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TAsyncLifetime.WaitForWorkers(ATimeoutMs: Cardinal): Boolean;
+var
+  Deadline: UInt64;
+begin
+  Deadline := TThread.GetTickCount64 + ATimeoutMs;
+  TMonitor.Enter(Self);
+  try
+    // Try...finally 而不是 Exit(False)：Exit 会先清掉 Result 再离开 try，
+    // finally 里的 Exit 又把 False 覆盖回 True。
+    Result := False;
+    while FWorkerCount > 0 do
+    begin
+      if TThread.GetTickCount64 >= Deadline then
+        Exit;
+      TMonitor.Wait(Self, 100);
+    end;
+    Result := True;
   finally
     TMonitor.Exit(Self);
   end;

@@ -7,6 +7,7 @@ interface
 
 uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants, System.Math,
+  System.JSON, System.IOUtils,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.Controls.Presentation, FMX.Effects,
   FMX.EditBox, FMX.SpinBox, FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl,
@@ -14,6 +15,26 @@ uses
   DeepBase.FMX.HB.Dialogs;
 
 type
+  /// <summary>一条待迁移的 DeepSync 凭据（仅内存态，落盘前整体加密）</summary>
+  TSecretEntry = record
+    Name: string;
+    Value: string;
+  end;
+  TSecretEntryArray = array of TSecretEntry;
+
+  /// <summary>
+  /// 凭据加密导出/导入。逻辑与窗口解耦，测试可直接调用，无需构造 FMX 窗体。
+  /// 导出写入的永远是 UBP1| 密文；解密在任何 WriteSecret 之前完成，失败即零写入。
+  /// </summary>
+  TSettingsConfigTransfer = class
+  public
+    class function EncryptSecrets(const ASecrets: TSecretEntryArray;
+      const APassword: string): string; static;
+    class function DecryptSecrets(const AEnvelope, APassword: string): TSecretEntryArray; static;
+    class function ExportToFile(const AFileName, APassword: string): Integer; static;
+    class function ImportFromFile(const AFileName, APassword: string): Integer; static;
+  end;
+
   TSettingsForm = class;
   TSettingsFormSafeProc = reference to procedure(ASettingsForm: TSettingsForm);
 
@@ -99,7 +120,19 @@ type
     FLblBtnBrowseSyncthing: TLabel;
     FBtnRunSyncthing: TRectangle;
     FLblBtnRunSyncthing: TLabel;
+    // 内网私有发现/中继（Air-Gapped 模式下唯一放行的地址）
+    FLblDiscoveryServer: TLabel;
+    FEditDiscoveryServer: TEdit;
+    FLblRelayServer: TLabel;
+    FEditRelayServer: TEdit;
+    FLblAirGapHint: TLabel;
     FLblRemoteHint: TLabel;
+    // 凭据加密导出/导入（按钮置于远程设置布局内）
+    FBtnExportConfig: TRectangle;
+    FLblBtnExportConfig: TLabel;
+    FBtnImportConfig: TRectangle;
+    FLblBtnImportConfig: TLabel;
+    FLblTransferHint: TLabel;
     // 语言设置
     FLayoutLanguage: TLayout;
     FLblLanguageTitle: TLabel;
@@ -128,6 +161,8 @@ type
     procedure BtnShowQRClick(Sender: TObject);
     procedure BtnBrowseSyncthingClick(Sender: TObject);
     procedure BtnRunSyncthingClick(Sender: TObject);
+    procedure BtnExportConfigClick(Sender: TObject);
+    procedure BtnImportConfigClick(Sender: TObject);
     procedure SwitchFollowSystemSwitch(Sender: TObject);
     procedure LoadMyDeviceID;
     procedure LoadMyDeviceIDAsync(const APreferredSyncthingPath: string = '');
@@ -140,7 +175,7 @@ type
     function CreateTabSurface(ATab: TTabItem): TRectangle;
     function CreateTabScrollBox(ATab: TTabItem; out ASurface: TRectangle): TVertScrollBox;
     procedure LoadSettings;
-    procedure SaveSettings;
+    function SaveSettings: Boolean;
     procedure LoadLanguageSettings;
     procedure SaveLanguageSettings;
     procedure LoadThemeSettings;
@@ -163,11 +198,12 @@ implementation
 
 uses
   uAppConfig, uSyncthingAPI, uSyncthingModels, uSyncthingProcess, uQRCode,
-  uAgentSupervisor,
+  uAgentSupervisor, uDeepSyncUnlock,
   {$IFDEF MSWINDOWS}
   uAutoStart,
   {$ENDIF}
   FMX.Platform, System.Rtti, DeepBase.i18n, DeepBase.Config, DeepBase.Manager,
+  DeepBase.Protection, DeepBase.Security, DeepBase.Exceptions,
   FMX.DialogService;
 
 type
@@ -178,6 +214,9 @@ type
   end;
 
 const
+  // 与 TTaskManager.BuildCloudSecretName 使用的命名空间前缀保持一致（本单元
+  // 不得改动 uTaskManager）；导出/导入只在此命名空间内操作。
+  CLOUD_SECRET_PREFIX = 'DeepSync.CloudTask.';
   /// <summary>全部 20 个语言包（与 I18nTexts 的 LangCode 对齐），顺序即下拉顺序</summary>
   CLanguageOptions: array[0..19] of TLanguageOption = (
     (Code: 'zh-CN'; DisplayName: '简体中文'),
@@ -220,6 +259,155 @@ begin
   Result := T(Key);
   if SameText(Result, Key) or (Trim(Result) = '') then
     Result := Fallback;
+end;
+
+{ TSettingsConfigTransfer }
+
+class function TSettingsConfigTransfer.EncryptSecrets(
+  const ASecrets: TSecretEntryArray; const APassword: string): string;
+var
+  Root: TJSONObject;
+  Arr: TJSONArray;
+  Obj: TJSONObject;
+  I: Integer;
+  PlainJson: string;
+begin
+  // 明文 JSON 只存在于内存；交给 UBP1| 信封后整串即密文，文件里不会留下任何
+  // 单独字段的明文（连 secret 名称也一并加密）。
+  Root := TJSONObject.Create;
+  try
+    Arr := TJSONArray.Create;
+    for I := 0 to High(ASecrets) do
+    begin
+      Obj := TJSONObject.Create;
+      Obj.AddPair('name', ASecrets[I].Name);
+      Obj.AddPair('value', ASecrets[I].Value);
+      Arr.AddElement(Obj);
+    end;
+    Root.AddPair('format', 'DeepSync.Secrets.v1');
+    Root.AddPair('secrets', Arr);
+    PlainJson := Root.ToJSON;
+  finally
+    Root.Free;
+  end;
+  Result := TBasicProtection.EncryptSensitiveData(PlainJson, APassword);
+end;
+
+class function TSettingsConfigTransfer.DecryptSecrets(
+  const AEnvelope, APassword: string): TSecretEntryArray;
+var
+  PlainJson: string;
+  Value: TJSONValue;
+  Root: TJSONObject;
+  Arr: TJSONArray;
+  Obj: TJSONObject;
+  I: Integer;
+  NameV, ValueV: TJSONValue;
+begin
+  SetLength(Result, 0);
+  // 口令错误 / 密文被篡改时 DecryptSensitiveData 抛 EDecryptionException；
+  // 不在这里吞掉，调用方据此 fail-closed（零写入）。
+  PlainJson := TBasicProtection.DecryptSensitiveData(AEnvelope, APassword);
+  Value := TJSONObject.ParseJSONValue(PlainJson);
+  if not (Value is TJSONObject) then
+  begin
+    Value.Free;
+    raise Exception.Create('Invalid secret export payload');
+  end;
+  Root := TJSONObject(Value);
+  try
+    Value := Root.GetValue('secrets');
+    if not (Value is TJSONArray) then
+      raise Exception.Create('Invalid secret export payload: missing secrets');
+    Arr := TJSONArray(Value);
+    SetLength(Result, Arr.Count);
+    for I := 0 to Arr.Count - 1 do
+    begin
+      if not (Arr.Items[I] is TJSONObject) then
+        raise Exception.Create('Invalid secret export payload: bad entry');
+      Obj := TJSONObject(Arr.Items[I]);
+      NameV := Obj.GetValue('name');
+      ValueV := Obj.GetValue('value');
+      if (NameV = nil) or (ValueV = nil) then
+        raise Exception.Create('Invalid secret export payload: incomplete entry');
+      Result[I].Name := NameV.Value;
+      Result[I].Value := ValueV.Value;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+class function TSettingsConfigTransfer.ExportToFile(
+  const AFileName, APassword: string): Integer;
+var
+  UB: TDeepBaseManager;
+  Names: TArray<string>;
+  Secrets: TSecretEntryArray;
+  Name: string;
+  Plain: string;
+  I, Count: Integer;
+begin
+  Result := 0;
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise Exception.Create('DeepBase.Security unavailable: cannot export secrets');
+  if Trim(APassword) = '' then
+    raise Exception.Create('Export password must not be empty');
+
+  Names := UB.Security.GetSecretNames;
+  SetLength(Secrets, Length(Names));
+  Count := 0;
+  // 只导出 DeepSync 云任务凭据，与 TTaskManager.BuildCloudSecretName 的命名
+  // 约定一致；不碰其它模块存在同一密钥库里的秘密。
+  for I := 0 to High(Names) do
+  begin
+    Name := Names[I];
+    if Pos(CLOUD_SECRET_PREFIX, Name) <> 1 then
+      Continue;
+    Plain := UB.Security.LoadSecret(Name);
+    if Plain = '' then
+      Continue;
+    Secrets[Count].Name := Name;
+    Secrets[Count].Value := Plain;
+    Inc(Count);
+  end;
+  SetLength(Secrets, Count);
+
+  TFile.WriteAllText(AFileName, EncryptSecrets(Secrets, APassword), TEncoding.UTF8);
+  Result := Count;
+end;
+
+class function TSettingsConfigTransfer.ImportFromFile(
+  const AFileName, APassword: string): Integer;
+var
+  Envelope: string;
+  Secrets: TSecretEntryArray;
+  UB: TDeepBaseManager;
+  I: Integer;
+begin
+  Result := 0;
+  Envelope := TFile.ReadAllText(AFileName, TEncoding.UTF8);
+  Secrets := DecryptSecrets(Envelope, APassword); // 口令错误/篡改时在此抛出，零写入
+
+  UB := DeepBase.Manager.DeepBase;
+  if (UB = nil) or (not UB.IsInitialized) or (UB.Security = nil) then
+    raise Exception.Create('DeepBase.Security unavailable: cannot import secrets');
+
+  for I := 0 to High(Secrets) do
+  begin
+    if Pos(CLOUD_SECRET_PREFIX, Secrets[I].Name) <> 1 then
+      raise Exception.Create('Refusing to import a secret outside the DeepSync task namespace');
+    if not TDeepBaseSecurity.IsValidSecretName(Secrets[I].Name) then
+      raise Exception.Create('Refusing to import a secret with an invalid name');
+  end;
+
+  for I := 0 to High(Secrets) do
+  begin
+    UB.Security.SaveSecret(Secrets[I].Name, Secrets[I].Value,
+      'DeepSync imported task credential');
+    Inc(Result);
+  end;
 end;
 
 procedure TSettingsForm.FormCreate(Sender: TObject);
@@ -384,7 +572,7 @@ begin
   else
     FLayoutRemote.Parent := ScrollContent;
   FLayoutRemote.Align := TAlignLayout.Top;
-  FLayoutRemote.Height := 246;
+  FLayoutRemote.Height := 372;
   FLayoutRemote.Margins.Bottom := 12;
   
   // 分组标题
@@ -524,10 +712,58 @@ begin
   FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
 
   // 帮助说明
+  // 私有发现服务器：Air-Gapped 模式下写入 Syncthing globalAnnounceServer；留空=不启用公网发现
+  FLblDiscoveryServer := TLabel.Create(Self);
+  FLblDiscoveryServer.Parent := FLayoutRemote;
+  FLblDiscoveryServer.Position.X := 10;
+  FLblDiscoveryServer.Position.Y := 145;
+  FLblDiscoveryServer.Width := 200;
+  FLblDiscoveryServer.StyledSettings := [];
+  FLblDiscoveryServer.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblDiscoveryServer.Text := Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
+
+  FEditDiscoveryServer := TEdit.Create(Self);
+  FEditDiscoveryServer.Parent := FLayoutRemote;
+  FEditDiscoveryServer.Position.X := 10;
+  FEditDiscoveryServer.Position.Y := 163;
+  FEditDiscoveryServer.Width := 485;
+  FEditDiscoveryServer.Height := 28;
+  FEditDiscoveryServer.TextPrompt := Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
+
+  // 私有中继地址：显式 relay:// 监听；仅在填写时启用 Syncthing relay 支持
+  FLblRelayServer := TLabel.Create(Self);
+  FLblRelayServer.Parent := FLayoutRemote;
+  FLblRelayServer.Position.X := 10;
+  FLblRelayServer.Position.Y := 198;
+  FLblRelayServer.Width := 200;
+  FLblRelayServer.StyledSettings := [];
+  FLblRelayServer.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblRelayServer.Text := Tr('Settings.PrivateRelayAddress', '私有中继地址');
+
+  FEditRelayServer := TEdit.Create(Self);
+  FEditRelayServer.Parent := FLayoutRemote;
+  FEditRelayServer.Position.X := 10;
+  FEditRelayServer.Position.Y := 216;
+  FEditRelayServer.Width := 485;
+  FEditRelayServer.Height := 28;
+  FEditRelayServer.TextPrompt := Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
+
+  FLblAirGapHint := TLabel.Create(Self);
+  FLblAirGapHint.Parent := FLayoutRemote;
+  FLblAirGapHint.Position.X := 10;
+  FLblAirGapHint.Position.Y := 250;
+  FLblAirGapHint.Width := 485;
+  FLblAirGapHint.Height := 32;
+  FLblAirGapHint.WordWrap := True;
+  FLblAirGapHint.StyledSettings := [];
+  FLblAirGapHint.TextSettings.Font.Size := 11;
+  FLblAirGapHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  FLblAirGapHint.Text := Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
+
   FLblRemoteHint := TLabel.Create(Self);
   FLblRemoteHint.Parent := FLayoutRemote;
   FLblRemoteHint.Position.X := 10;
-  FLblRemoteHint.Position.Y := 198;
+  FLblRemoteHint.Position.Y := 290;
   FLblRemoteHint.Width := 450;
   FLblRemoteHint.Height := 36;
   FLblRemoteHint.WordWrap := True;
@@ -536,6 +772,63 @@ begin
   FLblRemoteHint.TextSettings.FontColor := TAppTheme.TextMuted;
   FLblRemoteHint.Text := T('Settings.RemoteHint');
 
+  // 凭据加密导出/导入：口令保护，导出的文件不含任何明文凭据。
+  FBtnExportConfig := TRectangle.Create(Self);
+  FBtnExportConfig.Parent := FLayoutRemote;
+  FBtnExportConfig.Position.X := 10;
+  FBtnExportConfig.Position.Y := 330;
+  FBtnExportConfig.Width := 90;
+  FBtnExportConfig.Height := 28;
+  FBtnExportConfig.Fill.Color := TAppTheme.BgInput;
+  FBtnExportConfig.Stroke.Color := TAppTheme.Border;
+  FBtnExportConfig.XRadius := 6;
+  FBtnExportConfig.YRadius := 6;
+  FBtnExportConfig.OnClick := BtnExportConfigClick;
+  FBtnExportConfig.Cursor := crHandPoint;
+
+  FLblBtnExportConfig := TLabel.Create(Self);
+  FLblBtnExportConfig.Parent := FBtnExportConfig;
+  FLblBtnExportConfig.Align := TAlignLayout.Client;
+  FLblBtnExportConfig.StyledSettings := [];
+  FLblBtnExportConfig.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblBtnExportConfig.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnExportConfig.HitTest := False;
+  FLblBtnExportConfig.Text := Tr('Settings.ExportSecrets', '导出凭据');
+
+  FBtnImportConfig := TRectangle.Create(Self);
+  FBtnImportConfig.Parent := FLayoutRemote;
+  FBtnImportConfig.Position.X := 108;
+  FBtnImportConfig.Position.Y := 330;
+  FBtnImportConfig.Width := 90;
+  FBtnImportConfig.Height := 28;
+  FBtnImportConfig.Fill.Color := TAppTheme.BgInput;
+  FBtnImportConfig.Stroke.Color := TAppTheme.Border;
+  FBtnImportConfig.XRadius := 6;
+  FBtnImportConfig.YRadius := 6;
+  FBtnImportConfig.OnClick := BtnImportConfigClick;
+  FBtnImportConfig.Cursor := crHandPoint;
+
+  FLblBtnImportConfig := TLabel.Create(Self);
+  FLblBtnImportConfig.Parent := FBtnImportConfig;
+  FLblBtnImportConfig.Align := TAlignLayout.Client;
+  FLblBtnImportConfig.StyledSettings := [];
+  FLblBtnImportConfig.TextSettings.FontColor := TAppTheme.TextPrimary;
+  FLblBtnImportConfig.TextSettings.HorzAlign := TTextAlign.Center;
+  FLblBtnImportConfig.HitTest := False;
+  FLblBtnImportConfig.Text := Tr('Settings.ImportSecrets', '导入凭据');
+
+  FLblTransferHint := TLabel.Create(Self);
+  FLblTransferHint.Parent := FLayoutRemote;
+  FLblTransferHint.Position.X := 206;
+  FLblTransferHint.Position.Y := 330;
+  FLblTransferHint.Width := 290;
+  FLblTransferHint.Height := 28;
+  FLblTransferHint.WordWrap := True;
+  FLblTransferHint.StyledSettings := [];
+  FLblTransferHint.TextSettings.Font.Size := 11;
+  FLblTransferHint.TextSettings.FontColor := TAppTheme.TextMuted;
+  FLblTransferHint.Text := Tr('Settings.SecretTransferHint',
+    '导出文件整体加密；导入会覆盖同名任务凭据。');
 end;
 
 procedure TSettingsForm.CreateLanguageControls;
@@ -742,7 +1035,7 @@ begin
       Exit;
     end;
     
-    QRBitmap := QRGen.ToBitmap(6, 2, TAlphaColorRec.Black, TAlphaColorRec.White);
+    QRBitmap := QRGen.ToBitmap(6, 4);
     try
       // 创建弹出窗口显示 QR 码
       QRForm := TForm.CreateNew(Self);
@@ -802,6 +1095,90 @@ begin
       FEditSyncthingPath.Text := Dlg.FileName;
   finally
     Dlg.Free;
+  end;
+end;
+
+procedure TSettingsForm.BtnExportConfigClick(Sender: TObject);
+var
+  Dlg: TSaveDialog;
+  FileName, Password: string;
+  Count: Integer;
+begin
+  if not DeepSyncUnlock.HasFeature(dfConfigTransfer) then
+  begin
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+      Tr('Upgrade.FeatureUnavailable',
+        'This feature requires a Professional or Enterprise edition'));
+    Exit;
+  end;
+  Dlg := TSaveDialog.Create(Self);
+  try
+    Dlg.Title := Tr('Settings.ExportSecretsTitle', '导出加密凭据');
+    Dlg.Filter := 'DeepSync secrets|*.dss|' + Tr('Common.AllFiles', '所有文件') + '|*.*';
+    Dlg.DefaultExt := 'dss';
+    if not Dlg.Execute then
+      Exit;
+    FileName := Dlg.FileName;
+  finally
+    Dlg.Free;
+  end;
+
+  Password := '';
+  if (not THbDialog.Prompt(Tr('Settings.ExportSecretsTitle', '导出加密凭据'),
+    Tr('Settings.ExportPasswordPrompt', '设置导出口令（留空取消）：'), Password))
+    or (Trim(Password) = '') then
+    Exit;
+
+  try
+    Count := TSettingsConfigTransfer.ExportToFile(FileName, Password);
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+      Format(Tr('Settings.ExportDoneFmt', '已加密导出 %d 条凭据。'), [Count]));
+  except
+    on E: Exception do
+      THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+        Format(Tr('Settings.ExportFailedFmt', '导出失败：%s'), [E.Message]));
+  end;
+end;
+
+procedure TSettingsForm.BtnImportConfigClick(Sender: TObject);
+var
+  Dlg: TOpenDialog;
+  FileName, Password: string;
+  Count: Integer;
+begin
+  if not DeepSyncUnlock.HasFeature(dfConfigTransfer) then
+  begin
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+      Tr('Upgrade.FeatureUnavailable',
+        'This feature requires a Professional or Enterprise edition'));
+    Exit;
+  end;
+  Dlg := TOpenDialog.Create(Self);
+  try
+    Dlg.Title := Tr('Settings.ImportSecretsTitle', '导入加密凭据');
+    Dlg.Filter := 'DeepSync secrets|*.dss|' + Tr('Common.AllFiles', '所有文件') + '|*.*';
+    Dlg.Options := [TOpenOption.ofFileMustExist];
+    if not Dlg.Execute then
+      Exit;
+    FileName := Dlg.FileName;
+  finally
+    Dlg.Free;
+  end;
+
+  Password := '';
+  if (not THbDialog.Prompt(Tr('Settings.ImportSecretsTitle', '导入加密凭据'),
+    Tr('Settings.ImportPasswordPrompt', '输入导出时设置的口令：'), Password))
+    or (Trim(Password) = '') then
+    Exit;
+
+  try
+    Count := TSettingsConfigTransfer.ImportFromFile(FileName, Password);
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+      Format(Tr('Settings.ImportDoneFmt', '已导入 %d 条凭据。'), [Count]));
+  except
+    on E: Exception do
+      THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
+        Format(Tr('Settings.ImportFailedFmt', '导入失败（口令错误或文件已损坏，未写入任何凭据）：%s'), [E.Message]));
   end;
 end;
 
@@ -1194,8 +1571,25 @@ begin
     FEditSyncthingPath.TextPrompt := T('Settings.SyncthingPathHint');
   if Assigned(FLblBtnBrowseSyncthing) then
     FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+  if Assigned(FLblDiscoveryServer) then
+    FLblDiscoveryServer.Text := Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
+  if Assigned(FEditDiscoveryServer) then
+    FEditDiscoveryServer.TextPrompt := Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
+  if Assigned(FLblRelayServer) then
+    FLblRelayServer.Text := Tr('Settings.PrivateRelayAddress', '私有中继地址');
+  if Assigned(FEditRelayServer) then
+    FEditRelayServer.TextPrompt := Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
+  if Assigned(FLblAirGapHint) then
+    FLblAirGapHint.Text := Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
   if Assigned(FLblRemoteHint) then
     FLblRemoteHint.Text := T('Settings.RemoteHint');
+  if Assigned(FLblBtnExportConfig) then
+    FLblBtnExportConfig.Text := Tr('Settings.ExportSecrets', '导出凭据');
+  if Assigned(FLblBtnImportConfig) then
+    FLblBtnImportConfig.Text := Tr('Settings.ImportSecrets', '导入凭据');
+  if Assigned(FLblTransferHint) then
+    FLblTransferHint.Text := Tr('Settings.SecretTransferHint',
+      '导出文件整体加密；导入会覆盖同名任务凭据。');
 
   // 语言
   if Assigned(FLblLanguageTitle) then
@@ -1323,6 +1717,12 @@ begin
   if Assigned(FEditSyncthingPath) then
     FEditSyncthingPath.Text := GetConfig('Syncthing.Path', '');
 
+  // 内网私有发现/中继地址（DB1 Network.* 键；AirGappedMode 由任务管理器负责）
+  if Assigned(FEditDiscoveryServer) then
+    FEditDiscoveryServer.Text := Config.AirGap.DiscoveryServer;
+  if Assigned(FEditRelayServer) then
+    FEditRelayServer.Text := Config.AirGap.RelayServer;
+
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
     FSwitchAutoStart.IsChecked := TAutoStart.IsEnabled;
@@ -1365,14 +1765,45 @@ begin
   end;
 end;
 
-procedure TSettingsForm.SaveSettings;
+function TSettingsForm.SaveSettings: Boolean;
 var
   Config: TAppConfig;
   SyncDefaults: TSyncTaskDefaults;
   FileCopyConfig: TFileCopyConfig;
   RecycleConfig: TRecycleBinConfig;
   LogConfig: TLogConfig;
+  AirGapConfig, PreviousAirGapConfig: TAirGapConfig;
+  NetworkChanged: Boolean;
+  Supervisor: TOmniAgentSupervisor;
 begin
+  Result := False;
+  if (Assigned(FEditDiscoveryServer) and
+      (Trim(FEditDiscoveryServer.Text) <> '') or
+     Assigned(FEditRelayServer) and (Trim(FEditRelayServer.Text) <> '')) and
+     not DeepSyncUnlock.HasFeature(dfPrivateRelay) then
+  begin
+    FLblAirGapHint.Text := Tr('Upgrade.FeatureUnavailable',
+      'This feature requires a Professional or Enterprise edition');
+    FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
+    Exit;
+  end;
+  if Assigned(FEditDiscoveryServer) and
+     not TSyncthingAPI.IsPrivateDiscoveryServer(Trim(FEditDiscoveryServer.Text)) then
+  begin
+    FLblAirGapHint.Text := Tr('Settings.InvalidPrivateEndpoint',
+      '发现服务器仅允许私网 IP、回环地址或 localhost；公网地址和主机名将被拒绝。');
+    FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
+    Exit;
+  end;
+  if Assigned(FEditRelayServer) and
+     not TSyncthingAPI.IsPrivateRelayAddress(Trim(FEditRelayServer.Text)) then
+  begin
+    FLblAirGapHint.Text := Tr('Settings.InvalidPrivateEndpoint',
+      '中继地址仅允许私网 IP、回环地址或 localhost；公网地址和主机名将被拒绝。');
+    FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
+    Exit;
+  end;
+
   Config := AppConfig;
   
   // 同步设置
@@ -1401,12 +1832,39 @@ begin
   LogConfig.EnableFileLogging := SwitchFileLogging.IsChecked;
   Config.Log := LogConfig;
   
-  
+  // 内网私有发现/中继地址（DB1 Network.* 键；不改 AirGappedMode）
+  PreviousAirGapConfig := Config.AirGap;
+  AirGapConfig := Config.AirGap;
+  if Assigned(FEditDiscoveryServer) then
+    AirGapConfig.DiscoveryServer := Trim(FEditDiscoveryServer.Text);
+  if Assigned(FEditRelayServer) then
+    AirGapConfig.RelayServer := Trim(FEditRelayServer.Text);
+  Config.AirGap := AirGapConfig;
+  NetworkChanged :=
+    not SameText(PreviousAirGapConfig.DiscoveryServer, AirGapConfig.DiscoveryServer) or
+    not SameText(PreviousAirGapConfig.RelayServer, AirGapConfig.RelayServer);
+
   // 保存到 DeepBase 配置库
   Config.Save;
 
   if Assigned(FEditSyncthingPath) then
     SetConfig('Syncthing.Path', Trim(FEditSyncthingPath.Text));
+
+  if NetworkChanged then
+  begin
+    Supervisor := TOmniAgentSupervisor.Create;
+    try
+      if not Supervisor.TryApplyNetworkPolicy then
+      begin
+        FLblAirGapHint.Text := Format(Tr('Settings.NetworkApplyFailedFmt',
+          '网络策略应用失败：%s'), [Supervisor.LastError]);
+        FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
+        Exit;
+      end;
+    finally
+      Supervisor.Free;
+    end;
+  end;
 
   {$IFDEF MSWINDOWS}
   if Assigned(FSwitchAutoStart) then
@@ -1421,6 +1879,7 @@ begin
 
   // 保存设备视图设置
   SaveDisplaySettings;
+  Result := True;
 end;
 
 procedure TSettingsForm.SaveLanguageSettings;
@@ -1513,7 +1972,8 @@ end;
 
 procedure TSettingsForm.BtnSaveClick(Sender: TObject);
 begin
-  SaveSettings;
+  if not SaveSettings then
+    Exit;
   ModalResult := mrOk;
 end;
 

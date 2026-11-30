@@ -130,7 +130,8 @@ type
 implementation
 
 uses
-  System.Math, System.TimeSpan;
+  System.Math, System.TimeSpan,
+  DeepBase.Config;
 
 function GetExecutableVersion: string;
 var
@@ -195,6 +196,12 @@ end;
 
 procedure TSentryClient.Initialize;
 begin
+  if GetConfigBool('Network.AirGappedMode', False) then
+  begin
+    Logger.LogInfo('Sentry', 'Air-gapped mode, Sentry disabled');
+    Exit;
+  end;
+
   if FConfig.DSN = '' then
   begin
     Logger.LogWarning('Sentry', 'DSN not configured, Sentry disabled');
@@ -436,7 +443,8 @@ var
   Response: IHTTPResponse;
   Url: string;
 begin
-  if FConfig.DSN = '' then Exit;
+  if (FConfig.DSN = '') or GetConfigBool('Network.AirGappedMode', False) then
+    Exit;
 
   try
     // 从 DSN 提取 URL

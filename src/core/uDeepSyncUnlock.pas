@@ -1,96 +1,154 @@
 ﻿unit uDeepSyncUnlock;
 
-{ ============================================================================
-  DeepSync 解锁功能边界管理
-
-  基于 DeepBase.Licensing 统一门面模块实现功能边界接口。
-  所有授权判定委托给 TDeepLicensing，服务器为唯一真相源。
-
-  公开 API 保持不变，确保现有调用方无需修改。
-  ============================================================================ }
-
 interface
 
 uses
-  System.SysUtils,
+  System.SysUtils, System.Generics.Collections,
   DeepBase.Unlock,
   DeepBase.Licensing;
 
 const
-  // DeepSync 产品代码
   DeepSync_PRODUCT_CODE = 'OS';
-
-  /// <summary>
-  /// Licensing FeatureDef 中"无限制"的约定值。
-  /// TDeepLicensing 将 IntVal 的 proValue = -1 视为不限量。
-  /// </summary>
   LICENSING_UNLIMITED = -1;
 
-  // 快传限制
-
-  // 屏幕共享限制
-
 type
-  /// <summary>
-  /// DeepSync 解锁管理器
-  /// 单例模式，封装 TDeepLicensing 并提供 DeepSync 特定功能边界
-  /// </summary>
+  TDeepSyncEdition = (deFree, dePro, deEnterprise);
+
+  TDeepSyncFeature = (
+    dfS3Sync,
+    dfAirGappedMode,
+    dfConfigTransfer,
+    dfServiceInstall,
+    dfAuditExport,
+    dfPrivateRelay,
+    dfUnlimitedSync
+  );
+
+  TDeepSyncLicenseInfo = record
+    Edition: TDeepSyncEdition;
+    MaxDevices: Integer;
+    MachineFingerprint: string;
+    SiteID: string;
+    IssuedAt: TDateTime;
+    ExpiresAt: TDateTime;
+    Features: TArray<string>;
+  end;
+
+  TDeepSyncOfflineLicense = class
+  private
+    class function AdvanceWatermark(const ASecret: string): TDateTime; static;
+    class procedure PersistWatermark(const ASecret: string; AOnlyIfExists: Boolean); static;
+    class function ValidateFeatureSet(AEdition: TDeepSyncEdition;
+      const AFeatures: TArray<string>; out AError: string): Boolean; static;
+  public
+    const TRIAL_DAYS = 14;
+    const TRIAL_START_SECRET = 'deepsync.offline.trial.started';
+    const TRIAL_WATERMARK_SECRET = 'deepsync.offline.trial.watermark';
+    const LICENSE_SECRET = 'deepsync.offline.license';
+    const LICENSE_WATERMARK_SECRET = 'deepsync.offline.license.watermark';
+
+    class function ProductionPublicKeyPEM: string; static;
+    class function BuildPayload(const AAppID, AEdition: string;
+      AMaxDevices: Integer; const AMachineFingerprint, ASiteID,
+      AIssuedAt, AExpiresAt: string; const AFeatures: TArray<string>): string; overload; static;
+    class function BuildPayload(const AAppID: string; AEdition: TDeepSyncEdition;
+      AMaxDevices: Integer; const AMachineFingerprint, ASiteID: string;
+      AIssuedAt, AExpiresAt: TDateTime; const AFeatures: TArray<string>): string; overload; static;
+    class function Verify(const ALicenseJson: string; out AInfo: TDeepSyncLicenseInfo;
+      out AError: string; const APublicKeyPEM: string = ''): Boolean; static;
+    class function ImportFile(const AFileName: string; out AInfo: TDeepSyncLicenseInfo;
+      out AError: string): Boolean; static;
+    class function LoadStored(out AInfo: TDeepSyncLicenseInfo;
+      out AError: string): Boolean; static;
+    class function StartTrial(out AError: string): Boolean; static;
+    // 授权链后半段失败（Air-Gap 策略落盘失败）时整笔撤销，见 TDeepSyncUnlock 调用点。
+    class procedure AbortTrial; static;
+    class function RestoreStoredLicense(out AInfo: TDeepSyncLicenseInfo): Boolean; static;
+    class function TrialStart(out AStart: TDateTime): Boolean; static;
+    class function TrialActiveAt(const AStart, ANow: TDateTime): Boolean; static;
+    class function TrialDaysRemainingAt(const AStart, ANow: TDateTime): Integer; static;
+    class function IsTrialActive: Boolean; static;
+    class function TrialDaysRemaining: Integer; static;
+    class function LicenseNow: TDateTime; static;
+    class procedure PersistWatermarks;
+  end;
+
   TDeepSyncUnlock = class
   private
     FLicensing: TDeepLicensing;
+    FOfflineLicenseValid: Boolean;
+    FOfflineLicenseInfo: TDeepSyncLicenseInfo;
+    FAirGappedMode: Boolean;
     class var FInstance: TDeepSyncUnlock;
     class destructor Destroy;
     constructor Create;
-    /// <summary>缓存辅助：当前是否为 PRO tier（含试用期）</summary>
-    function IsPro: Boolean; inline;
+    function ActivateAirGappedMode(out AError: string): Boolean;
+    function IsPro: Boolean;
+    function HasOfflineFeature(AFeature: TDeepSyncFeature): Boolean;
   public
     destructor Destroy; override;
 
-    /// <summary>获取单例实例</summary>
     class function Instance: TDeepSyncUnlock;
 
-    /// <summary>
-    /// 当前解锁等级
-    /// 当前产品只有 Free / PRO 两档，返回 ulFree 或 ulShare。
-    /// </summary>
     function GetUnlockLevel: TUnlockLevel;
-
-    /// <summary>是否已解锁（等价于 IsFullyUnlocked，当前无中间等级）</summary>
     function IsUnlocked: Boolean;
-
-    /// <summary>是否完全解锁（PRO 或试用期内）</summary>
     function IsFullyUnlocked: Boolean;
-
-    /// <summary>应用解锁码</summary>
     function ApplyUnlockCode(const Code: string; out ErrorMsg: string): Boolean;
-
-    /// <summary>验证解锁码（不应用）</summary>
     function ValidateCode(const Code: string; out Info: TUnlockInfo): TUnlockValidationStatus;
-
-    // ========== 功能边界检查 ==========
-
-
-
-
-
-
-    /// <summary>获取解锁状态描述文本</summary>
+    function ImportOfflineLicenseFile(const AFileName: string; out ErrorMsg: string): Boolean;
+    function StartOfflineTrial(out ErrorMsg: string): Boolean;
+    function IsOfflineLicenseActive: Boolean;
+    function IsOfflineTrialActive: Boolean;
+    function TrialDaysRemaining: Integer;
+    function HasFeature(AFeature: TDeepSyncFeature): Boolean;
+    function GetQuota(const AQuotaCode: string): Integer;
     function GetStatusText: string;
 
-    /// <summary>底层 Licensing 门面</summary>
+    property AirGappedMode: Boolean read FAirGappedMode;
     property Licensing: TDeepLicensing read FLicensing;
   end;
 
-/// <summary>全局快捷访问函数</summary>
 function DeepSyncUnlock: TDeepSyncUnlock; inline;
-
-/// <summary>创建 DeepSync 产品配置，供 TDeepLicensing 使用</summary>
 function DeepSyncLicensingConfig: TDeepLicensingProductConfig;
 
 implementation
 
 uses
-  DeepBase.i18n;
+  System.Classes,
+  System.DateUtils,
+  System.IOUtils,
+  System.JSON,
+  System.Math,
+  DeepBase.Config,
+  DeepBase.Crypto.RSA,
+  DeepBase.i18n,
+  DeepBase.Manager,
+  DeepBase.Security,
+  DeepBase.Security.MachineIdentity,
+  DeepBase.TimeSource,
+  uAppConfig;
+
+const
+  LICENSE_PUBLIC_KEY_PEM =
+    '-----BEGIN PUBLIC KEY-----' + sLineBreak +
+    'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6oatqYpo6FOFnVGHZv55' + sLineBreak +
+    'vvh1eUGMJeWDGMSemBjqGM6tTr7j39y0pC16HZ8NSDlK/TPk+USqhE7mZyey7D42' + sLineBreak +
+    'bfGYnVxq1o3jwTfQX4gBZmi06UGDS2QVufZm4VwxI7EZ/lBUE24nveaLWPSao6ob' + sLineBreak +
+    'lDA/swAkhE2BPz6s86LvHQuN1kfdh5TxaqoX2DAqwR3C2uUrodGS2wCWqCEaGUHX' + sLineBreak +
+    'aw0LNe8hPZsWTlO72VYApFoqp5Xwc4JLHqKsFDrCK8TAbn7KCyC60RKl2V28Z077' + sLineBreak +
+    'kcRksdgayBRqEoFb0z1ATpTputnudr0BTLjb0p34PXJx1YZJ6tVGeVjmsqD6aONs' + sLineBreak +
+    'YwIDAQAB' + sLineBreak +
+    '-----END PUBLIC KEY-----';
+
+  FEATURE_NAMES: array[TDeepSyncFeature] of string = (
+    's3_sync',
+    'airgap',
+    'config_transfer',
+    'service_install',
+    'audit_export',
+    'private_discovery',
+    'unlimited_sync'
+  );
 
 function DeepSyncUnlock: TDeepSyncUnlock;
 begin
@@ -102,17 +160,615 @@ begin
   Result := Default(TDeepLicensingProductConfig);
   Result.AppID := 'deepsync';
   Result.ProductCode := DeepSync_PRODUCT_CODE;
-  Result.ServerBaseURL := 'https://deepkit.top'; // DeepKit 后端服务
+  Result.ServerBaseURL := 'https://deepkit.top';
   Result.FeatureDefs := [
-    TLicensingFeatureDef.IntVal ('sync_local_count',      3,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.IntVal ('sync_lan_count',        3,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.IntVal ('remote_devices',        4,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.IntVal ('concurrent_tasks',      2,   LICENSING_UNLIMITED),
-    TLicensingFeatureDef.BoolVal('scheduled_sync',        True,  True)   // 免费版也提供定时同步
+    TLicensingFeatureDef.IntVal('sync_local_count', 3, LICENSING_UNLIMITED),
+    TLicensingFeatureDef.IntVal('sync_lan_count', 3, LICENSING_UNLIMITED),
+    TLicensingFeatureDef.IntVal('remote_devices', 4, LICENSING_UNLIMITED),
+    TLicensingFeatureDef.IntVal('concurrent_tasks', 2, LICENSING_UNLIMITED),
+    TLicensingFeatureDef.BoolVal('scheduled_sync', True, True)
   ];
 end;
 
-{ TDeepSyncUnlock }
+function SecurityReady: Boolean;
+var
+  UB: TDeepBaseManager;
+begin
+  UB := DeepBase.Manager.DeepBase;
+  Result := Assigned(UB) and UB.IsInitialized and Assigned(UB.Security);
+end;
+
+function EncodeUtc(const AValue: TDateTime): string;
+begin
+  Result := DateToISO8601(TTimeZone.Local.ToUniversalTime(AValue), True);
+end;
+
+function TryDecodeUtc(const AText: string; out AValue: TDateTime): Boolean;
+begin
+  Result := TryISO8601ToDate(AText, AValue);
+  if Result then
+    AValue := TTimeZone.Local.ToLocalTime(AValue);
+end;
+
+function TryReadJSONString(AObject: TJSONObject; const AName: string;
+  out AValue: string): Boolean;
+var
+  LValue: TJSONValue;
+begin
+  AValue := '';
+  Result := False;
+  LValue := AObject.GetValue(AName);
+  if not (LValue is TJSONString) then
+    Exit;
+  AValue := TJSONString(LValue).Value;
+  Result := True;
+end;
+
+function TryReadJSONInteger(AObject: TJSONObject; const AName: string;
+  out AValue: Integer): Boolean;
+var
+  LValue: TJSONValue;
+begin
+  AValue := 0;
+  Result := False;
+  LValue := AObject.GetValue(AName);
+  if not (LValue is TJSONNumber) then
+    Exit;
+  AValue := TJSONNumber(LValue).AsInt;
+  Result := True;
+end;
+
+function TryReadJSONFeatures(AObject: TJSONObject; out AFeatures: TArray<string>): Boolean;
+var
+  LValue: TJSONValue;
+  LArray: TJSONArray;
+  I: Integer;
+begin
+  AFeatures := nil;
+  Result := False;
+  LValue := AObject.GetValue('features');
+  if not (LValue is TJSONArray) then
+    Exit;
+  LArray := TJSONArray(LValue);
+  SetLength(AFeatures, LArray.Count);
+  for I := 0 to LArray.Count - 1 do
+  begin
+    if not (LArray.Items[I] is TJSONString) then
+      Exit;
+    AFeatures[I] := TJSONString(LArray.Items[I]).Value;
+  end;
+  Result := True;
+end;
+
+function ContainsFeature(const AFeatures: TArray<string>; const AName: string): Boolean;
+var
+  LFeature: string;
+begin
+  Result := False;
+  for LFeature in AFeatures do
+    if SameText(LFeature, AName) then
+      Exit(True);
+end;
+
+function IsAllowedJSONName(const AName: string): Boolean;
+begin
+  Result := (AName = 'app_id') or (AName = 'edition') or
+    (AName = 'max_devices') or (AName = 'machine_fingerprint') or
+    (AName = 'site_id') or (AName = 'issued_at') or
+    (AName = 'expires_at') or (AName = 'features') or
+    (AName = 'signature');
+end;
+
+function EditionFromText(const AText: string; out AEdition: TDeepSyncEdition): Boolean;
+begin
+  AEdition := deFree;
+  if SameText(AText, 'pro') then
+    AEdition := dePro
+  else if SameText(AText, 'enterprise') then
+    AEdition := deEnterprise
+  else
+    Exit(False);
+  Result := True;
+end;
+
+function EditionToText(AEdition: TDeepSyncEdition): string;
+begin
+  case AEdition of
+    dePro: Result := 'pro';
+    deEnterprise: Result := 'enterprise';
+  else
+    Result := 'free';
+  end;
+end;
+
+function IsHexFingerprint(const AValue: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(AValue) = 64;
+  if not Result then
+    Exit;
+  for I := 1 to Length(AValue) do
+    if not CharInSet(AValue[I], ['0'..'9', 'a'..'f', 'A'..'F']) then
+      Exit(False);
+end;
+
+class function TDeepSyncOfflineLicense.AdvanceWatermark(
+  const ASecret: string): TDateTime;
+var
+  LStoredText: string;
+  LStoredAt: TDateTime;
+begin
+  LStoredText := '';
+  if SecurityReady then
+  begin
+    LStoredText := DeepBase.Security.LoadSecret(ASecret);
+    if TryDecodeUtc(LStoredText, LStoredAt) then
+      TDeepBaseTimeSource.Shared.SeedWatermark(LStoredAt);
+  end;
+  Result := TDeepBaseTimeSource.Shared.Now;
+  PersistWatermark(ASecret, False);
+end;
+
+class procedure TDeepSyncOfflineLicense.PersistWatermark(
+  const ASecret: string; AOnlyIfExists: Boolean);
+var
+  LStoredText: string;
+  LStoredAt, LNow: TDateTime;
+begin
+  if not SecurityReady then
+    Exit;
+  if AOnlyIfExists and not DeepBase.Security.SecretExists(ASecret) then
+    Exit;
+  LStoredText := DeepBase.Security.LoadSecret(ASecret);
+  LNow := TDeepBaseTimeSource.Shared.LastSeen;
+  if (LNow <= 0) or
+     (TryDecodeUtc(LStoredText, LStoredAt) and (LNow <= LStoredAt)) then
+    Exit;
+  DeepBase.Security.SaveSecret(ASecret, EncodeUtc(LNow),
+    'DeepSync offline entitlement monotonic watermark');
+end;
+
+class function TDeepSyncOfflineLicense.LicenseNow: TDateTime;
+begin
+  Result := AdvanceWatermark(LICENSE_WATERMARK_SECRET);
+end;
+
+class procedure TDeepSyncOfflineLicense.PersistWatermarks;
+begin
+  PersistWatermark(TRIAL_WATERMARK_SECRET, True);
+  PersistWatermark(LICENSE_WATERMARK_SECRET, True);
+end;
+
+class function TDeepSyncOfflineLicense.ProductionPublicKeyPEM: string;
+begin
+  Result := LICENSE_PUBLIC_KEY_PEM;
+end;
+
+class function TDeepSyncOfflineLicense.BuildPayload(const AAppID, AEdition: string;
+  AMaxDevices: Integer; const AMachineFingerprint, ASiteID,
+  AIssuedAt, AExpiresAt: string; const AFeatures: TArray<string>): string;
+var
+  LObject: TJSONObject;
+  LFeatures: TJSONArray;
+  LFeature: string;
+begin
+  LObject := TJSONObject.Create;
+  try
+    LObject.AddPair('app_id', TJSONString.Create(AAppID));
+    LObject.AddPair('edition', TJSONString.Create(AEdition));
+    LObject.AddPair('max_devices', TJSONNumber.Create(AMaxDevices));
+    LObject.AddPair('machine_fingerprint', TJSONString.Create(AMachineFingerprint));
+    LObject.AddPair('site_id', TJSONString.Create(ASiteID));
+    LObject.AddPair('issued_at', TJSONString.Create(AIssuedAt));
+    LObject.AddPair('expires_at', TJSONString.Create(AExpiresAt));
+    LFeatures := TJSONArray.Create;
+    for LFeature in AFeatures do
+      LFeatures.AddElement(TJSONString.Create(LFeature));
+    LObject.AddPair('features', LFeatures);
+    Result := LObject.ToJSON;
+  finally
+    LObject.Free;
+  end;
+end;
+
+class function TDeepSyncOfflineLicense.BuildPayload(const AAppID: string;
+  AEdition: TDeepSyncEdition; AMaxDevices: Integer;
+  const AMachineFingerprint, ASiteID: string;
+  AIssuedAt, AExpiresAt: TDateTime; const AFeatures: TArray<string>): string;
+var
+  LExpiresAt: string;
+begin
+  if AExpiresAt <= 0 then
+    LExpiresAt := ''
+  else
+    LExpiresAt := EncodeUtc(AExpiresAt);
+  Result := BuildPayload(AAppID, EditionToText(AEdition), AMaxDevices,
+    AMachineFingerprint, ASiteID, EncodeUtc(AIssuedAt), LExpiresAt, AFeatures);
+end;
+
+class function TDeepSyncOfflineLicense.ValidateFeatureSet(
+  AEdition: TDeepSyncEdition; const AFeatures: TArray<string>;
+  out AError: string): Boolean;
+var
+  LFeature: TDeepSyncFeature;
+  LName: string;
+  LFound: Boolean;
+begin
+  AError := '';
+  for LName in AFeatures do
+  begin
+    LFound := False;
+    for LFeature := Low(TDeepSyncFeature) to High(TDeepSyncFeature) do
+      if SameText(LName, FEATURE_NAMES[LFeature]) then
+      begin
+        LFound := True;
+        Break;
+      end;
+    if not LFound then
+    begin
+      AError := 'Unknown license feature: ' + LName;
+      Exit(False);
+    end;
+  end;
+
+  if AEdition = dePro then
+  begin
+    if not ContainsFeature(AFeatures, 's3_sync') or
+       not ContainsFeature(AFeatures, 'airgap') or
+       not ContainsFeature(AFeatures, 'config_transfer') then
+    begin
+      AError := 'Professional license is missing required features';
+      Exit(False);
+    end;
+    if ContainsFeature(AFeatures, 'service_install') or
+       ContainsFeature(AFeatures, 'audit_export') or
+       ContainsFeature(AFeatures, 'private_discovery') then
+    begin
+      AError := 'Professional license contains enterprise-only features';
+      Exit(False);
+    end;
+  end
+  else if AEdition = deEnterprise then
+  begin
+    for LFeature := Low(TDeepSyncFeature) to High(TDeepSyncFeature) do
+      if not ContainsFeature(AFeatures, FEATURE_NAMES[LFeature]) then
+      begin
+        AError := 'Enterprise license is missing feature: ' + FEATURE_NAMES[LFeature];
+        Exit(False);
+      end;
+  end;
+  Result := True;
+end;
+
+class function TDeepSyncOfflineLicense.Verify(const ALicenseJson: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string;
+  const APublicKeyPEM: string): Boolean;
+var
+  LObject: TJSONObject;
+  LVerifier: TRSAVerifier;
+  LPair: TJSONPair;
+  LAppID, LEditionText, LMachine, LSite, LIssuedText, LExpiresText, LSignature: string;
+  LFeatures: TArray<string>;
+  LMaxDevices: Integer;
+  LCanonical, LPublicKey: string;
+  LEditionValue: TDeepSyncEdition;
+  LIssuedAt, LExpiresAt, LNow: TDateTime;
+  I: Integer;
+begin
+  AInfo := Default(TDeepSyncLicenseInfo);
+  AError := '';
+  Result := False;
+  LObject := nil;
+  LVerifier := nil;
+  try
+    try
+      LObject := TJSONObject.ParseJSONValue(ALicenseJson) as TJSONObject;
+    if LObject = nil then
+    begin
+      AError := 'License must be a JSON object';
+      Exit;
+    end;
+    if LObject.Count <> 9 then
+    begin
+      AError := 'License field count is invalid';
+      Exit;
+    end;
+    for I := 0 to LObject.Count - 1 do
+    begin
+      LPair := LObject.Pairs[I];
+      if not IsAllowedJSONName(LPair.JsonString.Value) then
+      begin
+        AError := 'Unknown license field: ' + LPair.JsonString.Value;
+        Exit;
+      end;
+    end;
+
+    if not TryReadJSONString(LObject, 'app_id', LAppID) or
+       not TryReadJSONString(LObject, 'edition', LEditionText) or
+       not TryReadJSONInteger(LObject, 'max_devices', LMaxDevices) or
+       not TryReadJSONString(LObject, 'machine_fingerprint', LMachine) or
+       not TryReadJSONString(LObject, 'site_id', LSite) or
+       not TryReadJSONString(LObject, 'issued_at', LIssuedText) or
+       not TryReadJSONString(LObject, 'expires_at', LExpiresText) or
+       not TryReadJSONString(LObject, 'signature', LSignature) or
+       not TryReadJSONFeatures(LObject, LFeatures) then
+    begin
+      AError := 'License field type is invalid';
+      Exit;
+    end;
+
+    LCanonical := BuildPayload(LAppID, LEditionText, LMaxDevices, LMachine, LSite,
+      LIssuedText, LExpiresText, LFeatures);
+    LPublicKey := APublicKeyPEM;
+    if LPublicKey = '' then
+      LPublicKey := LICENSE_PUBLIC_KEY_PEM;
+    LVerifier := TRSAVerifier.Create;
+    if not LVerifier.LoadPublicKeyPEM(LPublicKey) then
+    begin
+      AError := 'Unable to load license public key';
+      Exit;
+    end;
+    if not LVerifier.VerifySignature(LCanonical, LSignature) then
+    begin
+      AError := 'License signature is invalid';
+      Exit;
+    end;
+
+    if LAppID <> 'deepsync' then
+    begin
+      AError := 'License app_id is invalid';
+      Exit;
+    end;
+    if not EditionFromText(LEditionText, LEditionValue) then
+    begin
+      AError := 'License edition is invalid';
+      Exit;
+    end;
+    if LMaxDevices <= 0 then
+    begin
+      AError := 'License max_devices is invalid';
+      Exit;
+    end;
+    if not TryDecodeUtc(LIssuedText, LIssuedAt) or (LIssuedAt <= 0) then
+    begin
+      AError := 'License issued_at is invalid';
+      Exit;
+    end;
+    if LExpiresText = '' then
+      LExpiresAt := 0
+    else if not TryDecodeUtc(LExpiresText, LExpiresAt) or
+            (LExpiresAt <= LIssuedAt) then
+    begin
+      AError := 'License expires_at is invalid';
+      Exit;
+    end;
+
+    LNow := AdvanceWatermark(LICENSE_WATERMARK_SECRET);
+    if LIssuedAt > LNow + 5 / 1440 then
+    begin
+      AError := 'License issued_at is in the future';
+      Exit;
+    end;
+    if (LExpiresAt > 0) and (LNow >= LExpiresAt) then
+    begin
+      AError := 'License has expired';
+      Exit;
+    end;
+
+    if LMachine <> '' then
+    begin
+      if not IsHexFingerprint(LMachine) then
+      begin
+        AError := 'License machine_fingerprint is invalid';
+        Exit;
+      end;
+      try
+        if not SameText(LMachine, TMachineIdentityProvider.Fingerprint) then
+        begin
+          AError := 'License machine fingerprint does not match';
+          Exit;
+        end;
+      except
+        on E: Exception do
+        begin
+          AError := 'Machine identity is unavailable: ' + E.Message;
+          Exit;
+        end;
+      end;
+    end
+    else if LSite = '' then
+    begin
+      AError := 'License requires machine_fingerprint or site_id';
+      Exit;
+    end;
+    if Length(LSite) > 128 then
+    begin
+      AError := 'License site_id is too long';
+      Exit;
+    end;
+    if not ValidateFeatureSet(LEditionValue, LFeatures, AError) then
+      Exit;
+
+    AInfo.Edition := LEditionValue;
+    AInfo.MaxDevices := LMaxDevices;
+    AInfo.MachineFingerprint := LMachine;
+    AInfo.SiteID := LSite;
+    AInfo.IssuedAt := LIssuedAt;
+    AInfo.ExpiresAt := LExpiresAt;
+    AInfo.Features := Copy(LFeatures, 0, Length(LFeatures));
+    Result := True;
+  finally
+    LVerifier.Free;
+    LObject.Free;
+  end;
+except
+  on E: Exception do
+    AError := E.Message;
+end;
+end;
+
+class function TDeepSyncOfflineLicense.ImportFile(const AFileName: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
+var
+  LJson: string;
+begin
+  AInfo := Default(TDeepSyncLicenseInfo);
+  AError := '';
+  Result := False;
+  if not SecurityReady then
+  begin
+    AError := 'DeepBase security is unavailable';
+    Exit;
+  end;
+  try
+    LJson := TFile.ReadAllText(AFileName, TEncoding.UTF8);
+  except
+    on E: Exception do
+    begin
+      AError := 'Unable to read license file: ' + E.Message;
+      Exit;
+    end;
+  end;
+  if not Verify(LJson, AInfo, AError) then
+    Exit;
+  DeepBase.Security.SaveSecret(LICENSE_SECRET, LJson, 'DeepSync offline license');
+  Result := True;
+end;
+
+class function TDeepSyncOfflineLicense.LoadStored(out AInfo: TDeepSyncLicenseInfo;
+  out AError: string): Boolean;
+var
+  LJson: string;
+begin
+  AInfo := Default(TDeepSyncLicenseInfo);
+  AError := '';
+  Result := False;
+  if not SecurityReady or not DeepBase.Security.SecretExists(LICENSE_SECRET) then
+    Exit;
+  LJson := DeepBase.Security.LoadSecret(LICENSE_SECRET);
+  if LJson = '' then
+  begin
+    AError := 'Stored license is empty';
+    Exit;
+  end;
+  Result := Verify(LJson, AInfo, AError);
+end;
+
+class function TDeepSyncOfflineLicense.StartTrial(out AError: string): Boolean;
+var
+  LStartText: string;
+  LNow: TDateTime;
+begin
+  AError := '';
+  Result := False;
+  if not SecurityReady then
+  begin
+    AError := 'DeepBase security is unavailable';
+    Exit;
+  end;
+  if DeepBase.Security.SecretExists(TRIAL_START_SECRET) then
+  begin
+    Result := IsTrialActive;
+    if not Result then
+      AError := 'Offline trial is unavailable or expired';
+    Exit;
+  end;
+  LNow := TDeepBaseTimeSource.Shared.Now;
+  LStartText := EncodeUtc(LNow);
+  DeepBase.Security.SaveSecret(TRIAL_START_SECRET, LStartText,
+    'DeepSync offline trial start');
+  DeepBase.Security.SaveSecret(TRIAL_WATERMARK_SECRET, LStartText,
+    'DeepSync offline trial monotonic watermark');
+  TDeepBaseTimeSource.Shared.SeedWatermark(LNow);
+  Result := True;
+end;
+
+class procedure TDeepSyncOfflineLicense.AbortTrial;
+begin
+  if not SecurityReady then
+    Exit;
+  // 钉住的 DeepBase.Security 只导出 LoadSecret/SaveSecret/SecretExists，没有 DeleteSecret；
+  // 删除等价物是把开始时间写成"不可解析"，TrialStart 解析失败即视为无试用。
+  DeepBase.Security.SaveSecret(TRIAL_START_SECRET, '',
+    'DeepSync offline trial aborted');
+  DeepBase.Security.SaveSecret(TRIAL_WATERMARK_SECRET, '',
+    'DeepSync offline trial aborted');
+end;
+
+class function TDeepSyncOfflineLicense.RestoreStoredLicense(
+  out AInfo: TDeepSyncLicenseInfo): Boolean;
+var
+  LError: string;
+begin
+  // 已封存的旧证书若也失效（换机/过期），就保持“无离线授权”而不是退回更宽松的状态。
+  Result := LoadStored(AInfo, LError);
+  if not Result then
+    AInfo := Default(TDeepSyncLicenseInfo);
+end;
+
+class function TDeepSyncOfflineLicense.TrialStart(out AStart: TDateTime): Boolean;
+var
+  LStartText, LWatermarkText: string;
+  LWatermark: TDateTime;
+begin
+  AStart := 0;
+  Result := False;
+  if not SecurityReady or not DeepBase.Security.SecretExists(TRIAL_START_SECRET) then
+    Exit;
+  LStartText := DeepBase.Security.LoadSecret(TRIAL_START_SECRET);
+  if not TryDecodeUtc(LStartText, AStart) then
+    Exit;
+  LWatermarkText := DeepBase.Security.LoadSecret(TRIAL_WATERMARK_SECRET);
+  if TryDecodeUtc(LWatermarkText, LWatermark) then
+    TDeepBaseTimeSource.Shared.SeedWatermark(Max(AStart, LWatermark));
+  Result := True;
+end;
+
+class function TDeepSyncOfflineLicense.TrialActiveAt(const AStart,
+  ANow: TDateTime): Boolean;
+begin
+  Result := (AStart > 0) and (ANow >= AStart - 1 / 1440) and
+    (ANow < AStart + TRIAL_DAYS);
+end;
+
+class function TDeepSyncOfflineLicense.TrialDaysRemainingAt(const AStart,
+  ANow: TDateTime): Integer;
+var
+  LRemaining: Double;
+begin
+  if not TrialActiveAt(AStart, ANow) then
+    Exit(0);
+  LRemaining := Ceil(AStart + TRIAL_DAYS - ANow);
+  Result := Max(1, Trunc(LRemaining));
+end;
+
+class function TDeepSyncOfflineLicense.IsTrialActive: Boolean;
+var
+  LStart: TDateTime;
+begin
+  Result := False;
+  try
+    Result := TrialStart(LStart) and
+      TrialActiveAt(LStart, AdvanceWatermark(TRIAL_WATERMARK_SECRET));
+  except
+    Result := False;
+  end;
+end;
+
+class function TDeepSyncOfflineLicense.TrialDaysRemaining: Integer;
+var
+  LStart: TDateTime;
+begin
+  Result := 0;
+  try
+    if TrialStart(LStart) then
+      Result := TrialDaysRemainingAt(LStart,
+        AdvanceWatermark(TRIAL_WATERMARK_SECRET));
+  except
+    Result := 0;
+  end;
+end;
 
 class destructor TDeepSyncUnlock.Destroy;
 begin
@@ -120,15 +776,32 @@ begin
 end;
 
 constructor TDeepSyncUnlock.Create;
+var
+  LError: string;
 begin
   inherited Create;
   FLicensing := TDeepLicensing.Create(DeepSyncLicensingConfig);
-  FLicensing.Initialize;
-  FLicensing.StartTrial;
+  try
+    FOfflineLicenseValid := TDeepSyncOfflineLicense.LoadStored(FOfflineLicenseInfo, LError);
+  except
+    FOfflineLicenseValid := False;
+  end;
+  FAirGappedMode := FOfflineLicenseValid or
+    TDeepSyncOfflineLicense.IsTrialActive or
+    DeepBase.Config.GetConfigBool('Network.AirGappedMode', False);
+  if not FAirGappedMode then
+  begin
+    FLicensing.Initialize;
+    FLicensing.StartTrial;
+  end;
 end;
 
 destructor TDeepSyncUnlock.Destroy;
 begin
+  try
+    TDeepSyncOfflineLicense.PersistWatermarks;
+  except
+  end;
   FreeAndNil(FLicensing);
   inherited;
 end;
@@ -142,12 +815,18 @@ end;
 
 function TDeepSyncUnlock.IsPro: Boolean;
 begin
-  Result := FLicensing.GetTier = ltPro;
+  if IsOfflineLicenseActive then
+    Result := FOfflineLicenseInfo.Edition in [dePro, deEnterprise]
+  else if TDeepSyncOfflineLicense.IsTrialActive then
+    Result := True
+  else if FAirGappedMode then
+    Result := False
+  else
+    Result := FLicensing.GetTier = ltPro;
 end;
 
 function TDeepSyncUnlock.GetUnlockLevel: TUnlockLevel;
 begin
-  // 当前产品仅两档：Free / PRO（含试用期）。无中间等级 ulFollow。
   if IsPro then
     Result := ulShare
   else
@@ -156,8 +835,6 @@ end;
 
 function TDeepSyncUnlock.IsUnlocked: Boolean;
 begin
-  // 当前无中间等级（ulFollow），IsUnlocked 与 IsFullyUnlocked 等价。
-  // 若后续引入中间等级，需在此补充对应判定。
   Result := IsFullyUnlocked;
 end;
 
@@ -168,19 +845,164 @@ end;
 
 function TDeepSyncUnlock.ApplyUnlockCode(const Code: string; out ErrorMsg: string): Boolean;
 begin
+  if FAirGappedMode then
+  begin
+    ErrorMsg := T('Upgrade.OfflineLicenseRequired');
+    Exit(False);
+  end;
   Result := FLicensing.ApplyUnlockCode(Code, ErrorMsg);
 end;
 
-function TDeepSyncUnlock.ValidateCode(const Code: string; out Info: TUnlockInfo): TUnlockValidationStatus;
+function TDeepSyncUnlock.ValidateCode(const Code: string;
+  out Info: TUnlockInfo): TUnlockValidationStatus;
 begin
+  if FAirGappedMode then
+  begin
+    Info := Default(TUnlockInfo);
+    Exit(uvsInvalidFormat);
+  end;
   Result := FLicensing.ValidateUnlockCode(Code, Info);
+end;
+
+function TDeepSyncUnlock.ActivateAirGappedMode(out AError: string): Boolean;
+begin
+  AError := '';
+  if not HasFeature(dfAirGappedMode) then
+  begin
+    AError := T('Upgrade.FeatureUnavailable');
+    Exit(False);
+  end;
+  try
+    DeepBase.Config.SetConfigBool('Network.AirGappedMode', True);
+    AppConfig.SetValue('Network', 'AirGappedMode', True);
+    FAirGappedMode := True;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      AError := 'Unable to persist air-gapped network policy: ' + E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+function TDeepSyncUnlock.ImportOfflineLicenseFile(const AFileName: string;
+  out ErrorMsg: string): Boolean;
+begin
+  if not TDeepSyncOfflineLicense.ImportFile(AFileName, FOfflineLicenseInfo,
+    ErrorMsg) then
+    Exit(False);
+  FOfflineLicenseValid := True;
+  if not ActivateAirGappedMode(ErrorMsg) then
+  begin
+    // 许可证已封存但授权流程整体算失败：回滚到导入前的状态，避免界面上出现
+    // “导入失败”却又偷偷按新证书授权（换证书降级/升级都不能半生效）。
+    FOfflineLicenseInfo.ExpiresAt := 0;
+    FOfflineLicenseValid := False;
+    TDeepSyncOfflineLicense.RestoreStoredLicense(FOfflineLicenseInfo);
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function TDeepSyncUnlock.StartOfflineTrial(out ErrorMsg: string): Boolean;
+begin
+  if not TDeepSyncOfflineLicense.StartTrial(ErrorMsg) then
+    Exit(False);
+  if not ActivateAirGappedMode(ErrorMsg) then
+  begin
+    // 试用起点一旦落盘就会把 14 天算在用户头上，授权失败必须整笔撤销。
+    TDeepSyncOfflineLicense.AbortTrial;
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function TDeepSyncUnlock.IsOfflineLicenseActive: Boolean;
+begin
+  Result := False;
+  try
+    Result := FOfflineLicenseValid and
+      ((FOfflineLicenseInfo.ExpiresAt = 0) or
+       (TDeepSyncOfflineLicense.LicenseNow <
+        FOfflineLicenseInfo.ExpiresAt));
+  except
+    Result := False;
+  end;
+end;
+
+function TDeepSyncUnlock.IsOfflineTrialActive: Boolean;
+begin
+  Result := TDeepSyncOfflineLicense.IsTrialActive;
+end;
+
+function TDeepSyncUnlock.TrialDaysRemaining: Integer;
+begin
+  Result := TDeepSyncOfflineLicense.TrialDaysRemaining;
+end;
+
+function TDeepSyncUnlock.HasOfflineFeature(AFeature: TDeepSyncFeature): Boolean;
+var
+  LName: string;
+begin
+  LName := FEATURE_NAMES[AFeature];
+  Result := ContainsFeature(FOfflineLicenseInfo.Features, LName);
+end;
+
+function TDeepSyncUnlock.HasFeature(AFeature: TDeepSyncFeature): Boolean;
+begin
+  if TDeepSyncOfflineLicense.IsTrialActive then
+    Exit(True);
+  if IsOfflineLicenseActive then
+    Exit(HasOfflineFeature(AFeature));
+  if FAirGappedMode then
+    Exit(False);
+  case AFeature of
+    dfS3Sync, dfAirGappedMode, dfConfigTransfer, dfUnlimitedSync:
+      Result := FLicensing.GetTier = ltPro;
+  else
+    Result := False;
+  end;
+end;
+
+function TDeepSyncUnlock.GetQuota(const AQuotaCode: string): Integer;
+var
+  LDef: TLicensingFeatureDef;
+begin
+  if TDeepSyncOfflineLicense.IsTrialActive then
+    Exit(LICENSING_UNLIMITED);
+  if IsOfflineLicenseActive then
+  begin
+    if SameText(AQuotaCode, 'remote_devices') then
+      Result := FOfflineLicenseInfo.MaxDevices
+    else
+      Result := LICENSING_UNLIMITED;
+    Exit;
+  end;
+  if FAirGappedMode then
+  begin
+    Result := 0;
+    for LDef in DeepSyncLicensingConfig.FeatureDefs do
+      if SameText(LDef.Code, AQuotaCode) then
+        Exit(LDef.FreeInt);
+    Exit;
+  end;
+  Result := FLicensing.GetQuota(AQuotaCode);
 end;
 
 function TDeepSyncUnlock.GetStatusText: string;
 begin
-  // 当前仅两档：PRO（含试用）或 Free。ulFollow 分支已移除（无对应产品等级）。
-  if IsPro then
-    Result := T('Unlock.Share')
+  if IsOfflineLicenseActive then
+  begin
+    if FOfflineLicenseInfo.Edition = deEnterprise then
+      Result := T('Unlock.Enterprise')
+    else
+      Result := T('Unlock.Pro');
+  end
+  else if IsOfflineTrialActive then
+    Result := T('Unlock.Trial')
+  else if not FAirGappedMode and (FLicensing.GetTier = ltPro) then
+    Result := T('Unlock.Pro')
   else
     Result := T('Unlock.Free');
 end;

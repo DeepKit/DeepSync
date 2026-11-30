@@ -3,7 +3,7 @@
   Top = 0
   Width = 450
   Height = 700
-  Caption = #21319#32423#21040' PRO'
+  Caption = Upgrade
   FormFactor.Width = 450
   FormFactor.Height = 700
   FormFactor.Devices = [Desktop]

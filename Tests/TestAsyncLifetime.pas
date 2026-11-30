@@ -22,6 +22,12 @@ type
     procedure Test_Queue_RejectedCallbackStillReleasesPayload;
     [Test]
     procedure Test_ConcurrentReleaseAllowsDetach;
+    [Test]
+    procedure Test_WaitForWorkers_TimesOutWhileWorkerOutstanding;
+    [Test]
+    procedure Test_WaitForWorkers_ReturnsAfterEndWork;
+    [Test]
+    procedure Test_WaitForWorkers_TracksRegisteredThread;
   end;
 
 implementation
@@ -220,6 +226,97 @@ begin
     DetachDone.Free;
     Finish.Free;
     Acquired.Free;
+    Lifetime := nil;
+    Owner.Free;
+  end;
+end;
+
+procedure TTestAsyncLifetime.Test_WaitForWorkers_TimesOutWhileWorkerOutstanding;
+var
+  Owner: TObject;
+  Lifetime: IAsyncLifetime;
+begin
+  Owner := TObject.Create;
+  Lifetime := TAsyncLifetime.Create(Owner);
+  try
+    Lifetime.BeginWork;
+    Assert.IsFalse(Lifetime.WaitForWorkers(50));
+    Lifetime.EndWork;
+    Assert.IsTrue(Lifetime.WaitForWorkers(0));
+  finally
+    Lifetime := nil;
+    Owner.Free;
+  end;
+end;
+
+procedure TTestAsyncLifetime.Test_WaitForWorkers_ReturnsAfterEndWork;
+var
+  Owner: TObject;
+  Lifetime: IAsyncLifetime;
+  Started: TEvent;
+begin
+  Owner := TObject.Create;
+  Lifetime := TAsyncLifetime.Create(Owner);
+  Started := TEvent.Create;
+  try
+    Lifetime.BeginWork;
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        Sleep(80);
+        Lifetime.EndWork;
+        Started.SetEvent;
+      end).Start;
+    Assert.IsTrue(Lifetime.WaitForWorkers(3000));
+    Assert.AreEqual(wrSignaled, Started.WaitFor(1000));
+  finally
+    Started.Free;
+    Lifetime := nil;
+    Owner.Free;
+  end;
+end;
+
+procedure TTestAsyncLifetime.Test_WaitForWorkers_TracksRegisteredThread;
+var
+  Owner: TObject;
+  Lifetime: IAsyncLifetime;
+  Finish: TEvent;
+  Entered: TEvent;
+  Worker: TThread;
+begin
+  Owner := TObject.Create;
+  Lifetime := TAsyncLifetime.Create(Owner);
+  Finish := TEvent.Create;
+  Entered := TEvent.Create;
+  Worker := nil;
+  try
+    Worker := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        Lifetime.BeginWork;
+        try
+          Entered.SetEvent;
+          Finish.WaitFor(5000);
+        finally
+          Lifetime.EndWork;
+        end;
+      end);
+    Worker.FreeOnTerminate := False;
+    Worker.Start;
+    Assert.AreEqual(wrSignaled, Entered.WaitFor(1000));
+    Assert.IsFalse(Lifetime.WaitForWorkers(50));
+    Finish.SetEvent;
+    Assert.IsTrue(Lifetime.WaitForWorkers(3000));
+    Worker.WaitFor;
+  finally
+    Finish.SetEvent;
+    if Assigned(Worker) then
+    begin
+      Worker.WaitFor;
+      Worker.Free;
+    end;
+    Entered.Free;
+    Finish.Free;
     Lifetime := nil;
     Owner.Free;
   end;

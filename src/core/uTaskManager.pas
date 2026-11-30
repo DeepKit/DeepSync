@@ -66,6 +66,7 @@ type
     var AApplyToAll: Boolean; var AHandled: Boolean) of object;
 
   TPendingTaskConflict = record
+    ConflictID: string;
     TaskID: string;
     Info: TConflictInfo;
     DetectedAt: TDateTime;
@@ -222,7 +223,6 @@ type
     procedure SeedSyncthingConfigIfNeeded(const ATargetConfigPath: string);
     function EnsureSyncthingApiReady: Boolean;
     function EnsureSyncthingConnected: Boolean;
-    function EnsureSyncthingProcessReady: Boolean;
     function LoadSyncthingDevicesFromConfig: TObjectList<TSTDevice>;
     function GetConfigSyncthingLocalDeviceID: string;
     procedure HandleSyncthingEvent(Sender: TObject; const AEvent: TSTEvent);
@@ -314,6 +314,7 @@ type
     function GetSyncthingLocalDeviceID: string;
     function IsSyncthingProcessRunning: Boolean;
     procedure ConfigureSyncthingPaths(const ASyncthingPath, AConfigPath: string; const ABaseURL: string = '');
+    function EnsureSyncthingProcessReady: Boolean;
     
     function GetLocalTasks: TArray<TOmniTask>;
     function GetRemoteTasks: TArray<TOmniTask>;
@@ -338,6 +339,19 @@ type
       const AConflict: TConflictInfo; out AResolution: TConflictResolution;
       out AApplyToAll: Boolean): Boolean;
     function GetPendingConflicts: TArray<TPendingTaskConflict>;
+    /// <summary>
+    /// M2.5：复用 TaskManager 已打开的连接读取同步历史。DB 路径由本类统一解析，
+    /// 不能在 AgentHost 里另开连接重复推导（会与 DB2.Path 归一逻辑分叉）。
+    /// ATaskID &lt;= 0 表示跨任务汇总（由 Agent 侧限量）。
+    /// </summary>
+    function GetSyncHistory(const ATaskID: Integer;
+      const ALimit: Integer): TArray<uSyncDatabase.TSyncHistory>;
+    /// <summary>
+    /// M2.5：以稳定 ConflictID 出队一条待决冲突，避免列表顺序在弹窗/IPC 期间漂移。
+    /// 查找与删除在同一锁内完成；重复或过期 ID 返回 False，不会误删新冲突。
+    /// </summary>
+    function ResolvePendingConflict(const AConflictID: string;
+      out APending: TPendingTaskConflict): Boolean;
 
     class function BuildCloudSecretName(const ATaskID,
       AField: string): string; static;
@@ -380,6 +394,7 @@ uses
   DeepBase.Security,
   DeepBase.MRU,
   uAppConfig,
+  uDeepSyncUnlock,
 
 
 
@@ -2231,6 +2246,7 @@ begin
 
   // Headless Agent: record the conflict and skip the item. The UI process
   // reads GetPendingConflicts through IPC and posts the user decision back.
+  Pending.ConflictID := TGUID.NewGuid.ToString;
   Pending.TaskID := ATaskID;
   Pending.Info := AConflict;
   Pending.DetectedAt := Now;
@@ -2280,6 +2296,41 @@ begin
   end;
 end;
 
+function TTaskManager.GetSyncHistory(const ATaskID: Integer;
+  const ALimit: Integer): TArray<uSyncDatabase.TSyncHistory>;
+begin
+  if Assigned(FSyncDatabase) then
+    Result := FSyncDatabase.GetSyncHistory(ATaskID, ALimit)
+  else
+    Result := nil;
+end;
+
+function TTaskManager.ResolvePendingConflict(const AConflictID: string;
+  out APending: TPendingTaskConflict): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  APending := Default(TPendingTaskConflict);
+  if (Trim(AConflictID) = '') or (Length(AConflictID) > 128) or
+     not Assigned(FPendingConflicts) then
+    Exit;
+  if Assigned(FPendingConflictsLock) then
+    FPendingConflictsLock.Enter;
+  try
+    for I := 0 to FPendingConflicts.Count - 1 do
+      if SameText(FPendingConflicts[I].ConflictID, AConflictID) then
+      begin
+        APending := FPendingConflicts[I];
+        FPendingConflicts.Delete(I);
+        Exit(True);
+      end;
+  finally
+    if Assigned(FPendingConflictsLock) then
+      FPendingConflictsLock.Leave;
+  end;
+end;
+
 function TTaskManager.WaitForCancelableDelay(const ACancelEvent: TEvent;
   ADelayMs: Cardinal): Boolean;
 const
@@ -2315,7 +2366,10 @@ var
   FolderStatus: TSTFolderStatus;
   I: Integer;
   FolderFound: Boolean;
+  LanLimit, NewFolders: Integer;
 begin
+  LanLimit := DeepSyncUnlock.GetQuota('sync_lan_count');
+  NewFolders := 0;
   Folders := nil;
   try
     LocalDeviceID := Trim(GetSyncthingLocalDeviceID);
@@ -2352,6 +2406,13 @@ begin
 
       if not Assigned(Task) then
       begin
+        // 本机 Syncthing 里被外部加进来的共享 folder 也算局域网同步任务，
+        // 不能绕过 sync_lan_count；超额的 folder 不进任务列表（Syncthing 侧保持原样）。
+        if (LanLimit >= 0) and (FRemoteTasks.Count >= LanLimit) then
+        begin
+          Inc(NewFolders);
+          Continue;
+        end;
         Task := TOmniTask.Create;
         Task.FID := Folder.FolderID;
         Task.FTaskType := ottRemote;
@@ -2413,6 +2474,10 @@ begin
         end;
       end;
     end;
+
+    if NewFolders > 0 then
+      DoLog(Format('Skipped %d shared folder(s): sync_lan_count quota is %d',
+        [NewFolders, LanLimit]), 1);
 
     // 列表与实际对齐：把 Syncthing 中已不存在对应 folder 的远程任务标记为失效。
     // 这类任务在 Syncthing 侧已被删除（例如上一轮删除任务流程把 folder 移除了），
@@ -2748,71 +2813,38 @@ begin
   if FIsDestroying then
     Exit(False);
 
-  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
-  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
-
-  if not FSyncthingAPI.IsRunning then
-  begin
-    if not FSyncthingProcess.FindSyncthing then
-    begin
-      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
-      if ErrorDetails <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
-      else
-        DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+  if Assigned(FSyncthingConnectLock) then
+    FSyncthingConnectLock.Enter;
+  try
+    if not EnsureSyncthingProcessReady then
       Exit(False);
-    end;
 
     FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
     FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
-    DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
-    if not FSyncthingProcess.Start then
-    begin
-      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
-      if ErrorDetails <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
-      else
-        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
-      Exit(False);
-    end;
+    FSyncthingAPI.ApiKey := '';
 
     Deadline := GetTaskManagerTickCount + 10000;
-    while (GetTaskManagerTickCount < Deadline) and not FSyncthingAPI.IsRunning do
+    while GetTaskManagerTickCount < Deadline do
     begin
       if FIsDestroying then
         Exit(False);
+      if FSyncthingAPI.IsRunning and FSyncthingAPI.LoadApiKey then
+        Exit(True);
       TThread.Sleep(200);
     end;
 
-    if not FSyncthingAPI.IsRunning then
-    begin
-      ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
-      if ErrorDetails <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
-      else
-        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
-      Exit(False);
-    end;
-  end;
-
-  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
-  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
-  FSyncthingAPI.ApiKey := '';
-
-  Deadline := GetTaskManagerTickCount + 10000;
-  while GetTaskManagerTickCount < Deadline do
-  begin
-    if FIsDestroying then
-      Exit(False);
-    if FSyncthingAPI.LoadApiKey then
+    if FSyncthingAPI.IsRunning and FSyncthingAPI.LoadApiKey then
       Exit(True);
-    TThread.Sleep(200);
+
+    ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+    if ErrorDetails <> '' then
+      DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+    else
+      DoLog(T('TaskManager.Core.SyncthingApiKeyFailed'), 2);
+  finally
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Leave;
   end;
-
-  if FSyncthingAPI.LoadApiKey then
-    Exit(True);
-
-  DoLog(T('TaskManager.Core.SyncthingApiKeyFailed'), 2);
 end;
 
 function TTaskManager.EnsureSyncthingConnected: Boolean;
@@ -2825,16 +2857,14 @@ begin
   if Assigned(FSyncthingConnectLock) then
     FSyncthingConnectLock.Enter;
   try
+    if not EnsureSyncthingApiReady then
+      Exit(False);
+
     if FSyncthingAPI.Connected and FSyncthingAPI.IsRunning then
       Exit(True);
 
     if FSyncthingAPI.Connected then
       FSyncthingAPI.Disconnect;
-
-    if not EnsureSyncthingApiReady then
-    begin
-      Exit(False);
-    end;
 
     Result := FSyncthingAPI.Connect;
     if Result then
@@ -2850,52 +2880,130 @@ end;
 function TTaskManager.EnsureSyncthingProcessReady: Boolean;
 var
   Deadline: UInt64;
-  ErrorDetails: string;
+  ErrorDetails, ConfigFile, BeforeXml, AfterXml: string;
+  WasRunning, OptionsChanged: Boolean;
+  AirGapConfig: TAirGapConfig;
 begin
   Result := False;
 
   if FIsDestroying then
     Exit(False);
 
-  if not FSyncthingProcess.FindSyncthing then
-  begin
-    ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
-    if ErrorDetails <> '' then
-      DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
-    else
-      DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
-    Exit(False);
-  end;
+  if Assigned(FSyncthingConnectLock) then
+    FSyncthingConnectLock.Enter;
+  try
+    AirGapConfig := TAirGapConfig.Default;
+    AirGapConfig.AirGappedMode := GetConfigBool('Network.AirGappedMode', False);
+    AirGapConfig.DiscoveryServer := GetConfig('Network.DiscoveryServer', '');
+    AirGapConfig.RelayServer := GetConfig('Network.RelayServer', '');
 
-  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
-  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
-
-  if not FSyncthingProcess.IsRunning then
-  begin
-    DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
-    if not FSyncthingProcess.Start then
+    if (AirGapConfig.AirGappedMode and not DeepSyncUnlock.HasFeature(dfAirGappedMode)) or
+       (((AirGapConfig.DiscoveryServer <> '') or (AirGapConfig.RelayServer <> '')) and
+        not DeepSyncUnlock.HasFeature(dfPrivateRelay)) then
     begin
+      if FSyncthingAPI.Connected then
+        FSyncthingAPI.Disconnect;
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
+      DoLog('Network policy requires an active Professional or Enterprise entitlement', 2);
+      Exit(False);
+    end;
+
+    if not FSyncthingProcess.FindSyncthing then
+    begin
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
       ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
       if ErrorDetails <> '' then
         DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
       else
-        DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+        DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
       Exit(False);
     end;
-  end;
 
-  Deadline := GetTaskManagerTickCount + 10000;
-  while (GetTaskManagerTickCount < Deadline) and not TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml')) do
-  begin
-    if FIsDestroying then
+    FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+    FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+
+    WasRunning := FSyncthingProcess.IsRunning;
+    if AirGapConfig.AirGappedMode then
+    begin
+      ConfigFile := TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml');
+      if TFile.Exists(ConfigFile) then
+        BeforeXml := TFile.ReadAllText(ConfigFile)
+      else
+        BeforeXml := '';
+
+      if not FSyncthingAPI.EnsureAirGappedOptions then
+      begin
+        if FSyncthingAPI.Connected then
+          FSyncthingAPI.Disconnect;
+        if FSyncthingProcess.IsRunning then
+          FSyncthingProcess.Stop;
+        Exit(False);
+      end;
+
+      AfterXml := TFile.ReadAllText(ConfigFile);
+      OptionsChanged := BeforeXml <> AfterXml;
+      if WasRunning and OptionsChanged then
+      begin
+        if FSyncthingAPI.Connected then
+          FSyncthingAPI.Disconnect;
+        FSyncthingProcess.Stop;
+        if not FSyncthingAPI.EnsureAirGappedOptions then
+        begin
+          if FSyncthingProcess.IsRunning then
+            FSyncthingProcess.Stop;
+          Exit(False);
+        end;
+      end;
+    end;
+
+    if not FSyncthingProcess.IsRunning then
+    begin
+      DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
+      if not FSyncthingProcess.Start then
+      begin
+        ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
+        if ErrorDetails <> '' then
+          DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+        else
+          DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+        Exit(False);
+      end;
+    end;
+
+    Deadline := GetTaskManagerTickCount + 10000;
+    while (GetTaskManagerTickCount < Deadline) and
+          (not FSyncthingProcess.IsRunning or
+           not TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml'))) do
+    begin
+      if FIsDestroying then
+        Exit(False);
+      TThread.Sleep(200);
+    end;
+
+    Result := FSyncthingProcess.IsRunning and
+              TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml'));
+    if not Result then
+    begin
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
       Exit(False);
-    TThread.Sleep(200);
-  end;
+    end;
 
-  FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
-  FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
-  Result := FSyncthingProcess.IsRunning and
-            TFile.Exists(TPath.Combine(FSyncthingProcess.ConfigPath, 'config.xml'));
+    if AirGapConfig.AirGappedMode and
+       not FSyncthingAPI.EnsureAirGappedOptions then
+    begin
+      if FSyncthingAPI.Connected then
+        FSyncthingAPI.Disconnect;
+      if FSyncthingProcess.IsRunning then
+        FSyncthingProcess.Stop;
+      Exit(False);
+    end;
+  finally
+    if Assigned(FSyncthingConnectLock) then
+      FSyncthingConnectLock.Leave;
+  end;
 end;
 
 procedure TTaskManager.WarmupSyncthing;
@@ -2977,10 +3085,7 @@ begin
           try
             if not FIsDestroying then
             begin
-              EnsureSyncthingProcessReady;
-              if Assigned(FSyncthingAPI) then
-                FSyncthingAPI.LoadApiKey;
-              if not FIsDestroying and EnsureSyncthingConnected then
+              if EnsureSyncthingConnected then
               begin
                 // 与开机编排串行：两边都会写 FRemoteTasks（MASTER-006 §3）
                 FBulkTaskOpLock.Enter;
@@ -4608,6 +4713,7 @@ end;
 function TTaskManager.AddRemoteTask(const Data: TRemoteTaskData): TOmniTask;
 var
   Existing: TOmniTask;
+  Limit: Integer;
 begin
   Result := nil;
   for Existing in FRemoteTasks do
@@ -4617,6 +4723,14 @@ begin
       DoLog(TFmt('TaskManager.Core.DuplicateRemoteTask', [Data.FolderLabel]), 1);
       Exit(Existing);
     end;
+  end;
+
+  Limit := DeepSyncUnlock.GetQuota('sync_lan_count');
+  if (Limit >= 0) and (FRemoteTasks.Count >= Limit) then
+  begin
+    DoLog(Format('Syncthing task limit reached (%d): %s',
+      [Limit, Data.FolderLabel]), 2);
+    Exit;
   end;
 
   Result := TOmniTask.Create;
@@ -5090,6 +5204,15 @@ var
 begin
   Task := GetTaskByID(TaskID);
   if not Assigned(Task) or (Task.TaskType <> ottCloud) then Exit;
+  if (Task.CloudTaskData.StorageType = cstS3) and
+     not DeepSyncUnlock.HasFeature(dfS3Sync) then
+  begin
+    Task.FStatus := otsError;
+    DoLog('Cloud task requires a Professional or Enterprise license: ' + Task.Name, 2);
+    if Assigned(FOnTaskUpdated) then
+      FOnTaskUpdated(Self, Task);
+    Exit;
+  end;
 
   // 检查+登记原子化：与编排线程的 IsTaskRunning 并发（MASTER-006 §4.4）
   FRunningStateLock.Enter;
@@ -5145,6 +5268,12 @@ begin
         if CancelEvent.WaitFor(0) = wrSignaled then
         begin
           WasCancelled := True;
+        end
+        else if (TaskStorageType = cstS3) and
+                not DeepSyncUnlock.HasFeature(dfS3Sync) then
+        begin
+          // 授权在排队到 worker 之间可能被吊销（离线 lic 过期/换机）：执行边界再判一次。
+          FailureMessage := 'S3 sync requires a Professional or Enterprise license';
         end
         else if TaskStorageType = cstS3 then
         begin
@@ -5268,8 +5397,13 @@ begin
               [SyncResult.UploadedCount, SyncResult.DownloadedCount,
                SyncResult.SkippedCount, SyncResult.FailedCount]), 0);
 
-            if not SyncResult.Success and (SyncResult.ErrorMessage <> '') then
-              DoLogSync('S3: ' + SyncResult.ErrorMessage, 2);
+            if not SyncResult.Success then
+            begin
+              FailureMessage := SyncResult.ErrorMessage;
+              if FailureMessage = '' then
+                FailureMessage := Format('Sync failed for %d item(s)', [SyncResult.FailedCount]);
+              DoLogSync('S3: ' + FailureMessage, 2);
+            end;
 
           finally
             FreeAndNil(S3Provider);
@@ -5287,6 +5421,18 @@ begin
           begin
             if FIsDestroying then Exit;
 
+            Evt := nil;
+            FRunningStateLock.Enter;
+            try
+              FRunningTaskIDs.Remove(TaskID);
+              Evt := nil;
+              if FCancelTokens.TryGetValue(TaskID, Evt) then
+                FCancelTokens.Remove(TaskID);
+            finally
+              FRunningStateLock.Leave;
+            end;
+            Evt.Free;
+
             LocalTask := GetTaskByID(TaskID);
             if Assigned(LocalTask) then
             begin
@@ -5294,6 +5440,11 @@ begin
               begin
                 LocalTask.FStatus := otsPaused;
                 DoLog(TFmt('TaskManager.Core.CancelledCloudTask', [TaskName]), 1);
+              end
+              else if FailureMessage <> '' then
+              begin
+                LocalTask.FStatus := otsError;
+                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
               end
               else
               begin
@@ -5307,17 +5458,6 @@ begin
               if Assigned(FOnTaskUpdated) then
                 FOnTaskUpdated(Self, LocalTask);
             end;
-
-            Evt := nil;
-            FRunningStateLock.Enter;
-            try
-              FRunningTaskIDs.Remove(TaskID);
-              if FCancelTokens.TryGetValue(TaskID, Evt) then
-                FCancelTokens.Remove(TaskID);
-            finally
-              FRunningStateLock.Leave;
-            end;
-            Evt.Free;
           end);
       except
         on E: Exception do
@@ -5331,25 +5471,26 @@ begin
             begin
               if FIsDestroying then Exit;
 
-              LocalTask := GetTaskByID(TaskID);
-            if Assigned(LocalTask) then
-            begin
-              LocalTask.FStatus := otsError;
-              DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
-              if Assigned(FOnTaskUpdated) then
-                FOnTaskUpdated(Self, LocalTask);
-            end;
+              Evt := nil;
+              FRunningStateLock.Enter;
+              try
+                FRunningTaskIDs.Remove(TaskID);
+                Evt := nil;
+                if FCancelTokens.TryGetValue(TaskID, Evt) then
+                  FCancelTokens.Remove(TaskID);
+              finally
+                FRunningStateLock.Leave;
+              end;
+              Evt.Free;
 
-            Evt := nil;
-            FRunningStateLock.Enter;
-            try
-              FRunningTaskIDs.Remove(TaskID);
-              if FCancelTokens.TryGetValue(TaskID, Evt) then
-                FCancelTokens.Remove(TaskID);
-            finally
-              FRunningStateLock.Leave;
-            end;
-            Evt.Free;
+              LocalTask := GetTaskByID(TaskID);
+              if Assigned(LocalTask) then
+              begin
+                LocalTask.FStatus := otsError;
+                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
+                if Assigned(FOnTaskUpdated) then
+                  FOnTaskUpdated(Self, LocalTask);
+              end;
             end);
         end;
       end;
@@ -5424,11 +5565,22 @@ begin
 end;
 
 function TTaskManager.AddSyncthingDevice(const ADevice: TSTDevice): Boolean;
+var
+  Devices: TObjectList<TSTDevice>;
+  Limit: Integer;
 begin
   Result := False;
   try
     if EnsureSyncthingConnected then
     begin
+      Devices := FSyncthingAPI.GetDevices;
+      Limit := DeepSyncUnlock.GetQuota('remote_devices');
+      if (Limit >= 0) and Assigned(Devices) and (Devices.Count >= Limit) then
+      begin
+        DoLog(Format('Syncthing device limit reached (%d): %s',
+          [Limit, ADevice.Name]), 2);
+        Exit;
+      end;
       Result := FSyncthingAPI.AddDevice(ADevice);
       if Result then
         DoLog(TFmt('TaskManager.Core.AddDeviceSuccess', [ADevice.Name]), 0)

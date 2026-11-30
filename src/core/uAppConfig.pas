@@ -33,6 +33,16 @@ type
   end;
 
   /// <summary>
+  /// 纯离线内网模式配置（DB1 唯一真相源：Network.*）
+  /// </summary>
+  TAirGapConfig = record
+    AirGappedMode: Boolean;
+    DiscoveryServer: string;
+    RelayServer: string;
+    class function Default: TAirGapConfig; static;
+  end;
+
+  /// <summary>
   /// 同步任务默认配置
   /// </summary>
   TSyncTaskDefaults = record
@@ -88,6 +98,7 @@ type
   private
     FFileCopy: TFileCopyConfig;
     FNetworkRecovery: TNetworkRecoveryConfig;
+    FAirGap: TAirGapConfig;
     FSyncTaskDefaults: TSyncTaskDefaults;
     FLog: TLogConfig;
     FRecycleBin: TRecycleBinConfig;
@@ -127,6 +138,7 @@ type
     // 各模块配置
     property FileCopy: TFileCopyConfig read FFileCopy write FFileCopy;
     property NetworkRecovery: TNetworkRecoveryConfig read FNetworkRecovery write FNetworkRecovery;
+    property AirGap: TAirGapConfig read FAirGap write FAirGap;
     property SyncTaskDefaults: TSyncTaskDefaults read FSyncTaskDefaults write FSyncTaskDefaults;
     property Log: TLogConfig read FLog write FLog;
     property RecycleBin: TRecycleBinConfig read FRecycleBin write FRecycleBin;
@@ -170,6 +182,15 @@ begin
   Result.CheckIntervalSec := 30;
   Result.MaxRetries := 5;
   Result.RetryDelays := [5, 10, 20, 30, 60];
+end;
+
+{ TAirGapConfig }
+
+class function TAirGapConfig.Default: TAirGapConfig;
+begin
+  Result.AirGappedMode := False;
+  Result.DiscoveryServer := '';
+  Result.RelayServer := '';
 end;
 
 { TSyncTaskDefaults }
@@ -273,6 +294,7 @@ procedure TAppConfig.LoadDefaults;
 begin
   FFileCopy := TFileCopyConfig.Default;
   FNetworkRecovery := TNetworkRecoveryConfig.Default;
+  FAirGap := TAirGapConfig.Default;
   FSyncTaskDefaults := TSyncTaskDefaults.Default;
   FLog := TLogConfig.Default;
   FRecycleBin := TRecycleBinConfig.Default;
@@ -316,6 +338,11 @@ begin
     for I := 0 to High(Parts) do
       FNetworkRecovery.RetryDelays[I] := StrToIntDef(Trim(Parts[I]), FNetworkRecovery.RetryDelays[I]);
   end;
+
+  // Network
+  FAirGap.AirGappedMode := GetConfigBool('Network.AirGappedMode', FAirGap.AirGappedMode);
+  FAirGap.DiscoveryServer := GetConfig('Network.DiscoveryServer', FAirGap.DiscoveryServer);
+  FAirGap.RelayServer := GetConfig('Network.RelayServer', FAirGap.RelayServer);
 
   // SyncTaskDefaults
   FSyncTaskDefaults.UseParallelCopy := GetConfigBool('SyncTaskDefaults.UseParallelCopy', FSyncTaskDefaults.UseParallelCopy);
@@ -370,6 +397,11 @@ begin
       DelaysStr := DelaysStr + FNetworkRecovery.RetryDelays[I].ToString;
     end;
     SetConfig('NetworkRecovery.RetryDelays', DelaysStr);
+
+    // Network
+    SetConfigBool('Network.AirGappedMode', FAirGap.AirGappedMode);
+    SetConfig('Network.DiscoveryServer', FAirGap.DiscoveryServer);
+    SetConfig('Network.RelayServer', FAirGap.RelayServer);
 
     // SyncTaskDefaults
     SetConfigBool('SyncTaskDefaults.UseParallelCopy', FSyncTaskDefaults.UseParallelCopy);
@@ -429,6 +461,12 @@ begin
   begin
     if SameText(Key, 'DefaultRetentionDays') then Result := FRecycleBin.DefaultRetentionDays
     else if SameText(Key, 'CleanupIntervalHours') then Result := FRecycleBin.CleanupIntervalHours;
+  end
+  else if SameText(Section, 'Network') then
+  begin
+    if SameText(Key, 'AirGappedMode') then Result := FAirGap.AirGappedMode
+    else if SameText(Key, 'DiscoveryServer') then Result := FAirGap.DiscoveryServer
+    else if SameText(Key, 'RelayServer') then Result := FAirGap.RelayServer;
   end;
 end;
 
@@ -457,6 +495,12 @@ begin
   begin
     if SameText(Key, 'DefaultRetentionDays') then FRecycleBin.DefaultRetentionDays := Value
     else if SameText(Key, 'CleanupIntervalHours') then FRecycleBin.CleanupIntervalHours := Value;
+  end
+  else if SameText(Section, 'Network') then
+  begin
+    if SameText(Key, 'AirGappedMode') then FAirGap.AirGappedMode := Value
+    else if SameText(Key, 'DiscoveryServer') then FAirGap.DiscoveryServer := Value
+    else if SameText(Key, 'RelayServer') then FAirGap.RelayServer := Value;
   end;
 end;
 

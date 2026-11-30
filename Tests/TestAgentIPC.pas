@@ -26,6 +26,12 @@ type
     procedure AgentWarmupAndStartAllInOrderReturnQueuedStatus;
 
     [Test, Category('Subprocess')]
+    procedure AgentHistoryListReturnsItemsAndCount;
+
+    [Test, Category('Subprocess')]
+    procedure AgentConflictsListStableIdAndResolveDequeues;
+
+    [Test, Category('Subprocess')]
     procedure SpawnedProcess_EarlyExit_IsDetected;
 
     [Test, Category('Subprocess')]
@@ -39,6 +45,7 @@ uses
   System.Classes,
   System.IOUtils,
   System.JSON,
+  System.Generics.Collections,
   Winapi.Windows,
   uOmniIPC,
   uNamedPipeJsonTransport,
@@ -761,8 +768,28 @@ begin
 
     RequestPayload := TJSONObject.Create;
     try
-      RequestPayload.AddPair('taskName', 'IPC Cloud Task');
+      RequestPayload.AddPair('taskName', 'Free S3 Task');
       RequestPayload.AddPair('storageType', 's3');
+      RequestPayload.AddPair('localPath', LocalDir);
+      RequestPayload.AddPair('remoteBucketOrDrive', 'free-bucket');
+      Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+        OMNI_IPC_ACTION_TASK_ADD_CLOUD, RequestPayload);
+    finally
+      RequestPayload.Free;
+    end;
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'Free edition must reject S3 creation at the IPC boundary');
+      Assert.IsTrue(Pos('Professional', TOmniIPC.GetString(Response, 'error', '')) > 0,
+        'S3 rejection must explain the required edition');
+    finally
+      Response.Free;
+    end;
+
+    RequestPayload := TJSONObject.Create;
+    try
+      RequestPayload.AddPair('taskName', 'IPC Cloud Task');
+      RequestPayload.AddPair('storageType', 'webdav');
       RequestPayload.AddPair('localPath', LocalDir);
       RequestPayload.AddPair('remoteBucketOrDrive', 'ipc-bucket');
       RequestPayload.AddPair('remotePath', 'initial-prefix');
@@ -770,10 +797,6 @@ begin
       RequestPayload.AddPair('direction', 'upload');
       RequestPayload.AddPair('conflictStrategy', 'newer-wins');
       RequestPayload.AddPair('enabled', TJSONBool.Create(False));
-      RequestPayload.AddPair('s3AccessKey', 'ipc-ak');
-      RequestPayload.AddPair('s3SecretKey', 'ipc-sk');
-      RequestPayload.AddPair('s3Endpoint', 'https://s3.example.test');
-      RequestPayload.AddPair('s3Region', 'us-east-1');
 
       Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_TASK_ADD_CLOUD, RequestPayload);
     finally
@@ -787,7 +810,7 @@ begin
       Assert.IsTrue(TaskID <> '', 'add-cloud should return a task id');
       Assert.AreEqual('cloud', TOmniIPC.GetString(Payload, 'taskType', ''));
       Assert.AreEqual('IPC Cloud Task', TOmniIPC.GetString(Payload, 'name', ''));
-      Assert.AreEqual('s3', TOmniIPC.GetString(Payload, 'storageType', ''));
+      Assert.AreEqual('webdav', TOmniIPC.GetString(Payload, 'storageType', ''));
       Assert.AreEqual('ipc-bucket', TOmniIPC.GetString(Payload, 'remoteBucketOrDrive', ''));
     finally
       Response.Free;
@@ -798,7 +821,7 @@ begin
     try
       RequestPayload.AddPair('taskId', TaskID);
       RequestPayload.AddPair('taskName', UpdatedName);
-      RequestPayload.AddPair('storageType', 's3');
+      RequestPayload.AddPair('storageType', 'webdav');
       RequestPayload.AddPair('localPath', LocalDir);
       RequestPayload.AddPair('remoteBucketOrDrive', 'ipc-bucket');
       RequestPayload.AddPair('remotePath', 'updated-prefix');
@@ -806,10 +829,6 @@ begin
       RequestPayload.AddPair('direction', 'two-way');
       RequestPayload.AddPair('conflictStrategy', 'manual');
       RequestPayload.AddPair('enabled', TJSONBool.Create(False));
-      RequestPayload.AddPair('s3AccessKey', 'ipc-ak');
-      RequestPayload.AddPair('s3SecretKey', 'ipc-sk');
-      RequestPayload.AddPair('s3Endpoint', 'https://s3.example.test');
-      RequestPayload.AddPair('s3Region', 'ap-southeast-1');
 
       Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_TASK_UPDATE_CLOUD, RequestPayload);
     finally
@@ -901,6 +920,155 @@ begin
       Status := TOmniIPC.GetString(Payload, 'status', '');
       Assert.IsTrue((Status = 'queued') or (Status = 'coalesced'),
         'start-all-in-order status should be queued/coalesced, got: ' + Status);
+    finally
+      Response.Free;
+    end;
+
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_STOP);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'stop should succeed');
+    finally
+      Response.Free;
+    end;
+    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 5000);
+    Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
+  finally
+    if (ProcessRef.ProcessHandle <> 0) and
+       (WaitForSingleObject(ProcessRef.ProcessHandle, 0) <> WAIT_OBJECT_0) then
+      TerminateProcess(ProcessRef.ProcessHandle, 1);
+    CloseChildProcess(ProcessRef);
+    if TDirectory.Exists(TempRoot) then
+      TDirectory.Delete(TempRoot, True);
+  end;
+end;
+
+procedure TTestAgentIPC.AgentHistoryListReturnsItemsAndCount;
+var
+  ExePath: string;
+  ProcessRef: TChildProcess;
+  Response: TJSONObject;
+  Payload: TJSONObject;
+  Items: TJSONArray;
+  RequestPayload: TJSONObject;
+  WaitResult: Cardinal;
+  ReadyReason: string;
+  TempRoot: string;
+begin
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
+
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-ipc-' + TOmniIPC.NewRequestID);
+  ForceDirectories(TempRoot);
+  ProcessRef := StartChildProcess(ExePath, TempRoot);
+  Response := nil;
+  RequestPayload := nil;
+  try
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
+
+    // 空库返回 items 数组与 count 数字，字段契约必须齐备；UI 据此走 IPC 而非裸 SQL。
+    RequestPayload := TJSONObject.Create;
+    try
+      RequestPayload.AddPair('taskId', TJSONNumber.Create(0));
+      RequestPayload.AddPair('limit', TJSONNumber.Create(5));
+      Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+        OMNI_IPC_ACTION_HISTORY_LIST, RequestPayload);
+    finally
+      RequestPayload.Free;
+    end;
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'history.list should succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'history.list payload should exist');
+      Items := Payload.GetValue<TJSONArray>('items');
+      Assert.IsNotNull(Items, 'history.list payload should carry items array');
+      Assert.AreEqual<Integer>(Items.Count, Payload.GetValue<Integer>('count', -1),
+        'history.list count must match items length');
+    finally
+      Response.Free;
+    end;
+
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND, OMNI_IPC_ACTION_STOP);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'stop should succeed');
+    finally
+      Response.Free;
+    end;
+    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 5000);
+    Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
+  finally
+    if (ProcessRef.ProcessHandle <> 0) and
+       (WaitForSingleObject(ProcessRef.ProcessHandle, 0) <> WAIT_OBJECT_0) then
+      TerminateProcess(ProcessRef.ProcessHandle, 1);
+    CloseChildProcess(ProcessRef);
+    if TDirectory.Exists(TempRoot) then
+      TDirectory.Delete(TempRoot, True);
+  end;
+end;
+
+procedure TTestAgentIPC.AgentConflictsListStableIdAndResolveDequeues;
+var
+  ExePath: string;
+  ProcessRef: TChildProcess;
+  Response: TJSONObject;
+  Payload: TJSONObject;
+  Items: TJSONArray;
+  RequestPayload: TJSONObject;
+  WaitResult: Cardinal;
+  ReadyReason: string;
+  TempRoot: string;
+begin
+  ExePath := TPath.Combine(ExtractFilePath(ParamStr(0)), 'DeepSync.Agent.exe');
+  Assert.IsTrue(TFile.Exists(ExePath), 'DeepSync.Agent.exe must exist beside DeepSyncTests.exe');
+
+  TempRoot := TPath.Combine(TPath.GetTempPath, 'DeepSync-agent-ipc-' + TOmniIPC.NewRequestID);
+  ForceDirectories(TempRoot);
+  ProcessRef := StartChildProcess(ExePath, TempRoot);
+  Response := nil;
+  RequestPayload := nil;
+  try
+    Assert.IsTrue(WaitForAgentReady(ProcessRef, ReadyReason),
+      'Agent pipe did not become ready: ' + ReadyReason);
+
+    // 空队列的列表契约：items 数组 + count 数字，供 UI 按稳定 conflictId 回传裁决。
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+      OMNI_IPC_ACTION_CONFLICTS_LIST);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False), 'conflicts.list should succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'conflicts.list payload should exist');
+      Items := Payload.GetValue<TJSONArray>('items');
+      Assert.IsNotNull(Items, 'conflicts.list payload should carry items array');
+      Assert.AreEqual<Integer>(Items.Count, Payload.GetValue<Integer>('count', -1),
+        'conflicts.list count must match items length');
+    finally
+      Response.Free;
+    end;
+
+    // 无 payload 的裁决必须被拒，防止 UI 误提交空决策抹掉待决项。
+    Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+      OMNI_IPC_ACTION_CONFLICTS_RESOLVE);
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'conflicts.resolve without payload should fail');
+    finally
+      Response.Free;
+    end;
+
+    // 非法稳定 ID/决议必须被拒（队列为空，任何 ID 都无法命中）。
+    RequestPayload := TJSONObject.Create;
+    try
+      RequestPayload.AddPair('conflictId', 'missing-conflict');
+      RequestPayload.AddPair('resolution', TJSONNumber.Create(0));
+      RequestPayload.AddPair('applyToAll', TJSONBool.Create(False));
+      Response := CallPipeAndParse(OMNI_PIPE_AGENT_COMMAND,
+        OMNI_IPC_ACTION_CONFLICTS_RESOLVE, RequestPayload);
+    finally
+      RequestPayload.Free;
+    end;
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'conflicts.resolve on empty queue should fail (unknown stable ID)');
     finally
       Response.Free;
     end;

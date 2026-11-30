@@ -19,7 +19,7 @@ interface
 
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
-  System.Types, System.SyncObjs, System.DateUtils;
+  System.Types, System.SyncObjs, System.DateUtils, DeepBase.Manager;
 
 type
   [TestFixture]
@@ -99,13 +99,122 @@ type
     procedure Test_Diag_SyncFlowStepByStep;
     [Test]
     procedure Test_CleanupStaleRecords_RemovesOldSyncHistoryByStartTime;
+
+    [Test]
+    procedure Test_GetSyncHistory_GlobalLimitAndOrderAcrossTasks;
+  end;
+
+  // M2.4: 加密配置导出/导入的加解密内核验证。
+  // 生产导出/导入接线不在本测试文件 Ownership 内；此处对真实 DeepBase.Protection
+  // API 做往返、零明文、错口令 fail-closed 与导入目标密钥名合法性验证。
+  [TestFixture]
+  TTestEncryptedConfigTransfer = class
+  public
+    [Test]
+    procedure Test_EncryptedConfig_RoundTrip_PreservesAllFields;
+
+    [Test]
+    procedure Test_EncryptedConfig_ExportContainsNoPlaintextSecret;
+
+    [Test]
+    procedure Test_EncryptedConfig_WrongPassword_FailsClosed;
+
+    [Test]
+    procedure Test_EncryptedConfig_TamperedPayload_FailsClosed;
+
+    [Test]
+    procedure Test_EncryptedConfig_ImportSecretNames_UseValidCharset;
+
+    [Test]
+    procedure Test_ProductionTransfer_EncryptSecrets_RoundTripAndZeroPlaintext;
+
+    [Test]
+    procedure Test_ProductionTransfer_WrongPassword_FailsClosed;
+  end;
+
+  [TestFixture]
+  TTestHistoryCsv = class
+  public
+    [Test]
+    procedure Test_Csv_RFC4180_EscapesCommaQuoteAndNewline;
+    [Test]
+    procedure Test_Csv_NeutralizesSpreadsheetFormulaPrefixes;
+    [Test]
+    procedure Test_CsvFile_WritesUTF8BOM_AndPreservesUnicode;
+  end;
+
+  [TestFixture]
+  TTestConfigTransferStore = class
+  private
+    FTempDir: string;
+    FSecretName: string;
+    FUB: TDeepBaseManager;
+    FOriginalDBPath: string;
+    FInitializedHere: Boolean;
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+    [Test]
+    procedure Test_ImportFromFile_WritesDecryptedSecretToTargetStore;
+    [Test]
+    procedure Test_ImportFromFile_WrongPassword_LeavesTargetStoreUnchanged;
+    [Test]
+    procedure Test_ImportFromFile_InvalidLaterEntry_WritesNothing;
+  end;
+
+  [TestFixture]
+  TTestAirGap = class
+  private
+    FTempDir: string;
+    FOriginalAirGap: Boolean;
+    FOriginalDiscovery: string;
+    FOriginalRelay: string;
+    procedure WriteConfig(const AXml: string);
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+    [Test]
+    procedure Test_AirGappedOptions_WriteHardCutAndPrivateEndpoints;
+    [Test]
+    procedure Test_AirGappedOptions_DefaultListenerIsSingleValidAddress;
+    [Test]
+    procedure Test_AirGappedOptions_PublicEndpointLeavesConfigUnchanged;
+    [Test]
+    procedure Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
+    [Test]
+    procedure Test_SentryWithDSN_DisabledInAirGappedMode;
   end;
 
 implementation
 
 uses
   uSyncEngine, uSyncDatabase, uFileScanner, uFileCopyUtils, uFileSystemWatcher,
-  uDelayedDelete, System.Generics.Collections;
+  uDelayedDelete, System.Generics.Collections,
+  DeepBase.Protection, DeepBase.Exceptions, DeepBase.Security, DeepBase.Config,
+  uSyncthingAPI, uSentryClient,
+  uSettingsForm, uSyncHistoryForm, uAgentSupervisor;
+
+procedure AssertRaisesException(const AAction: TTestLocalMethod;
+  const AExceptionClass: ExceptClass; const AMessage: string);
+var
+  Raised: Boolean;
+begin
+  Raised := False;
+  try
+    AAction;
+  except
+    on E: Exception do
+      if (AExceptionClass = nil) or E.InheritsFrom(AExceptionClass) then
+        Raised := True
+      else
+        raise;
+  end;
+  Assert.IsTrue(Raised, AMessage);
+end;
 
 { TTestSyncE2E }
 
@@ -988,7 +1097,549 @@ begin
   end;
 end;
 
+procedure TTestSyncE2E.Test_GetSyncHistory_GlobalLimitAndOrderAcrossTasks;
+var
+  DB: TSyncDatabase;
+  DBTask: uSyncDatabase.TSyncTask;
+  Task1, Task2: Integer;
+  History: TArray<uSyncDatabase.TSyncHistory>;
+begin
+  DB := TSyncDatabase.Create(FDBPath);
+  try
+    Assert.IsTrue(DB.Connect);
+    FillChar(DBTask, SizeOf(DBTask), 0);
+    DBTask.Name := 'history-task-1';
+    DBTask.SourcePath := FSourceDir;
+    DBTask.TargetPath := FTargetDir;
+    DBTask.SyncMode := smManual;
+    DBTask.SyncDirection := sdSourceToTarget;
+    DBTask.IsEnabled := True;
+    Task1 := DB.CreateSyncTask(DBTask);
+    DBTask.Name := 'history-task-2';
+    DBTask.TargetPath := TPath.Combine(FTempDir, 'target-2');
+    Task2 := DB.CreateSyncTask(DBTask);
+    Assert.IsTrue((Task1 > 0) and (Task2 > 0));
+
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (:task, ''manual'', ''2026-01-01 10:00:00'', ''oldest'')', [Task1]);
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (:task, ''manual'', ''2026-01-01 12:00:00'', ''newest'')', [Task2]);
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (:task, ''manual'', ''2026-01-01 11:00:00'', ''tie-task-1'')', [Task1]);
+    DB.Connection.ExecSQL(
+      'INSERT INTO sync_history (task_id, sync_type, start_time, status) ' +
+      'VALUES (:task, ''manual'', ''2026-01-01 11:00:00'', ''tie-task-2'')', [Task2]);
+
+    History := DB.GetSyncHistory(0, 3);
+    Assert.AreEqual<Integer>(3, Length(History),
+      'The global limit must apply to the combined result, not once per task');
+    Assert.AreEqual('newest', History[0].Status);
+    Assert.AreEqual('tie-task-2', History[1].Status,
+      'Equal timestamps must be ordered by descending row ID');
+    Assert.AreEqual('tie-task-1', History[2].Status);
+  finally
+    DB.Free;
+  end;
+end;
+
+{ TTestEncryptedConfigTransfer }
+
+procedure TTestEncryptedConfigTransfer.Test_EncryptedConfig_RoundTrip_PreservesAllFields;
+const
+  Password = 'Correct-Passphrase';
+var
+  Plain, Encrypted, Decrypted: string;
+begin
+  Plain :=
+    'S3AccessKey=AKIA-DUMMY-KEY-0001'#13#10 +
+    'S3SecretKey=s3cr3t/plus+equals='#13#10 +
+    'Network.DiscoveryServer=https://10.0.0.9:8443/?id=ABC'#13#10 +
+    'Network.RelayServer=relay://10.0.0.10:22067/?id=' + StringOfChar('A', 56);
+  Encrypted := TBasicProtection.EncryptSensitiveData(Plain, Password);
+  Assert.IsTrue(Encrypted.StartsWith('UBP1|'),
+    'Export must use PBKDF2-HMAC-SHA256 + AES-256-GCM (UBP1| envelope)');
+  Decrypted := TBasicProtection.DecryptSensitiveData(Encrypted, Password);
+  Assert.AreEqual(Plain, Decrypted,
+    'Round-trip must preserve every exported field byte-for-byte');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_EncryptedConfig_ExportContainsNoPlaintextSecret;
+const
+  Secret = 'TOP-SECRET-S3-KEY-DO-NOT-LEAK';
+  Password = 'Correct-Passphrase';
+var
+  Encrypted: string;
+begin
+  Encrypted := TBasicProtection.EncryptSensitiveData(Secret, Password);
+  Assert.IsFalse(Encrypted.Contains(Secret),
+    'Export file must contain zero plaintext secrets');
+  Assert.IsFalse(Encrypted.Contains('TOP-SECRET'),
+    'Even a plaintext secret prefix must not appear in export');
+  Assert.IsTrue(Encrypted.StartsWith('UBP1|'),
+    'Export must be a protected envelope, not plaintext');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_EncryptedConfig_WrongPassword_FailsClosed;
+const
+  Password = 'Correct-Passphrase';
+var
+  Encrypted: string;
+begin
+  Encrypted := TBasicProtection.EncryptSensitiveData(
+    'S3SecretKey=s3cr3t', Password);
+  AssertRaisesException(
+    procedure
+    begin
+      TBasicProtection.DecryptSensitiveData(Encrypted, 'Wrong-Passphrase');
+    end,
+    EDecryptionException,
+    'Wrong import password must fail closed with EDecryptionException');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_EncryptedConfig_TamperedPayload_FailsClosed;
+const
+  Password = 'Correct-Passphrase';
+var
+  Encrypted, Tampered: string;
+begin
+  Encrypted := TBasicProtection.EncryptSensitiveData(
+    'S3SecretKey=s3cr3t', Password);
+  // Flip the last hex pair of the payload to simulate a tampered export file.
+  Tampered := Copy(Encrypted, 1, Length(Encrypted) - 2) +
+    IntToHex(StrToInt('$' + Copy(Encrypted, Length(Encrypted) - 1, 2)) xor $01, 2);
+  AssertRaisesException(
+    procedure
+    begin
+      TBasicProtection.DecryptSensitiveData(Tampered, Password);
+    end,
+    EDecryptionException,
+    'Tampered export must fail closed via AES-GCM authentication');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_EncryptedConfig_ImportSecretNames_UseValidCharset;
+begin
+  // Import writes secrets into DeepBase.Security via SaveSecret; the store
+  // accepts only [A-Za-z0-9_.-] names. Guard the names the importer emits.
+  Assert.IsTrue(TDeepBaseSecurity.IsValidSecretName('deepsync.s3.access_key'),
+    'Dotted underscore secret name must be importable');
+  Assert.IsTrue(TDeepBaseSecurity.IsValidSecretName('deepsync-s3-secret-key-1'),
+    'Hyphenated secret name must be importable');
+  Assert.IsFalse(TDeepBaseSecurity.IsValidSecretName('bad name/with space'),
+    'Invalid charset must be rejected before SaveSecret is called');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_ProductionTransfer_EncryptSecrets_RoundTripAndZeroPlaintext;
+const
+  Password = 'Prod-Passphrase';
+  N1 = 'deepsync.cloudtask.s3.accesskey';
+  V1 = 'AKIA-DUMMY-KEY-0001';
+  N2 = 'deepsync.cloudtask.s3.secretkey';
+  V2 = 's3cr3t/plus+equals=';
+var
+  Secrets, Decoded: TSecretEntryArray;
+  Envelope: string;
+begin
+  SetLength(Secrets, 2);
+  Secrets[0].Name := N1; Secrets[0].Value := V1;
+  Secrets[1].Name := N2; Secrets[1].Value := V2;
+  Envelope := TSettingsConfigTransfer.EncryptSecrets(Secrets, Password);
+  // 真实生产导出文件：仅 UBP1| 密文，零明文密钥/名称
+  Assert.IsTrue(Envelope.StartsWith('UBP1|'),
+    'Production export must be a UBP1| envelope');
+  Assert.IsFalse(Envelope.Contains(V1), 'Access key must not appear in plaintext');
+  Assert.IsFalse(Envelope.Contains(V2), 'Secret key must not appear in plaintext');
+  Assert.IsFalse(Envelope.Contains(N1), 'Secret name must not appear in plaintext');
+  Decoded := TSettingsConfigTransfer.DecryptSecrets(Envelope, Password);
+  Assert.AreEqual<Integer>(2, Length(Decoded), 'Round-trip must preserve secret count');
+  Assert.AreEqual(N1, Decoded[0].Name, 'First secret name preserved');
+  Assert.AreEqual(V1, Decoded[0].Value, 'First secret value preserved');
+  Assert.AreEqual(N2, Decoded[1].Name, 'Second secret name preserved');
+  Assert.AreEqual(V2, Decoded[1].Value, 'Second secret value preserved');
+end;
+
+procedure TTestEncryptedConfigTransfer.Test_ProductionTransfer_WrongPassword_FailsClosed;
+const
+  Password = 'Prod-Passphrase';
+var
+  Secrets: TSecretEntryArray;
+  Envelope: string;
+begin
+  SetLength(Secrets, 1);
+  Secrets[0].Name := 'deepsync.cloudtask.s3.secretkey';
+  Secrets[0].Value := 's3cr3t';
+  Envelope := TSettingsConfigTransfer.EncryptSecrets(Secrets, Password);
+  AssertRaisesException(
+    procedure
+    begin
+      TSettingsConfigTransfer.DecryptSecrets(Envelope, 'Wrong-Passphrase');
+    end,
+    EDecryptionException,
+    'Production import must fail closed on wrong password before any Secret is written');
+end;
+
+procedure TTestHistoryCsv.Test_Csv_RFC4180_EscapesCommaQuoteAndNewline;
+var
+  Items: TArray<TOmniHistoryItem>;
+  Csv: string;
+begin
+  SetLength(Items, 1);
+  Items[0].ID := 7;
+  Items[0].TaskID := 11;
+  Items[0].SyncType := 'local';
+  Items[0].ErrorMessage := 'failed, said "bad"'#13#10'next line';
+  Items[0].Status := 'error';
+  Csv := TSyncHistoryForm.BuildCsv(Items);
+  Assert.IsTrue(Csv.Contains('"failed, said ""bad""'#13#10'next line"'),
+    'Commas, quotes and embedded CRLF must follow RFC4180 escaping');
+  Assert.IsTrue(Csv.EndsWith(',error'#13#10),
+    'Exported rows must retain CRLF record separators');
+end;
+
+procedure TTestHistoryCsv.Test_Csv_NeutralizesSpreadsheetFormulaPrefixes;
+const
+  Dangerous: array[0..6] of string = (
+    '=1+1', '+SUM(A1:A2)', '-1+2', '@SUM(A1:A2)', #9'cmd',
+    #13'cmd', #10'cmd');
+var
+  I: Integer;
+  Escaped: string;
+begin
+  for I := 0 to High(Dangerous) do
+  begin
+    Escaped := TSyncHistoryForm.CsvEscape(Dangerous[I]);
+    if (Dangerous[I][1] = #10) or (Dangerous[I][1] = #13) then
+      Assert.IsTrue(Escaped.StartsWith('"''' + Dangerous[I]),
+        Format('CSV value %d must quote the neutralized line break as text', [I]))
+    else
+      Assert.IsTrue(Escaped.StartsWith('''' + Dangerous[I]),
+        Format('CSV value %d must be prefixed with an apostrophe before Excel evaluates it',
+          [I]));
+  end;
+  Assert.AreEqual('plain text', TSyncHistoryForm.CsvEscape('plain text'),
+    'Ordinary text must not be modified');
+end;
+
+procedure TTestHistoryCsv.Test_CsvFile_WritesUTF8BOM_AndPreservesUnicode;
+var
+  TempDir, FileName: string;
+  Items: TArray<TOmniHistoryItem>;
+  Bytes: TBytes;
+  Text: string;
+begin
+  TempDir := TPath.Combine(TPath.GetTempPath,
+    'DeepSyncHistoryCsv_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(TempDir);
+  try
+    FileName := TPath.Combine(TempDir, 'history.csv');
+    SetLength(Items, 1);
+    Items[0].ID := 1;
+    Items[0].TaskID := 2;
+    Items[0].SyncType := 'local';
+    Items[0].ErrorMessage := '同步失败：文件不存在';
+    Items[0].Status := 'error';
+    TSyncHistoryForm.WriteCsvFile(FileName, Items);
+    Bytes := TFile.ReadAllBytes(FileName);
+    Assert.IsTrue(Length(Bytes) >= 3, 'CSV file must not be empty');
+    Assert.AreEqual<Byte>($EF, Bytes[0], 'UTF-8 BOM byte 1');
+    Assert.AreEqual<Byte>($BB, Bytes[1], 'UTF-8 BOM byte 2');
+    Assert.AreEqual<Byte>($BF, Bytes[2], 'UTF-8 BOM byte 3');
+    Text := TFile.ReadAllText(FileName, TEncoding.UTF8);
+    Assert.IsTrue(Text.Contains(Items[0].ErrorMessage),
+      'Chinese error text must round-trip as UTF-8');
+    Assert.IsTrue(Text.StartsWith('id,taskId,syncType,'),
+      'CSV must retain its stable header');
+  finally
+    TDirectory.Delete(TempDir, True);
+  end;
+end;
+
+procedure TTestConfigTransferStore.Setup;
+begin
+  FTempDir := TPath.Combine(TPath.GetTempPath,
+    'DeepSyncConfigTransfer_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(FTempDir);
+  FSecretName := 'DeepSync.CloudTask.' +
+    StringReplace(StringReplace(StringReplace(TGUID.NewGuid.ToString,
+      '-', '', [rfReplaceAll]), '{', '', [rfReplaceAll]), '}', '', [rfReplaceAll]) +
+    '.s3SecretKey';
+  FUB := DeepBase.Manager.DeepBase;
+  Assert.IsNotNull(FUB, 'DeepBase manager must be available');
+  FOriginalDBPath := FUB.ConfigDBPath;
+  FInitializedHere := False;
+  if not FUB.IsInitialized then
+  begin
+    Assert.IsTrue(FUB.InitializeWithDB(TPath.Combine(FTempDir, 'deepbase.db')),
+      'DeepBase must initialize for target-store import: ' + FUB.LastError);
+    FInitializedHere := True;
+  end;
+  Assert.IsNotNull(FUB.Security, 'Target secret store must be available');
+end;
+
+procedure TTestConfigTransferStore.TearDown;
+begin
+  if Assigned(FUB) and Assigned(FUB.Security) and (FSecretName <> '') then
+    FUB.Security.DeleteSecret(FSecretName);
+  if FInitializedHere then
+  begin
+    FUB.Finalize;
+    if FOriginalDBPath <> '' then
+      Assert.IsTrue(FUB.InitializeWithDB(FOriginalDBPath),
+        'DeepBase must be restored after target-store import: ' + FUB.LastError)
+    else
+      Assert.IsTrue(FUB.Initialize,
+        'DeepBase must be restored after target-store import: ' + FUB.LastError);
+  end;
+  if TDirectory.Exists(FTempDir) then
+    TDirectory.Delete(FTempDir, True);
+end;
+
+procedure TTestConfigTransferStore.Test_ImportFromFile_WritesDecryptedSecretToTargetStore;
+const
+  Password = 'Target-Store-Passphrase';
+  SecretValue = 'imported-s3-secret-value';
+var
+  Secrets: TSecretEntryArray;
+  FileName: string;
+begin
+  SetLength(Secrets, 1);
+  Secrets[0].Name := FSecretName;
+  Secrets[0].Value := SecretValue;
+  FileName := TPath.Combine(FTempDir, 'credentials.export');
+  TFile.WriteAllText(FileName,
+    TSettingsConfigTransfer.EncryptSecrets(Secrets, Password), TEncoding.UTF8);
+  Assert.AreEqual(1, TSettingsConfigTransfer.ImportFromFile(FileName, Password),
+    'Import must report the number of secrets written');
+  Assert.AreEqual(SecretValue, FUB.Security.LoadSecret(FSecretName),
+    'Import must write the decrypted value into the real DeepBase.Security store');
+end;
+
+procedure TTestConfigTransferStore.Test_ImportFromFile_WrongPassword_LeavesTargetStoreUnchanged;
+const
+  Password = 'Target-Store-Passphrase';
+  OriginalValue = 'must-not-change';
+var
+  Secrets: TSecretEntryArray;
+  FileName: string;
+begin
+  FUB.Security.SaveSecret(FSecretName, OriginalValue, 'pre-import value');
+  SetLength(Secrets, 1);
+  Secrets[0].Name := FSecretName;
+  Secrets[0].Value := 'replacement-value';
+  FileName := TPath.Combine(FTempDir, 'credentials.export');
+  TFile.WriteAllText(FileName,
+    TSettingsConfigTransfer.EncryptSecrets(Secrets, Password), TEncoding.UTF8);
+  AssertRaisesException(
+    procedure
+    begin
+      TSettingsConfigTransfer.ImportFromFile(FileName, 'Wrong-Passphrase');
+    end,
+    EDecryptionException,
+    'Wrong password must fail before the target secret store is modified');
+  Assert.AreEqual(OriginalValue, FUB.Security.LoadSecret(FSecretName),
+    'Failed import must leave the pre-existing target secret unchanged');
+end;
+
+procedure TTestConfigTransferStore.Test_ImportFromFile_InvalidLaterEntry_WritesNothing;
+const
+  Password = 'Target-Store-Passphrase';
+var
+  Secrets: TSecretEntryArray;
+  FileName: string;
+begin
+  SetLength(Secrets, 2);
+  Secrets[0].Name := FSecretName;
+  Secrets[0].Value := 'must-not-be-written';
+  Secrets[1].Name := 'DeepSync.CloudTask.invalid name';
+  Secrets[1].Value := 'invalid';
+  FileName := TPath.Combine(FTempDir, 'credentials.export');
+  TFile.WriteAllText(FileName,
+    TSettingsConfigTransfer.EncryptSecrets(Secrets, Password), TEncoding.UTF8);
+  AssertRaisesException(
+    procedure
+    begin
+      TSettingsConfigTransfer.ImportFromFile(FileName, Password);
+    end,
+    Exception,
+    'An invalid entry must reject the complete decrypted batch before any write');
+  Assert.IsFalse(FUB.Security.SecretExists(FSecretName),
+    'A valid earlier entry must remain unwritten when a later entry is invalid');
+end;
+
+{ TTestAirGap }
+
+procedure TTestAirGap.Setup;
+begin
+  FOriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+  FOriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
+  FOriginalRelay := GetConfig('Network.RelayServer', '');
+  FTempDir := TPath.Combine(TPath.GetTempPath,
+    'DeepSyncAirGap_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(FTempDir);
+  SetConfigBool('Network.AirGappedMode', True);
+end;
+
+procedure TTestAirGap.TearDown;
+begin
+  SetConfigBool('Network.AirGappedMode', FOriginalAirGap);
+  SetConfig('Network.DiscoveryServer', FOriginalDiscovery);
+  SetConfig('Network.RelayServer', FOriginalRelay);
+  if TDirectory.Exists(FTempDir) then
+    TDirectory.Delete(FTempDir, True);
+end;
+
+procedure TTestAirGap.WriteConfig(const AXml: string);
+begin
+  TFile.WriteAllText(TPath.Combine(FTempDir, 'config.xml'), AXml, TEncoding.UTF8);
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_WriteHardCutAndPrivateEndpoints;
+var
+  Api: TSyncthingAPI;
+  Xml: string;
+begin
+  SetConfig('Network.DiscoveryServer', 'https://192.168.1.10:8443/?id=SERVER_ID');
+  SetConfig('Network.RelayServer',
+    'relay://10.0.0.10:22067/?id=' + StringOfChar('A', 56));
+  WriteConfig('<configuration/>');
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsTrue(Api.EnsureAirGappedOptions,
+      'Air-Gapped options must be written to a fresh configuration');
+    Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>false</globalAnnounceEnabled>'));
+    Assert.IsTrue(Xml.Contains('<relaysEnabled>true</relaysEnabled>'),
+      'An explicit private relay requires Syncthing relay support' +
+      sLineBreak + Xml);
+    Assert.IsTrue(Xml.Contains('<natEnabled>false</natEnabled>'));
+    Assert.IsTrue(Xml.Contains('<urAccepted>-1</urAccepted>'));
+    Assert.IsTrue(Xml.Contains('<autoUpgradeIntervalH>0</autoUpgradeIntervalH>'));
+    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>true</localAnnounceEnabled>'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceServer>https://192.168.1.10:8443/?id=SERVER_ID</globalAnnounceServer>'));
+    Assert.IsTrue(Xml.Contains('<listenAddress>tcp://0.0.0.0:22000</listenAddress>'));
+    Assert.IsTrue(Xml.Contains('<listenAddress>relay://10.0.0.10:22067/?id=' +
+      StringOfChar('A', 56) + '</listenAddress>'));
+    Assert.IsFalse(Xml.Contains('relays.syncthing.net'));
+    Assert.IsFalse(Xml.Contains('crashReportingURL>https'), 'Crash reporting URL must be cleared');
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_DefaultListenerIsSingleValidAddress;
+var
+  Api: TSyncthingAPI;
+  Xml: string;
+begin
+  SetConfig('Network.DiscoveryServer', '');
+  SetConfig('Network.RelayServer', '');
+  WriteConfig('<configuration/>');
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsTrue(Api.EnsureAirGappedOptions);
+    Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<relaysEnabled>false</relaysEnabled>'),
+      'No explicit relay must keep all relay use disabled' + sLineBreak + Xml);
+    Assert.IsTrue(Xml.Contains('<listenAddress>tcp://0.0.0.0:22000</listenAddress>'),
+      'Default listener must be one valid Syncthing listen address');
+    Assert.IsFalse(Xml.Contains(',quic://'), 'Comma-combined listen addresses are invalid');
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_PublicEndpointLeavesConfigUnchanged;
+const
+  OriginalXml = '<configuration><options><listenAddress>tcp://10.0.0.5:22000</listenAddress></options></configuration>';
+var
+  Api: TSyncthingAPI;
+  FileName: string;
+begin
+  FileName := TPath.Combine(FTempDir, 'config.xml');
+  WriteConfig(OriginalXml);
+  SetConfig('Network.DiscoveryServer', 'https://discovery.example.com');
+  SetConfig('Network.RelayServer', '');
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsFalse(Api.EnsureAirGappedOptions,
+      'A public endpoint must fail closed before configuration is rewritten');
+    Assert.AreEqual(OriginalXml, TFile.ReadAllText(FileName),
+      'Rejected Air-Gapped configuration must remain byte-for-byte stable');
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
+begin
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer(''));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://10.0.0.8:8443/?id=ID'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://localhost:8080/?id=ID'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('http://[fd00::1]:8080/?id=ID'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://discovery.example.com'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://stdiscosrv.local/?id=ID'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://8.8.8.8:8080'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('ftp://10.0.0.8/discovery'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('http://10.0.0.8,http://10.0.0.9'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://user:pass@10.0.0.8'));
+
+  Assert.IsTrue(TSyncthingAPI.IsPrivateRelayAddress(''));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://192.168.1.2:22067/?id=' + StringOfChar('A', 56)));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://[fd00::2]:22067/?id=' + StringOfChar('B', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('relay://192.168.1.2:22067'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://192.168.1.2:22067/?id=short'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://192.168.1.2:22067/?id=' + StringOfChar('A', 55) + '0'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://192.168.1.2:22067/?id=' + StringOfChar('A', 56) + '&id=' + StringOfChar('B', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('tcp://192.168.1.2:22000'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('quic://[fd00::2]:22000'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('relay://relay:22067/?id=' + StringOfChar('A', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('relay://8.8.8.8:22067/?id=' + StringOfChar('A', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://relay.example.com:22067/?id=' + StringOfChar('A', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('relay://default'));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('https://10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
+    'relay://user:pass@10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
+end;
+
+procedure TTestAirGap.Test_SentryWithDSN_DisabledInAirGappedMode;
+var
+  SentryConfig: TSentryConfig;
+  Sentry: TSentryClient;
+begin
+  SetConfigBool('Network.AirGappedMode', True);
+  SentryConfig := Default(TSentryConfig);
+  SentryConfig.DSN := 'https://public@example.invalid/1';
+  SentryConfig.Environment := 'test';
+  SentryConfig.Release := 'test';
+  SentryConfig.SampleRate := 1.0;
+  SentryConfig.MaxQueueSize := 1;
+  Sentry := TSentryClient.Create(SentryConfig);
+  try
+    Sentry.Initialize;
+    Sentry.CaptureMessage('must not leave the process');
+    Assert.IsFalse(Sentry.Enabled,
+      'A configured DSN must not enable Sentry while Air-Gapped mode is active');
+  finally
+    Sentry.Free;
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestSyncE2E);
+  TDUnitX.RegisterTestFixture(TTestEncryptedConfigTransfer);
+  TDUnitX.RegisterTestFixture(TTestHistoryCsv);
+  TDUnitX.RegisterTestFixture(TTestConfigTransferStore);
+  TDUnitX.RegisterTestFixture(TTestAirGap);
 
 end.

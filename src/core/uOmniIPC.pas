@@ -43,6 +43,11 @@ const
   OMNI_IPC_ACTION_DEVICE_REMOVE = 'agent.device.remove';
   OMNI_IPC_ACTION_SYNCTHING_GET_STATUS = 'agent.syncthing.get-status';
   OMNI_IPC_ACTION_SYNCTHING_WARMUP = 'agent.syncthing.warmup';
+  OMNI_IPC_ACTION_NETWORK_APPLY = 'agent.network.apply';
+  // 只读历史与人工冲突处理：UI 不直连 SyncLocal.db，全部经 Agent 代理
+  OMNI_IPC_ACTION_HISTORY_LIST = 'agent.history.list';
+  OMNI_IPC_ACTION_CONFLICTS_LIST = 'agent.conflicts.list';
+  OMNI_IPC_ACTION_CONFLICTS_RESOLVE = 'agent.conflicts.resolve';
 
 type
   TOmniAgentTaskListVersion = record

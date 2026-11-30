@@ -78,7 +78,11 @@ type
     function RemoveFolderViaConfigXml(const AFolderID: string): Boolean;
     function UpdateFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
     function SetFolderPausedViaConfigXml(const AFolderID: string; const APaused: Boolean): Boolean;
+    class procedure SetXmlText(const ANode: IXMLNode; const AName, AValue: string);
   public
+    class function IsPrivateEndpoint(const AValue: string;
+      const ASchemes: array of string): Boolean; static;
+    class function IsPrivateHost(const AHost: string): Boolean; static;
     function DoGet(const APath: string): string;
     constructor Create(const ABaseURL: string = 'http://127.0.0.1:8384'; const AApiKey: string = '');
     destructor Destroy; override;
@@ -97,6 +101,9 @@ type
     
     // 配置 API
     function GetConfig: TJSONObject;
+    function EnsureAirGappedOptions: Boolean;
+    class function IsPrivateDiscoveryServer(const AValue: string): Boolean; static;
+    class function IsPrivateRelayAddress(const AValue: string): Boolean; static;
     function GetDevices: TObjectList<TSTDevice>;
     function GetFolders: TObjectList<TSTFolder>;
     function AddDevice(const ADevice: TSTDevice): Boolean;
@@ -877,6 +884,214 @@ begin
   ChildNode := ANode.ChildNodes.FindNode(AAttrName);
   if Assigned(ChildNode) and (Trim(ChildNode.Text) <> '') then
     Result := Trim(ChildNode.Text);
+end;
+
+class procedure TSyncthingAPI.SetXmlText(const ANode: IXMLNode; const AName, AValue: string);
+var
+  Child: IXMLNode;
+begin
+  Child := ANode.ChildNodes.FindNode(AName);
+  if not Assigned(Child) then
+    Child := ANode.AddChild(AName);
+  Child.Text := AValue;
+end;
+
+class function TSyncthingAPI.IsPrivateEndpoint(const AValue: string;
+  const ASchemes: array of string): Boolean;
+var
+  Uri: TUri;
+  Scheme: string;
+begin
+  Result := False;
+  if Trim(AValue) = '' then
+    Exit(True);
+
+  try
+    Uri := TUri.Create(Trim(AValue));
+    if (Uri.UserName <> '') or (Uri.Password <> '') then
+      Exit(False);
+
+    for Scheme in ASchemes do
+    begin
+      if SameText(Uri.Scheme, Scheme) then
+        Exit(IsPrivateHost(Uri.Host));
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+class function TSyncthingAPI.IsPrivateHost(const AHost: string): Boolean;
+var
+  Host, LowerHost, Part: string;
+  Parts: TArray<string>;
+  I, J, Octet: Integer;
+begin
+  // DNS 查询本身可能离开内网，因此只接受可离线判定的私网字面量与 localhost。
+  Result := False;
+  Host := Trim(AHost);
+  while (Length(Host) > 0) and ((Host[1] = '[') or (Host[1] = ']')) do
+    Host := Copy(Host, 2, MaxInt);
+  while (Length(Host) > 0) and (Host[Length(Host)] = ']') do
+    Host := Copy(Host, 1, Length(Host) - 1);
+  if Host = '' then
+    Exit(False);
+
+  LowerHost := LowerCase(Host);
+  if SameText(Host, 'localhost') or
+     ((Length(Host) >= 10) and
+      (LowerCase(Copy(Host, Length(Host) - 9, 10)) = '.localhost')) then
+    Exit(True);
+
+  if Pos(':', Host) > 0 then
+  begin
+    if Pos('%', Host) > 0 then
+      Host := Copy(Host, 1, Pos('%', Host) - 1);
+    LowerHost := LowerCase(Host);
+    if LowerHost = '::1' then
+      Exit(True);
+    if (Copy(LowerHost, 1, 2) = 'fc') or (Copy(LowerHost, 1, 2) = 'fd') then
+      Exit(True);
+    if (Copy(LowerHost, 1, 3) = 'fe8') or (Copy(LowerHost, 1, 3) = 'fe9') or
+       (Copy(LowerHost, 1, 3) = 'fea') or (Copy(LowerHost, 1, 3) = 'feb') then
+      Exit(True);
+    if Copy(LowerHost, 1, 7) = '::ffff:' then
+      Exit(IsPrivateHost(Copy(LowerHost, 8, MaxInt)));
+    Exit(False);
+  end;
+
+  Parts := Host.Split(['.']);
+  if Length(Parts) <> 4 then
+    Exit(False);
+  for I := 0 to High(Parts) do
+  begin
+    Part := Parts[I];
+    if Part = '' then
+      Exit(False);
+    for J := 1 to Length(Part) do
+      if (Part[J] < '0') or (Part[J] > '9') then
+        Exit(False);
+    if not TryStrToInt(Part, Octet) or (Octet < 0) or (Octet > 255) then
+      Exit(False);
+  end;
+
+  if Parts[0] = '10' then
+    Exit(True);
+  if Parts[0] = '127' then
+    Exit(True);
+  if (Parts[0] = '169') and (Parts[1] = '254') then
+    Exit(True);
+  if (Parts[0] = '172') and (StrToInt(Parts[1]) >= 16) and
+     (StrToInt(Parts[1]) <= 31) then
+    Exit(True);
+  if (Parts[0] = '192') and (Parts[1] = '168') then
+    Exit(True);
+end;
+
+class function TSyncthingAPI.IsPrivateDiscoveryServer(const AValue: string): Boolean;
+begin
+  Result := IsPrivateEndpoint(AValue, ['http', 'https']);
+end;
+
+class function TSyncthingAPI.IsPrivateRelayAddress(const AValue: string): Boolean;
+var
+  Uri: TUri;
+  Query, Key, DeviceID, CompactID: string;
+  Parts: TArray<string>;
+  I, Separator: Integer;
+begin
+  Result := False;
+  if Trim(AValue) = '' then
+    Exit(True);
+
+  try
+    Uri := TUri.Create(Trim(AValue));
+    if not SameText(Uri.Scheme, 'relay') or (Uri.UserName <> '') or
+       (Uri.Password <> '') or (Uri.Fragment <> '') or
+       ((Uri.Path <> '') and (Uri.Path <> '/')) or
+       not IsPrivateHost(Uri.Host) then
+      Exit(False);
+
+    Query := Trim(Uri.Query);
+    if (Length(Query) > 0) and (Query[1] = '?') then
+      Query := Copy(Query, 2, MaxInt);
+    if Query = '' then
+      Exit(False);
+    Parts := Query.Split(['&']);
+    if Length(Parts) <> 1 then
+      Exit(False);
+    Separator := Pos('=', Parts[0]);
+    if Separator <= 1 then
+      Exit(False);
+    Key := Copy(Parts[0], 1, Separator - 1);
+    DeviceID := Copy(Parts[0], Separator + 1, MaxInt);
+    if not SameText(Key, 'id') then
+      Exit(False);
+
+    CompactID := StringReplace(DeviceID, '-', '', [rfReplaceAll]);
+    if Length(CompactID) <> 56 then
+      Exit(False);
+    for I := 1 to Length(CompactID) do
+      if not ((CompactID[I] >= 'A') and (CompactID[I] <= 'Z')) and
+         ((CompactID[I] < '2') or (CompactID[I] > '7')) then
+        Exit(False);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function TSyncthingAPI.EnsureAirGappedOptions: Boolean;
+var
+  Doc: IXMLDocument;
+  Root, Options: IXMLNode;
+  DiscoveryServer, RelayAddress, RelaysEnabled: string;
+begin
+  Result := False;
+  DiscoveryServer := Trim(DeepBase.Config.GetConfig('Network.DiscoveryServer', ''));
+  RelayAddress := Trim(DeepBase.Config.GetConfig('Network.RelayServer', ''));
+
+  if not IsPrivateDiscoveryServer(DiscoveryServer) or
+     not IsPrivateRelayAddress(RelayAddress) then
+    Exit(False);
+
+  if not LoadConfigXml(Doc) then
+    Exit(False);
+
+  Root := Doc.DocumentElement;
+  if not Assigned(Root) then
+    Exit(False);
+
+  Options := Root.ChildNodes.FindNode('options');
+  if not Assigned(Options) then
+    Options := Root.AddChild('options');
+
+  if RelayAddress <> '' then
+    RelaysEnabled := 'true'
+  else
+    RelaysEnabled := 'false';
+  SetXmlText(Options, 'globalAnnounceEnabled', 'false');
+  // Syncthing disables both relay listeners and dialers when this is false.
+  SetXmlText(Options, 'relaysEnabled', RelaysEnabled);
+  SetXmlText(Options, 'natEnabled', 'false');
+  SetXmlText(Options, 'urAccepted', '-1');
+  SetXmlText(Options, 'autoUpgradeIntervalH', '0');
+  SetXmlText(Options, 'localAnnounceEnabled', 'true');
+  ClearChildNodesByName(Options, 'globalAnnounceServer');
+  SetXmlText(Options, 'globalAnnounceServer', DiscoveryServer);
+  SetXmlText(Options, 'relayReconnectIntervalM', '0');
+  SetXmlText(Options, 'stunServer', '');
+  SetXmlText(Options, 'crashReportingEnabled', 'false');
+  SetXmlText(Options, 'crashReportingURL', '');
+  SetXmlText(Options, 'releasesURL', '');
+  SetXmlText(Options, 'urURL', '');
+
+  ClearChildNodesByName(Options, 'listenAddress');
+  Options.AddChild('listenAddress').Text := 'tcp://0.0.0.0:22000';
+  if RelayAddress <> '' then
+    Options.AddChild('listenAddress').Text := RelayAddress;
+
+  Result := SaveConfigXml(Doc);
 end;
 
 procedure TSyncthingAPI.LoadFoldersFromConfigXml(const ADoc: IXMLDocument);

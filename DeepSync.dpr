@@ -11,6 +11,7 @@ uses
   DeepBase.AutoFix,
   System.SysUtils,
   System.IOUtils,
+  System.Messaging,
   System.StartUpCopy,
   FMX.Forms,
   FMX.Skia,
@@ -289,6 +290,11 @@ begin
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
+    TMessageManager.DefaultManager.SubscribeToMessage(TFormsCreatedMessage,
+      procedure(const Sender: TObject; const M: TMessage)
+      begin
+        MainForm.SetSyncHistoryHandler(uSyncHistoryForm.ShowSyncHistoryDialog);
+      end);
 
     // 触发 DeepBase 延迟初始化回调
     UB.FireReadyCallbacks;

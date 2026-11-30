@@ -7,19 +7,18 @@ interface
 
 uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
-  System.Generics.Collections,
+  System.Generics.Collections, System.IOUtils,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Controls.Presentation, FMX.Effects,
   FMX.ListView.Types, FMX.ListView.Appearances, FMX.ListView.Adapters.Base,
   FMX.ListView, FMX.ListBox,
-  uAppTheme, uSyncDatabase;
+  uAppTheme, uAgentSupervisor, uStoragePaths;
 
 type
   TSyncHistoryForm = class(TForm)
   private
-    FDatabase: TSyncDatabase;
+    FHistoryList: TArray<TOmniHistoryItem>;
     FTaskID: Integer;
-    FHistoryList: TArray<TSyncHistory>;
     // UI 控件
     RectBackground: TRectangle;
     LayoutContent: TLayout;
@@ -49,50 +48,46 @@ type
     LblErrorMsg: TLabel;
     // 底部按钮
     LayoutButtons: TLayout;
-    BtnClear: TRectangle;
-    LblBtnClear: TLabel;
+    BtnExport: TRectangle;
+    LblBtnExport: TLabel;
     BtnClose: TRectangle;
     LblBtnClose: TLabel;
-    
+
     procedure CreateControls;
     procedure ApplyTheme;
-    procedure LoadHistory;
     procedure UpdateListView;
-    procedure UpdateDetails(const AHistory: TSyncHistory);
+    procedure UpdateDetails(const AHistory: TOmniHistoryItem);
     procedure ListViewItemClick(const Sender: TObject; const AItem: TListViewItem);
-    procedure BtnClearClick(Sender: TObject);
+    procedure BtnExportClick(Sender: TObject);
     procedure BtnCloseClick(Sender: TObject);
     procedure ComboFilterChange(Sender: TObject);
     function FormatFileSize(Size: Int64): string;
     function FormatDuration(Seconds: Integer): string;
   public
     constructor Create(AOwner: TComponent); override;
-    procedure SetDatabase(ADatabase: TSyncDatabase);
-    procedure SetTaskID(ATaskID: Integer);
-    procedure LoadAllHistory;
+    /// <summary>由主控通过 agent.history.list 取回数据后注入；View 不直连数据库。</summary>
+    procedure SetHistoryItems(const AItems: TArray<TOmniHistoryItem>; ATaskID: Integer);
+    class function CsvEscape(const AValue: string): string; static;
+    class function BuildCsv(const AItems: TArray<TOmniHistoryItem>): string; static;
+    class procedure WriteCsvFile(const AFileName: string;
+      const AItems: TArray<TOmniHistoryItem>); static;
   end;
 
-function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer = -1): Boolean;
+procedure ShowSyncHistoryDialog(AItems: TArray<TOmniHistoryItem>);
 
 implementation
 
 uses
-  System.DateUtils, FMX.DialogService, DeepBase.i18n;
+  System.DateUtils, DeepBase.i18n, DeepBase.FMX.HB.Dialogs, uDeepSyncUnlock;
 
-function ShowSyncHistoryDialog(ADatabase: TSyncDatabase; ATaskID: Integer): Boolean;
+procedure ShowSyncHistoryDialog(AItems: TArray<TOmniHistoryItem>);
 var
   Dlg: TSyncHistoryForm;
 begin
-  Result := False;
   Dlg := TSyncHistoryForm.Create(nil);
   try
-    Dlg.SetDatabase(ADatabase);
-    if ATaskID > 0 then
-      Dlg.SetTaskID(ATaskID)
-    else
-      Dlg.LoadAllHistory;
+    Dlg.SetHistoryItems(AItems, -1);
     Dlg.ShowModal;
-    Result := True;
   finally
     Dlg.Free;
   end;
@@ -101,7 +96,7 @@ end;
 constructor TSyncHistoryForm.Create(AOwner: TComponent);
 begin
   inherited CreateNew(AOwner);
-  
+
   Self.Caption := T('History.Title');
   Self.ClientWidth := 700;
   Self.ClientHeight := 550;
@@ -110,9 +105,9 @@ begin
   Self.Fill.Kind := TBrushKind.Solid;
   Self.Fill.Color := TAppTheme.Transparent;
   Self.Transparency := True;
-  
+
   FTaskID := -1;
-  
+
   CreateControls;
   ApplyTheme;
 end;
@@ -126,26 +121,26 @@ begin
   RectBackground.Parent := Self;
   RectBackground.Align := TAlignLayout.Client;
   RectBackground.Stroke.Kind := TBrushKind.None;
-  
+
   // 内容布局
   LayoutContent := TLayout.Create(Self);
   LayoutContent.Parent := RectBackground;
   LayoutContent.Align := TAlignLayout.Center;
   LayoutContent.Width := 650;
   LayoutContent.Height := 520;
-  
+
   // 面板
   RectPanel := TRectangle.Create(Self);
   RectPanel.Parent := LayoutContent;
   RectPanel.Align := TAlignLayout.Client;
   RectPanel.Stroke.Kind := TBrushKind.None;
-  
+
   ShadowEffect := TShadowEffect.Create(Self);
   ShadowEffect.Parent := RectPanel;
   ShadowEffect.Distance := 4;
   ShadowEffect.Softness := 0.4;
   ShadowEffect.Opacity := 0.15;
-  
+
   // 标题
   LblTitle := TLabel.Create(Self);
   LblTitle.Parent := RectPanel;
@@ -155,7 +150,7 @@ begin
   LblTitle.Height := 30;
   LblTitle.Text := '📊 ' + T('History.Header');
   LblTitle.StyledSettings := [];
-  
+
   // 过滤区
   LayoutFilter := TLayout.Create(Self);
   LayoutFilter.Parent := RectPanel;
@@ -163,7 +158,7 @@ begin
   LayoutFilter.Position.Y := 55;
   LayoutFilter.Width := 600;
   LayoutFilter.Height := 35;
-  
+
   LblFilter := TLabel.Create(Self);
   LblFilter.Parent := LayoutFilter;
   LblFilter.Position.X := 0;
@@ -172,7 +167,7 @@ begin
   LblFilter.Height := 20;
   LblFilter.Text := T('History.FilterLabel');
   LblFilter.StyledSettings := [];
-  
+
   ComboFilter := TComboBox.Create(Self);
   ComboFilter.Parent := LayoutFilter;
   ComboFilter.Position.X := 80;
@@ -180,24 +175,24 @@ begin
   ComboFilter.Width := 150;
   ComboFilter.Height := 30;
   ComboFilter.OnChange := ComboFilterChange;
-  
+
   Item := TListBoxItem.Create(ComboFilter);
   Item.Text := T('History.FilterAll');
   Item.Tag := 0;
   ComboFilter.AddObject(Item);
-  
+
   Item := TListBoxItem.Create(ComboFilter);
   Item.Text := T('History.FilterLast7');
   Item.Tag := 7;
   ComboFilter.AddObject(Item);
-  
+
   Item := TListBoxItem.Create(ComboFilter);
   Item.Text := T('History.FilterLast30');
   Item.Tag := 30;
   ComboFilter.AddObject(Item);
-  
+
   ComboFilter.ItemIndex := 0;
-  
+
   // 列表区
   LayoutList := TLayout.Create(Self);
   LayoutList.Parent := RectPanel;
@@ -205,7 +200,7 @@ begin
   LayoutList.Position.Y := 95;
   LayoutList.Width := 300;
   LayoutList.Height := 340;
-  
+
   ListView := TListView.Create(Self);
   ListView.Parent := LayoutList;
   ListView.Align := TAlignLayout.Client;
@@ -213,7 +208,7 @@ begin
   ListView.ItemAppearanceObjects.ItemObjects.Text.Visible := True;
   ListView.ItemAppearanceObjects.ItemObjects.Detail.Visible := True;
   ListView.OnItemClick := ListViewItemClick;
-  
+
   // 详情区
   LayoutDetails := TLayout.Create(Self);
   LayoutDetails.Parent := RectPanel;
@@ -221,7 +216,7 @@ begin
   LayoutDetails.Position.Y := 95;
   LayoutDetails.Width := 285;
   LayoutDetails.Height := 340;
-  
+
   LblDetailsTitle := TLabel.Create(Self);
   LblDetailsTitle.Parent := LayoutDetails;
   LblDetailsTitle.Position.X := 0;
@@ -230,7 +225,7 @@ begin
   LblDetailsTitle.Height := 25;
   LblDetailsTitle.Text := T('History.DetailsTitle');
   LblDetailsTitle.StyledSettings := [];
-  
+
   LblStartTime := TLabel.Create(Self);
   LblStartTime.Parent := LayoutDetails;
   LblStartTime.Position.X := 0;
@@ -239,7 +234,7 @@ begin
   LblStartTime.Height := 20;
   LblStartTime.Text := TFmt('History.StartTime', ['-']);
   LblStartTime.StyledSettings := [];
-  
+
   LblEndTime := TLabel.Create(Self);
   LblEndTime.Parent := LayoutDetails;
   LblEndTime.Position.X := 0;
@@ -248,7 +243,7 @@ begin
   LblEndTime.Height := 20;
   LblEndTime.Text := TFmt('History.EndTime', ['-']);
   LblEndTime.StyledSettings := [];
-  
+
   LblDuration := TLabel.Create(Self);
   LblDuration.Parent := LayoutDetails;
   LblDuration.Position.X := 0;
@@ -257,7 +252,7 @@ begin
   LblDuration.Height := 20;
   LblDuration.Text := TFmt('History.Duration', ['-']);
   LblDuration.StyledSettings := [];
-  
+
   LblFilesScanned := TLabel.Create(Self);
   LblFilesScanned.Parent := LayoutDetails;
   LblFilesScanned.Position.X := 0;
@@ -266,7 +261,7 @@ begin
   LblFilesScanned.Height := 20;
   LblFilesScanned.Text := TFmt('History.FilesScanned', [0]);
   LblFilesScanned.StyledSettings := [];
-  
+
   LblFilesCopied := TLabel.Create(Self);
   LblFilesCopied.Parent := LayoutDetails;
   LblFilesCopied.Position.X := 0;
@@ -275,7 +270,7 @@ begin
   LblFilesCopied.Height := 20;
   LblFilesCopied.Text := TFmt('History.FilesCopied', [0]);
   LblFilesCopied.StyledSettings := [];
-  
+
   LblFilesUpdated := TLabel.Create(Self);
   LblFilesUpdated.Parent := LayoutDetails;
   LblFilesUpdated.Position.X := 0;
@@ -284,7 +279,7 @@ begin
   LblFilesUpdated.Height := 20;
   LblFilesUpdated.Text := TFmt('History.FilesUpdated', [0]);
   LblFilesUpdated.StyledSettings := [];
-  
+
   LblFilesDeleted := TLabel.Create(Self);
   LblFilesDeleted.Parent := LayoutDetails;
   LblFilesDeleted.Position.X := 0;
@@ -293,7 +288,7 @@ begin
   LblFilesDeleted.Height := 20;
   LblFilesDeleted.Text := TFmt('History.FilesDeleted', [0]);
   LblFilesDeleted.StyledSettings := [];
-  
+
   LblFilesSkipped := TLabel.Create(Self);
   LblFilesSkipped.Parent := LayoutDetails;
   LblFilesSkipped.Position.X := 0;
@@ -302,7 +297,7 @@ begin
   LblFilesSkipped.Height := 20;
   LblFilesSkipped.Text := TFmt('History.FilesSkipped', [0]);
   LblFilesSkipped.StyledSettings := [];
-  
+
   LblBytesTransferred := TLabel.Create(Self);
   LblBytesTransferred.Parent := LayoutDetails;
   LblBytesTransferred.Position.X := 0;
@@ -311,7 +306,7 @@ begin
   LblBytesTransferred.Height := 20;
   LblBytesTransferred.Text := TFmt('History.BytesTransferred', ['-']);
   LblBytesTransferred.StyledSettings := [];
-  
+
   LblStatus := TLabel.Create(Self);
   LblStatus.Parent := LayoutDetails;
   LblStatus.Position.X := 0;
@@ -320,7 +315,7 @@ begin
   LblStatus.Height := 20;
   LblStatus.Text := TFmt('History.StatusOther', ['-']);
   LblStatus.StyledSettings := [];
-  
+
   LblErrorMsg := TLabel.Create(Self);
   LblErrorMsg.Parent := LayoutDetails;
   LblErrorMsg.Position.X := 0;
@@ -330,7 +325,7 @@ begin
   LblErrorMsg.Text := '';
   LblErrorMsg.WordWrap := True;
   LblErrorMsg.StyledSettings := [];
-  
+
   // 底部按钮
   LayoutButtons := TLayout.Create(Self);
   LayoutButtons.Parent := RectPanel;
@@ -338,24 +333,24 @@ begin
   LayoutButtons.Position.Y := 450;
   LayoutButtons.Width := 600;
   LayoutButtons.Height := 45;
-  
-  BtnClear := TRectangle.Create(Self);
-  BtnClear.Parent := LayoutButtons;
-  BtnClear.Position.X := 0;
-  BtnClear.Position.Y := 0;
-  BtnClear.Width := 120;
-  BtnClear.Height := 36;
-  BtnClear.Stroke.Kind := TBrushKind.None;
-  BtnClear.OnClick := BtnClearClick;
-  
-  LblBtnClear := TLabel.Create(Self);
-  LblBtnClear.Parent := BtnClear;
-  LblBtnClear.Align := TAlignLayout.Client;
-  LblBtnClear.Text := T('History.ClearButton');
-  LblBtnClear.StyledSettings := [];
-  LblBtnClear.TextSettings.HorzAlign := TTextAlign.Center;
-  LblBtnClear.HitTest := False;
-  
+
+  BtnExport := TRectangle.Create(Self);
+  BtnExport.Parent := LayoutButtons;
+  BtnExport.Position.X := 0;
+  BtnExport.Position.Y := 0;
+  BtnExport.Width := 120;
+  BtnExport.Height := 36;
+  BtnExport.Stroke.Kind := TBrushKind.None;
+  BtnExport.OnClick := BtnExportClick;
+
+  LblBtnExport := TLabel.Create(Self);
+  LblBtnExport.Parent := BtnExport;
+  LblBtnExport.Align := TAlignLayout.Client;
+  LblBtnExport.Text := T('Common.Export');
+  LblBtnExport.StyledSettings := [];
+  LblBtnExport.TextSettings.HorzAlign := TTextAlign.Center;
+  LblBtnExport.HitTest := False;
+
   BtnClose := TRectangle.Create(Self);
   BtnClose.Parent := LayoutButtons;
   BtnClose.Position.X := 500;
@@ -364,7 +359,7 @@ begin
   BtnClose.Height := 36;
   BtnClose.Stroke.Kind := TBrushKind.None;
   BtnClose.OnClick := BtnCloseClick;
-  
+
   LblBtnClose := TLabel.Create(Self);
   LblBtnClose.Parent := BtnClose;
   LblBtnClose.Align := TAlignLayout.Client;
@@ -377,25 +372,25 @@ end;
 procedure TSyncHistoryForm.ApplyTheme;
 begin
   RectBackground.Fill.Color := TAppTheme.Overlay;
-  
+
   RectPanel.Fill.Color := TAppTheme.BgCard;
   RectPanel.XRadius := TAppTheme.CardRadius;
   RectPanel.YRadius := TAppTheme.CardRadius;
-  
+
   LblTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblTitle.TextSettings.Font.Size := 20;
   LblTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   LblTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
-  
+
   LblFilter.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblFilter.TextSettings.Font.Size := 13;
   LblFilter.TextSettings.FontColor := TAppTheme.TextSecondary;
-  
+
   LblDetailsTitle.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblDetailsTitle.TextSettings.Font.Size := 15;
   LblDetailsTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   LblDetailsTitle.TextSettings.FontColor := TAppTheme.TextPrimary;
-  
+
   // 详情标签样式
   var DetailLabels: TArray<TLabel> := [LblStartTime, LblEndTime, LblDuration,
     LblFilesScanned, LblFilesCopied, LblFilesUpdated, LblFilesDeleted,
@@ -406,64 +401,31 @@ begin
     Lbl.TextSettings.Font.Size := 12;
     Lbl.TextSettings.FontColor := TAppTheme.TextSecondary;
   end;
-  
+
   LblErrorMsg.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblErrorMsg.TextSettings.Font.Size := 11;
   LblErrorMsg.TextSettings.FontColor := TAppTheme.Error;
-  
-  BtnClear.Fill.Color := TAppTheme.Error;
-  BtnClear.XRadius := 6;
-  BtnClear.YRadius := 6;
-  LblBtnClear.TextSettings.Font.Family := TAppTheme.FontFamily;
-  LblBtnClear.TextSettings.Font.Size := 13;
-  LblBtnClear.TextSettings.FontColor := TAppTheme.TextOnPrimary;
-  
-  BtnClose.Fill.Color := TAppTheme.Primary;
+
+  BtnExport.Fill.Color := TAppTheme.Primary;
+  BtnExport.XRadius := 6;
+  BtnExport.YRadius := 6;
+  LblBtnExport.TextSettings.Font.Family := TAppTheme.FontFamily;
+  LblBtnExport.TextSettings.Font.Size := 13;
+  LblBtnExport.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+
+  BtnClose.Fill.Color := TAppTheme.BgInput;
   BtnClose.XRadius := 6;
   BtnClose.YRadius := 6;
   LblBtnClose.TextSettings.Font.Family := TAppTheme.FontFamily;
   LblBtnClose.TextSettings.Font.Size := 13;
-  LblBtnClose.TextSettings.FontColor := TAppTheme.TextOnPrimary;
+  LblBtnClose.TextSettings.FontColor := TAppTheme.TextPrimary;
 end;
 
-procedure TSyncHistoryForm.SetDatabase(ADatabase: TSyncDatabase);
-begin
-  FDatabase := ADatabase;
-end;
-
-procedure TSyncHistoryForm.SetTaskID(ATaskID: Integer);
+procedure TSyncHistoryForm.SetHistoryItems(const AItems: TArray<TOmniHistoryItem>;
+  ATaskID: Integer);
 begin
   FTaskID := ATaskID;
-  LoadHistory;
-end;
-
-procedure TSyncHistoryForm.LoadAllHistory;
-begin
-  FTaskID := -1;
-  LoadHistory;
-end;
-
-procedure TSyncHistoryForm.LoadHistory;
-begin
-  if not Assigned(FDatabase) then Exit;
-  
-  if FTaskID > 0 then
-    FHistoryList := FDatabase.GetSyncHistory(FTaskID, 100)
-  else
-  begin
-    // 加载所有任务的历史（需要遍历任务）
-    SetLength(FHistoryList, 0);
-    var Tasks := FDatabase.GetAllSyncTasks;
-    for var Task in Tasks do
-    begin
-      var TaskHistory := FDatabase.GetSyncHistory(Task.TaskID, 20);
-      var OldLen := Length(FHistoryList);
-      SetLength(FHistoryList, OldLen + Length(TaskHistory));
-      for var I := 0 to High(TaskHistory) do
-        FHistoryList[OldLen + I] := TaskHistory[I];
-    end;
-  end;
-  
+  FHistoryList := Copy(AItems);
   UpdateListView;
 end;
 
@@ -473,7 +435,7 @@ var
   StatusText: string;
 begin
   ListView.Items.Clear;
-  
+
   for var History in FHistoryList do
   begin
     // 根据过滤条件筛选
@@ -483,18 +445,18 @@ begin
       if DaysBetween(Now, History.StartTime) > DaysAgo then
         Continue;
     end;
-    
+
     Item := ListView.Items.Add;
     Item.Tag := History.ID;
     Item.Text := FormatDateTime('yyyy-mm-dd hh:nn', History.StartTime);
-    
+
     if History.Status = 'success' then
       StatusText := T('History.StatusSuccess')
     else if History.Status = 'error' then
       StatusText := T('History.StatusError')
     else
       StatusText := TFmt('History.StatusOther', [History.Status]);
-    
+
     var SyncTypeText: string;
     if SameText(History.SyncType, 'manual') then
       SyncTypeText := T('SyncMode.Manual')
@@ -506,28 +468,35 @@ begin
     Item.Detail := TFmt('History.ListItemDetail',
       [SyncTypeText, History.FilesCopied + History.FilesUpdated, StatusText]);
   end;
-  
+
   if ListView.Items.Count > 0 then
+  begin
     ListView.ItemIndex := 0;
+    ListViewItemClick(ListView, ListView.Items[0]);
+  end
+  else
+    UpdateDetails(Default(TOmniHistoryItem));
 end;
 
-procedure TSyncHistoryForm.UpdateDetails(const AHistory: TSyncHistory);
+procedure TSyncHistoryForm.UpdateDetails(const AHistory: TOmniHistoryItem);
 var
   Duration: Integer;
 begin
-  LblStartTime.Text := TFmt('History.StartTime', [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.StartTime)]);
-  LblEndTime.Text := TFmt('History.EndTime', [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.EndTime)]);
-  
+  LblStartTime.Text := TFmt('History.StartTime',
+    [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.StartTime)]);
+  LblEndTime.Text := TFmt('History.EndTime',
+    [FormatDateTime('yyyy-mm-dd hh:nn:ss', AHistory.EndTime)]);
   Duration := SecondsBetween(AHistory.EndTime, AHistory.StartTime);
   LblDuration.Text := TFmt('History.Duration', [FormatDuration(Duration)]);
-  
+
   LblFilesScanned.Text := TFmt('History.FilesScanned', [AHistory.FilesScanned]);
   LblFilesCopied.Text := TFmt('History.FilesCopied', [AHistory.FilesCopied]);
   LblFilesUpdated.Text := TFmt('History.FilesUpdated', [AHistory.FilesUpdated]);
   LblFilesDeleted.Text := TFmt('History.FilesDeleted', [AHistory.FilesDeleted]);
   LblFilesSkipped.Text := TFmt('History.FilesSkipped', [AHistory.FilesSkipped]);
-  LblBytesTransferred.Text := TFmt('History.BytesTransferred', [FormatFileSize(AHistory.BytesTransferred)]);
-  
+  LblBytesTransferred.Text := TFmt('History.BytesTransferred',
+    [FormatFileSize(AHistory.BytesTransferred)]);
+
   if AHistory.Status = 'success' then
   begin
     LblStatus.Text := T('History.StatusSuccess');
@@ -543,53 +512,55 @@ begin
     LblStatus.Text := TFmt('History.StatusOther', [AHistory.Status]);
     LblStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
   end;
-  
+
   if AHistory.ErrorMessage <> '' then
     LblErrorMsg.Text := TFmt('History.ErrorMessage', [AHistory.ErrorMessage])
   else
     LblErrorMsg.Text := '';
 end;
 
-procedure TSyncHistoryForm.ListViewItemClick(const Sender: TObject; const AItem: TListViewItem);
+procedure TSyncHistoryForm.ListViewItemClick(const Sender: TObject;
+  const AItem: TListViewItem);
 var
   HistoryID: Integer;
+  History: TOmniHistoryItem;
 begin
-  if not Assigned(AItem) then Exit;
-  
+  if not Assigned(AItem) then
+    Exit;
   HistoryID := AItem.Tag;
-  for var History in FHistoryList do
+  for var Entry in FHistoryList do
   begin
-    if History.ID = HistoryID then
+    if Entry.ID = HistoryID then
     begin
+      History := Entry;
       UpdateDetails(History);
       Break;
     end;
   end;
 end;
 
-procedure TSyncHistoryForm.BtnClearClick(Sender: TObject);
+procedure TSyncHistoryForm.BtnExportClick(Sender: TObject);
+var
+  ExportDir: string;
+  ExportFile: string;
 begin
-  TDialogService.MessageDialog(
-    T('History.ClearConfirm'),
-    TMsgDlgType.mtConfirmation,
-    [TMsgDlgBtn.mbYes, TMsgDlgBtn.mbNo],
-    TMsgDlgBtn.mbNo,
-    0,
-    procedure(const AResult: TModalResult)
-    begin
-      if AResult = mrYes then
-      begin
-        if FTaskID > 0 then
-          FDatabase.DeleteSyncHistory(FTaskID)
-        else
-        begin
-          var Tasks := FDatabase.GetAllSyncTasks;
-          for var Task in Tasks do
-            FDatabase.DeleteSyncHistory(Task.TaskID);
-        end;
-        LoadHistory;
-      end;
-    end);
+  if not DeepSyncUnlock.HasFeature(dfAuditExport) then
+  begin
+    THbDialog.ShowInfo(T('History.Title'), T('Upgrade.FeatureUnavailable'));
+    Exit;
+  end;
+  try
+    ExportDir := System.IOUtils.TPath.Combine(GetDeepBaseDataPath, 'logs');
+    if not TDirectory.Exists(ExportDir) then
+      TDirectory.CreateDirectory(ExportDir);
+    ExportFile := System.IOUtils.TPath.Combine(ExportDir,
+      'deepsync-history-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.csv');
+    WriteCsvFile(ExportFile, FHistoryList);
+    THbDialog.ShowInfo(T('History.Title'), TFmt('已导出到：%s', [ExportFile]));
+  except
+    on E: Exception do
+      THbDialog.ShowInfo(T('History.Title'), TFmt('导出失败：%s', [E.Message]));
+  end;
 end;
 
 procedure TSyncHistoryForm.BtnCloseClick(Sender: TObject);
@@ -600,6 +571,68 @@ end;
 procedure TSyncHistoryForm.ComboFilterChange(Sender: TObject);
 begin
   UpdateListView;
+end;
+
+class function TSyncHistoryForm.CsvEscape(const AValue: string): string;
+var
+  V: string;
+  NeedQuote: Boolean;
+begin
+  V := AValue;
+  // Excel 公式注入中和：首字符为 ' = + - @ 制表符或回车时前置单引号，
+  // 强制 Excel 按文本处理（数值/负号列由调用方保证为数字串，不受影响）。
+  if V <> '' then
+  begin
+    case V[1] of
+      '''', '=', '+', '-', '@', #9, #10, #13:
+        V := '''' + V;
+    end;
+  end;
+  NeedQuote := (Pos('"', V) > 0) or (Pos(',', V) > 0) or
+    (Pos(#10, V) > 0) or (Pos(#13, V) > 0);
+  if NeedQuote then
+    Result := '"' + StringReplace(V, '"', '""', [rfReplaceAll]) + '"'
+  else
+    Result := V;
+end;
+
+class function TSyncHistoryForm.BuildCsv(const AItems: TArray<TOmniHistoryItem>): string;
+var
+  Lines: TStringList;
+  H: TOmniHistoryItem;
+begin
+  Lines := TStringList.Create;
+  try
+    Lines.Add('id,taskId,syncType,startTime,endTime,filesScanned,filesCopied,' +
+      'filesUpdated,filesDeleted,filesSkipped,bytesTransferred,errorMessage,status');
+    for H in AItems do
+    begin
+      Lines.Add(string.Join(',', [
+        CsvEscape(IntToStr(H.ID)),
+        CsvEscape(IntToStr(H.TaskID)),
+        CsvEscape(H.SyncType),
+        CsvEscape(FormatDateTime('yyyy-mm-dd hh:nn:ss', H.StartTime)),
+        CsvEscape(FormatDateTime('yyyy-mm-dd hh:nn:ss', H.EndTime)),
+        CsvEscape(IntToStr(H.FilesScanned)),
+        CsvEscape(IntToStr(H.FilesCopied)),
+        CsvEscape(IntToStr(H.FilesUpdated)),
+        CsvEscape(IntToStr(H.FilesDeleted)),
+        CsvEscape(IntToStr(H.FilesSkipped)),
+        CsvEscape(IntToStr(H.BytesTransferred)),
+        CsvEscape(H.ErrorMessage),
+        CsvEscape(H.Status)
+      ]));
+    end;
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+class procedure TSyncHistoryForm.WriteCsvFile(const AFileName: string;
+  const AItems: TArray<TOmniHistoryItem>);
+begin
+  TFile.WriteAllText(AFileName, BuildCsv(AItems), TEncoding.UTF8);
 end;
 
 function TSyncHistoryForm.FormatFileSize(Size: Int64): string;

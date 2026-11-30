@@ -146,21 +146,23 @@ dproj 搜索路径改序 hunk 已验证并暂存（`git diff --cached` 仅 1 hun
   `0804:{CLSID}{CLSID}`）会静默漏项，同键 .NET/reg query 可见全部值——读该键必须走
   WinAPI 直接枚举（`uImeGuard.pas` 已是此写法）。
 
-## 2026-11-27 待决冲突队列：容量已有界，但决策通道仍未接线（WO-002 R4 登记）
+## 2026-11-27 待决冲突队列：决策通道已接线（WO-002 R4 → WO-20261128-DeepSync-V2-GA-M2.5 关闭）
 
-`TTaskManager.FPendingConflicts` 现在有 1000 条硬上限（超限淘汰最旧并记 Warning，
-见 `uTaskManager.pas` 的 `HandleCloudConflict` / `MAX_PENDING_CONFLICTS`），内存不再
-无界增长。但**队列只进不出**：
+`TTaskManager.FPendingConflicts` 的 1000 条硬上限（超限淘汰最旧并记 Warning，见
+`uTaskManager.pas` 的 `HandleCloudConflict` / `MAX_PENDING_CONFLICTS`）保留。原先
+"队列只进不出"的挂账已由 M2.5 关闭：
 
-- 无头 Agent 把冲突记进队列并跳过该项，注释里写的是"UI 进程通过 IPC 读取
-  `GetPendingConflicts` 并把用户决定回传"，而 IPC 协议里**没有**读取待决冲突的
-  action，也没有提交决定的 action；UI 侧同样没有对应的面板。
-- 结果是：配置为 `ccsManual` 的任务在无头 Agent 上遇到冲突会一直跳过，用户看不到
-  也处理不了；队列满 1000 条后开始静默丢最旧（有 Warning 日志，但无人消费）。
+- IPC 协议补齐 `agent.conflicts.list` / `agent.conflicts.resolve`（`uOmniIPC.pas`），
+  Agent 侧列表/出队统一走 `FPendingConflictsLock`（`uAgentHost.pas` +
+  `uTaskManager.ResolvePendingConflict`），UI 侧由 `TOmniAgentSupervisor` 只读代理，
+  不直连业务库。
+- 主控在后台心跳轮询待决冲突，调起 `uConflictResolveForm` 让用户裁决，裁决经
+  `agent.conflicts.resolve` 回传 Agent 出队；同一条冲突不会重复提示。
+- 端到端 IPC 用例见 `Tests/TestTaskManagerSmoke.pas`。
 
-**待办（独立工单）**：补 `conflict.list` / `conflict.resolve` 两个 IPC action，
-UI 侧加待决冲突面板，并把"跳过"与"待用户决策"两种状态在任务详情里区分开。
-在此之前不要对外宣称"支持人工冲突处理"。
+**残余口径（非阻断）**：当前裁决仅将冲突从待决队列移除并记 `conflict.resolved` 事件，
+真正的落盘重放由同步引擎的决策回路承担；`uTaskManager` 仍由内部同步流程调用
+`HandleCloudConflict` 入队。
 
 ## 2026-10-31 `TestSyncthingManagement` 集成测试等待无超时（范围外，未修）
 

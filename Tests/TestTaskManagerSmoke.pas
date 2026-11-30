@@ -4,11 +4,14 @@ interface
 
 uses
   DUnitX.TestFramework,
-  System.SysUtils, System.Classes, System.IOUtils, System.JSON,
+  System.SysUtils, System.Classes, System.IOUtils, System.JSON, System.DateUtils,
+  System.Generics.Collections,
   uTaskManager, uNewLocalTaskForm, uTaskContracts, uLogger,
   uAgentHost, uAgentSnapshotStore, uCloudStorageFactory,
   uCloudStorageInterface, uStoragePaths, DeepBase.Manager, DeepBase.Config,
-  DeepBase.ManagedWorker, uAgentSupervisor, uS3Client, FireDAC.Comp.Client;
+  DeepBase.ManagedWorker, uAgentSupervisor, uS3Client, uOmniIPC,
+  uNamedPipeJsonTransport, uSyncthingProcess, uDeepSyncUnlock,
+  TestSyncthingManagement, FireDAC.Comp.Client;
 
 type
   [TestFixture]
@@ -86,6 +89,10 @@ type
     procedure Test_SharedState_SurvivesHostRelease;
     [Test]
     procedure Test_TaskManager_WarmupOutlivedShutdown_SuppressesFreeMem;
+    [Test]
+    procedure Test_AgentHost_ConflictIPC_ListResolveDequeues;
+    [Test]
+    procedure Test_AgentHost_NetworkApply_StartsAndFailClosedStops;
   end;
 
 implementation
@@ -861,6 +868,323 @@ begin
   DeepBase.Config.SetConfig('Syncthing.ConfigPath',
     TPath.Combine(ADataRoot, 'missing-syncthing-config'));
   DeepBase.Config.SetConfig('Syncthing.BaseURL', 'http://127.0.0.1:1');
+end;
+
+procedure TTestAgentHostShutdown.Test_AgentHost_ConflictIPC_ListResolveDequeues;
+var
+  DataRoot: string;
+  UB: TDeepBaseManager;
+  Host: TAgentHost;
+  InitializedHere: Boolean;
+  OriginalDBPath: string;
+  Info: TConflictInfo;
+  Resolution: TConflictResolution;
+  ApplyToAll: Boolean;
+  Response, Payload: TJSONObject;
+  Decision: TJSONObject;
+  Items: TJSONArray;
+  ConflictID: string;
+
+  function CallAgent(const AAction: string; ARequestPayload: TJSONObject): TJSONObject;
+  var
+    ResponseJSON: string;
+  begin
+    ResponseJSON := TNamedPipeJsonClient.Call(OMNI_PIPE_AGENT_COMMAND,
+      TOmniIPC.BuildRequest(AAction, ARequestPayload), 3000);
+    if not TOmniIPC.TryParseObject(ResponseJSON, Result) then
+      raise Exception.CreateFmt('Invalid Agent IPC response for %s: %s',
+        [AAction, ResponseJSON]);
+  end;
+
+  function ResolveConflict(const AConflictID: string): TJSONObject;
+  var
+    Decision: TJSONObject;
+  begin
+    Decision := TJSONObject.Create;
+    try
+      Decision.AddPair('conflictId', AConflictID);
+      Decision.AddPair('resolution', TJSONNumber.Create(Ord(crKeepTarget)));
+      Decision.AddPair('applyToAll', TJSONBool.Create(True));
+      Result := CallAgent(OMNI_IPC_ACTION_CONFLICTS_RESOLVE, Decision);
+    finally
+      Decision.Free;
+    end;
+  end;
+
+begin
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath, 'AgentHostConflictIPC_' +
+    TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  Host := nil;
+  UB := EnsureDeepBaseForTest(TPath.Combine(DataRoot, 'deepbase.db'),
+    InitializedHere, OriginalDBPath);
+  PrepareAgentHostTestConfig(DataRoot);
+  try
+    Host := TAgentHost.Create;
+    Host.Start;
+
+    Response := CallAgent(OMNI_IPC_ACTION_CONFLICTS_LIST, nil);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'Initial conflicts.list must succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'conflicts.list must return a payload');
+      Assert.AreEqual(0, Payload.GetValue<Integer>('count', -1),
+        'A new Agent must have no pending conflicts');
+    finally
+      Response.Free;
+    end;
+    Assert.IsNotNull(Host.TaskManager,
+      'conflicts.list must initialize the real Agent TaskManager');
+
+    Info := MakeConflictInfo;
+    Info.SourceTime := EncodeDateTime(2026, 11, 29, 10, 0, 0, 0);
+    Info.TargetTime := Info.SourceTime + 1 / 24 / 60;
+    Resolution := crSkip;
+    ApplyToAll := False;
+    Assert.IsFalse(Host.TaskManager.HandleCloudConflict('task-conflict-ipc',
+      Info, Resolution, ApplyToAll),
+      'Headless Agent conflict must enter the pending queue');
+    Assert.AreEqual(crSkip, Resolution,
+      'Queued conflict must skip the current item while awaiting a decision');
+
+    Response := CallAgent(OMNI_IPC_ACTION_CONFLICTS_LIST, nil);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'Populated conflicts.list must succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'Populated conflicts.list must return a payload');
+      Assert.AreEqual(1, Payload.GetValue<Integer>('count', -1),
+        'Real conflict must be visible through named-pipe IPC');
+      Items := Payload.GetValue<TJSONArray>('items');
+      Assert.IsNotNull(Items, 'conflicts.list must include an items array');
+      Assert.AreEqual(1, Items.Count, 'One conflict must be returned');
+      Assert.IsTrue(Items[0] is TJSONObject, 'Conflict item must be an object');
+      Decision := TJSONObject(Items[0]);
+      Assert.AreEqual('task-conflict-ipc',
+        TOmniIPC.GetString(Decision, 'taskId', ''), 'Task id must survive IPC');
+      Assert.AreEqual(Info.SourcePath,
+        TOmniIPC.GetString(Decision, 'sourcePath', ''), 'Source path must survive IPC');
+      Assert.AreEqual(Info.TargetPath,
+        TOmniIPC.GetString(Decision, 'targetPath', ''), 'Target path must survive IPC');
+      ConflictID := TOmniIPC.GetString(Decision, 'conflictId', '');
+      Assert.IsTrue(ConflictID <> '', 'Conflict list must return a stable conflictId');
+      Assert.AreEqual(DateToISO8601(Info.SourceTime, True),
+        TOmniIPC.GetString(Decision, 'sourceTime', ''),
+        'Source timestamp must survive IPC exactly');
+      Assert.AreEqual(DateToISO8601(Info.TargetTime, True),
+        TOmniIPC.GetString(Decision, 'targetTime', ''),
+        'Target timestamp must survive IPC exactly');
+    finally
+      Response.Free;
+    end;
+
+    Response := ResolveConflict('stale-conflict-id');
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'A wrong stable ID must fail without consuming the queued conflict');
+    finally
+      Response.Free;
+    end;
+    Assert.AreEqual(1, Integer(Length(Host.TaskManager.GetPendingConflicts)),
+      'Wrong-ID resolution must leave the real conflict queued');
+
+    Response := ResolveConflict(ConflictID);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'conflicts.resolve must accept a valid decision');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'conflicts.resolve must return a payload');
+      Assert.IsTrue(Payload.GetValue<Boolean>('settled', False),
+        'Resolve response must confirm the conflict was consumed');
+      Assert.IsTrue(Payload.GetValue<Boolean>('applyToAll', False),
+        'Resolve response must preserve applyToAll');
+      Assert.AreEqual(Ord(crKeepTarget), Payload.GetValue<Integer>('resolution', -1),
+        'Resolve response must preserve the user decision');
+      Assert.AreEqual(0, Payload.GetValue<Integer>('remaining', -1),
+        'Resolve response must report no remaining conflicts');
+    finally
+      Response.Free;
+    end;
+
+    Response := ResolveConflict(ConflictID);
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'Duplicate resolution of the same stable ID must fail idempotently');
+    finally
+      Response.Free;
+    end;
+
+    Response := CallAgent(OMNI_IPC_ACTION_CONFLICTS_LIST, nil);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'Post-resolve conflicts.list must succeed');
+      Payload := Response.GetValue<TJSONObject>('payload');
+      Assert.IsNotNull(Payload, 'Post-resolve list must return a payload');
+      Assert.AreEqual(0, Payload.GetValue<Integer>('count', -1),
+        'Resolved conflict must be absent from the next IPC snapshot');
+    finally
+      Response.Free;
+    end;
+    Assert.AreEqual(0, Integer(Length(Host.TaskManager.GetPendingConflicts)),
+      'IPC decision must dequeue the real TaskManager conflict');
+  finally
+    Host.Free;
+    ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
+    TDirectory.Delete(DataRoot, True);
+    ConfigureQuietLogger;
+  end;
+end;
+
+procedure TTestAgentHostShutdown.Test_AgentHost_NetworkApply_StartsAndFailClosedStops;
+var
+  DataRoot, ConfigPath, BinDir, SyncthingExe, IsolatedSyncthingExe: string;
+  BaseURL, OriginalDiscovery, OriginalRelay: string;
+  OriginalAirGapEnabled: Boolean;
+  UB: TDeepBaseManager;
+  Host: TAgentHost;
+  InitializedHere: Boolean;
+  OriginalDBPath: string;
+  Response: TJSONObject;
+
+  function CallAgent(const AAction: string): TJSONObject;
+  var
+    ResponseJSON: string;
+  begin
+    ResponseJSON := TNamedPipeJsonClient.Call(OMNI_PIPE_AGENT_COMMAND,
+      TOmniIPC.BuildRequest(AAction, nil), 15000);
+    if not TOmniIPC.TryParseObject(ResponseJSON, Result) then
+      raise Exception.CreateFmt('Invalid Agent IPC response for %s: %s',
+        [AAction, ResponseJSON]);
+  end;
+
+  procedure WaitUntilStopped;
+  var
+    WaitDeadline: Cardinal;
+  begin
+    WaitDeadline := TThread.GetTickCount + 5000;
+    while Host.TaskManager.IsSyncthingProcessRunning and
+          (TThread.GetTickCount < WaitDeadline) do
+      TThread.Sleep(100);
+  end;
+
+begin
+  if not TSyncthingProcess.IsSupported then
+    Exit;
+
+  ConfigureQuietLogger;
+  DataRoot := TPath.Combine(TPath.GetTempPath,
+    'AgentHostNetworkIPC_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(DataRoot);
+  ConfigPath := TPath.Combine(DataRoot, 'syncthing-config');
+  BinDir := TPath.Combine(DataRoot, 'syncthing-bin');
+  TDirectory.CreateDirectory(ConfigPath);
+  TDirectory.CreateDirectory(BinDir);
+  SyncthingExe := FindBundledSyncthingExe;
+  Assert.IsTrue(TFile.Exists(SyncthingExe),
+    'bundled syncthing.exe must be available for the network IPC integration test');
+  IsolatedSyncthingExe := TPath.Combine(BinDir, 'syncthing.exe');
+  TFile.Copy(SyncthingExe, IsolatedSyncthingExe, True);
+  BaseURL := Format('http://127.0.0.1:%d', [AcquireFreeTcpPort]);
+
+  UB := EnsureDeepBaseForTest(TPath.Combine(DataRoot, 'deepbase.db'),
+    InitializedHere, OriginalDBPath);
+  OriginalAirGapEnabled := GetConfigBool('Network.AirGappedMode', False);
+  OriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
+  OriginalRelay := GetConfig('Network.RelayServer', '');
+  SetConfigBool('Network.AirGappedMode', False);
+  SetConfig('Network.DiscoveryServer', '');
+  SetConfig('Network.RelayServer', '');
+
+  Host := nil;
+  try
+    Assert.IsFalse(DeepSyncUnlock.IsOfflineLicenseActive,
+      'network policy negative cases require a free test entitlement');
+    Assert.IsFalse(DeepSyncUnlock.IsOfflineTrialActive,
+      'network policy negative cases require an inactive trial');
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfAirGappedMode));
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfPrivateRelay));
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfS3Sync));
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfConfigTransfer));
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfServiceInstall));
+    Assert.IsFalse(DeepSyncUnlock.HasFeature(dfAuditExport));
+    Assert.AreEqual(3, DeepSyncUnlock.GetQuota('sync_lan_count'));
+    Assert.AreEqual(4, DeepSyncUnlock.GetQuota('remote_devices'));
+
+    Host := TAgentHost.Create;
+    Host.Start;
+    Response := CallAgent(OMNI_IPC_ACTION_TASK_LIST_LOCAL);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'task.list-local must initialize the real Agent TaskManager');
+    finally
+      Response.Free;
+    end;
+    Assert.IsNotNull(Host.TaskManager);
+    Host.TaskManager.ConfigureSyncthingPaths(IsolatedSyncthingExe,
+      ConfigPath, BaseURL);
+
+    Response := CallAgent(OMNI_IPC_ACTION_NETWORK_APPLY);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'agent.network.apply must start isolated Syncthing for a free network policy');
+    finally
+      Response.Free;
+    end;
+    Assert.IsTrue(Host.TaskManager.IsSyncthingProcessRunning,
+      'network.apply must leave the real Syncthing process running');
+    Assert.IsTrue(TFile.Exists(TPath.Combine(ConfigPath, 'config.xml')),
+      'network.apply must wait for Syncthing to create config.xml');
+
+    SetConfigBool('Network.AirGappedMode', True);
+    Response := CallAgent(OMNI_IPC_ACTION_NETWORK_APPLY);
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'unlicensed Air-Gapped mode must fail closed through IPC');
+    finally
+      Response.Free;
+    end;
+    WaitUntilStopped;
+    Assert.IsFalse(Host.TaskManager.IsSyncthingProcessRunning,
+      'an unlicensed Air-Gapped policy must stop an already-running Syncthing');
+    Assert.AreEqual<Integer>(0,
+      Integer(Length(Host.TaskManager.GetSyncthingDevices)),
+      'the API readiness path must not bypass a rejected network policy');
+    Assert.IsFalse(Host.TaskManager.IsSyncthingProcessRunning,
+      'a rejected Air-Gapped policy must not be restarted by API connection recovery');
+
+    SetConfigBool('Network.AirGappedMode', False);
+    Response := CallAgent(OMNI_IPC_ACTION_NETWORK_APPLY);
+    try
+      Assert.IsTrue(Response.GetValue<Boolean>('success', False),
+        'network policy must be applicable again after entitlement rejection');
+    finally
+      Response.Free;
+    end;
+    Assert.IsTrue(Host.TaskManager.IsSyncthingProcessRunning);
+
+    SetConfig('Network.RelayServer',
+      'relay://127.0.0.1:22067/?id=' + StringOfChar('A', 56));
+    Response := CallAgent(OMNI_IPC_ACTION_NETWORK_APPLY);
+    try
+      Assert.IsFalse(Response.GetValue<Boolean>('success', True),
+        'unlicensed private relay configuration must fail closed through IPC');
+    finally
+      Response.Free;
+    end;
+    WaitUntilStopped;
+    Assert.IsFalse(Host.TaskManager.IsSyncthingProcessRunning,
+      'an unlicensed private relay policy must stop an already-running Syncthing');
+  finally
+    SetConfigBool('Network.AirGappedMode', OriginalAirGapEnabled);
+    SetConfig('Network.DiscoveryServer', OriginalDiscovery);
+    SetConfig('Network.RelayServer', OriginalRelay);
+    Host.Free;
+    ReleaseDeepBaseForTest(UB, InitializedHere, OriginalDBPath);
+    DeleteTreeWithRetry(DataRoot);
+    ConfigureQuietLogger;
+  end;
 end;
 
 procedure TTestAgentHostShutdown.Test_AgentHost_Destroy50Cycles_NoAV;

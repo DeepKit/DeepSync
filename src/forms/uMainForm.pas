@@ -12,6 +12,7 @@ uses
   FMX.Layouts, FMX.StdCtrls, FMX.Controls.Presentation, FMX.ScrollBox, FMX.Memo,
   FMX.Effects, FMX.Memo.Types, FMX.ListBox, FMX.Platform, FMX.TabControl,
   uAppTheme, uFrameDeviceCard, uTaskManager, uTaskContracts,
+  uConflictResolveForm,
   uCloudStorageInterface,
   uFormStateBinder,
   uAddMachineWizardForm,
@@ -39,6 +40,7 @@ uses
 type
   TMainForm = class;
   TMainFormSafeProc = reference to procedure(AMainForm: TMainForm);
+  TSyncHistoryHandler = procedure(AItems: TArray<TOmniHistoryItem>);
 
   TDeviceViewMode = (dvmCards, dvmList);
   TServiceHealthState = (shPending, shMissing, shStarting, shConnecting, shApiError, shReady);
@@ -79,6 +81,7 @@ type
     FDeviceListBox: TListBox;
     FBtnLocalSync: TButton;
     FBtnLocalTaskRefresh: TButton;
+    FBtnLocalHistory: TButton;
     FBtnPasteRemoteCommand: TButton;
     FSyncTabs: TTabControl;
     FTabLocalSync: TTabItem;
@@ -137,6 +140,7 @@ type
     FAgentSyncthingStatus: TOmniAgentSyncthingStatus;
     FLogBuffer: TStringList;
     FAgentSupervisor: TOmniAgentSupervisor;
+    FShowSyncHistory: TSyncHistoryHandler;
     FAgentSnapshotStore: TAgentSnapshotStore;
     FBackgroundRefreshTimer: TTimer;
     FStatusPanelForm: TStatusPanelForm;
@@ -154,6 +158,9 @@ type
     FLastAgentServiceLog: string;
     FLastAgentServiceReady: Boolean;
     FLastAgentEventSequence: Int64;
+    // 冲突提示去重：使用 Agent 分配的稳定 ConflictID，避免队列顺序变化重复弹窗。
+    FLastConflictPromptID: string;
+    FConflictPromptInFlight: IAsyncInFlight;
     FLastAgentLogMessage: string;
     FLastAgentLogTick: UInt64;
     FLastAgentDeviceError: string;
@@ -220,6 +227,8 @@ type
     function GetAgentPausedTaskCount: Integer;
     procedure DetachAsyncRef;
     function GetAsyncRef: IAsyncLifetime;
+    function WaitForAsyncIdle(ATimeoutMs: Cardinal): Boolean;
+    procedure StartTrackedWorker(const AWork: TThreadProcedure);
     procedure QueueUI(const AProc: TMainFormSafeProc);
     procedure QueueUIDelayed(ADelayMs: Cardinal; const AProc: TMainFormSafeProc);
     procedure QueueDeferredLanguageInitialization;
@@ -340,6 +349,11 @@ type
     function TryResolveAgentEventFileName(const APrefix: string; out AFileName: string): Boolean;
     function NormalizeAgentEventMessage(const AMessage: string): string;
     procedure ApplyAgentEvents(const AEvents: TArray<TOmniAgentEvent>);
+    // M2.4/M2.5：同步历史只读展示（经 IPC）与待决冲突人工决策（经 IPC）
+    procedure HandleLocalHistoryClick(Sender: TObject);
+    procedure PollPendingConflictsAsync;
+    procedure ResolveConflictAsync(const AConflictID: string;
+      AResolution: TConflictResolution; AApplyToAll: Boolean);
     procedure RefreshCurrentMainTabAsync(const AReason: string = '');
     procedure RefreshCurrentSyncTabAsync(const AReason: string = '');
     procedure PositionStandaloneForm(AForm: TForm; const AOffsetX, AOffsetY: Integer);
@@ -377,6 +391,7 @@ type
       out ACompletion: Double; out AHasCompletion: Boolean): Boolean;
     procedure HandleWizardOpenDeviceManager(Sender: TObject);
     procedure ShowSettingsInfo;
+    procedure ShowUpgradeInfo;
     procedure ShowDevicesInfoCore;
     procedure TestAddedMachineAsync(const ADeviceID, ADeviceName: string);
     procedure OpenRemoteTaskDialogForDevice(const ADeviceID, ADeviceName: string);
@@ -393,6 +408,7 @@ type
     procedure HandleHeaderCloudSyncClick(Sender: TObject);
     procedure HandleHeaderPasteRemoteCommandClick(Sender: TObject);
     procedure HandleHeaderSettingsClick(Sender: TObject);
+    procedure HandleSelfStatusClick(Sender: TObject);
     procedure HandleHeaderCopyLocalIDClick(Sender: TObject);
     procedure HandleMainTabsChange(Sender: TObject);
     procedure HandleSyncTabsChange(Sender: TObject);
@@ -451,6 +467,7 @@ type
       const ASelectedMode: Integer; const AExistingTask: TOmniTask): TRemoteTaskData; static;
     class procedure BuildGeneratedRemoteCommandPayload(const ATaskData: TRemoteTaskData;
       const AOwnerDeviceID: string; out ACommandsText, AHintText: string); static;
+    procedure SetSyncHistoryHandler(const AHandler: TSyncHistoryHandler);
     // 三个同步页签（局域网/远程/网盘）的创建。公有：一是让 CreateSyncTabs 保持薄壳，
     // 二是让回归用例能在不实例化主窗体的情况下断言"页签确实被创建"——
     // MASTER-005 曾因漏建云端页签（P0）而门禁全绿，根因就是没有用例覆盖这件事。
@@ -473,7 +490,7 @@ uses
   System.SyncObjs,
   System.JSON,
   DeepBase.Manager, DeepBase.Config, DeepBase.i18n,
-  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase
+  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase, uDeepSyncUnlock
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
   {$ENDIF}
@@ -534,21 +551,6 @@ begin
   if Assigned(InFlight) then
     InFlight.Finish;
   inherited Destroy;
-end;
-
-procedure AppendStartupTrace(const AMessage: string);
-var
-  TraceFile: string;
-  Line: string;
-begin
-  try
-    TraceFile := System.IOUtils.TPath.Combine(System.IOUtils.TPath.GetTempPath,
-      'DeepSync_startup_trace.log');
-    Line := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now) + ' ' + AMessage + sLineBreak;
-    TFile.AppendAllText(TraceFile, Line, TEncoding.UTF8);
-  except
-    // Ignore tracing failures during startup diagnostics.
-  end;
 end;
 
 function GetDataRootPath: string;
@@ -681,7 +683,6 @@ end;
 
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
-  AppendStartupTrace('FormCreate begin');
   ShowHint := True;
   FIsDestroying := False;
   FSelectedDeviceID := '';
@@ -703,6 +704,7 @@ begin
   FLastAgentServiceLog := '';
   FLastAgentServiceReady := False;
   FLastAgentEventSequence := 0;
+  FLastConflictPromptID := '';
   FLastAgentLogMessage := '';
   FLastAgentLogTick := 0;
   FLastAgentDeviceError := '';
@@ -720,6 +722,7 @@ begin
   FDeviceViewMode := dvmCards;
   FBtnLocalSync := nil;
   FBtnLocalTaskRefresh := nil;
+  FBtnLocalHistory := nil;
   FBtnPasteRemoteCommand := nil;
   FSyncTabs := nil;
   FTabLocalSync := nil;
@@ -821,7 +824,6 @@ begin
   CreateStatusBar;
   CreateBackgroundRefreshTimer;
 
-  AppendStartupTrace('FormCreate init-theme');
   TAppTheme.Initialize;
   ConfigureTopBar;
   ApplyTheme;
@@ -831,7 +833,6 @@ begin
   FToast.Height := 44;
   FToast.Visible := False;
 
-  AppendStartupTrace('FormCreate apply-default-text');
   ApplyLocalizedText(False);
   LoadDeviceViewMode;
   OnResize := FormResize;
@@ -847,6 +848,8 @@ begin
 
   if Assigned(FBtnLocalSync) then
     FBtnLocalSync.OnClick := HandleHeaderLocalSyncClick;
+  if Assigned(FBtnLocalHistory) then
+    FBtnLocalHistory.OnClick := HandleLocalHistoryClick;
   if Assigned(FBtnCloudSync) then
     FBtnCloudSync.OnClick := HandleHeaderCloudSyncClick;
   if Assigned(FBtnLocalTaskRefresh) then
@@ -871,17 +874,15 @@ begin
     FSyncTabs.OnChange := HandleSyncTabsChange;
   if Assigned(LblStatusInfo) then
     LblStatusInfo.OnClick := HandleStatusInfoClick;
+  if Assigned(LblSelfStatus) then
+    LblSelfStatus.OnClick := HandleSelfStatusClick;
 
-  AppendStartupTrace('FormCreate cleanup-temp');
   TAtomicWrite.CleanupAppTempFiles;
 
-  AppendStartupTrace('FormCreate placeholder deferred');
   Log(Tr('Main.UI.Loaded', '主界面已加载，后台服务会按需初始化。'), 0);
 
-  AppendStartupTrace('FormCreate startup-placeholders');
   ApplyStartupPlaceholders;
   QueueStartupAutoInitialization;
-  AppendStartupTrace('FormCreate end');
   QueueDeferredLanguageInitialization;
 
   AutoFix.NotifyShellShown;
@@ -903,13 +904,25 @@ begin
     FBackgroundRefreshTimer.Enabled := False;
     FBackgroundRefreshTimer.OnTimer := nil;
   end;
-  DetachAsyncRef;
 
 
   // Unsubscribe language change to avoid dangling callback.
   var UB := DeepBase.Manager.DeepBase;
   if Assigned(UB) and UB.IsInitialized then
     UB.I18n.UnsubscribeLanguageChange(HandleLanguageChanged);
+
+  // Detach 只等 UI 队列里的令牌，不等还在飞的工作线程；它们在跑完前一直持有
+  // FAgentSupervisor。线程先把结果投递进 UI 队列再核销令牌，所以先让队列转完
+  // （Release 被拒后令牌自行失效），工作线程才会真正收尾，5 秒后仍未回来的
+  // 才按泄漏释放，避免直接 Free 撞上仍在调用的 worker。
+  TThread.ForceQueue(nil,
+    procedure
+    begin
+      DetachAsyncRef;
+    end);
+  if not WaitForAsyncIdle(5000) then
+    Log(Tr('Main.UI.AsyncWorkersStillRunning',
+      'Background workers are still running during shutdown'), 2);
 
   FreeAndNil(FAgentSupervisor);
   FreeAndNil(FAgentSnapshotStore);
@@ -998,6 +1011,8 @@ begin
       FBtnLocalSync.Position.X := FTaskPanel.Width - 14 - FBtnLocalSync.Width;
     if Assigned(FBtnLocalTaskRefresh) and Assigned(FBtnLocalSync) then
       FBtnLocalTaskRefresh.Position.X := FBtnLocalSync.Position.X - 8 - FBtnLocalTaskRefresh.Width;
+    if Assigned(FBtnLocalHistory) and Assigned(FBtnLocalTaskRefresh) then
+      FBtnLocalHistory.Position.X := FBtnLocalTaskRefresh.Position.X - 8 - FBtnLocalHistory.Width;
     if Assigned(FLblTaskSummary) then
       FLblTaskSummary.Width := FTaskPanel.Width - 36;
   end;
@@ -1142,9 +1157,7 @@ begin
   QueueUIDelayed(1800,
     procedure(AMainForm: TMainForm)
     begin
-      AppendStartupTrace('Deferred init-language begin');
       AMainForm.InitializeLanguage;
-      AppendStartupTrace('Deferred init-language end');
     end);
 end;
 
@@ -1814,6 +1827,33 @@ begin
   end;
 end;
 
+function TMainForm.WaitForAsyncIdle(ATimeoutMs: Cardinal): Boolean;
+var
+  AsyncRef: IAsyncLifetime;
+begin
+  AsyncRef := FAsyncRef;
+  if not Assigned(AsyncRef) then
+    Exit(True);
+  Result := AsyncRef.WaitForWorkers(ATimeoutMs);
+end;
+
+procedure TMainForm.StartTrackedWorker(const AWork: TThreadProcedure);
+var
+  AsyncRef: IAsyncLifetime;
+begin
+  AsyncRef := GetAsyncRef;
+  AsyncRef.BeginWork;
+  TThread.CreateAnonymousThread(
+    procedure
+    begin
+      try
+        AWork();
+      finally
+        AsyncRef.EndWork;
+      end;
+    end).Start;
+end;
+
 procedure TMainForm.QueueUI(const AProc: TMainFormSafeProc);
 begin
   TAsyncLifetime.Queue(GetAsyncRef,
@@ -2240,6 +2280,12 @@ begin
       'Create a sync task between two folders on this PC');
     FBtnLocalSync.ShowHint := True;
   end;
+  if Assigned(FBtnLocalHistory) then
+  begin
+    FBtnLocalHistory.Text := Tr('Main.UI.History', '同步历史');
+    FBtnLocalHistory.Hint := Tr('Main.UI.HistoryHint', 'View sync history via the agent');
+    FBtnLocalHistory.ShowHint := True;
+  end;
   if Assigned(FBtnCloudSync) then
   begin
     FBtnCloudSync.Text := Tr('Main.UI.CloudSync', '增加网盘同步');
@@ -2357,6 +2403,12 @@ begin
     FBtnLocalTaskRefresh.HitTest := True;
     FBtnLocalTaskRefresh.BringToFront;
   end;
+  if Assigned(FBtnLocalHistory) then
+  begin
+    FBtnLocalHistory.Width := 72;
+    FBtnLocalHistory.HitTest := True;
+    FBtnLocalHistory.BringToFront;
+  end;
   if Assigned(FBtnPasteRemoteCommand) then
   begin
     FBtnPasteRemoteCommand.Width := 156;
@@ -2427,7 +2479,11 @@ begin
   begin
     LblSelfStatus.Width := 340;
     LblSelfStatus.WordWrap := True;
-    LblSelfStatus.HitTest := False;
+    LblSelfStatus.HitTest := True;
+    LblSelfStatus.Cursor := crHandPoint;
+    LblSelfStatus.ShowHint := True;
+    LblSelfStatus.Hint := Tr('Main.UI.UpgradeHint',
+      '查看版本、导入许可、开始试用或购买');
   end;
   if Assigned(LblLogo) then
     LblLogo.HitTest := False;
@@ -2510,6 +2566,8 @@ begin
     FBtnLocalSync.StyledSettings := [];
   if Assigned(FBtnLocalTaskRefresh) then
     FBtnLocalTaskRefresh.StyledSettings := [];
+  if Assigned(FBtnLocalHistory) then
+    FBtnLocalHistory.StyledSettings := [];
   if Assigned(FBtnPasteRemoteCommand) then
     FBtnPasteRemoteCommand.StyledSettings := [];
   if Assigned(FBtnRemoteTaskRefresh) then
@@ -2715,6 +2773,7 @@ begin
   FStartupAutoInitQueued := True;
   InitializeAgentSupervisor;
   AsyncRef := GetAsyncRef;
+  AsyncRef.BeginWork;
   TThread.CreateAnonymousThread(
     procedure
     var
@@ -2723,7 +2782,6 @@ begin
       ErrorText: string;
       MismatchReason: string;
     begin
-      AppendStartupTrace('Startup auto-init begin');
       ProbeSupervisor := TOmniAgentSupervisor.Create;
       AgentReady := False;
       ErrorText := '';
@@ -2732,12 +2790,8 @@ begin
           AgentReady := ProbeSupervisor.EnsureAgentRunning;
           if AgentReady then
           begin
-            AppendStartupTrace('Startup auto-init agent-ready');
-            AppendStartupTrace(Format('Startup auto-init root-check ui=%s agent=%s',
-              [GetDataRootPath, ProbeSupervisor.AgentDataPath]));
             if ProbeSupervisor.AgentDataRootMismatch(GetDataRootPath, MismatchReason) then
             begin
-              AppendStartupTrace('Startup auto-init DATA ROOT MISMATCH: ' + MismatchReason);
               TAsyncLifetime.Queue(AsyncRef,
                 procedure(AOwner: TObject)
                 begin
@@ -2745,12 +2799,8 @@ begin
                 end);
             end;
             ProbeSupervisor.TryWarmupSyncthing;
-            AppendStartupTrace('Startup auto-init warmup-requested');
             if ProbeSupervisor.TryStartAllTasksInOrder then
-              AppendStartupTrace('Startup auto-init start-all-requested')
             else
-              AppendStartupTrace('Startup auto-init start-all-failed: ' +
-                ProbeSupervisor.LastError);
           end;
           ErrorText := ProbeSupervisor.LastError;
         except
@@ -2758,8 +2808,9 @@ begin
             ErrorText := E.Message;
         end;
       finally
-        AppendStartupTrace('Startup auto-init end');
         ProbeSupervisor.Free;
+        // 必须在投递 UI 回调之前核销：销毁路径先等工作线程清零再看队列。
+        AsyncRef.EndWork;
       end;
 
       TAsyncLifetime.Queue(AsyncRef,
@@ -2769,7 +2820,6 @@ begin
           LogText: string;
         begin
           Form := TMainForm(AOwner);
-          AppendStartupTrace('Startup auto-init ui-callback begin');
           if AgentReady then
           begin
             LogText := Tr('Main.UI.AgentServiceReady', 'Agent service ready.');
@@ -2787,7 +2837,6 @@ begin
           end
           else
           begin
-            AppendStartupTrace('Startup auto-init failed: ' + ErrorText);
             Form.FLastAgentServiceReady := False;
             Form.FLastAgentServiceLog := ErrorText;
             Form.Log(TrFmt('Main.UI.TaskServiceFailedFmt',
@@ -2796,7 +2845,6 @@ begin
               Form.FBackgroundRefreshTimer.Enabled := True;
             Form.HandleBackgroundRefreshTimer(nil);
           end;
-          AppendStartupTrace('Startup auto-init ui-callback end');
         end);
     end).Start;
 end;
@@ -2815,6 +2863,18 @@ begin
   FBtnLocalSync.Stored := False;
   FBtnLocalSync.Name := 'BtnLocalSyncAdd';
   FBtnLocalSync.Text := Tr('Main.UI.LocalSync', '增加局域网同步');
+
+  if Assigned(FBtnLocalHistory) or not Assigned(FTaskPanel) then
+    Exit;
+  FBtnLocalHistory := TButton.Create(Self);
+  FBtnLocalHistory.Parent := FTaskPanel;
+  FBtnLocalHistory.Position.Y := 12;
+  FBtnLocalHistory.Width := 72;
+  FBtnLocalHistory.Height := 28;
+  FBtnLocalHistory.Stored := False;
+  FBtnLocalHistory.Name := 'BtnLocalHistory';
+  FBtnLocalHistory.Text := Tr('Main.UI.History', '同步历史');
+  FBtnLocalHistory.OnClick := HandleLocalHistoryClick;
 end;
 
 procedure TMainForm.CreateCloudSyncButton;
@@ -5385,7 +5445,8 @@ begin
   begin
     SummaryText := TrFmt('Main.UI.SelfStatusFmt', '[本机] %s | %d 个任务 | %d 台在线 | 设备服务: %s',
       [GetMachineName, TaskCount, OnlineCount, GetServiceStateTextFromSnapshot]);
-    LblSelfStatus.Text := SummaryText + sLineBreak + BuildProxyChainStatusTextFromSnapshot;
+    LblSelfStatus.Text := SummaryText + sLineBreak +
+      DeepSyncUnlock.GetStatusText + sLineBreak + BuildProxyChainStatusTextFromSnapshot;
   end;
 end;
 
@@ -5673,7 +5734,8 @@ begin
   begin
     SummaryText := TrFmt('Main.UI.SelfStatusFmt', '[本机] %s | %d 个任务 | %d 台在线 | 设备服务: %s',
       [GetMachineName, TaskCount, OnlineCount, GetServiceStateText]);
-    LblSelfStatus.Text := SummaryText + sLineBreak + BuildProxyChainStatusText;
+    LblSelfStatus.Text := SummaryText + sLineBreak +
+      DeepSyncUnlock.GetStatusText + sLineBreak + BuildProxyChainStatusText;
   end;
 end;
 
@@ -6159,7 +6221,6 @@ begin
 
   try
     InitializeAgentSnapshotStore;
-    AppendStartupTrace('Background refresh requested');
 
     IsMachineTabVisible := Assigned(FMainTabs) and (FMainTabs.ActiveTab = FTabMachineList);
     IsSyncTabVisible := (not Assigned(FMainTabs)) or (FMainTabs.ActiveTab = FTabSyncList);
@@ -6181,6 +6242,7 @@ begin
     end;
   end;
 
+  AsyncRef.BeginWork;
   Worker := TThread.CreateAnonymousThread(
     procedure
     var
@@ -6196,7 +6258,6 @@ begin
       SnapshotStore := nil;
       SnapshotBatch := Default(TAgentSnapshotBatch);
       QueuedToUI := False;
-      AppendStartupTrace('Background refresh thread begin');
       try
         try
           SnapshotStore := TAgentSnapshotStore.Create(SnapshotDataRoot);
@@ -6212,9 +6273,7 @@ begin
             RefreshResult.ErrorText := '';
 
           if RefreshResult.AgentReady then
-            AppendStartupTrace('Background refresh agent-ready')
           else
-            AppendStartupTrace('Background refresh agent-not-ready: ' + RefreshResult.ErrorText);
 
           RefreshResult.StatusLoaded := SnapshotBatch.StatusLoaded;
           if RefreshResult.StatusLoaded then
@@ -6261,27 +6320,14 @@ begin
             RefreshResult.Events := SnapshotBatch.Events
           else
             SetLength(RefreshResult.Events, 0);
-          AppendStartupTrace(Format(
-            'Background refresh snapshots status=%s devices=%s local=%s/%d remote=%s/%d cloud=%s/%d events=%d',
-            [BoolToStr(RefreshResult.StatusLoaded, True),
-             BoolToStr(RefreshResult.DevicesLoaded, True),
-             BoolToStr(RefreshResult.LocalTasksLoaded, True),
-             RefreshResult.LocalTasksVersion,
-             BoolToStr(RefreshResult.RemoteTasksLoaded, True),
-             RefreshResult.RemoteTasksVersion,
-             BoolToStr(RefreshResult.CloudTasksLoaded, True),
-             RefreshResult.CloudTasksVersion,
-             Length(RefreshResult.Events)]));
         except
           on E: Exception do
           begin
             RefreshResult.AgentReady := False;
             RefreshResult.ErrorText := E.Message;
-            AppendStartupTrace('Background refresh exception: ' + E.Message);
           end;
         end;
 
-        AppendStartupTrace('Background refresh queue-ui');
         // 载荷交出后再置位：QueuePayload 抛异常时外层 finally 仍负责释放载荷并清零闸门。
         TAsyncLifetime.QueuePayload(AsyncRef, RefreshResult,
           procedure(AMainForm: TObject; APayload: TObject)
@@ -6292,7 +6338,6 @@ begin
           begin
             Form := TMainForm(AMainForm);
             Result := TBackgroundRefreshResult(APayload);
-            AppendStartupTrace('Background refresh ui-begin');
             if Form.FSuspendBackgroundRefresh then
               Exit;
 
@@ -6405,13 +6450,15 @@ begin
 
             Form.UpdateSelfStatusFromSnapshot;
             Form.UpdateStatusBarFromSnapshot;
-            AppendStartupTrace('Background refresh ui-end');
+            // 待决冲突提示随心跳轮询；PollPendingConflictsAsync 自带单飞闸门，
+            // Agent 离线或正有裁决在途时自动跳过，不阻塞常规刷新。
+            if Result.AgentReady then
+              Form.PollPendingConflictsAsync;
           end,
           procedure(AMainForm: TObject; APayload: TObject)
           begin
             // 闸门在载荷析构里清零：owner 取不到（窗体已销毁）时同样放行下一轮刷新，
             // 回调绝不解引用可能已释放的 TMainForm。
-            AppendStartupTrace('Background refresh payload-cleanup');
             APayload.Free;
           end);
         QueuedToUI := True;
@@ -6420,9 +6467,9 @@ begin
         SnapshotStore.Free;
         if not QueuedToUI then
         begin
-          AppendStartupTrace('Background refresh thread cleanup-without-ui');
           RefreshResult.Free;
         end;
+        AsyncRef.EndWork;
       end;
     end);
   try
@@ -6430,6 +6477,7 @@ begin
   except
     on E: Exception do
     begin
+      AsyncRef.EndWork;
       Worker.Free;
       InFlight.Finish;
       raise;
@@ -6548,8 +6596,6 @@ end;
 
 procedure TMainForm.ExecuteTransientBackgroundAction(const AWaitMessage: string;
   const AAction: TThreadProcedure; const AOnDone: TMainFormSafeProc);
-var
-  AsyncRef: IAsyncLifetime;
 begin
   if FIsDestroying then
     Exit;
@@ -6564,12 +6610,15 @@ begin
 
   FTransientActionPending := True;
   ShowFlashWait(AWaitMessage);
-  AsyncRef := GetAsyncRef;
-  TThread.CreateAnonymousThread(
+  StartTrackedWorker(
     procedure
     var
+      AsyncRef: IAsyncLifetime;
       ErrorText: string;
     begin
+      // 线程内取引用：StartTrackedWorker 已经为这个线程登记了工作量，
+      // 这里只拿同一个 lifetime 把结果投递回 UI。
+      AsyncRef := GetAsyncRef;
       ErrorText := '';
       try
         try
@@ -6604,7 +6653,7 @@ begin
             end;
           end);
       end;
-    end).Start;
+    end);
 end;
 
 procedure TMainForm.EnsureStatusPanelForm;
@@ -7180,6 +7229,27 @@ begin
     if ResumeTimer and Assigned(FBackgroundRefreshTimer) and not FIsDestroying then
       FBackgroundRefreshTimer.Enabled := True;
     RequestBackgroundSnapshotRefresh;
+  end;
+end;
+
+procedure TMainForm.ShowUpgradeInfo;
+var
+  ResumeTimer: Boolean;
+begin
+  DismissTransientUI;
+  Log(Tr('Main.UI.OpeningUpgrade', '正在打开版本与授权...'), 0);
+  FSuspendBackgroundRefresh := True;
+  ResumeTimer := Assigned(FBackgroundRefreshTimer) and FBackgroundRefreshTimer.Enabled;
+  if ResumeTimer then
+    FBackgroundRefreshTimer.Enabled := False;
+  try
+    TUpgradeForm.ShowUpgradeDialog;
+  finally
+    FSuspendBackgroundRefresh := False;
+    if ResumeTimer and Assigned(FBackgroundRefreshTimer) and not FIsDestroying then
+      FBackgroundRefreshTimer.Enabled := True;
+    RequestBackgroundSnapshotRefresh;
+    UpdateSelfStatus;
   end;
 end;
 
@@ -7854,6 +7924,181 @@ begin
   end;
 end;
 
+procedure TMainForm.HandleLocalHistoryClick(Sender: TObject);
+var
+  Supervisor: TOmniAgentSupervisor;
+begin
+  if FIsDestroying then
+    Exit;
+  // 复用主控现有的 TOmniAgentSupervisor 实例；绝不新建第二个 Agent 连接。
+  Supervisor := FAgentSupervisor;
+  if not Assigned(Supervisor) then
+  begin
+    ShowToast(Tr('Main.UI.AgentNotReady', 'Agent is not ready'), tkDanger);
+    Exit;
+  end;
+  // uMainForm 被 TestTaskManager 直接引用，而 uSyncHistoryForm 会拉进整套 UI；
+  // 已加载历史窗口（ShowSyncHistoryDialog）由启动代码注入，测试环境里为空跳过。
+  StartTrackedWorker(
+    procedure
+    var
+      Items: TArray<TOmniHistoryItem>;
+      Loaded: Boolean;
+      FailureText: string;
+    begin
+      Items := nil;
+      Loaded := False;
+      FailureText := '';
+      try
+        Loaded := Supervisor.TryGetSyncHistory(0, 100, Items);
+      except
+        on E: Exception do
+          FailureText := E.Message;
+      end;
+      QueueUI(
+        procedure(AMainForm: TMainForm)
+        begin
+          if not Loaded then
+          begin
+            AMainForm.Log(TrFmt('Main.UI.HistoryLoadFailed', 'Failed to load history: %s',
+              [FailureText]), 2);
+            AMainForm.ShowToast(Tr('Main.UI.HistoryLoadFailedShort',
+              'Failed to load history'), tkDanger);
+            Exit;
+          end;
+          if Assigned(AMainForm.FShowSyncHistory) then
+            AMainForm.FShowSyncHistory(Items)
+          else
+            AMainForm.ShowToast(Tr('Main.UI.HistoryLoadFailedShort',
+              'Failed to load history'), tkDanger);
+        end);
+    end);
+end;
+
+procedure TMainForm.PollPendingConflictsAsync;
+var
+  InFlight: IAsyncInFlight;
+  Supervisor: TOmniAgentSupervisor;
+begin
+  if FIsDestroying or FSuspendBackgroundRefresh then
+    Exit;
+  if not Assigned(FConflictPromptInFlight) then
+    FConflictPromptInFlight := TAsyncInFlight.Create;
+  if not FConflictPromptInFlight.TryBegin then
+    Exit;
+  Supervisor := FAgentSupervisor;
+  if not Assigned(Supervisor) then
+  begin
+    FConflictPromptInFlight.Finish;
+    Exit;
+  end;
+  InFlight := FConflictPromptInFlight;
+  StartTrackedWorker(
+    procedure
+    var
+      Items: TArray<TOmniConflictItem>;
+      Loaded: Boolean;
+    begin
+      Items := nil;
+      Loaded := False;
+      try
+        Loaded := Supervisor.TryGetPendingConflicts(Items);
+      except
+        on Exception do
+          Loaded := False;
+      end;
+      QueueUI(
+        procedure(AMainForm: TMainForm)
+        var
+          Conflict: TOmniConflictItem;
+          Info: TConflictInfo;
+          Key: string;
+          Resolution: TConflictResolution;
+          ApplyToAll: Boolean;
+        begin
+          try
+            if (not Loaded) or (Length(Items) = 0) then
+              Exit;
+            Conflict := Items[0];
+            if Conflict.ConflictID = '' then
+              Exit;
+            Key := Conflict.ConflictID;
+            if SameText(Key, TMainForm(AMainForm).FLastConflictPromptID) then
+              Exit;
+            TMainForm(AMainForm).FLastConflictPromptID := Key;
+
+            Info.SourcePath := Conflict.SourcePath;
+            Info.TargetPath := Conflict.TargetPath;
+            Info.SourceSize := Conflict.SourceSize;
+            Info.TargetSize := Conflict.TargetSize;
+            Info.SourceTime := Conflict.SourceTime;
+            Info.TargetTime := Conflict.TargetTime;
+            if not ShowConflictResolveDialog(Info, Resolution, ApplyToAll) then
+            begin
+              TMainForm(AMainForm).FLastConflictPromptID := '';
+              Exit;
+            end;
+            AMainForm.ResolveConflictAsync(Conflict.ConflictID,
+              Resolution, ApplyToAll);
+          finally
+            InFlight.Finish;
+          end;
+        end);
+    end);
+end;
+
+procedure TMainForm.ResolveConflictAsync(const AConflictID: string;
+  AResolution: TConflictResolution; AApplyToAll: Boolean);
+var
+  Supervisor: TOmniAgentSupervisor;
+begin
+  if FIsDestroying then
+    Exit;
+  Supervisor := FAgentSupervisor;
+  if not Assigned(Supervisor) then
+    Exit;
+  StartTrackedWorker(
+    procedure
+    var
+      Settled: Boolean;
+      Success: Boolean;
+      FailureText: string;
+    begin
+      Settled := False;
+      Success := False;
+      FailureText := '';
+      try
+        Success := Supervisor.TryResolveConflict(AConflictID, AResolution,
+          AApplyToAll, Settled);
+      except
+        on E: Exception do
+          FailureText := E.Message;
+      end;
+      QueueUI(
+        procedure(AMainForm: TMainForm)
+        begin
+          if FailureText <> '' then
+            AMainForm.Log(TrFmt('Main.UI.ConflictResolveFailed',
+              'Failed to resolve conflict: %s', [FailureText]), 2);
+          if Success and Settled then
+          begin
+            AMainForm.Log(Tr('Main.UI.ConflictResolved', 'Conflict resolved'), 0);
+            AMainForm.ShowToast(Tr('Main.UI.ConflictResolved', 'Conflict resolved'), tkSuccess);
+            if SameText(AMainForm.FLastConflictPromptID, AConflictID) then
+              AMainForm.FLastConflictPromptID := '';
+            AMainForm.RequestBackgroundSnapshotRefresh;
+          end
+          else
+          begin
+            if SameText(AMainForm.FLastConflictPromptID, AConflictID) then
+              AMainForm.FLastConflictPromptID := '';
+            AMainForm.ShowToast(Tr('Main.UI.ConflictResolveFailedShort',
+              'Failed to resolve conflict'), tkDanger);
+          end
+        end);
+    end);
+end;
+
 procedure TMainForm.HandleHeaderCloudSyncClick(Sender: TObject);
 begin
   try
@@ -7902,6 +8147,19 @@ procedure TMainForm.HandleHeaderSettingsClick(Sender: TObject);
 begin
   try
     ShowSettingsInfo;
+  except
+    on E: Exception do
+    begin
+      Log(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]), 2);
+      ShowToast(TrFmt('Main.UI.ActionFailedFmt', 'Action failed: %s', [E.Message]));
+    end;
+  end;
+end;
+
+procedure TMainForm.HandleSelfStatusClick(Sender: TObject);
+begin
+  try
+    ShowUpgradeInfo;
   except
     on E: Exception do
     begin
@@ -9005,6 +9263,12 @@ var
   ExportDir: string;
   ExportFile: string;
 begin
+  if not DeepSyncUnlock.HasFeature(dfAuditExport) then
+  begin
+    Log(Tr('Upgrade.FeatureUnavailable',
+      'This feature requires a Professional or Enterprise edition'), 1);
+    Exit;
+  end;
   if not Assigned(FLogBuffer) or (FLogBuffer.Count = 0) then
   begin
     Log(Tr('Common.LogEmpty', 'Log is empty, no need to export'), 1);
@@ -9019,6 +9283,11 @@ begin
     'deepsync-ui-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.log');
   FLogBuffer.SaveToFile(ExportFile, TEncoding.UTF8);
   Log(TrFmt('Common.LogExported', 'Log exported: %s', [ExportFile]), 0);
+end;
+
+procedure TMainForm.SetSyncHistoryHandler(const AHandler: TSyncHistoryHandler);
+begin
+  FShowSyncHistory := AHandler;
 end;
 
 procedure TMainForm.UpdateStatusBar;

@@ -6,7 +6,7 @@ uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
   System.Generics.Collections,
   uCloudStorageInterface, uS3Client, uS3SyncProvider, uCloudStorageFactory,
-  DeepBase.Manager;
+  DeepBase.Manager, DeepBase.Config;
 
 type
   [TestFixture]
@@ -84,6 +84,8 @@ type
     
     [Test]
     procedure Test_S3ProviderEndpoint_AliyunOSS;
+    [Test]
+    procedure Test_S3_AirGapEndpointPolicy;
   end;
 
   [TestFixture]
@@ -384,6 +386,101 @@ procedure TTestS3Config.Test_S3ProviderEndpoint_AliyunOSS;
 begin
   Assert.AreEqual('oss-cn-hangzhou.aliyuncs.com', S3ProviderEndpoint(s3pAliyunOSS, 'cn-hangzhou'));
   Assert.AreEqual('oss-cn-shanghai.aliyuncs.com', S3ProviderEndpoint(s3pAliyunOSS, 'cn-shanghai'));
+end;
+
+procedure TTestS3Config.Test_S3_AirGapEndpointPolicy;
+var
+  UB: TDeepBaseManager;
+  OriginalAirGap: Boolean;
+  Config: TS3Config;
+  Client: TS3Client;
+  Result: TCloudResult;
+  Endpoints: TArray<string>;
+  Endpoint, Bucket: string;
+  Raised: Boolean;
+begin
+  UB := DeepBase.Manager.DeepBase;
+  Assert.IsNotNull(UB);
+  if not UB.IsInitialized then
+    Assert.IsTrue(UB.Initialize, 'DeepBase must initialize: ' + UB.LastError);
+  OriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+  Config := TS3Config.Create;
+  try
+    Config.TimeoutSec := 1;
+    Client := TS3Client.Create(Config, False);
+    try
+      SetConfigBool('Network.AirGappedMode', True);
+      Config.Endpoint := '';
+      Result := Client.TestConnection;
+      Assert.IsFalse(Result.Success);
+      Assert.AreEqual('AIRGAP_ENDPOINT_REQUIRED', Result.ErrorCode);
+
+      Endpoints := [
+        '8.8.8.8:9000',
+        'storage.example.com:9000',
+        'user:pass@127.0.0.1:9000',
+        '127.0.0.1:9000/path',
+        '127.0.0.1:9000?query=1',
+        '127.0.0.1:9000#fragment',
+        '[2001:4860:4860::8888]:9000'];
+      for Endpoint in Endpoints do
+      begin
+        Config.Endpoint := Endpoint;
+        Result := Client.TestConnection;
+        Assert.IsFalse(Result.Success, Endpoint + ' must be rejected');
+        Assert.AreEqual('AIRGAP_ENDPOINT_FORBIDDEN', Result.ErrorCode,
+          Endpoint + ' must fail before any network request');
+      end;
+
+      Config.Endpoint := '127.0.0.1:1';
+      Config.UsePathStyle := False;
+      // ListBuckets 不携带 bucket，端口 1 无监听：只有真的把请求发到 loopback
+      // 才会得到 NETWORK_ERROR。AIRGAP_* 说明策略层把合法 endpoint 也拦了。
+      Result := Client.TestConnection;
+      Assert.IsFalse(Result.Success);
+      Assert.IsFalse(Pos('AIRGAP_', Result.ErrorCode) = 1,
+        'a loopback literal must pass policy validation, got ' + Result.ErrorCode);
+
+      // 空桶名不算非法桶：它是 ListBuckets/TestConnection 的合法形态（目标只有 endpoint），
+      // 已在上面的 TestConnection 断言里覆盖。
+      for Bucket in [
+        'example.com/', 'a/b', 'a\b', 'a?b', 'a#b', 'a@b', 'a:b',
+        'a b', '../escape', '.hidden', 'hidden.', 'a..b'] do
+      begin
+        Raised := False;
+        try
+          Client.ListObjects(Bucket, '', TCloudListOptions.Default);
+        except
+          on E: ECloudStorageException do
+          begin
+            Raised := True;
+            Assert.AreEqual('AIRGAP_BUCKET_FORBIDDEN', E.ErrorCode,
+              Bucket + ' must fail before any network request');
+          end;
+        end;
+        Assert.IsTrue(Raised, Bucket + ' must be rejected in Air-Gapped mode');
+      end;
+
+      Raised := False;
+      try
+        Client.ListObjects('valid-bucket', '', TCloudListOptions.Default);
+      except
+        on E: ECloudStorageException do
+        begin
+          Raised := True;
+          Assert.AreEqual('NETWORK_ERROR', E.ErrorCode,
+            'A valid bucket must use the private path-style endpoint');
+        end;
+      end;
+      Assert.IsTrue(Raised,
+        'A valid Air-Gapped bucket must reach only the loopback socket');
+    finally
+      SetConfigBool('Network.AirGappedMode', OriginalAirGap);
+    end;
+  finally
+    if Config <> nil then
+      Config.Free;
+  end;
 end;
 
 { TTestS3SyncConfig }

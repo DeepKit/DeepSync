@@ -1785,6 +1785,8 @@ var
   History: TSyncHistory;
   Context: TUniQueryContext;
   Data: TFDMemTable;
+  Query, Params: string;
+  LimitRoot: TJSONObject;
 begin
   SetLength(Result, 0);
   List := TList<TSyncHistory>.Create;
@@ -1793,13 +1795,29 @@ begin
   try
     try
       Context := MakeSQLiteQueryContext(FConnection);
-      UniDbSelect(
+      Query :=
         'SELECT id, task_id, sync_type, start_time, end_time, ' +
         'files_scanned, files_copied, files_updated, files_deleted, ' +
         'files_skipped, bytes_transferred, error_message, status ' +
-        'FROM sync_history WHERE task_id = :task_id ' +
-        'ORDER BY start_time DESC LIMIT :limit',
-        BuildTaskIdLimitParamsJSON(ATaskID, ALimit), Data, Context);
+        'FROM sync_history ';
+      if ATaskID > 0 then
+      begin
+        Query := Query + 'WHERE task_id = :task_id ' +
+          'ORDER BY start_time DESC, id DESC LIMIT :limit';
+        Params := BuildTaskIdLimitParamsJSON(ATaskID, ALimit);
+      end
+      else
+      begin
+        Query := Query + 'ORDER BY start_time DESC, id DESC LIMIT :limit';
+        LimitRoot := TJSONObject.Create;
+        try
+          LimitRoot.AddPair('limit', TJSONNumber.Create(ALimit));
+          Params := LimitRoot.ToJSON;
+        finally
+          LimitRoot.Free;
+        end;
+      end;
+      UniDbSelect(Query, Params, Data, Context);
       if Assigned(Data) then
       begin
         Data.First;

@@ -14,7 +14,7 @@ uses
   FMX.Effects,
   DeepBase.i18n, DeepBase.FMX.HB.Dialogs,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
-  uPlatformUtils, uTaskContracts;
+  uPlatformUtils, uTaskContracts, uDeepSyncUnlock;
 
 type
   TNewCloudTaskForm = class(TForm)
@@ -513,6 +513,13 @@ var
   ResultMsg: string;
   R: TCloudResult;
 begin
+  if not DeepSyncUnlock.HasFeature(dfS3Sync) then
+  begin
+    THbDialog.ShowInfo(Tr('CloudTask.TestConnection', 'Test Connection'),
+      Tr('Upgrade.FeatureUnavailable',
+        'This feature requires a Professional or Enterprise edition'));
+    Exit;
+  end;
   Json := TJSONObject.Create;
   try
     try
