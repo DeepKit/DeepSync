@@ -18,8 +18,9 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
   System.Math, System.DateUtils, System.SyncObjs, System.Diagnostics,
   System.NetEncoding, System.RegularExpressions, System.TimeSpan,
-  DUnitX.TestFramework, FMX.Graphics, uQRCode, uDeepSyncUnlock,
-  DeepBase.Manager, DeepBase.Security, DeepBase.TimeSource;
+  DUnitX.TestFramework, FMX.Graphics, uQRCode, uDeepSyncUnlock, uAppConfig,
+  DeepBase.Manager, DeepBase.Security, DeepBase.TimeSource, DeepBase.Config,
+  DeepBase.Types;
 
 type
   /// <summary>
@@ -212,6 +213,8 @@ type
   private
     function VerifyFixture(const ALicense: string; out AInfo: TDeepSyncLicenseInfo;
       out AError: string): Boolean;
+    procedure FailAirGapActivation(Sender: TObject; const Key, OldValue,
+      NewValue: string);
   public
     [Test]
     procedure Test_ProductionPublicKeyIsReadOnlySPKI;
@@ -241,6 +244,8 @@ type
     procedure Test_TestSignedLicenseRejectedByProductionKey;
     [Test]
     procedure Test_PublicKeyOverrideCannotBypassMachineBinding;
+    [Test]
+    procedure Test_ImportFailureRestoresCertificateAndRuntimeState;
     [Test]
     procedure Test_Trial14DayWindowAndRollback;
     [Test]
@@ -778,6 +783,114 @@ begin
     LInfo, LError, LicenseTestPublicKeyPEM));
   Assert.IsTrue(Pos('machine fingerprint', LError) > 0,
     'Public-key injection must not inject or bypass the expected machine');
+end;
+
+procedure TTestOfflineLicense.FailAirGapActivation(Sender: TObject; const Key,
+  OldValue, NewValue: string);
+begin
+  if (Key = 'Network.AirGappedMode') and SameText(NewValue, 'True') then
+    raise Exception.Create('injected air-gap activation failure');
+end;
+
+procedure TTestOfflineLicense.Test_ImportFailureRestoresCertificateAndRuntimeState;
+var
+  UB: TDeepBaseManager;
+  OriginalDBPath, TempDir, OldLicenseFile, NewLicenseFile: string;
+  WasInitialized: Boolean;
+  OriginalCallback: TConfigChangedEvent;
+  Unlock, Restarted: TDeepSyncUnlock;
+  Info: TDeepSyncLicenseInfo;
+  ErrorMsg: string;
+begin
+  UB := DeepBase.Manager.DeepBase;
+  WasInitialized := UB.IsInitialized;
+  OriginalDBPath := UB.ConfigDBPath;
+  OriginalCallback := UB.Config.OnConfigChanged;
+  TempDir := TPath.Combine(TPath.GetTempPath,
+    'DeepSync_LicenseImportRollback_' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(TempDir);
+  Unlock := nil;
+  Restarted := nil;
+  if UB.IsInitialized then
+    UB.Finalize;
+  Assert.IsTrue(UB.InitializeWithDB(TPath.Combine(TempDir, 'deepbase.db')),
+    'Unable to initialize isolated license store: ' + UB.LastError);
+  try
+    OldLicenseFile := TPath.Combine(TempDir, 'old.lic');
+    NewLicenseFile := TPath.Combine(TempDir, 'new.lic');
+    TFile.WriteAllText(OldLicenseFile, LicenseProValid, TEncoding.UTF8);
+    TFile.WriteAllText(NewLicenseFile, LicenseEnterpriseValid, TEncoding.UTF8);
+
+    Unlock := TDeepSyncUnlock.CreateForTest(LicenseTestPublicKeyPEM,
+      LicenseTestMachineFingerprint);
+    Assert.IsTrue(Unlock.ImportOfflineLicenseFileForTest(OldLicenseFile,
+      LicenseTestPublicKeyPEM, LicenseTestMachineFingerprint, ErrorMsg), ErrorMsg);
+    Assert.AreEqual<string>(LicenseProValid,
+      DeepBase.Security.LoadSecret(TDeepSyncOfflineLicense.LICENSE_SECRET),
+      'The old certificate must be persisted before the failing import');
+
+    UB.Config.OnConfigChanged := nil;
+    DeepBase.Config.SetConfigBool('Network.AirGappedMode', False);
+    UB.Config.OnConfigChanged := FailAirGapActivation;
+    Assert.IsFalse(Unlock.ImportOfflineLicenseFileForTest(NewLicenseFile,
+      LicenseTestPublicKeyPEM, LicenseTestMachineFingerprint, ErrorMsg));
+    Assert.IsTrue(Pos('injected air-gap activation failure', ErrorMsg) > 0,
+      'The activation failure must be reported');
+    UB.Config.OnConfigChanged := OriginalCallback;
+
+    Assert.AreEqual<string>(LicenseProValid,
+      DeepBase.Security.LoadSecret(TDeepSyncOfflineLicense.LICENSE_SECRET),
+      'Failed import must restore the exact old certificate bytes');
+    Assert.IsTrue(TDeepSyncOfflineLicense.VerifyForTest(
+      DeepBase.Security.LoadSecret(TDeepSyncOfflineLicense.LICENSE_SECRET),
+      Info, ErrorMsg, LicenseTestPublicKeyPEM, LicenseTestMachineFingerprint), ErrorMsg);
+    Assert.AreEqual<TDeepSyncEdition>(dePro, Info.Edition,
+      'The restored certificate must retain the old edition');
+    Assert.IsTrue(Unlock.IsOfflineLicenseActive,
+      'Runtime authorization must remain on the old certificate');
+    Assert.IsTrue(Unlock.HasFeature(dfS3Sync),
+      'Old Pro runtime permissions must remain active');
+    Assert.IsFalse(Unlock.HasFeature(dfServiceInstall),
+      'Failed Enterprise import must not leave Enterprise permissions active');
+    Assert.AreEqual<Integer>(10, Unlock.GetQuota('remote_devices'),
+      'Runtime quota must roll back with the old certificate');
+    Assert.IsTrue(Unlock.AirGappedMode,
+      'Runtime air-gap state must match the old certificate');
+    Assert.IsFalse(DeepBase.Config.GetConfigBool('Network.AirGappedMode', True),
+      'Persisted air-gap policy must roll back to its pre-import value');
+    Assert.IsTrue(AppConfig.GetValue('Network', 'AirGappedMode', False) = True,
+      'In-memory app configuration must match the old certificate');
+
+    Unlock.Free;
+    Unlock := nil;
+    Restarted := TDeepSyncUnlock.CreateForTest(LicenseTestPublicKeyPEM,
+      LicenseTestMachineFingerprint);
+    Assert.IsTrue(Restarted.IsOfflineLicenseActive,
+      'A restarted process must reload the restored old certificate');
+    Assert.AreEqual<Integer>(10, Restarted.GetQuota('remote_devices'),
+      'Post-restart quota must match the old certificate');
+    Assert.IsTrue(Restarted.HasFeature(dfS3Sync),
+      'Post-restart permissions must match the old certificate');
+    Assert.IsFalse(Restarted.HasFeature(dfServiceInstall),
+      'Post-restart permissions must not include the failed Enterprise import');
+    Assert.IsTrue(Restarted.AirGappedMode,
+      'Post-restart air-gap state must match the old certificate');
+  finally
+    Restarted.Free;
+    Unlock.Free;
+    UB.Config.OnConfigChanged := OriginalCallback;
+    UB.Finalize;
+    if WasInitialized then
+    begin
+      if OriginalDBPath <> '' then
+        Assert.IsTrue(UB.InitializeWithDB(OriginalDBPath),
+          'Unable to restore DeepBase: ' + UB.LastError)
+      else
+        Assert.IsTrue(UB.Initialize, 'Unable to restore DeepBase: ' + UB.LastError);
+    end;
+    if TDirectory.Exists(TempDir) then
+      TDirectory.Delete(TempDir, True);
+  end;
 end;
 
 procedure TTestOfflineLicense.Test_Trial14DayWindowAndRollback;

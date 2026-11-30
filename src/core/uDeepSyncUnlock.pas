@@ -43,6 +43,12 @@ type
     class function VerifyInternal(const ALicenseJson: string;
       out AInfo: TDeepSyncLicenseInfo; out AError: string;
       const APublicKeyPEM, AExpectedMachineFingerprint: string): Boolean; static;
+    class function ImportFileInternal(const APublicKeyPEM,
+      AExpectedMachineFingerprint, AFileName: string;
+      out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean; static;
+    class function LoadStoredInternal(const APublicKeyPEM,
+      AExpectedMachineFingerprint: string;
+      out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean; static;
   public
     const TRIAL_DAYS = 14;
     const TRIAL_START_SECRET = 'deepsync.offline.trial.started';
@@ -68,10 +74,17 @@ type
       out AError: string): Boolean; static;
     class function LoadStored(out AInfo: TDeepSyncLicenseInfo;
       out AError: string): Boolean; static;
+    {$IFDEF DEBUG}
+    class function ImportFileForTest(const AFileName, APublicKeyPEM,
+      AExpectedMachineFingerprint: string; out AInfo: TDeepSyncLicenseInfo;
+      out AError: string): Boolean; static;
+    class function LoadStoredForTest(const APublicKeyPEM,
+      AExpectedMachineFingerprint: string; out AInfo: TDeepSyncLicenseInfo;
+      out AError: string): Boolean; static;
+    {$ENDIF}
     class function StartTrial(out AError: string): Boolean; static;
     // 授权链后半段失败（Air-Gap 策略落盘失败）时整笔撤销，见 TDeepSyncUnlock 调用点。
     class procedure AbortTrial; static;
-    class function RestoreStoredLicense(out AInfo: TDeepSyncLicenseInfo): Boolean; static;
     class function TrialStart(out AStart: TDateTime): Boolean; static;
     class function TrialActiveAt(const AStart, ANow: TDateTime): Boolean; static;
     class function TrialDaysRemainingAt(const AStart, ANow: TDateTime): Integer; static;
@@ -89,14 +102,24 @@ type
     FAirGappedMode: Boolean;
     class var FInstance: TDeepSyncUnlock;
     class destructor Destroy;
-    constructor Create;
+    constructor Create; overload;
+    {$IFDEF DEBUG}
+    constructor Create(const APublicKeyPEM, AMachineFingerprint: string); overload;
+    {$ENDIF}
+    procedure Initialize(const APublicKeyPEM, AMachineFingerprint: string);
     function ActivateAirGappedMode(out AError: string): Boolean;
+    function ImportOfflineLicenseFileInternal(const AFileName, APublicKeyPEM,
+      AMachineFingerprint: string; out ErrorMsg: string): Boolean;
     function IsPro: Boolean;
     function HasOfflineFeature(AFeature: TDeepSyncFeature): Boolean;
   public
     destructor Destroy; override;
 
     class function Instance: TDeepSyncUnlock;
+    {$IFDEF DEBUG}
+    class function CreateForTest(const APublicKeyPEM,
+      AMachineFingerprint: string): TDeepSyncUnlock; static;
+    {$ENDIF}
 
     function GetUnlockLevel: TUnlockLevel;
     function IsUnlocked: Boolean;
@@ -104,6 +127,10 @@ type
     function ApplyUnlockCode(const Code: string; out ErrorMsg: string): Boolean;
     function ValidateCode(const Code: string; out Info: TUnlockInfo): TUnlockValidationStatus;
     function ImportOfflineLicenseFile(const AFileName: string; out ErrorMsg: string): Boolean;
+    {$IFDEF DEBUG}
+    function ImportOfflineLicenseFileForTest(const AFileName, APublicKeyPEM,
+      AMachineFingerprint: string; out ErrorMsg: string): Boolean;
+    {$ENDIF}
     function StartOfflineTrial(out ErrorMsg: string): Boolean;
     function IsOfflineLicenseActive: Boolean;
     function IsOfflineTrialActive: Boolean;
@@ -628,7 +655,8 @@ except
 end;
 end;
 
-class function TDeepSyncOfflineLicense.ImportFile(const AFileName: string;
+class function TDeepSyncOfflineLicense.ImportFileInternal(
+  const APublicKeyPEM, AExpectedMachineFingerprint, AFileName: string;
   out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
 var
   LJson: string;
@@ -650,14 +678,43 @@ begin
       Exit;
     end;
   end;
-  if not Verify(LJson, AInfo, AError) then
+  if APublicKeyPEM = '' then
+    Result := Verify(LJson, AInfo, AError)
+  else
+  begin
+    {$IFDEF DEBUG}
+    Result := VerifyForTest(LJson, AInfo, AError, APublicKeyPEM,
+      AExpectedMachineFingerprint);
+    {$ELSE}
+    AError := 'Test license verification is unavailable';
+    Exit;
+    {$ENDIF}
+  end;
+  if not Result then
     Exit;
   DeepBase.Security.SaveSecret(LICENSE_SECRET, LJson, 'DeepSync offline license');
   Result := True;
 end;
 
-class function TDeepSyncOfflineLicense.LoadStored(out AInfo: TDeepSyncLicenseInfo;
-  out AError: string): Boolean;
+class function TDeepSyncOfflineLicense.ImportFile(const AFileName: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
+begin
+  Result := ImportFileInternal('', '', AFileName, AInfo, AError);
+end;
+
+{$IFDEF DEBUG}
+class function TDeepSyncOfflineLicense.ImportFileForTest(const AFileName,
+  APublicKeyPEM, AExpectedMachineFingerprint: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
+begin
+  Result := ImportFileInternal(APublicKeyPEM, AExpectedMachineFingerprint,
+    AFileName, AInfo, AError);
+end;
+{$ENDIF}
+
+class function TDeepSyncOfflineLicense.LoadStoredInternal(
+  const APublicKeyPEM, AExpectedMachineFingerprint: string;
+  out AInfo: TDeepSyncLicenseInfo; out AError: string): Boolean;
 var
   LJson: string;
 begin
@@ -672,8 +729,35 @@ begin
     AError := 'Stored license is empty';
     Exit;
   end;
-  Result := Verify(LJson, AInfo, AError);
+  if APublicKeyPEM = '' then
+    Result := Verify(LJson, AInfo, AError)
+  else
+  begin
+    {$IFDEF DEBUG}
+    Result := VerifyForTest(LJson, AInfo, AError, APublicKeyPEM,
+      AExpectedMachineFingerprint);
+    {$ELSE}
+    AError := 'Test license verification is unavailable';
+    Exit;
+    {$ENDIF}
+  end;
 end;
+
+class function TDeepSyncOfflineLicense.LoadStored(out AInfo: TDeepSyncLicenseInfo;
+  out AError: string): Boolean;
+begin
+  Result := LoadStoredInternal('', '', AInfo, AError);
+end;
+
+{$IFDEF DEBUG}
+class function TDeepSyncOfflineLicense.LoadStoredForTest(const APublicKeyPEM,
+  AExpectedMachineFingerprint: string; out AInfo: TDeepSyncLicenseInfo;
+  out AError: string): Boolean;
+begin
+  Result := LoadStoredInternal(APublicKeyPEM, AExpectedMachineFingerprint,
+    AInfo, AError);
+end;
+{$ENDIF}
 
 class function TDeepSyncOfflineLicense.StartTrial(out AError: string): Boolean;
 var
@@ -714,17 +798,6 @@ begin
     'DeepSync offline trial aborted');
   DeepBase.Security.SaveSecret(TRIAL_WATERMARK_SECRET, '',
     'DeepSync offline trial aborted');
-end;
-
-class function TDeepSyncOfflineLicense.RestoreStoredLicense(
-  out AInfo: TDeepSyncLicenseInfo): Boolean;
-var
-  LError: string;
-begin
-  // 已封存的旧证书若也失效（换机/过期），就保持“无离线授权”而不是退回更宽松的状态。
-  Result := LoadStored(AInfo, LError);
-  if not Result then
-    AInfo := Default(TDeepSyncLicenseInfo);
 end;
 
 class function TDeepSyncOfflineLicense.TrialStart(out AStart: TDateTime): Boolean;
@@ -796,13 +869,45 @@ begin
 end;
 
 constructor TDeepSyncUnlock.Create;
+begin
+  inherited Create;
+  Initialize('', '');
+end;
+
+{$IFDEF DEBUG}
+constructor TDeepSyncUnlock.Create(const APublicKeyPEM,
+  AMachineFingerprint: string);
+begin
+  inherited Create;
+  Initialize(APublicKeyPEM, AMachineFingerprint);
+end;
+
+class function TDeepSyncUnlock.CreateForTest(const APublicKeyPEM,
+  AMachineFingerprint: string): TDeepSyncUnlock;
+begin
+  Result := TDeepSyncUnlock.Create(APublicKeyPEM, AMachineFingerprint);
+end;
+{$ENDIF}
+
+procedure TDeepSyncUnlock.Initialize(const APublicKeyPEM,
+  AMachineFingerprint: string);
 var
   LError: string;
 begin
-  inherited Create;
   FLicensing := TDeepLicensing.Create(DeepSyncLicensingConfig);
   try
-    FOfflineLicenseValid := TDeepSyncOfflineLicense.LoadStored(FOfflineLicenseInfo, LError);
+    if APublicKeyPEM = '' then
+      FOfflineLicenseValid := TDeepSyncOfflineLicense.LoadStored(
+        FOfflineLicenseInfo, LError)
+    else
+    begin
+      {$IFDEF DEBUG}
+      FOfflineLicenseValid := TDeepSyncOfflineLicense.LoadStoredForTest(
+        APublicKeyPEM, AMachineFingerprint, FOfflineLicenseInfo, LError);
+      {$ELSE}
+      FOfflineLicenseValid := False;
+      {$ENDIF}
+    end;
   except
     FOfflineLicenseValid := False;
   end;
@@ -906,24 +1011,103 @@ begin
   end;
 end;
 
-function TDeepSyncUnlock.ImportOfflineLicenseFile(const AFileName: string;
-  out ErrorMsg: string): Boolean;
+function TDeepSyncUnlock.ImportOfflineLicenseFileInternal(const AFileName,
+  APublicKeyPEM, AMachineFingerprint: string; out ErrorMsg: string): Boolean;
+var
+  OldSecretExists: Boolean;
+  OldSecret, RollbackErrors: string;
+  OldOfflineLicenseValid: Boolean;
+  OldOfflineLicenseInfo: TDeepSyncLicenseInfo;
+  OldAirGappedMode: Boolean;
+  OldPersistedAirGappedMode: Boolean;
+  OldAppAirGappedMode: Variant;
+  NewInfo: TDeepSyncLicenseInfo;
+  Imported: Boolean;
 begin
-  if not TDeepSyncOfflineLicense.ImportFile(AFileName, FOfflineLicenseInfo,
-    ErrorMsg) then
-    Exit(False);
-  FOfflineLicenseValid := True;
-  if not ActivateAirGappedMode(ErrorMsg) then
-  begin
-    // 许可证已封存但授权流程整体算失败：回滚到导入前的状态，避免界面上出现
-    // “导入失败”却又偷偷按新证书授权（换证书降级/升级都不能半生效）。
-    FOfflineLicenseInfo.ExpiresAt := 0;
-    FOfflineLicenseValid := False;
-    TDeepSyncOfflineLicense.RestoreStoredLicense(FOfflineLicenseInfo);
-    Exit(False);
+  Result := False;
+  ErrorMsg := '';
+  OldSecretExists := SecurityReady and
+    DeepBase.Security.SecretExists(TDeepSyncOfflineLicense.LICENSE_SECRET);
+  if OldSecretExists then
+    OldSecret := DeepBase.Security.LoadSecret(TDeepSyncOfflineLicense.LICENSE_SECRET)
+  else
+    OldSecret := '';
+  OldOfflineLicenseValid := FOfflineLicenseValid;
+  OldOfflineLicenseInfo := FOfflineLicenseInfo;
+  OldAirGappedMode := FAirGappedMode;
+  OldPersistedAirGappedMode := DeepBase.Config.GetConfigBool(
+    'Network.AirGappedMode', False);
+  OldAppAirGappedMode := AppConfig.GetValue('Network', 'AirGappedMode', False);
+
+  try
+    {$IFDEF DEBUG}
+    if APublicKeyPEM <> '' then
+      Imported := TDeepSyncOfflineLicense.ImportFileForTest(AFileName,
+        APublicKeyPEM, AMachineFingerprint, NewInfo, ErrorMsg)
+    else
+    {$ENDIF}
+      Imported := TDeepSyncOfflineLicense.ImportFile(AFileName, NewInfo, ErrorMsg);
+    if not Imported then
+      Exit;
+    FOfflineLicenseInfo := NewInfo;
+    FOfflineLicenseValid := True;
+    if not ActivateAirGappedMode(ErrorMsg) then
+      raise Exception.Create(ErrorMsg);
+  except
+    on E: Exception do
+    begin
+      FOfflineLicenseValid := OldOfflineLicenseValid;
+      FOfflineLicenseInfo := OldOfflineLicenseInfo;
+      FAirGappedMode := OldAirGappedMode;
+      RollbackErrors := '';
+      if SecurityReady then
+      begin
+        try
+          DeepBase.Security.SaveSecret(TDeepSyncOfflineLicense.LICENSE_SECRET,
+            OldSecret, 'DeepSync offline license rollback');
+        except
+          on E: Exception do
+            RollbackErrors := RollbackErrors + 'secret: ' + E.Message + '; ';
+        end;
+      end;
+      try
+        DeepBase.Config.SetConfigBool('Network.AirGappedMode',
+          OldPersistedAirGappedMode);
+      except
+        on E: Exception do
+          RollbackErrors := RollbackErrors + 'persisted policy: ' + E.Message + '; ';
+      end;
+      try
+        AppConfig.SetValue('Network', 'AirGappedMode', OldAppAirGappedMode);
+      except
+        on E: Exception do
+          RollbackErrors := RollbackErrors + 'runtime policy: ' + E.Message + '; ';
+      end;
+      if RollbackErrors = '' then
+        ErrorMsg := 'Offline license import failed; previous state restored: ' + E.Message
+      else
+        ErrorMsg := 'Offline license import failed; rollback incomplete: ' +
+          E.Message + '; ' + RollbackErrors;
+      Exit;
+    end;
   end;
   Result := True;
 end;
+
+function TDeepSyncUnlock.ImportOfflineLicenseFile(const AFileName: string;
+  out ErrorMsg: string): Boolean;
+begin
+  Result := ImportOfflineLicenseFileInternal(AFileName, '', '', ErrorMsg);
+end;
+
+{$IFDEF DEBUG}
+function TDeepSyncUnlock.ImportOfflineLicenseFileForTest(const AFileName,
+  APublicKeyPEM, AMachineFingerprint: string; out ErrorMsg: string): Boolean;
+begin
+  Result := ImportOfflineLicenseFileInternal(AFileName, APublicKeyPEM,
+    AMachineFingerprint, ErrorMsg);
+end;
+{$ENDIF}
 
 function TDeepSyncUnlock.StartOfflineTrial(out ErrorMsg: string): Boolean;
 begin
