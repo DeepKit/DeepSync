@@ -5,9 +5,10 @@ interface
 uses
   DUnitX.TestFramework,
   System.SysUtils, System.IOUtils, System.Generics.Collections, System.Variants, System.Classes,
-  Xml.XMLIntf, Xml.XMLDoc,
+  System.JSON, Xml.XMLIntf, Xml.XMLDoc,
   uSyncthingModels, uSyncthingAPI, uSyncthingProcess, uTaskManager,
-  uNewRemoteTaskForm, uTaskContracts, uLogger
+  uNewRemoteTaskForm, uTaskContracts, uLogger,
+  DeepBase.Config, DeepBase.Manager
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.Winsock2
   {$ENDIF};
@@ -45,6 +46,9 @@ type
 
     [Test]
     procedure Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig;
+
+    [Test]
+    procedure Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync;
   end;
 
 implementation
@@ -131,6 +135,27 @@ begin
 end;
 {$ENDIF}
 
+function AcquireFreeTcpPorts(ACount: Integer): TArray<Word>;
+var
+  I, J: Integer;
+  Duplicate: Boolean;
+begin
+  SetLength(Result, ACount);
+  for I := 0 to ACount - 1 do
+  begin
+    repeat
+      Result[I] := AcquireFreeTcpPort;
+      Duplicate := False;
+      for J := 0 to I - 1 do
+        if Result[J] = Result[I] then
+        begin
+          Duplicate := True;
+          Break;
+        end;
+    until not Duplicate;
+  end;
+end;
+
 function GetRecentLogText: string;
 var
   Entries: TArray<TLogEntry>;
@@ -173,6 +198,221 @@ begin
     end;
     Sleep(300);
   end;
+end;
+
+function StartHiddenProcess(const ACommandLine, AWorkDir: string;
+  out AProcessId: Cardinal): THandle;
+{$IFDEF MSWINDOWS}
+var
+  StartupInfo: TStartupInfo;
+  ProcessInfo: TProcessInformation;
+  CommandLine: string;
+begin
+  Result := 0;
+  AProcessId := 0;
+  FillChar(StartupInfo, SizeOf(StartupInfo), 0);
+  StartupInfo.cb := SizeOf(StartupInfo);
+  StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
+  StartupInfo.wShowWindow := SW_HIDE;
+  FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
+  CommandLine := ACommandLine;
+  UniqueString(CommandLine);
+  if not CreateProcess(nil, PChar(CommandLine), nil, nil, False, CREATE_NO_WINDOW,
+    nil, PChar(AWorkDir), StartupInfo, ProcessInfo) then
+    raise Exception.CreateFmt('CreateProcess failed with error %d: %s',
+      [GetLastError, ACommandLine]);
+  Result := ProcessInfo.hProcess;
+  AProcessId := ProcessInfo.dwProcessId;
+  CloseHandle(ProcessInfo.hThread);
+end;
+{$ELSE}
+begin
+  Result := 0;
+  AProcessId := 0;
+  raise Exception.Create('Hidden subprocesses are only supported on Windows');
+end;
+{$ENDIF}
+
+procedure WriteDiscoveryTestConfig(const AConfigDir, AListenAddress,
+  AApiKey: string; AGuiPort: Word);
+var
+  FileName: string;
+  Doc: IXMLDocument;
+  Root, Options, Gui: IXMLNode;
+  procedure SetOption(const AName, AValue: string);
+  var
+    Node: IXMLNode;
+  begin
+    Node := Options.ChildNodes.FindNode(AName);
+    if not Assigned(Node) then
+      Node := Options.AddChild(AName);
+    Node.Text := AValue;
+  end;
+  procedure SetGuiValue(const AName, AValue: string);
+  var
+    Node: IXMLNode;
+  begin
+    Node := Gui.ChildNodes.FindNode(AName);
+    if not Assigned(Node) then
+      Node := Gui.AddChild(AName);
+    Node.Text := AValue;
+  end;
+begin
+  FileName := TPath.Combine(AConfigDir, 'config.xml');
+  Doc := TXMLDocument.Create(nil);
+  Doc.Active := True;
+  Root := Doc.DocumentElement;
+  if not Assigned(Root) then
+    Root := Doc.AddChild('configuration');
+  Root.Attributes['version'] := '37';
+
+  Options := Root.ChildNodes.FindNode('options');
+  if not Assigned(Options) then
+    Options := Root.AddChild('options');
+  SetOption('listenAddress', AListenAddress);
+  SetOption('globalAnnounceEnabled', 'false');
+  SetOption('globalAnnounceServer', '');
+  SetOption('localAnnounceEnabled', 'false');
+  SetOption('natEnabled', 'false');
+  SetOption('relaysEnabled', 'false');
+  SetOption('urAccepted', '-1');
+  SetOption('autoUpgradeIntervalH', '0');
+  SetOption('crashReportingEnabled', 'false');
+  SetOption('releasesURL', '');
+  SetOption('stunServer', '');
+
+  Gui := Root.ChildNodes.FindNode('gui');
+  if not Assigned(Gui) then
+    Gui := Root.AddChild('gui');
+  Gui.Attributes['enabled'] := 'true';
+  Gui.Attributes['tls'] := 'false';
+  SetGuiValue('address', Format('127.0.0.1:%d', [AGuiPort]));
+  SetGuiValue('apikey', AApiKey);
+  SetGuiValue('user', 'discovery-test');
+  SetGuiValue('password', 'discovery-test');
+  Doc.SaveToFile(FileName);
+end;
+
+procedure PatchDiscoveryTestListenAddress(const AConfigDir, AListenAddress: string);
+var
+  FileName: string;
+  Doc: IXMLDocument;
+  Root, Options: IXMLNode;
+  I: Integer;
+begin
+  FileName := TPath.Combine(AConfigDir, 'config.xml');
+  Doc := TXMLDocument.Create(nil);
+  Doc.Active := True;
+  Doc.LoadFromFile(FileName);
+  Root := Doc.DocumentElement;
+  Options := Root.ChildNodes.FindNode('options');
+  for I := Options.ChildNodes.Count - 1 downto 0 do
+    if SameText(Options.ChildNodes[I].NodeName, 'listenAddress') then
+      Options.ChildNodes.Delete(I);
+  Options.AddChild('listenAddress').Text := AListenAddress;
+  Doc.SaveToFile(FileName);
+end;
+
+function WaitForDiscoveryTestClient(const AApi: TSyncthingAPI; const ABaseURL,
+  AConfigDir, AApiKey: string; ADeadline: UInt64): string;
+var
+  Status: TSTSystemStatus;
+begin
+  Result := '';
+  AApi.BaseURL := ABaseURL;
+  AApi.ApiKey := AApiKey;
+  AApi.ConfigPath := AConfigDir;
+  AApi.AutoStartEventListener := False;
+  AApi.MaxRetries := 0;
+  while GetTickCount64 < ADeadline do
+  begin
+    try
+      Status := AApi.GetSystemStatus;
+      if Status.MyID <> '' then
+        Exit(Status.MyID);
+    except
+    end;
+    Sleep(200);
+  end;
+  raise Exception.CreateFmt('Syncthing did not become ready at %s. LastError=%s',
+    [ABaseURL, AApi.LastError]);
+end;
+
+function GetPrivateDiscoveryServerScript: string;
+begin
+  Result :=
+    'import base64, hashlib, http.server, json, ssl, sys, threading, traceback, urllib.parse' + sLineBreak +
+    'cert_path, key_path, port, ready_path, log_path, ca_path = sys.argv[1:7]' + sLineBreak +
+    'records = {}' + sLineBreak +
+    'lock = threading.Lock()' + sLineBreak +
+    'alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"' + sLineBreak +
+    'def luhn32(value):' + sLineBreak +
+    '    factor, total = 1, 0' + sLineBreak +
+    '    for char in value:' + sLineBreak +
+    '        code = alphabet.index(char)' + sLineBreak +
+    '        addend = factor * code' + sLineBreak +
+    '        factor = 1 if factor == 2 else 2' + sLineBreak +
+    '        total += addend // 32 + addend % 32' + sLineBreak +
+    '    return alphabet[(32 - total % 32) % 32]' + sLineBreak +
+    'def device_id(cert_der):' + sLineBreak +
+    '    raw = base64.b32encode(hashlib.sha256(cert_der).digest()).decode().rstrip("=")' + sLineBreak +
+    '    checked = "".join(raw[i:i+13] + luhn32(raw[i:i+13]) for i in range(0, 52, 13))' + sLineBreak +
+    '    return "-".join(checked[i:i+7] for i in range(0, 56, 7))' + sLineBreak +
+    'def log(line):' + sLineBreak +
+    '    with open(log_path, "a", encoding="utf-8") as handle:' + sLineBreak +
+    '        handle.write(line + "\\n")' + sLineBreak +
+    '        handle.flush()' + sLineBreak +
+    'class Handler(http.server.BaseHTTPRequestHandler):' + sLineBreak +
+    '    def log_message(self, fmt, *args):' + sLineBreak +
+    '        pass' + sLineBreak +
+    '    def do_POST(self):' + sLineBreak +
+    '        cert_der = self.connection.getpeercert(binary_form=True)' + sLineBreak +
+    '        if not cert_der:' + sLineBreak +
+    '            self.send_error(403)' + sLineBreak +
+    '            return' + sLineBreak +
+    '        length = int(self.headers.get("Content-Length", "0"))' + sLineBreak +
+    '        payload = json.loads(self.rfile.read(length) or b"{}")' + sLineBreak +
+    '        ident = device_id(cert_der)' + sLineBreak +
+    '        addresses = payload.get("addresses", [])' + sLineBreak +
+    '        with lock:' + sLineBreak +
+    '            records[ident] = addresses' + sLineBreak +
+    '        log("ANNOUNCE " + ident + " " + json.dumps(addresses))' + sLineBreak +
+    '        self.send_response(200)' + sLineBreak +
+    '        self.send_header("Content-Length", "0")' + sLineBreak +
+    '        self.end_headers()' + sLineBreak +
+    '    def do_GET(self):' + sLineBreak +
+    '        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)' + sLineBreak +
+    '        ident = query.get("device", [""])[0]' + sLineBreak +
+    '        with lock:' + sLineBreak +
+    '            addresses = list(records.get(ident, []))' + sLineBreak +
+    '        body = json.dumps({"addresses": addresses}, separators=(",", ":")).encode()' + sLineBreak +
+    '        log("LOOKUP " + ident + " " + json.dumps(addresses))' + sLineBreak +
+    '        self.send_response(200)' + sLineBreak +
+    '        self.send_header("Content-Type", "application/json")' + sLineBreak +
+    '        self.send_header("Content-Length", str(len(body)))' + sLineBreak +
+    '        self.end_headers()' + sLineBreak +
+    '        self.wfile.write(body)' + sLineBreak +
+    'class Server(http.server.ThreadingHTTPServer):' + sLineBreak +
+    '    def get_request(self):' + sLineBreak +
+    '        try:' + sLineBreak +
+    '            return super().get_request()' + sLineBreak +
+    '        except Exception as exc:' + sLineBreak +
+    '            log("TLS_ERROR " + repr(exc))' + sLineBreak +
+    '            raise' + sLineBreak +
+    '    def handle_error(self, request, client_address):' + sLineBreak +
+    '        log("ERROR " + traceback.format_exc())' + sLineBreak +
+    'server = Server(("127.0.0.1", int(port)), Handler)' + sLineBreak +
+    'context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)' + sLineBreak +
+    'context.minimum_version = ssl.TLSVersion.TLSv1_2' + sLineBreak +
+    'context.load_cert_chain(cert_path, key_path)' + sLineBreak +
+    'context.load_verify_locations(cafile=ca_path)' + sLineBreak +
+    'context.verify_mode = ssl.CERT_OPTIONAL' + sLineBreak +
+    'context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN' + sLineBreak +
+    'server.socket = context.wrap_socket(server.socket, server_side=True)' + sLineBreak +
+    'with open(ready_path, "w", encoding="utf-8") as handle:' + sLineBreak +
+    '    handle.write("ready")' + sLineBreak +
+    'log("READY " + device_id(ssl.PEM_cert_to_DER_cert(open(cert_path).read())))' + sLineBreak +
+    'server.serve_forever()';
 end;
 
 function TryReadFolderFromConfig(const AConfigPath, AFolderID: string;
@@ -545,6 +785,360 @@ begin
     Assert.IsFalse(TDirectory.Exists(DataPath),
       'temp dir must be removed - a surviving syncthing process keeps it locked. ' +
       'Stage=' + StageFile);
+  end;
+end;
+
+procedure TTestSyncthingManagement.Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync;
+var
+  DataPath, RootA, RootB, ConfigA, ConfigB, SyncA, SyncB: string;
+  SourceExe, ExeA, ExeB, BaseA, BaseB, KeyA, KeyB: string;
+  IdA, IdB, DiscoveryUrl, FolderID, SourceFile, TargetFile, Payload: string;
+  ScriptPath, ReadyPath, DiscoveryLogPath, CaBundlePath, EvidenceDir, Xml, DiscoveryLog: string;
+  Ports: TArray<Word>;
+  ProcA, ProcB: TSyncthingProcess;
+  ApiA, ApiB: TSyncthingAPI;
+  PythonHandle: THandle;
+  PythonProcessId: Cardinal;
+  UB: TDeepBaseManager;
+  OriginalDiscovery, OriginalRelay: string;
+  OriginalAirGap: Boolean;
+  InitializedHere, ConfigCaptured: Boolean;
+  Device: TSTDevice;
+  Folder: TSTFolder;
+  PeerAddresses, FolderDevices: TArray<string>;
+  Connection: TJSONObject;
+  ConnectedA, ConnectedB, Synced: Boolean;
+  Deadline: UInt64;
+  function ReadDiscoveryLog: string;
+  begin
+    Result := '';
+    if TFile.Exists(DiscoveryLogPath) then
+      try
+        Result := TFile.ReadAllText(DiscoveryLogPath);
+      except
+      end;
+  end;
+begin
+  if not TSyncthingProcess.IsSupported then
+  begin
+    Assert.IsFalse(TSyncthingProcess.IsSupported,
+      'Non-Windows build keeps private-discovery integration compile-safe via explicit degraded behavior');
+    Exit;
+  end;
+
+  ConfigureQuietLogger;
+  DataPath := TPath.Combine(TPath.GetTempPath,
+    'DeepSync_PrivateDiscovery_' + TGUID.NewGuid.ToString);
+  RootA := TPath.Combine(DataPath, 'a');
+  RootB := TPath.Combine(DataPath, 'b');
+  ConfigA := TPath.Combine(RootA, 'config');
+  ConfigB := TPath.Combine(RootB, 'config');
+  SyncA := TPath.Combine(RootA, 'sync');
+  SyncB := TPath.Combine(RootB, 'sync');
+  ScriptPath := TPath.Combine(DataPath, 'private_discosrv.py');
+  ReadyPath := TPath.Combine(DataPath, 'discovery-ready');
+  DiscoveryLogPath := TPath.Combine(DataPath, 'discovery.log');
+  CaBundlePath := TPath.Combine(DataPath, 'client-certs.pem');
+  KeyA := 'private-discovery-key-a';
+  KeyB := 'private-discovery-key-b';
+  PythonHandle := 0;
+  PythonProcessId := 0;
+  ProcA := nil;
+  ProcB := nil;
+  ApiA := nil;
+  ApiB := nil;
+  InitializedHere := False;
+  ConfigCaptured := False;
+  OriginalDiscovery := '';
+  OriginalRelay := '';
+  OriginalAirGap := False;
+  try
+    TDirectory.CreateDirectory(DataPath);
+    UB := DeepBase.Manager.DeepBase;
+    Assert.IsNotNull(UB, 'DeepBase manager should be available');
+    if not UB.IsInitialized then
+    begin
+      Assert.IsTrue(UB.InitializeWithDB(TPath.Combine(DataPath, 'config.db')),
+        'DeepBase must initialize for private discovery test: ' + UB.LastError);
+      InitializedHere := True;
+    end;
+    OriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+    OriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
+    OriginalRelay := GetConfig('Network.RelayServer', '');
+    ConfigCaptured := True;
+    SetConfigBool('Network.AirGappedMode', True);
+    SetConfig('Network.DiscoveryServer', '');
+    SetConfig('Network.RelayServer', '');
+
+    SourceExe := FindBundledSyncthingExe;
+    Assert.IsTrue(TFile.Exists(SourceExe),
+      'bundled syncthing.exe should be discoverable for private discovery test');
+    TDirectory.CreateDirectory(SyncA);
+    TDirectory.CreateDirectory(SyncB);
+    TDirectory.CreateDirectory(ConfigA);
+    TDirectory.CreateDirectory(ConfigB);
+    ExeA := CreateIsolatedSyncthingExe(SourceExe, RootA);
+    ExeB := CreateIsolatedSyncthingExe(SourceExe, RootB);
+    Ports := AcquireFreeTcpPorts(5);
+    BaseA := Format('http://127.0.0.1:%d', [Ports[2]]);
+    BaseB := Format('http://127.0.0.1:%d', [Ports[3]]);
+    WriteDiscoveryTestConfig(ConfigA, Format('tcp://127.0.0.1:%d', [Ports[0]]),
+      KeyA, Ports[2]);
+    WriteDiscoveryTestConfig(ConfigB, Format('tcp://127.0.0.1:%d', [Ports[1]]),
+      KeyB, Ports[3]);
+
+    ProcA := TSyncthingProcess.Create;
+    ProcA.SyncthingPath := ExeA;
+    ProcA.ConfigPath := ConfigA;
+    ProcA.GUIAddress := BaseA;
+    ProcA.AutoRestart := False;
+    ProcB := TSyncthingProcess.Create;
+    ProcB.SyncthingPath := ExeB;
+    ProcB.ConfigPath := ConfigB;
+    ProcB.GUIAddress := BaseB;
+    ProcB.AutoRestart := False;
+    Assert.IsTrue(ProcA.Start, 'first private-discovery client failed to start: ' + ProcA.LastError);
+    Assert.IsTrue(ProcB.Start, 'second private-discovery client failed to start: ' + ProcB.LastError);
+
+    ApiA := TSyncthingAPI.Create(BaseA, KeyA);
+    ApiB := TSyncthingAPI.Create(BaseB, KeyB);
+    IdA := WaitForDiscoveryTestClient(ApiA, BaseA, ConfigA, KeyA, GetTickCount64 + 20000);
+    IdB := WaitForDiscoveryTestClient(ApiB, BaseB, ConfigB, KeyB, GetTickCount64 + 20000);
+    Assert.AreNotEqual(IdA, IdB, 'Private discovery clients must have distinct device IDs');
+    Assert.IsTrue(ProcA.Stop, 'first private-discovery client failed to stop cleanly');
+    Assert.IsTrue(ProcB.Stop, 'second private-discovery client failed to stop cleanly');
+    Assert.IsTrue(TFile.Exists(TPath.Combine(ConfigA, 'cert.pem')),
+      'Syncthing should generate the device certificate used by the private discovery service');
+    Assert.IsTrue(TFile.Exists(TPath.Combine(ConfigA, 'key.pem')),
+      'Syncthing should generate the device key used by the private discovery service');
+
+    TFile.WriteAllText(ScriptPath, GetPrivateDiscoveryServerScript, TEncoding.UTF8);
+    TFile.WriteAllText(CaBundlePath,
+      TFile.ReadAllText(TPath.Combine(ConfigA, 'cert.pem')) + sLineBreak +
+      TFile.ReadAllText(TPath.Combine(ConfigB, 'cert.pem')), TEncoding.ASCII);
+    PythonHandle := StartHiddenProcess(Format(
+      'python -u "%s" "%s" "%s" %d "%s" "%s" "%s"',
+      [ScriptPath, TPath.Combine(ConfigA, 'cert.pem'),
+       TPath.Combine(ConfigA, 'key.pem'), Ports[4], ReadyPath, DiscoveryLogPath,
+       CaBundlePath]),
+      DataPath, PythonProcessId);
+    Deadline := GetTickCount64 + 10000;
+    while not TFile.Exists(ReadyPath) do
+    begin
+      if WaitForSingleObject(PythonHandle, 0) = WAIT_OBJECT_0 then
+        raise Exception.Create('Private discovery server exited before readiness: ' + ReadDiscoveryLog);
+      if GetTickCount64 >= Deadline then
+        raise Exception.Create('Private discovery server did not become ready: ' + ReadDiscoveryLog);
+      Sleep(100);
+    end;
+    Assert.IsTrue(ReadDiscoveryLog.Contains('READY ' + IdA),
+      'Private discovery server certificate must match the pinned client A device ID: ' +
+      ReadDiscoveryLog);
+
+    DiscoveryUrl := Format('https://127.0.0.1:%d/?id=%s', [Ports[4], IdA]);
+    SetConfig('Network.DiscoveryServer', DiscoveryUrl);
+    SetConfig('Network.RelayServer', '');
+    Assert.IsTrue(ApiA.EnsureAirGappedOptions,
+      'Air-Gapped options must accept the explicit pinned private discovery service');
+    Assert.IsTrue(ApiB.EnsureAirGappedOptions,
+      'Air-Gapped options must accept the explicit pinned private discovery service');
+    Xml := TFile.ReadAllText(TPath.Combine(ConfigA, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>true</globalAnnounceEnabled>'),
+      'Production Air-Gap writer must enable the explicit private discovery service');
+    Assert.IsTrue(Xml.Contains('<globalAnnounceServer>' + DiscoveryUrl + '</globalAnnounceServer>'),
+      'Production Air-Gap writer must preserve the validated certificate pin');
+    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>false</localAnnounceEnabled>'),
+      'Production Air-Gap writer must keep LAN discovery disabled');
+    Xml := TFile.ReadAllText(TPath.Combine(ConfigB, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>true</globalAnnounceEnabled>'),
+      'Production Air-Gap writer must enable the explicit private discovery service');
+    Assert.IsTrue(Xml.Contains('<globalAnnounceServer>' + DiscoveryUrl + '</globalAnnounceServer>'),
+      'Production Air-Gap writer must preserve the validated certificate pin');
+    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>false</localAnnounceEnabled>'),
+      'Production Air-Gap writer must keep LAN discovery disabled');
+
+    PatchDiscoveryTestListenAddress(ConfigA, Format('tcp://127.0.0.1:%d', [Ports[0]]));
+    PatchDiscoveryTestListenAddress(ConfigB, Format('tcp://127.0.0.1:%d', [Ports[1]]));
+
+    Assert.IsTrue(ProcA.Start, 'first private-discovery client failed to restart: ' + ProcA.LastError);
+    Assert.IsTrue(ProcB.Start, 'second private-discovery client failed to restart: ' + ProcB.LastError);
+    WaitForDiscoveryTestClient(ApiA, BaseA, ConfigA, KeyA, GetTickCount64 + 20000);
+    WaitForDiscoveryTestClient(ApiB, BaseB, ConfigB, KeyB, GetTickCount64 + 20000);
+
+    Device := TSTDevice.Create;
+    try
+      Device.DeviceID := IdB;
+      Device.Name := 'Private Discovery B';
+      Device.Compression := 'metadata';
+      SetLength(PeerAddresses, 1);
+      PeerAddresses[0] := 'dynamic';
+      Device.Addresses := PeerAddresses;
+      Assert.IsTrue(ApiA.AddDevice(Device),
+        'Client A must register client B without a static address: ' + ApiA.LastError);
+    finally
+      Device.Free;
+    end;
+    Device := TSTDevice.Create;
+    try
+      Device.DeviceID := IdA;
+      Device.Name := 'Private Discovery A';
+      Device.Compression := 'metadata';
+      SetLength(PeerAddresses, 1);
+      PeerAddresses[0] := 'dynamic';
+      Device.Addresses := PeerAddresses;
+      Assert.IsTrue(ApiB.AddDevice(Device),
+        'Client B must register client A without a static address: ' + ApiB.LastError);
+    finally
+      Device.Free;
+    end;
+
+    FolderID := 'private-discovery';
+    Folder := TSTFolder.Create;
+    try
+      Folder.FolderID := FolderID;
+      Folder.DisplayLabel := 'Private Discovery';
+      Folder.Path := SyncA;
+      SetLength(FolderDevices, 2);
+      FolderDevices[0] := IdA;
+      FolderDevices[1] := IdB;
+      Folder.Devices := FolderDevices;
+      Assert.IsTrue(ApiA.AddFolder(Folder),
+        'Client A must create the shared folder: ' + ApiA.LastError);
+    finally
+      Folder.Free;
+    end;
+    Folder := TSTFolder.Create;
+    try
+      Folder.FolderID := FolderID;
+      Folder.DisplayLabel := 'Private Discovery';
+      Folder.Path := SyncB;
+      SetLength(FolderDevices, 2);
+      FolderDevices[0] := IdA;
+      FolderDevices[1] := IdB;
+      Folder.Devices := FolderDevices;
+      Assert.IsTrue(ApiB.AddFolder(Folder),
+        'Client B must create the shared folder: ' + ApiB.LastError);
+    finally
+      Folder.Free;
+    end;
+
+    Deadline := GetTickCount64 + 30000;
+    while GetTickCount64 < Deadline do
+    begin
+      DiscoveryLog := ReadDiscoveryLog;
+      if DiscoveryLog.Contains('ANNOUNCE ' + IdA) and
+         DiscoveryLog.Contains('ANNOUNCE ' + IdB) and
+         DiscoveryLog.Contains('LOOKUP ') then
+        Break;
+      Sleep(250);
+    end;
+
+    Deadline := GetTickCount64 + 45000;
+    ConnectedA := False;
+    ConnectedB := False;
+    while GetTickCount64 < Deadline do
+    begin
+      try
+        Connection := ApiA.GetConnectionStatus(IdB);
+        try
+          ConnectedA := Connection.GetValue<Boolean>('connected', False);
+        finally
+          Connection.Free;
+        end;
+        Connection := ApiB.GetConnectionStatus(IdA);
+        try
+          ConnectedB := Connection.GetValue<Boolean>('connected', False);
+        finally
+          Connection.Free;
+        end;
+      except
+      end;
+      if ConnectedA and ConnectedB then
+        Break;
+      Sleep(500);
+    end;
+    DiscoveryLog := ReadDiscoveryLog;
+    Assert.IsTrue(ConnectedA and ConnectedB,
+      'Both clients must connect through private discovery. Logs: ' + DiscoveryLog +
+      ' | A: ' + ApiA.LastError + ' | B: ' + ApiB.LastError);
+    Assert.IsTrue(DiscoveryLog.Contains('ANNOUNCE ' + IdA),
+      'Client A must announce to the private discovery service: ' + DiscoveryLog);
+    Assert.IsTrue(DiscoveryLog.Contains('ANNOUNCE ' + IdB),
+      'Client B must announce to the private discovery service: ' + DiscoveryLog);
+    Assert.IsTrue(DiscoveryLog.Contains('LOOKUP '),
+      'At least one client must resolve a dynamic peer through the private service: ' + DiscoveryLog);
+    Assert.IsTrue(
+      DiscoveryLog.Contains('LOOKUP ' + IdA + ' ["' + Format('tcp://127.0.0.1:%d', [Ports[0]]) + '"]') or
+      DiscoveryLog.Contains('LOOKUP ' + IdB + ' ["' + Format('tcp://127.0.0.1:%d', [Ports[1]]) + '"]'),
+      'A lookup must return a peer listener discovered through the private service: ' + DiscoveryLog);
+
+    SourceFile := TPath.Combine(SyncA, 'discovered.txt');
+    TargetFile := TPath.Combine(SyncB, 'discovered.txt');
+    Payload := 'private discovery synchronized payload';
+    TFile.WriteAllText(SourceFile, Payload, TEncoding.UTF8);
+    Assert.IsTrue(ApiA.ScanFolder(FolderID), 'Client A must rescan the shared folder');
+    Deadline := GetTickCount64 + 30000;
+    Synced := False;
+    while GetTickCount64 < Deadline do
+    begin
+      try
+        if TFile.Exists(TargetFile) and
+           (TFile.ReadAllText(TargetFile, TEncoding.UTF8) = Payload) then
+        begin
+          Synced := True;
+          Break;
+        end;
+      except
+      end;
+      Sleep(250);
+    end;
+    Assert.IsTrue(Synced,
+      'A file created after discovery must synchronize to client B. Logs: ' + ReadDiscoveryLog);
+  finally
+    FreeAndNil(ApiB);
+    FreeAndNil(ApiA);
+    FreeAndNil(ProcB);
+    FreeAndNil(ProcA);
+    if PythonHandle <> 0 then
+    begin
+      if WaitForSingleObject(PythonHandle, 0) <> WAIT_OBJECT_0 then
+      begin
+        TerminateProcess(PythonHandle, 0);
+        WaitForSingleObject(PythonHandle, 5000);
+      end;
+      CloseHandle(PythonHandle);
+    end;
+    try
+      EvidenceDir := GetEnvironmentVariable('DEEPSYNC_TEST_EVIDENCE_DIR');
+      if EvidenceDir <> '' then
+      begin
+        TDirectory.CreateDirectory(EvidenceDir);
+        if TFile.Exists(DiscoveryLogPath) then
+          TFile.Copy(DiscoveryLogPath, TPath.Combine(EvidenceDir, 'private_discovery_server.log'), True);
+        if TFile.Exists(TPath.Combine(ConfigA, 'config.xml')) then
+          TFile.Copy(TPath.Combine(ConfigA, 'config.xml'),
+            TPath.Combine(EvidenceDir, 'private_discovery_client_a.xml'), True);
+        if TFile.Exists(TPath.Combine(ConfigB, 'config.xml')) then
+          TFile.Copy(TPath.Combine(ConfigB, 'config.xml'),
+            TPath.Combine(EvidenceDir, 'private_discovery_client_b.xml'), True);
+      end;
+    except
+    end;
+    try
+      if ConfigCaptured then
+      begin
+        SetConfigBool('Network.AirGappedMode', OriginalAirGap);
+        SetConfig('Network.DiscoveryServer', OriginalDiscovery);
+        SetConfig('Network.RelayServer', OriginalRelay);
+      end;
+      if InitializedHere then
+        UB.Finalize;
+    finally
+      ConfigureQuietLogger;
+      DeleteTreeWithRetry(DataPath);
+      Assert.IsFalse(TDirectory.Exists(DataPath),
+        'private discovery temp dir must be removed; surviving processes keep it locked');
+    end;
   end;
 end;
 

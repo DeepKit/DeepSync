@@ -168,6 +168,8 @@ type
   TTestAirGap = class
   private
     FTempDir: string;
+    FUB: TDeepBaseManager;
+    FInitializedHere: Boolean;
     FOriginalAirGap: Boolean;
     FOriginalDiscovery: string;
     FOriginalRelay: string;
@@ -190,7 +192,7 @@ type
     [Test]
     procedure Test_PrivateHostPolicy_RejectsNonIpv6Brackets;
     [Test]
-    procedure Test_DiscoveryEndpointPolicy_RejectsPathQueryAndFragment;
+    procedure Test_DiscoveryEndpointPolicy_AllowsOnlyValidCertificatePin;
     [Test]
     procedure Test_AirGappedOptions_TempWriteFailurePreservesConfig;
     [Test]
@@ -1482,12 +1484,21 @@ end;
 
 procedure TTestAirGap.Setup;
 begin
-  FOriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
-  FOriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
-  FOriginalRelay := GetConfig('Network.RelayServer', '');
   FTempDir := TPath.Combine(TPath.GetTempPath,
     'DeepSyncAirGap_' + TGUID.NewGuid.ToString);
   TDirectory.CreateDirectory(FTempDir);
+  FUB := DeepBase.Manager.DeepBase;
+  Assert.IsNotNull(FUB, 'DeepBase manager should be available');
+  FInitializedHere := False;
+  if not FUB.IsInitialized then
+  begin
+    Assert.IsTrue(FUB.InitializeWithDB(TPath.Combine(FTempDir, 'config.db')),
+      'DeepBase must initialize for Air-Gap configuration tests: ' + FUB.LastError);
+    FInitializedHere := True;
+  end;
+  FOriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+  FOriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
+  FOriginalRelay := GetConfig('Network.RelayServer', '');
   SetConfigBool('Network.AirGappedMode', True);
 end;
 
@@ -1496,6 +1507,8 @@ begin
   SetConfigBool('Network.AirGappedMode', FOriginalAirGap);
   SetConfig('Network.DiscoveryServer', FOriginalDiscovery);
   SetConfig('Network.RelayServer', FOriginalRelay);
+  if FInitializedHere then
+    FUB.Finalize;
   if TDirectory.Exists(FTempDir) then
     TDirectory.Delete(FTempDir, True);
 end;
@@ -1513,6 +1526,9 @@ begin
   SetConfig('Network.DiscoveryServer', 'https://192.168.1.10:8443');
   SetConfig('Network.RelayServer',
     'relay://10.0.0.10:22067/?id=' + StringOfChar('A', 56));
+  Assert.AreEqual('https://192.168.1.10:8443', GetConfig('Network.DiscoveryServer', ''));
+  Assert.AreEqual('relay://10.0.0.10:22067/?id=' + StringOfChar('A', 56),
+    GetConfig('Network.RelayServer', ''));
   WriteConfig('<configuration/>');
   Api := TSyncthingAPI.Create;
   try
@@ -1520,14 +1536,16 @@ begin
     Assert.IsTrue(Api.EnsureAirGappedOptions,
       'Air-Gapped options must be written to a fresh configuration');
     Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
-    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>false</globalAnnounceEnabled>'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>true</globalAnnounceEnabled>'),
+      'An explicit private discovery server must enable Syncthing discovery' + sLineBreak + Xml);
     Assert.IsTrue(Xml.Contains('<relaysEnabled>true</relaysEnabled>'),
       'An explicit private relay requires Syncthing relay support' +
       sLineBreak + Xml);
     Assert.IsTrue(Xml.Contains('<natEnabled>false</natEnabled>'));
     Assert.IsTrue(Xml.Contains('<urAccepted>-1</urAccepted>'));
     Assert.IsTrue(Xml.Contains('<autoUpgradeIntervalH>0</autoUpgradeIntervalH>'));
-    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>true</localAnnounceEnabled>'));
+    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>false</localAnnounceEnabled>'),
+      'Air-Gap must not enable LAN discovery alongside the explicit private service');
     Assert.IsTrue(Xml.Contains('<globalAnnounceServer>https://192.168.1.10:8443</globalAnnounceServer>'));
     Assert.IsTrue(Xml.Contains('<listenAddress>tcp://0.0.0.0:22000</listenAddress>'));
     Assert.IsTrue(Xml.Contains('<listenAddress>relay://10.0.0.10:22067/?id=' +
@@ -1552,6 +1570,10 @@ begin
     Api.ConfigPath := FTempDir;
     Assert.IsTrue(Api.EnsureAirGappedOptions);
     Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<globalAnnounceEnabled>false</globalAnnounceEnabled>'),
+      'Discovery must remain disabled when no private server is configured' + sLineBreak + Xml);
+    Assert.IsTrue(Xml.Contains('<localAnnounceEnabled>false</localAnnounceEnabled>'),
+      'LAN discovery must remain disabled when no private server is configured' + sLineBreak + Xml);
     Assert.IsTrue(Xml.Contains('<relaysEnabled>false</relaysEnabled>'),
       'No explicit relay must keep all relay use disabled' + sLineBreak + Xml);
     Assert.IsTrue(Xml.Contains('<listenAddress>tcp://0.0.0.0:22000</listenAddress>'),
@@ -1664,13 +1686,19 @@ begin
   Assert.IsTrue(TSyncthingAPI.IsPrivateHost('[fd00::1]'));
 end;
 
-procedure TTestAirGap.Test_DiscoveryEndpointPolicy_RejectsPathQueryAndFragment;
+procedure TTestAirGap.Test_DiscoveryEndpointPolicy_AllowsOnlyValidCertificatePin;
 begin
   Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443'));
   Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/discovery'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443?id=ID'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443/?id=ID'));
+  Assert.IsTrue(TSyncthingAPI.IsPrivateDiscoveryServer(
+    'https://10.0.0.8:8443/?id=' + StringOfChar('A', 56)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer(
+    'https://10.0.0.8:8443/?id=' + StringOfChar('A', 55)));
+  Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer(
+    'https://10.0.0.8:8443/?id=' + StringOfChar('A', 56) + '&x=1'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443?'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443#fragment'));
   Assert.IsFalse(TSyncthingAPI.IsPrivateDiscoveryServer('https://10.0.0.8:8443#'));

@@ -899,22 +899,53 @@ class function TSyncthingAPI.IsPrivateEndpoint(const AValue: string;
   const ASchemes: array of string): Boolean;
 var
   Uri: TUri;
-  Scheme, RawValue: string;
+  Scheme, RawValue, Query, Key, DeviceID, CompactID: string;
+  Parts: TArray<string>;
+  I, Separator: Integer;
 begin
   Result := False;
   RawValue := Trim(AValue);
   if RawValue = '' then
     Exit(True);
-  if (Pos('?', RawValue) > 0) or (Pos('#', RawValue) > 0) or
-     (Pos('@', RawValue) > 0) then
+  if (Pos('#', RawValue) > 0) or (Pos('@', RawValue) > 0) then
     Exit(False);
 
   try
     Uri := TUri.Create(RawValue);
     if (Uri.UserName <> '') or (Uri.Password <> '') or
        ((Uri.Path <> '') and (Uri.Path <> '/')) or
-       (Uri.Query <> '') or (Uri.Fragment <> '') then
+       (Uri.Fragment <> '') then
       Exit(False);
+
+    Query := Trim(Uri.Query);
+    if (Length(Query) > 0) and (Query[1] = '?') then
+      Query := Copy(Query, 2, MaxInt);
+    if Query = '' then
+    begin
+      if Pos('?', RawValue) > 0 then
+        Exit(False);
+    end
+    else
+    begin
+      Parts := Query.Split(['&']);
+      if Length(Parts) <> 1 then
+        Exit(False);
+      Separator := Pos('=', Parts[0]);
+      if Separator <= 1 then
+        Exit(False);
+      Key := Copy(Parts[0], 1, Separator - 1);
+      DeviceID := Copy(Parts[0], Separator + 1, MaxInt);
+      if not SameText(Key, 'id') then
+        Exit(False);
+
+      CompactID := StringReplace(DeviceID, '-', '', [rfReplaceAll]);
+      if Length(CompactID) <> 56 then
+        Exit(False);
+      for I := 1 to Length(CompactID) do
+        if not ((CompactID[I] >= 'A') and (CompactID[I] <= 'Z')) and
+           ((CompactID[I] < '2') or (CompactID[I] > '7')) then
+          Exit(False);
+    end;
 
     for Scheme in ASchemes do
     begin
@@ -1081,13 +1112,16 @@ begin
     RelaysEnabled := 'true'
   else
     RelaysEnabled := 'false';
-  SetXmlText(Options, 'globalAnnounceEnabled', 'false');
+  if DiscoveryServer <> '' then
+    SetXmlText(Options, 'globalAnnounceEnabled', 'true')
+  else
+    SetXmlText(Options, 'globalAnnounceEnabled', 'false');
   // Syncthing disables both relay listeners and dialers when this is false.
   SetXmlText(Options, 'relaysEnabled', RelaysEnabled);
   SetXmlText(Options, 'natEnabled', 'false');
   SetXmlText(Options, 'urAccepted', '-1');
   SetXmlText(Options, 'autoUpgradeIntervalH', '0');
-  SetXmlText(Options, 'localAnnounceEnabled', 'true');
+  SetXmlText(Options, 'localAnnounceEnabled', 'false');
   ClearChildNodesByName(Options, 'globalAnnounceServer');
   SetXmlText(Options, 'globalAnnounceServer', DiscoveryServer);
   SetXmlText(Options, 'relayReconnectIntervalM', '0');
