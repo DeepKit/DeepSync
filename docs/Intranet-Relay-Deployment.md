@@ -117,8 +117,9 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-agent-service.ps1 -Fo
 | 1 | Agent 服务开机自启、状态 RUNNING | `Get-Service DeepSyncAgent` 为 Running、启动类型 Automatic |
 | 2 | 六项 Syncthing 选项强制值生效 | 检查 Syncthing 运行时 `<options>`，与 §1 表格一致 |
 | 3 | 发现/中继仅指向内网地址 | `Network.DiscoveryServer`（→ `globalAnnounceServer`）与 `Network.RelayServer`（→ `listenAddress`）无公网地址 |
-| 4 | **3 分钟窗口内零外联** | 用 `.tmp` 之外的证据目录运行 `scripts/airgap-egress-monitor.ps1`：仅统计出向（`Tx`）事件，公网目的地址数 = **0**，且窗口内存在可归属到同步进程的内网同步流量 |
-| 5 | 证据充分性 | 脚本判定必须为 `NO_PUBLIC_EGRESS`；空抓包、解析失败、存在无法归属的出向流量或无可识别的内网同步流量均为 `INSUFFICIENT_EVIDENCE`，不得当作零外联证据 |
-| 6 | 卸载干净 | 卸载后 `Get-Service DeepSyncAgent` 返回不存在、无残留进程 |
+| 4 | **解析格式预检**（管理员权限，先于正式验收） | 用原始 ETL 做短时抓包：`-FormatProbe -DurationSeconds 30 -CaptureComponents nics,loopback`。证据里必须出现 `format_probe_hit=True`，即真实 `pktmon etl2txt` 输出的 `Tx` 方向与目的地址被正确解析；未命中即判 `INSUFFICIENT_EVIDENCE`，不得进入正式验收 |
+| 5 | **3 分钟窗口内零外联 + 真实同步** | 用 `.tmp` 之外的证据目录跑满 180 秒正式抓包，并同时传 `-SyncEvidence <proof.json>`：公网目的地址数 = **0**，且证明来自窗口内一次真实文件传输（两端 SHA-256 一致、传输时间落在窗口内）。单凭 `NO_PUBLIC_EGRESS` 字样不放行 |
+| 6 | 证据充分性 | 判定必须为 `NO_PUBLIC_EGRESS`；空抓包、解析失败、存在无法归属（含端口复用的 `(ambiguous)` 归属）的出向流量、无可识别的内网同步流量、或同步证明缺失/哈希不一致/不在窗口内，均为 `INSUFFICIENT_EVIDENCE` |
+| 7 | 卸载干净 | 卸载后 `Get-Service DeepSyncAgent` 返回不存在、无残留进程 |
 
-> §5 第 4/5 项为硬门禁：公网外联非 0、或脚本判定为 `INSUFFICIENT_EVIDENCE`，均不得宣告本项完工。判定口径与退出码见脚本头部注释，此处不复述。
+> §5 第 4–6 项为硬门禁：公网外联非 0、格式预检未命中、或判定为 `INSUFFICIENT_EVIDENCE`，均不得宣告本项完工。参数语义、证明 JSON 字段与退出码见 `scripts/airgap-egress-monitor.ps1` 头部注释，此处不复述。

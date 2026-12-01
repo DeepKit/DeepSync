@@ -156,6 +156,7 @@
 - 首轮返工覆盖主控指定的四项安全契约：地址解析、endpoint 规范、原子配置写入、许可绑定；设置保存顺序与冲突文件重放另立 WP。
 - 第二轮覆盖复审四项阻断：私网发现启用契约、Air-Gap 设备地址清洗与审计脚本、Windows 服务宿主、许可导入回滚。
 - 第三轮覆盖复审三项阻断：SCM 分发表空服务名、运行期 `AddDevice` 地址策略统一、抓包脚本证据充分性与出向口径；部署手册已与交付行为对齐。
+- 第四轮只返工抓包脚本三项残项：真实 `pktmon` 输出的方向/目的解析自证、端口复用下的归属消歧、窗口内两端哈希一致的文件同步正证据；产品代码与 Release 产物未变。
 - 仍未完成的终态门禁只有三项，均需用户批准后实测：最终二进制 180 秒 Air-Gap 事件级抓包、历史入口 UI smoke、服务安装/启动/停止/卸载。
 - 主控复审重点：私网发现启用与关闭两侧契约、Air-Gap 设备地址清洗后的配置合法性、服务宿主状态机与停止事件语义、许可导入失败路径的证书与权限保持。
 
@@ -178,7 +179,7 @@
 | 抓包脚本 | 五类夹具判定路径 A `PUBLIC_EGRESS_FOUND` / B `NO_PUBLIC_EGRESS` / C `INSUFFICIENT_EVIDENCE` / D `INSUFFICIENT_EVIDENCE` / E `INSUFFICIENT_EVIDENCE`，verdict 原文见 `egress-selftest/*/egress-verdict.txt`；脚本语法检查 `PARSE_OK` |
 | Release 构建 | `BUILD ALL SUCCESSFUL`（GUI + Agent）`build-release-round3.log`；产物哈希 `round3_artifact_hashes.log` |
 
-第三轮终态索引（唯一）：
+第三轮终态索引（历史，当前终态见 §9）：
 
 | 项 | 值 |
 |---|---|
@@ -191,3 +192,35 @@
 ## 8. 部署手册对齐（第三轮）
 
 `docs/Intranet-Relay-Deployment.md` 按交付行为更新：`globalAnnounceEnabled` 改为按私有发现是否合法配置的条件值，`localAnnounceEnabled` 明确始终 `false`；新增 §1.1 说明关闭局域网广播后的两条连接路径（私网发现服务器 / 显式私网设备地址）与运行期写入和配置清洗共用同一地址策略；§5 第 4/5 项改为出向口径与 `NO_PUBLIC_EGRESS` 判定要求。
+
+## 9. 复审阻断项返工（第四轮 · Air-Gap 抓包证据口径）
+
+第三轮复审判定 SCM 分发表与运行期 `AddDevice` 两项已通过，仅抓包脚本三项不放行。本轮只改抓包脚本与其同步证明来源，独立提交，未 amend 既有提交。
+
+| 阻断项 | 提交 | 处置要点 |
+|---|---|---|
+| 未证明能解析目标 Windows 上 `pktmon etl2txt` 的真实输出 | `f1a2dc2` | 解析器按真实结构改写：`Tx/Rx` 只出现在每条采样的头部行，包行（`src.port > dst.port`、`UDP, length N`、`IP6`）按快照序号与头部行关联并去重；新增 `-FormatProbe`，在抓包窗口内自建 127.0.0.1 TCP 连接，事后要求证据中出现指向该端口的 `Tx` 事件，用真实抓包反向校验方向与目的地址解析 |
+| 端口复用时按首次采样认错进程 | `f1a2dc2` | 采样改为 `PROTO:LocalPort -> 进程名 -> 远端地址集合`；多进程同名或端口复用时按远端地址唯一匹配消歧，仍无法唯一确定记 `(ambiguous)` 并计入不可归属，不再用「先到者」冒充归属 |
+| 单次私网发包不能证明发生文件同步 | `f1a2dc2` + `b737d0b` | 脚本强制 `-SyncEvidence`：两端 SHA-256 一致、非空、传输起止时间落在窗口内，缺证明/哈希不一致/窗口外均判 `INSUFFICIENT_EVIDENCE`；双客户端私网发现测试同步成功后用 `TFileHasher.ComputeSHA256` 计算两端哈希、断言一致，并按 `DEEPSYNC_SYNC_PROOF_OUT` 落证明 JSON |
+
+门禁与证据（原始日志，目录 `.tmp/wo-v2-ga/m2/`）：
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 全量门禁（测试单元变更后复跑） | Fast 398 found / 394 passed / 4 ignored / 0 failed / 0 errored；AgentIPC 9/9；两阶段通过 | `capture-rework/gate-r4.log` |
+| 同步正证据生成 | 双客户端真实同步 1/1 passed；proof 两端哈希 `3ab26f67…` 一致、41 字节、`03:16:54.641Z → 03:16:55.703Z` | `capture-rework/round4-targeted-sync-proof.log`、`capture-rework/sync-proof.json` |
+| 真实 proof 回灌判定 | `sync_transfer_verified=1`，verdict `NO_PUBLIC_EGRESS` | `capture-rework/proof-check/egress-verdict.txt` |
+| 离线判定矩阵（11 例） | 干净 0 / 公网 2 / 归属歧义 3（`ambiguous_outbound=1`）/ 远端消歧 0 / 空抓包 3 / 畸形行 3 / 无证明 3 / 哈希不一致 3 / 窗口外 3 / 探针命中 3（`format_probe_hit=True`，该夹具无同步流量）/ 探针未命中 3 | `capture-rework/matrix-r4.log`、`egress-selftest/real/out/*/egress-verdict.txt` |
+
+离线矩阵只是夹具自测；真实 Windows 上的解析正确性由 `-FormatProbe` 在正式抓包窗口内自证。`AnalyzeOnly` 仅用于离线夹具复算，正式验收必须使用 capture 模式的实测窗口时间。
+
+第四轮终态索引（唯一）：
+
+| 项 | 值 |
+|---|---|
+| 代码提交（按序） | `f1a2dc2`（抓包脚本）、`b737d0b`（测试同步证明） |
+| 文档 `HEAD` | 本报告与部署手册所在提交（`git log -1 --format=%H -- docs/`） |
+| `bin/DeepSync.exe` | `2a57f1a0be43f1fc60cf4e011a9795e7f3bc7d195d7c1bd727ecd2cdc4113cb8`（本轮未改动产品代码，沿用 `c0156e8` 构建） |
+| `bin/DeepSync.Agent.exe` | `ff772bf41204cfc1b6adc60a9fe0c10bf70291f118ebc23c4a9f86737dc0cf5c`（同上） |
+
+部署手册 §5 同步改为：第 4 项解析格式预检（`-FormatProbe` 必须命中）、第 5 项 180 秒零外联并附窗口内 `-SyncEvidence`、第 6 项证据充分性含 `(ambiguous)` 归属口径、第 7 项卸载干净。
