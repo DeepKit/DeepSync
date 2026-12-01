@@ -24,10 +24,25 @@ type
   TWindowsServiceWork = reference to procedure(const AStopEvent: THandle;
     const AOnReady: TProc);
 
+  TWinServiceTableEntry = record
+    lpServiceName: PWideChar;
+    lpServiceProc: Pointer;
+  end;
+
+  // SERVICE_TABLE_ENTRYW 数组以全零表项结尾（自进程服务只需要一项）。
+  TServiceDispatchTable = array[0..1] of TWinServiceTableEntry;
+
+/// <summary>
+/// 构造自进程服务分发表。lpServiceName 是空串而非 NULL：SCM 对自进程服务允许
+/// 空服务名（注册名经 argv[0] 交给 ServiceMain），但 NULL 会被判为无效表项。
+/// </summary>
+function BuildServiceDispatchTable: TServiceDispatchTable;
+
 /// <summary>
 /// 进程由 SCM 启动时接管服务生命周期、执行 AWork 并返回 True；
-/// 控制台启动时返回 False（StartServiceCtrlDispatcher 报 1063），由调用方走控制台路径。
-/// 其它 dispatcher 错误直接抛出，避免静默跑成"假服务"。
+/// 控制台启动时返回 False（StartServiceCtrlDispatcher 在本机实测报 87/1056，
+/// 不等于 SCM 文档的 1063，因此以父进程判定是否服务启动），由调用方走控制台路径。
+/// 父进程是 services.exe 却 dispatcher 失败时直接抛出，避免静默跑成"假服务"。
 /// </summary>
 function TryRunAsWindowsService(const AWork: TWindowsServiceWork): Boolean;
 
@@ -51,6 +66,9 @@ const
   // 初始化（DeepBase/Syncthing 前置）可能较慢；wait hint 只是给 SCM 的提示，不是超时。
   cPendingWaitHintMs = 120000;
 
+  // 分发表的服务名指针必须非 NULL 且指向空串（见 BuildServiceDispatchTable）。
+  cEmptyServiceName: array[0..0] of WideChar = (#0);
+
 type
   TWinServiceStatus = record
     dwServiceType: DWORD;
@@ -60,11 +78,6 @@ type
     dwServiceSpecificExitCode: DWORD;
     dwCheckPoint: DWORD;
     dwWaitHint: DWORD;
-  end;
-
-  TWinServiceTableEntry = record
-    lpServiceName: PWideChar;
-    lpServiceProc: Pointer;
   end;
 
   // SCM 传来的 argv 是指向 PWideChar 数组的指针；argv[0] 为服务注册名。
@@ -226,9 +239,16 @@ begin
   end;
 end;
 
+function BuildServiceDispatchTable: TServiceDispatchTable;
+begin
+  ZeroMemory(@Result, SizeOf(Result));
+  Result[0].lpServiceName := @cEmptyServiceName[0];
+  Result[0].lpServiceProc := @ServiceMain;
+end;
+
 function TryRunAsWindowsService(const AWork: TWindowsServiceWork): Boolean;
 var
-  Table: array[0..1] of TWinServiceTableEntry;
+  Table: TServiceDispatchTable;
   DispatchError: DWORD;
 begin
   Result := False;
@@ -237,11 +257,7 @@ begin
 
   GServiceWork := AWork;
   GServiceContext := True;
-  ZeroMemory(@Table, SizeOf(Table));
-  // lpServiceName 留空：SCM 会把注册名通过 argv[0] 传给 ServiceMain，
-  // 这样 install-agent-service.ps1 的 -ServiceName 自定义不会与二进制耦合。
-  Table[0].lpServiceName := nil;
-  Table[0].lpServiceProc := @ServiceMain;
+  Table := BuildServiceDispatchTable;
   if StartServiceCtrlDispatcherW(@Table) then
     Exit(True);
 
