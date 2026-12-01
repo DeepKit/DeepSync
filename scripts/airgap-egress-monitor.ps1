@@ -10,14 +10,16 @@
 
   证据充分性的判定不再只看「没有公网地址」，只有以下条件全部成立才判
   NO_PUBLIC_EGRESS：抓包非空、无解析失败行、出向事件全部可归属（归属歧义
-  视为不可归属）、窗口内存在可识别的内网同步流量、并且提供了一份窗口内的
-  真实文件同步证明（两端 SHA-256 一致）。任一条件不满足即判
-  INSUFFICIENT_EVIDENCE，不允许把空抓包、畸形行、归属歧义或「只有一次私网
-  发包」当作零外联或同步证据。
+  视为不可归属）、并且提供了一份窗口内的真实文件同步证明（证明里的两端
+  文件在分析时重新计算 SHA-256 复核，时间戳落在窗口内）。任一条件不满足
+  即判 INSUFFICIENT_EVIDENCE，不允许把空抓包、畸形行、归属歧义或「只有一次
+  私网发包」当作零外联或同步证据。
 
-  -FormatProbe 在抓包窗口内自建一条 127.0.0.1 TCP 连接，事后要求证据里出现
-  指向该端口的 Tx 事件；用真实 Windows 上产生的 ETL/文本反向验证解析器能
-  正确解析方向与目的地址。探针不在证据中出现即判 INSUFFICIENT_EVIDENCE。
+  -FormatProbe 用真实 ETL 做双向不变式校验：同一 (协议, 四元组) 必须同时出现
+  Tx 与 Rx，且方向与本地地址表自洽（Tx 源地址、Rx 目的地址均为本机地址，
+  端口互换）。方向解析反了或目的地址错位时不变式不成立，判
+  INSUFFICIENT_EVIDENCE。pktmon 在本机抓不到回环与本机自连流量，探针不能
+  依赖回环连接。
 
   脚本只做抓包与审计，不修改任何网络配置；capture 模式需要管理员权限。
 
@@ -42,7 +44,8 @@
 .PARAMETER SyncEvidence
   窗口内真实文件同步的证明 JSON，字段：source_path、target_path、
   source_sha256、target_sha256、size_bytes、started_at、completed_at（ISO 8601）。
-  两端哈希必须一致且传输完成时间落在抓包窗口内，否则判 INSUFFICIENT_EVIDENCE。
+  分析时会按两个路径重新计算 SHA-256 并与记录值比对；两端哈希一致、文件存在
+  且传输完成时间落在抓包窗口内，才作为同步正证据。
 
 .PARAMETER WindowStart
   抓包窗口起点（ISO 8601）。AnalyzeOnly 模式校验证明时间窗口时使用；
@@ -52,15 +55,13 @@
   抓包窗口终点（ISO 8601），语义同 WindowStart。
 
 .PARAMETER FormatProbe
-  启用解析格式探针。capture 模式在抓包窗口内自建 127.0.0.1 TCP 连接；
-  AnalyzeOnly 模式只校验已有证据里是否出现指向 -ProbePort 的 Tx 事件。
-
-.PARAMETER ProbePort
-  探针端口。AnalyzeOnly + FormatProbe 时必填；capture 模式留空则随机取端口。
+  启用解析不变式探针：要求证据中存在方向自洽的双向四元组（Tx 源地址与 Rx
+  目的地址均为本机地址、端口互换）。capture 与 AnalyzeOnly 模式通用。
 
 .PARAMETER CaptureComponents
-  传给 pktmon --comp 的组件列表，默认 nics。需要抓本机回环流量（例如同一台
-  机器上的双实例同步）时传 nics,loopback。
+  传给 pktmon --comp 的选择器，默认 nics。pktmon 只接受 all | nics | 数字组件
+  列表。本机实测 --comp all 抓不到回环与本机自连流量，同机双实例同步不会
+  出现在抓包里，同步正证据因此以两端文件哈希复核为准。
 
 .PARAMETER SyncProcessNames
   内网同步进程名（不含 .exe，大小写不敏感），默认 syncthing 与 DeepSync.Agent。
@@ -68,7 +69,7 @@
 .NOTES
   退出码：0 证据充分且无公网目的地址；1 参数/工具错误；
   2 发现公网目的地址；3 证据不足（空抓包/解析失败/存在无法归属或归属歧义的
-  出向流量/窗口内无可识别的内网同步流量/无窗口内同步证明/格式探针未命中）。
+  出向流量/同步证明缺失或复核失败/格式探针未命中）。
 #>
 [CmdletBinding()]
 param(
@@ -91,8 +92,6 @@ param(
   [string]$WindowEnd,
 
   [switch]$FormatProbe,
-
-  [int]$ProbePort = 0,
 
   [string]$CaptureComponents = 'nics',
 
@@ -138,6 +137,9 @@ function Test-PrivateHost {
     if ($b[0] -eq 169 -and $b[1] -eq 254) { return $true }
     if ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) { return $true }
     if ($b[0] -eq 192 -and $b[1] -eq 168) { return $true }
+    # 组播与有限广播按协议不出局域网，不算公网外联。
+    if ($b[0] -ge 224 -and $b[0] -le 239) { return $true }
+    if ($b[0] -eq 255 -and $b[1] -eq 255 -and $b[2] -eq 255 -and $b[3] -eq 255) { return $true }
     return $false
   }
 
@@ -150,6 +152,7 @@ function Test-PrivateHost {
     if ($isLoopback -and $b[15] -eq 1) { return $true }
     if (($b[0] -band 0xFE) -eq 0xFC) { return $true }
     if ($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80) { return $true }
+    if ($b[0] -eq 0xFF) { return $true }
     return $false
   }
 
@@ -157,66 +160,124 @@ function Test-PrivateHost {
 }
 
 # pktmon etl2txt 输出为 TCPDump 风格：每个快照先写一行元数据（PktGroupId /
-# PktNumber / Appearance / Component，方向 Tx|Rx 也在元数据行里），随后一行或
-# 多行报文描述（IP/IP6 src > dst: ...）。方向只认元数据行，报文行里没有方向；
-# 拿不到方向或报文无法解析的协议行一律计入解析失败，绝不静默丢弃。
+# PktNumber / 出现，方向 Tx|Rx 也在元数据行里），随后一行报文描述。
+# 报文体前缀是以太网头（`ethertype IPv4 (0x0800), length N: `），隧道流量则是
+# `ip: `；方向只在元数据行里，拿不到方向的报文计入解析失败，绝不静默丢弃。
+# 丢弃事件（带 DropReason / DropLocation）标注为 Drop：报文未离开本机，不可能是外联。
 function Get-HeaderDirection {
   param([string]$Line)
-  if ($Line -match '\bDirection\s*[:=]?\s*(?<d>Tx|Rx)\b') { return $matches['d'] }
+  if ($Line -match 'DropReason|DropLocation') { return 'Drop' }
+  if ($Line -match '(?:\bDirection|\u65B9\u5411)\s*[:=]?\s*(?<d>Tx|Rx)\b') { return $matches['d'] }
   if ($Line -match '\b(?<d>Tx|Rx)\b') { return $matches['d'] }
   return ''
 }
 
 function Test-HeaderLine {
   param([string]$Line)
-  if ($Line -match 'PktGroupId|PktNumber|Appearance') { return $true }
-  if ($Line -match '^\s*\S+\s+\d+\s+\d+\s+\d+\s+(Tx|Rx)\b') { return $true }
+  if ($Line -match 'PktGroupId' -and $Line -match 'PktNumber') { return $true }
   return $false
 }
 
+# 返回 Kind：EVENT（TCP/UDP 事件）、OTHER（非 TCP/UDP 或无端口对）、MALFORMED
+# （像报文行却解析不出地址对）。不是报文行时返回 $null。
 function Split-PacketLine {
   param([string]$Line)
-  $family = [regex]::Match($Line, '(?<![A-Za-z0-9])(?<fam>IP6|IP|IPv4|IPv6)\s+(?<rest>\S.*)$')
-  if (-not $family.Success) { return $null }
-  $rest = $family.Groups['rest'].Value.Trim()
-  $fam = $family.Groups['fam'].Value
-  if ($fam -eq 'IPv6') { $fam = 'IP6' }
 
-  $structured = [regex]::Match($rest, '^(?<proto>TCP|UDP)\s+(?<a>\S+)\s*>\s*(?<b>\S+)$')
-  if ($structured.Success) {
-    $srcText = $structured.Groups['a'].Value
-    $dstText = $structured.Groups['b'].Value
-    $proto = $structured.Groups['proto'].Value
+  $body = $Line.Trim()
+  if ($body -eq '') { return $null }
+
+  $payload = $null
+  if ($body -match '^ip:\s*(?<rest>\S.*)$') {
+    $payload = $matches['rest']
   } else {
-    $dumped = [regex]::Match($rest, '^(?<a>\S+)\s*>\s*(?<b>[^:\s]+):\s?(?<payload>.*)$')
-    if (-not $dumped.Success) { return $null }
-    $srcText = $dumped.Groups['a'].Value
-    $dstText = $dumped.Groups['b'].Value
-    $payload = $dumped.Groups['payload'].Value
-    if ($payload -match '\bUDP\b') {
-      $proto = 'UDP'
-    } elseif ($payload -match '\bTCP\b|Flags \[|seq \d') {
-      $proto = 'TCP'
-    } elseif ($payload -match '\bICMP|\bIGMP|\bARP|\bSTP|\bLLDP\b') {
-      $proto = 'OTHER'
-    } else {
-      return $null
+    # 以太网前缀可能嵌套 VLAN 头，贪婪前缀保证取最后一个 ethertype。
+    $ethertype = [regex]::Match($body,
+      '.*ethertype\s+(?<et>[A-Za-z0-9.]+)\s+\(0x(?<hx>[0-9A-Fa-f]+)\)(?:,\s*length\s+\d+)?:\s*(?<rest>.+)$')
+    if (-not $ethertype.Success) { return $null }
+    if ($ethertype.Groups['hx'].Value -notin @('0800', '86dd')) {
+      return [pscustomobject]@{ Kind = 'OTHER'; Protocol = 'OTHER'; Source = ''; SourcePort = 0
+        Dest = ''; DestHost = ''; DestPort = 0; Private = $false }
     }
+    $payload = $ethertype.Groups['rest'].Value
+  }
+
+  # 目的地址用非贪婪匹配：TCP 载荷里可能出现 ": "，贪婪会把载荷吞进目的地址。
+  $pair = [regex]::Match($payload, '^(?<a>\S+) > (?<b>\S+?): (?<rest>.*)$')
+  if (-not $pair.Success) {
+    # LSO/TSO 卸载帧在 NDIS 层没有填好 IP 头，etl2txt 只能打印 bad-len 0；
+    # 它们属于同一连接的其他报文（握手/ACK 从不卸载），单独计数不静默丢弃。
+    if ($payload -match '^bad-len\s+\d+') {
+      return [pscustomobject]@{ Kind = 'OFFLOAD'; Protocol = ''; Source = ''; SourcePort = 0
+        Dest = ''; DestHost = ''; DestPort = 0; Private = $false }
+    }
+    return [pscustomobject]@{ Kind = 'MALFORMED'; Protocol = ''; Source = ''; SourcePort = 0
+      Dest = ''; DestHost = ''; DestPort = 0; Private = $false }
+  }
+
+  $srcText = $pair.Groups['a'].Value
+  $dstText = $pair.Groups['b'].Value
+  $rest = $pair.Groups['rest'].Value
+
+  $proto = ''
+  if ($rest -match 'Flags \[|^seq \d') {
+    # seq 必须行首锚定：ICMP 回显行里也有 `seq N`，否则会被误判成 TCP 后解析失败。
+    $proto = 'TCP'
+  } elseif ($rest -match '\bUDP\b') {
+    $proto = 'UDP'
+  } elseif ($rest -match '^\d{1,5}[+*]?\s') {
+    # DNS 查询/响应行没有 UDP 字样，只有事务 ID 前缀（如 `6351+ A? ...`）。
+    $proto = 'UDP'
   }
 
   $src = Split-PacketEndpoint $srcText
   $dst = Split-PacketEndpoint $dstText
-  if ($null -eq $src -or $null -eq $dst) { return $null }
+
+  if ($proto -eq '') {
+    $destHost = ''
+    if ($null -ne $dst) { $destHost = $dst.Host }
+    if ($destHost -eq '') {
+      $probe = $null
+      if ([System.Net.IPAddress]::TryParse($dstText, [ref]$probe)) { $destHost = $dstText }
+    }
+    return [pscustomobject]@{ Kind = 'OTHER'; Protocol = 'OTHER'; Source = ''; SourcePort = 0
+      Dest = ''; DestHost = $destHost; DestPort = 0; Private = (Test-PrivateHost $destHost) }
+  }
+
+  if ($null -eq $src -or $null -eq $dst) {
+    return [pscustomobject]@{ Kind = 'MALFORMED'; Protocol = $proto; Source = ''; SourcePort = 0
+      Dest = ''; DestHost = ''; DestPort = 0; Private = $false }
+  }
 
   return [pscustomobject]@{
-    Family    = $fam
-    Protocol  = $proto
-    Source    = $src.Host + ':' + $src.Port
+    Kind       = 'EVENT'
+    Protocol   = $proto
+    Source     = $src.Host + ':' + $src.Port
     SourcePort = $src.Port
-    Dest      = $dst.Host + ':' + $dst.Port
-    DestHost  = $dst.Host
-    DestPort  = $dst.Port
-    Private   = (Test-PrivateHost $dst.Host)
+    Dest       = $dst.Host + ':' + $dst.Port
+    DestHost   = $dst.Host
+    DestPort   = $dst.Port
+    Private    = (Test-PrivateHost $dst.Host)
+  }
+}
+
+# pktmon 文本是 UTF-16LE（带 BOM）；用户可能提供 UTF-8 版本，按 BOM 自动识别。
+function Read-CaptureText {
+  param([string]$Path)
+  $encoding = [System.Text.Encoding]::UTF8
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $b0 = $stream.ReadByte()
+    $b1 = $stream.ReadByte()
+    if ($b0 -eq 0xFF -and $b1 -eq 0xFE) { $encoding = [System.Text.Encoding]::Unicode }
+    elseif ($b0 -eq 0xFE -and $b1 -eq 0xFF) { $encoding = [System.Text.Encoding]::BigEndianUnicode }
+  } finally {
+    $stream.Dispose()
+  }
+  $reader = [System.IO.StreamReader]::new($Path, $encoding, $true)
+  try {
+    while ($null -ne ($line = $reader.ReadLine())) { $line }
+  } finally {
+    $reader.Dispose()
   }
 }
 
@@ -224,63 +285,74 @@ function Get-EgressEvents {
   param([string]$TextPath)
 
   $events = New-Object System.Collections.Generic.List[object]
+  $otherPublic = New-Object System.Collections.Generic.List[string]
   $seen = @{}
   $unparsed = 0
   $packetLines = 0
   $otherProtocol = 0
+  $offloaded = 0
+  $dropped = 0
   $headerDirection = ''
   $headerKey = ''
   $lineIndex = 0
 
-  foreach ($line in [System.IO.File]::ReadLines($TextPath)) {
+  foreach ($line in (Read-CaptureText $TextPath)) {
     $lineIndex++
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
-
-    $isPacketStart = $line -match '(?<![A-Za-z0-9])(IP6|IP|IPv4|IPv6)\s+\S'
-    if ($isPacketStart) {
-      $packetLines++
-      $parsed = Split-PacketLine $line
-      if ($null -eq $parsed) { $unparsed++; continue }
-      if ($parsed.Protocol -eq 'OTHER') { $otherProtocol++; continue }
-      if ($headerDirection -eq '') { $unparsed++; continue }
-
-      $dedupeKey = $headerKey + '|' + $headerDirection + '|' + $parsed.Protocol + '|' + $parsed.Source + '|' + $parsed.Dest
-      if ($headerKey -ne '' -and $seen.ContainsKey($dedupeKey)) { continue }
-      if ($headerKey -ne '') { $seen[$dedupeKey] = $true }
-
-      $events.Add([pscustomobject]@{
-        Protocol   = $parsed.Protocol
-        Direction  = $headerDirection
-        Source     = $parsed.Source
-        SourcePort = $parsed.SourcePort
-        Dest       = $parsed.Dest
-        DestHost   = $parsed.DestHost
-        DestPort   = $parsed.DestPort
-        Private    = $parsed.Private
-        Process    = ''
-      })
-      continue
-    }
 
     if (Test-HeaderLine $line) {
       $headerDirection = Get-HeaderDirection $line
       $groupMatch = [regex]::Match($line, 'PktGroupId\s*[:=]?\s*(?<g>\d+)')
       $numberMatch = [regex]::Match($line, 'PktNumber\s*[:=]?\s*(?<n>\d+)')
-      $appearanceMatch = [regex]::Match($line, 'Appearance\s*[:=]?\s*(?<a>\d+)')
-      $headerKey = (@($groupMatch.Groups['g'].Value, $numberMatch.Groups['n'].Value,
-        $appearanceMatch.Groups['a'].Value) -join ':')
+      $headerKey = (@($groupMatch.Groups['g'].Value, $numberMatch.Groups['n'].Value) -join ':')
       continue
     }
 
-    # 命中协议关键字却不属于报文行/元数据行：格式不认识，按解析失败处理。
-    if ($line -match '\b(TCP|UDP)\b') { $unparsed++ }
+    $parsed = Split-PacketLine $line
+    if ($null -eq $parsed) { continue }
+    $packetLines++
+
+    if ($headerDirection -eq 'Drop') { $dropped++; continue }
+    if ($parsed.Kind -eq 'MALFORMED') { $unparsed++; continue }
+    if ($parsed.Kind -eq 'OFFLOAD') {
+      if ($headerDirection -eq 'Tx') { $offloaded++ }
+      continue
+    }
+    if ($parsed.Kind -eq 'OTHER') {
+      $otherProtocol++
+      if ($headerDirection -eq 'Tx' -and $parsed.DestHost -ne '' -and
+        -not (Test-PrivateHost $parsed.DestHost) -and -not $otherPublic.Contains($parsed.DestHost)) {
+        $otherPublic.Add($parsed.DestHost)
+      }
+      continue
+    }
+    if ($headerDirection -eq '') { $unparsed++; continue }
+
+    $dedupeKey = $headerKey + '|' + $headerDirection + '|' + $parsed.Protocol + '|' + $parsed.Source + '|' + $parsed.Dest
+    if ($headerKey -ne '' -and $seen.ContainsKey($dedupeKey)) { continue }
+    if ($headerKey -ne '') { $seen[$dedupeKey] = $true }
+
+    $events.Add([pscustomobject]@{
+      Protocol   = $parsed.Protocol
+      Direction  = $headerDirection
+      Source     = $parsed.Source
+      SourcePort = $parsed.SourcePort
+      Dest       = $parsed.Dest
+      DestHost   = $parsed.DestHost
+      DestPort   = $parsed.DestPort
+      Private    = $parsed.Private
+      Process    = ''
+    })
   }
 
   return [pscustomobject]@{
     Events            = $events
+    OtherPublic       = $otherPublic
     Unparsed          = $unparsed
     PacketLines       = $packetLines
     OtherProtocol     = $otherProtocol
+    OffloadedTx       = $offloaded
+    DroppedLines      = $dropped
     LineCount         = $lineIndex
   }
 }
@@ -486,6 +558,28 @@ function Test-SyncProof {
     return $result
   }
 
+  # 证明只在声明时被抄写没有意义：分析时按两端文件重新计算哈希与大小。
+  if (-not (Test-Path -LiteralPath $result.SourcePath -PathType Leaf)) {
+    $result.Reason = 'sync_proof_source_not_present'
+    return $result
+  }
+  if (-not (Test-Path -LiteralPath $result.TargetPath -PathType Leaf)) {
+    $result.Reason = 'sync_proof_target_not_present'
+    return $result
+  }
+  $sourceInfo = Get-Item -LiteralPath $result.SourcePath
+  $targetInfo = Get-Item -LiteralPath $result.TargetPath
+  if ($sourceInfo.Length -ne $size -or $targetInfo.Length -ne $size) {
+    $result.Reason = 'sync_proof_size_mismatch'
+    return $result
+  }
+  $sourceActual = (Get-FileHash -LiteralPath $result.SourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+  $targetActual = (Get-FileHash -LiteralPath $result.TargetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($sourceActual -ne $result.SourceHash -or $targetActual -ne $result.TargetHash) {
+    $result.Reason = 'sync_proof_rehash_mismatch'
+    return $result
+  }
+
   $startedUtc = ConvertTo-ComparableTime $proof.started_at
   $completedUtc = ConvertTo-ComparableTime $proof.completed_at
   if ($null -eq $startedUtc -or $null -eq $completedUtc) {
@@ -511,15 +605,32 @@ function Test-SyncProof {
   return $result
 }
 
+function Get-LocalAddressSet {
+  $set = New-Object 'System.Collections.Generic.HashSet[string]'
+  foreach ($addr in @(Get-NetIPAddress -ErrorAction SilentlyContinue)) {
+    if (-not [string]::IsNullOrWhiteSpace($addr.IPAddress)) { [void]$set.Add([string]$addr.IPAddress) }
+  }
+  return $set
+}
+
+# 双向不变式：同一 (协议, 四元组) 必须同时以 Tx 与 Rx 出现，且 Rx 的目的地址
+# 是本机地址、端口与 Tx 互换。方向解析反了或目的地址错位时此式不成立。
 function Test-FormatProbe {
-  param([object]$Analysis, [int]$Port)
-  if ($Port -le 0) { return $false }
+  param([object]$Analysis, $LocalAddresses)
+  $tx = @{}
   foreach ($evt in $Analysis.Events) {
     if ($evt.Direction -ne 'Tx') { continue }
-    if ($evt.DestPort -ne $Port) { continue }
-    if ($evt.DestHost -eq '127.0.0.1' -or $evt.DestHost -eq '::1') { return $true }
+    $tx[$evt.Protocol + '|' + $evt.Source + '>' + $evt.Dest] = $true
   }
-  return $false
+  foreach ($evt in $Analysis.Events) {
+    if ($evt.Direction -ne 'Rx') { continue }
+    if (-not $LocalAddresses.Contains($evt.DestHost)) { continue }
+    $mirror = $evt.Protocol + '|' + $evt.Dest + '>' + $evt.Source
+    if ($tx.ContainsKey($mirror)) {
+      return [pscustomobject]@{ Hit = $true; Detail = $mirror }
+    }
+  }
+  return [pscustomobject]@{ Hit = $false; Detail = 'no_bidirectional_tuple' }
 }
 
 function Write-Evidence {
@@ -554,6 +665,10 @@ function Write-Evidence {
       $publicDests.Add($first.Dest)
     }
   }
+  # 非 TCP/UDP 报文没有端口可言，但仍可能发往公网；只要目的主机可解析就计入。
+  foreach ($host_ in $Analysis.OtherPublic) {
+    if (-not $publicDests.Contains($host_)) { $publicDests.Add($host_) }
+  }
 
   [System.IO.File]::WriteAllLines((Join-Path $OutDir 'egress-destinations.csv'), $summary, [System.Text.Encoding]::UTF8)
 
@@ -582,7 +697,6 @@ function Write-Evidence {
   if ($Analysis.Unparsed -gt 0) { $reasons.Add('parse_failures') }
   if ($outbound.Count -eq 0) { $reasons.Add('no_outbound_events') }
   if ($unattributable.Count -gt 0) { $reasons.Add('unattributable_outbound_traffic') }
-  if ($syncIntranet.Count -eq 0) { $reasons.Add('no_identifiable_intranet_sync_traffic') }
   if ($null -eq $SyncProof -or -not $SyncProof.Ok) { $reasons.Add('no_sync_transfer_evidence') }
   if ($null -ne $ProbeResult -and -not $ProbeResult.Hit) { $reasons.Add('format_probe_failed') }
 
@@ -607,6 +721,8 @@ function Write-Evidence {
     ('events_total=' + $Analysis.Events.Count),
     ('packet_lines=' + $Analysis.PacketLines),
     ('other_protocol_lines=' + $Analysis.OtherProtocol),
+    ('offloaded_tx_lines=' + $Analysis.OffloadedTx),
+    ('dropped_lines=' + $Analysis.DroppedLines),
     ('outbound_events=' + $outbound.Count),
     ('inbound_events=' + $inbound.Count),
     ('unparsed_lines=' + $Analysis.Unparsed),
@@ -617,8 +733,8 @@ function Write-Evidence {
   )
 
   if ($null -ne $ProbeResult) {
-    $verdictLines += ('format_probe_port=' + $ProbeResult.Port)
     $verdictLines += ('format_probe_hit=' + $ProbeResult.Hit)
+    $verdictLines += ('format_probe_detail=' + $ProbeResult.Detail)
   }
 
   if ($null -ne $SyncProof) {
@@ -650,31 +766,6 @@ function Get-VerdictExitCode {
   return 0
 }
 
-function Invoke-LoopbackProbe {
-  param([int]$Port)
-  if ($Port -le 0) {
-    $Port = Get-Random -Minimum 41000 -Maximum 60000
-  }
-  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
-  $listener.Start()
-  $client = [System.Net.Sockets.TcpClient]::new()
-  $server = $null
-  try {
-    $client.Connect('127.0.0.1', $Port)
-    $server = $listener.AcceptTcpClient()
-    $probeBytes = [byte[]](0x44, 0x53)
-    $stream = $client.GetStream()
-    $stream.Write($probeBytes, 0, $probeBytes.Length)
-    $stream.Flush()
-    Start-Sleep -Milliseconds 1500
-  } finally {
-    if ($null -ne $server) { $server.Close() }
-    $client.Close()
-    $listener.Stop()
-  }
-  return $Port
-}
-
 if ($AnalyzeOnly) {
   if ([string]::IsNullOrWhiteSpace($InputText) -or -not (Test-Path -LiteralPath $InputText)) {
     Write-Error 'AnalyzeOnly requires -InputText pointing at an existing pktmon text file.'
@@ -684,11 +775,6 @@ if ($AnalyzeOnly) {
     Write-Error 'AnalyzeOnly requires -OutputDir.'
     exit 1
   }
-  if ($FormatProbe -and $ProbePort -le 0) {
-    Write-Error 'AnalyzeOnly with -FormatProbe requires -ProbePort.'
-    exit 1
-  }
-
   New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
   $analysis = Get-EgressEvents -TextPath $InputText
   Add-Attribution -Analysis $analysis -Samples (Read-AttributionMap -Path $AttributionCsv)
@@ -699,7 +785,7 @@ if ($AnalyzeOnly) {
 
   $probeResult = $null
   if ($FormatProbe) {
-    $probeResult = [pscustomobject]@{ Port = $ProbePort; Hit = (Test-FormatProbe -Analysis $analysis -Port $ProbePort) }
+    $probeResult = Test-FormatProbe -Analysis $analysis -LocalAddresses (Get-LocalAddressSet)
   }
 
   $windowInfo = $null
@@ -738,36 +824,30 @@ $textPath = Join-Path $OutputDir 'egress-capture.txt'
 & pktmon.exe filter remove | Out-Null
 
 $syncthingAtStart = @(Get-Process -Name 'syncthing' -ErrorAction SilentlyContinue).Count
-& pktmon.exe start --capture --comp $CaptureComponents --pkt-size 128 --file $etlPath | Out-Null
+& pktmon.exe start --capture --type flow --comp $CaptureComponents --pkt-size 128 --file $etlPath | Out-Null
 if ($LASTEXITCODE -ne 0) {
   Write-Error 'pktmon start failed; capture window not established.'
   exit 1
 }
 
-$windowStart = Get-Date
+$captureStart = Get-Date
 Write-Host ("Capturing TCP/UDP events for {0} seconds; components: {1}; syncthing processes: {2}" -f
   $DurationSeconds, $CaptureComponents, $syncthingAtStart)
 
-$probePort = $ProbePort
-if ($FormatProbe) {
-  $probePort = Invoke-LoopbackProbe -Port $ProbePort
-  Write-Host ("Loopback format probe issued on 127.0.0.1:{0}" -f $probePort)
-}
-
 # 抓包窗口内持续采样本地端口归属；同步连接是长连接，采样周期即可覆盖。
 $attribution = @{}
-$captureDeadline = $windowStart.AddSeconds($DurationSeconds)
+$captureDeadline = $captureStart.AddSeconds($DurationSeconds)
 while ((Get-Date) -lt $captureDeadline) {
   Add-SocketSnapshot -Samples $attribution
-  Start-Sleep -Seconds 5
+  Start-Sleep -Seconds 1
 }
 
 & pktmon.exe stop | Out-Null
-$windowEnd = Get-Date
+$captureEnd = Get-Date
 $syncthingAtEnd = @(Get-Process -Name 'syncthing' -ErrorAction SilentlyContinue).Count
 
-& pktmon.exe etl2txt $etlPath | Out-File -FilePath $textPath -Encoding utf8
-if ($LASTEXITCODE -ne 0) {
+& pktmon.exe etl2txt $etlPath --out $textPath | Out-Null
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $textPath) -or (Get-Item -LiteralPath $textPath).Length -eq 0) {
   Write-Error 'pktmon etl2txt failed; raw ETL retained but no text evidence.'
   exit 1
 }
@@ -778,16 +858,16 @@ $analysis = Get-EgressEvents -TextPath $textPath
 Add-Attribution -Analysis $analysis -Samples $attribution
 
 $syncProof = Test-SyncProof -Path $SyncEvidence `
-  -WindowStartUtc $windowStart.ToUniversalTime() -WindowEndUtc $windowEnd.ToUniversalTime()
+  -WindowStartUtc $captureStart.ToUniversalTime() -WindowEndUtc $captureEnd.ToUniversalTime()
 
 $probeResult = $null
 if ($FormatProbe) {
-  $probeResult = [pscustomobject]@{ Port = $probePort; Hit = (Test-FormatProbe -Analysis $analysis -Port $probePort) }
+  $probeResult = Test-FormatProbe -Analysis $analysis -LocalAddresses (Get-LocalAddressSet)
 }
 
 $windowInfo = [pscustomobject]@{
-  Start = $windowStart.ToString('o')
-  End = $windowEnd.ToString('o')
+  Start = $captureStart.ToString('o')
+  End = $captureEnd.ToString('o')
   Components = $CaptureComponents
 }
 
