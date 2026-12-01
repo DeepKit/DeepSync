@@ -16,16 +16,25 @@ Air-Gapped 模式下，Syncthing 不得访问任何公网：全局公告、公�
 
 | 选项 | 强制值 | 含义 |
 |---|---|---|
-| `globalAnnounceEnabled` | `false` | 关闭公网全局发现 |
+| `globalAnnounceEnabled` | 未填私有发现服务器时 `false`；填写合法私网发现服务器时 `true` | 只向显式配置的私网发现服务器公告，无公共 fallback |
 | `relaysEnabled` | 未填私有中继时 `false`；显式填写私有中继时 `true` | Syncthing 的 relay listener/dialer 总开关；关闭时 `relay://` 也无法工作 |
 | `natEnabled` | `false` | 关闭 NAT 穿透/PMP |
 | `urAccepted` | `-1` | 拒绝遥测上报 |
 | `autoUpgradeIntervalH` | `0` | 关闭自动升级回拨 |
-| `localAnnounceEnabled` | `true` | 保留局域网本地发现（可按需关闭） |
+| `localAnnounceEnabled` | `false` | 关闭局域网 UDP 广播；设备连接依赖私网发现服务器或显式私网设备地址（见 §1.1） |
 
 同时，客户端硬拦截所有发往 deepkit.top、Sentry 与在线校时的出站 HTTP（口径见 `docs/WO-20261128-DeepSync-V2-GA-MASTER.md` §M2.1）。
 
 > 发现/中继只允许指向内网地址；任何公网地址均视为配置错误，不得放行。
+
+### 1.1 关闭局域网广播后如何连接
+
+`localAnnounceEnabled=false` 意味着客户端不再通过 UDP 广播自动发现同网段设备，只剩两条可用路径：
+
+1. **私有发现服务器（推荐）**：在每台客户端填写同一个 `Network.DiscoveryServer`，由该服务完成设备地址解析；设备地址保持 `dynamic` 即可。
+2. **显式私网设备地址（无私有发现时）**：在设备管理窗体「Add Device」的 Addresses 字段（`src/forms/uDeviceManagerForm.pas` 的 `EditAddresses`）为每个对端手工填写 `tcp://<私网IP>:22000` 或 `quic://<私网IP>:22000`。无任何公告时 `dynamic` 不会解析到对端，不能单独依赖。
+
+运行期添加设备与配置清洗共用同一地址策略（`TSyncthingAPI.IsAllowedDeviceAddress`）：只保留 `dynamic` 与私网 `tcp`/`quic` 字面量，公网地址、主机名与设备级 `relay://` 锚点都不会写入运行中配置。
 
 ## 2. 部署私有发现/中继服务（stdiscosrv / strelaysrv）
 
@@ -72,7 +81,7 @@ strelaysrv -listen=":22067" -status-srv=":22070" -pools="" -global-rate=0
 | Air-Gapped 模式 | `Network.AirGappedMode` | 触发 `EnsureAirGappedOptions` | `true` = 强制写入 §1 六项选项，仅放行上面两个显式地址 |
 
 - 三个键均为 `DeepSyncConfig.db`（DB1）中的 `Network.*` 键，读写见 `src/core/uAppConfig.pas`（`TAirGapConfig`）与 `src/core/uDatabaseConfig.pas`；实际写入 `<options>` 见 `src/core/uSyncthingAPI.pas` 的 `EnsureAirGappedOptions`。
-- `globalAnnounceEnabled=false`、`localAnnounceEnabled=true` 始终强制；`relaysEnabled` 按上表条件设置。发现/中继只允许指向内网地址，任何公网地址均视为配置错误。
+- `localAnnounceEnabled=false` 始终强制；`globalAnnounceEnabled` 与 `relaysEnabled` 按上表条件设置。发现/中继只允许指向内网地址，任何公网地址均视为配置错误。
 - `<RELAY_DEVICE_ID>` 是 strelaysrv 服务证书对应的 56 位 Syncthing Device ID（可带分组连字符），不是客户端 Device ID，也不是 TCP 同步端口。错误或缺失 `id` 时配置 fail-closed。
 - 为杜绝校验阶段自身触发 DNS 外联，端点只接受 RFC1918、`127.0.0.1`/`::1` 回环、链路本地、IPv6 ULA 与 IPv4-mapped IPv6 的私网/回环字面量，以及 `localhost`；任意主机名/FQDN、公网 IP、畸形 IP 与带 zone ID 的 IPv6 均拒绝。设置窗体保存前与 Syncthing 启动写盘前双重 fail-closed。
 - 私有发现 URL 仅允许 `http`/`https` 的 scheme、私网 host 与端口；路径只能是空或 `/`，query 与 fragment 必须为空。私有中继沿用独立的 `relay://host:port/?id=<56 位 Device ID>` 契约。
@@ -108,8 +117,8 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-agent-service.ps1 -Fo
 | 1 | Agent 服务开机自启、状态 RUNNING | `Get-Service DeepSyncAgent` 为 Running、启动类型 Automatic |
 | 2 | 六项 Syncthing 选项强制值生效 | 检查 Syncthing 运行时 `<options>`，与 §1 表格一致 |
 | 3 | 发现/中继仅指向内网地址 | `Network.DiscoveryServer`（→ `globalAnnounceServer`）与 `Network.RelayServer`（→ `listenAddress`）无公网地址 |
-| 4 | **3 分钟窗口内零外联** | 抓包/连接监控：发往非回环、非 RFC1918（私网）地址的 TCP/UDP 出站连接数 = **0** |
-| 5 | 证据留痕 | 原始输出存档至 `.tmp/wo-v2-ga/m2/airgap_verify.log` |
+| 4 | **3 分钟窗口内零外联** | 用 `.tmp` 之外的证据目录运行 `scripts/airgap-egress-monitor.ps1`：仅统计出向（`Tx`）事件，公网目的地址数 = **0**，且窗口内存在可归属到同步进程的内网同步流量 |
+| 5 | 证据充分性 | 脚本判定必须为 `NO_PUBLIC_EGRESS`；空抓包、解析失败、存在无法归属的出向流量或无可识别的内网同步流量均为 `INSUFFICIENT_EVIDENCE`，不得当作零外联证据 |
 | 6 | 卸载干净 | 卸载后 `Get-Service DeepSyncAgent` 返回不存在、无残留进程 |
 
-> §5 第 4/5 项为硬门禁：外联计数非 0 或证据缺失，均不得宣告本项完工。
+> §5 第 4/5 项为硬门禁：公网外联非 0、或脚本判定为 `INSUFFICIENT_EVIDENCE`，均不得宣告本项完工。判定口径与退出码见脚本头部注释，此处不复述。

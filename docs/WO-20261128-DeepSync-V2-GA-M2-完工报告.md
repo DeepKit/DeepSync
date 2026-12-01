@@ -4,7 +4,8 @@
 |---|---|
 | 工单 | `WO-20261128-DeepSync-V2-GA-MASTER` · Milestone 2 |
 | 执行日期 | 2026-11-28 至 2026-12-01（Asia/Shanghai） |
-| 状态 | 待主控复审（未 CLOSE；首轮四项安全契约与复审四项阻断均已独立提交，终态 GUI/Air-Gap/服务生命周期复跑按用户操作约束待批） |
+| 状态 | 待主控复审（未 CLOSE；首轮四项安全契约、第二轮四项阻断与第三轮三项阻断均已独立提交，终态 GUI/Air-Gap/服务生命周期复跑按用户操作约束待批） |
+| 终态索引 | 见 §7（代码提交与文档 HEAD 分开列出；第五节哈希为第二轮历史快照） |
 | 证据目录 | `.tmp/wo-v2-ga/m2/` |
 
 ## 0. Gate 0 三行准入（新建文件）
@@ -144,7 +145,7 @@
 | 许可导入回滚 | 红测失败（旧证书被覆盖）`license_rollback_red_tests.log`；Fast 386/0/0 + AgentIPC 9/0/0 `license_rollback_tests_final.log`；Release 构建通过 `license_rollback_build.log` |
 | 服务宿主 | 定向 `TestWindowsServiceHost` 2/2；Fast 391/0/0 + AgentIPC 9/0/0 `gate-blocker3.log`；Release 构建通过 `build-release-blocker3.log` |
 
-第二轮终态 `HEAD` = `e65cdc9`，二进制 SHA-256：
+第二轮收尾时 `HEAD` = `e65cdc9`（历史快照，非当前终态；当前终态见 §7），二进制 SHA-256：
 
 - `bin/DeepSync.exe`：`f4af1a9c607cdabdf940936cc45e7bb3287d2f0a0ed6f1e92e62927db42f46ad`
 - `bin/DeepSync.Agent.exe`：`94169c716b4f12d2798a90c86e43158828bfa8cdf2586c57671b30ca0b645017`
@@ -154,5 +155,39 @@
 - 本报告状态为“待主控复审”，不是 CLOSE；M2 审核通过前不启动 M3。
 - 首轮返工覆盖主控指定的四项安全契约：地址解析、endpoint 规范、原子配置写入、许可绑定；设置保存顺序与冲突文件重放另立 WP。
 - 第二轮覆盖复审四项阻断：私网发现启用契约、Air-Gap 设备地址清洗与审计脚本、Windows 服务宿主、许可导入回滚。
+- 第三轮覆盖复审三项阻断：SCM 分发表空服务名、运行期 `AddDevice` 地址策略统一、抓包脚本证据充分性与出向口径；部署手册已与交付行为对齐。
 - 仍未完成的终态门禁只有三项，均需用户批准后实测：最终二进制 180 秒 Air-Gap 事件级抓包、历史入口 UI smoke、服务安装/启动/停止/卸载。
 - 主控复审重点：私网发现启用与关闭两侧契约、Air-Gap 设备地址清洗后的配置合法性、服务宿主状态机与停止事件语义、许可导入失败路径的证书与权限保持。
+
+## 7. 复审阻断项返工（第三轮）
+
+三项复审阻断各自独立提交，均未 amend 既有提交：
+
+| 阻断项 | 提交 | 处置要点 |
+|---|---|---|
+| SCM 分发表 `lpServiceName` 为 NULL | `d42deed` | 自进程服务改用非 NULL 空串表项（注册名仍经 argv[0] 传入）；分发表构造提为 `BuildServiceDispatchTable` 并补空串/终止项回归 |
+| 运行期 `AddDevice` 绕过 Air-Gap 地址策略 | `57fe1eb` | 抽出 `IsAllowedDeviceAddress` / `SanitizeDeviceAddressList` 作为唯一策略，配置清洗与运行期写入共用；Air-Gap 开启时 `AddDevice` 过滤后写入且不改调用方入参 |
+| 抓包脚本空抓包/解析失败也判零外联 | `c0156e8` | 按 Tx/Rx 分开统计；空抓包、解析失败、无法归属的出向流量、无可识别内网同步流量均判 `INSUFFICIENT_EVIDENCE`（退出码 3），仅充分证据且零公网出向才 `NO_PUBLIC_EGRESS` |
+
+门禁（逐项原始日志，证据目录 `.tmp/wo-v2-ga/m2/`）：
+
+| 阻断项 | 门禁证据 |
+|---|---|
+| SCM 分发表 | 定向 `TestWindowsServiceHost.DispatchTable_UsesEmptyNonNullServiceName` 1/1 `round3-targeted-scm.log`；全量门禁 Fast 398 found / 394 passed / 4 ignored / 0 failed、AgentIPC 9/9 `gate-fast-run-2026-12-01.log` |
+| 运行期地址策略 | 定向 `Test_AllowedDeviceAddressPolicy_KeepsDynamicAndPrivateOnly` 1/1 `round3-targeted-airgap-policy.log`；定向 `Test_AddDevice_RuntimeAddresses_FollowAirGapAddressPolicy` 1/1 `round3-targeted-adddevice.log`；双客户端私网发现实证 1/1 `round3-targeted-private-discovery.log` |
+| 抓包脚本 | 五类夹具判定路径 A `PUBLIC_EGRESS_FOUND` / B `NO_PUBLIC_EGRESS` / C `INSUFFICIENT_EVIDENCE` / D `INSUFFICIENT_EVIDENCE` / E `INSUFFICIENT_EVIDENCE`，verdict 原文见 `egress-selftest/*/egress-verdict.txt`；脚本语法检查 `PARSE_OK` |
+| Release 构建 | `BUILD ALL SUCCESSFUL`（GUI + Agent）`build-release-round3.log`；产物哈希 `round3_artifact_hashes.log` |
+
+第三轮终态索引（唯一）：
+
+| 项 | 值 |
+|---|---|
+| 代码提交（按序） | `d42deed`、`57fe1eb`、`c0156e8`（终态代码提交 = `c0156e8`） |
+| 文档 `HEAD` | 本报告与部署手册所在提交（`git log -1 --format=%H -- docs/`） |
+| `bin/DeepSync.exe` | `2a57f1a0be43f1fc60cf4e011a9795e7f3bc7d195d7c1bd727ecd2cdc4113cb8` |
+| `bin/DeepSync.Agent.exe` | `ff772bf41204cfc1b6adc60a9fe0c10bf70291f118ebc23c4a9f86737dc0cf5c` |
+| 产物构建时间 | 2026-12-01 10:28–10:29（Asia/Shanghai） |
+
+## 8. 部署手册对齐（第三轮）
+
+`docs/Intranet-Relay-Deployment.md` 按交付行为更新：`globalAnnounceEnabled` 改为按私有发现是否合法配置的条件值，`localAnnounceEnabled` 明确始终 `false`；新增 §1.1 说明关闭局域网广播后的两条连接路径（私网发现服务器 / 显式私网设备地址）与运行期写入和配置清洗共用同一地址策略；§5 第 4/5 项改为出向口径与 `NO_PUBLIC_EGRESS` 判定要求。
