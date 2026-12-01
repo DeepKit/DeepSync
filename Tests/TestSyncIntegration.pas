@@ -186,6 +186,10 @@ type
     [Test]
     procedure Test_AirGappedOptions_PublicEndpointLeavesConfigUnchanged;
     [Test]
+    procedure Test_AirGappedOptions_SanitizesExistingDeviceAddresses;
+    [Test]
+    procedure Test_AirGappedOptions_ColdStartKeepsOnlyDynamicDeviceAddress;
+    [Test]
     procedure Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
     [Test]
     procedure Test_PrivateHostPolicy_UsesParsedAddressRanges;
@@ -1602,6 +1606,77 @@ begin
       'A public endpoint must fail closed before configuration is rewritten');
     Assert.AreEqual(OriginalXml, TFile.ReadAllText(FileName),
       'Rejected Air-Gapped configuration must remain byte-for-byte stable');
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_SanitizesExistingDeviceAddresses;
+const
+  ExistingXml =
+    '<configuration>' +
+    '<device id="AAAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA">' +
+    '<address>tcp://93.184.216.34:22000</address>' +
+    '<address>quic://192.168.1.20:22000</address>' +
+    '<address>dynamic</address>' +
+    '<address>relay://10.0.0.7:22067</address>' +
+    '</device>' +
+    '<device id="BBBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB">' +
+    '<address>tcp://203.0.113.9:22000</address>' +
+    '</device>' +
+    '</configuration>';
+var
+  Api: TSyncthingAPI;
+  Xml: string;
+begin
+  SetConfig('Network.DiscoveryServer', '');
+  SetConfig('Network.RelayServer', '');
+  WriteConfig(ExistingXml);
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsTrue(Api.EnsureAirGappedOptions,
+      'Air-Gapped options must be applied to an existing configuration');
+    Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
+    Assert.IsFalse(Xml.Contains('93.184.216.34'),
+      'A public device address must not survive Air-Gapped policy' + sLineBreak + Xml);
+    Assert.IsFalse(Xml.Contains('203.0.113.9'),
+      'A public device address must not survive Air-Gapped policy' + sLineBreak + Xml);
+    Assert.IsFalse(Xml.Contains('relay://10.0.0.7'),
+      'A device-level relay anchor would bypass relaysEnabled and must be removed' +
+      sLineBreak + Xml);
+    Assert.IsTrue(Xml.Contains('<address>quic://192.168.1.20:22000</address>'),
+      'A private literal device address must survive Air-Gapped policy' + sLineBreak + Xml);
+    Assert.AreEqual<Integer>(2, Length(Xml.Split(['<address>dynamic</address>'])) - 1,
+      'Each device must keep one dynamic address after sanitization' + sLineBreak + Xml);
+  finally
+    Api.Free;
+  end;
+end;
+
+procedure TTestAirGap.Test_AirGappedOptions_ColdStartKeepsOnlyDynamicDeviceAddress;
+const
+  ColdXml =
+    '<configuration>' +
+    '<device id="LOCAL-DEVICE"><address>dynamic</address></device>' +
+    '</configuration>';
+var
+  Api: TSyncthingAPI;
+  Xml: string;
+begin
+  SetConfig('Network.DiscoveryServer', '');
+  SetConfig('Network.RelayServer', '');
+  WriteConfig(ColdXml);
+  Api := TSyncthingAPI.Create;
+  try
+    Api.ConfigPath := FTempDir;
+    Assert.IsTrue(Api.EnsureAirGappedOptions,
+      'Air-Gapped options must apply to a cold-start configuration');
+    Xml := TFile.ReadAllText(TPath.Combine(FTempDir, 'config.xml'));
+    Assert.IsTrue(Xml.Contains('<address>dynamic</address>'),
+      'A cold-start device must keep its dynamic address' + sLineBreak + Xml);
+    Assert.AreEqual<Integer>(1, Length(Xml.Split(['<address>dynamic</address>'])) - 1,
+      'Address sanitization must not duplicate dynamic addresses' + sLineBreak + Xml);
   finally
     Api.Free;
   end;

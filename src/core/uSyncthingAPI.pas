@@ -73,6 +73,7 @@ type
     procedure LoadDevicesFromConfigXml(const ADoc: IXMLDocument);
     function FindFolderNode(const ARoot: IXMLNode; const AFolderID: string): IXMLNode;
     procedure ClearChildNodesByName(const ANode: IXMLNode; const AChildName: string);
+    class procedure SanitizeDeviceAddressNodes(const ARoot: IXMLNode);
     procedure ApplyFolderToNode(const AFolderNode: IXMLNode; const AFolder: TSTFolder);
     function AddFolderViaConfigXml(const AFolder: TSTFolder): Boolean;
     function RemoveFolderViaConfigXml(const AFolderID: string): Boolean;
@@ -1136,7 +1137,52 @@ begin
   if RelayAddress <> '' then
     Options.AddChild('listenAddress').Text := RelayAddress;
 
+  SanitizeDeviceAddressNodes(Root);
+
   Result := SaveConfigXml(Doc);
+end;
+
+class procedure TSyncthingAPI.SanitizeDeviceAddressNodes(const ARoot: IXMLNode);
+var
+  I, J: Integer;
+  DeviceNode, AddrNode: IXMLNode;
+  AddressText: string;
+  KeptCount: Integer;
+begin
+  if not Assigned(ARoot) then
+    Exit;
+
+  for I := 0 to ARoot.ChildNodes.Count - 1 do
+  begin
+    DeviceNode := ARoot.ChildNodes[I];
+    if not SameText(DeviceNode.NodeName, 'device') then
+      Continue;
+
+    KeptCount := 0;
+    for J := DeviceNode.ChildNodes.Count - 1 downto 0 do
+    begin
+      AddrNode := DeviceNode.ChildNodes[J];
+      if not SameText(AddrNode.NodeName, 'address') then
+        Continue;
+
+      AddressText := Trim(AddrNode.Text);
+      // 设备级 relay 锚点会绕过 relaysEnabled 开关，Air-Gap 只保留动态发现和私网字面量直连。
+      if SameText(AddressText, 'dynamic') then
+      begin
+        Inc(KeptCount);
+        AddrNode.Text := 'dynamic';
+      end
+      else if (AddressText <> '') and
+              IsPrivateEndpoint(AddressText,
+                ['tcp', 'tcp4', 'tcp6', 'quic', 'quic4', 'quic6']) then
+        Inc(KeptCount)
+      else
+        DeviceNode.ChildNodes.Delete(J);
+    end;
+
+    if KeptCount = 0 then
+      DeviceNode.AddChild('address').Text := 'dynamic';
+  end;
 end;
 
 procedure TSyncthingAPI.LoadFoldersFromConfigXml(const ADoc: IXMLDocument);
