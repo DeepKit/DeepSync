@@ -192,6 +192,8 @@ type
     [Test]
     procedure Test_PrivateEndpointPolicy_AllowsLanAndRejectsPublic;
     [Test]
+    procedure Test_AllowedDeviceAddressPolicy_KeepsDynamicAndPrivateOnly;
+    [Test]
     procedure Test_PrivateHostPolicy_UsesParsedAddressRanges;
     [Test]
     procedure Test_PrivateHostPolicy_RejectsNonIpv6Brackets;
@@ -1717,6 +1719,34 @@ begin
   Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress('https://10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
   Assert.IsFalse(TSyncthingAPI.IsPrivateRelayAddress(
     'relay://user:pass@10.0.0.2:22067/?id=' + StringOfChar('A', 56)));
+end;
+
+procedure TTestAirGap.Test_AllowedDeviceAddressPolicy_KeepsDynamicAndPrivateOnly;
+var
+  Sanitized: TArray<string>;
+begin
+  Assert.IsTrue(TSyncthingAPI.IsAllowedDeviceAddress('dynamic'));
+  Assert.IsTrue(TSyncthingAPI.IsAllowedDeviceAddress('tcp://10.0.0.5:22000'));
+  Assert.IsTrue(TSyncthingAPI.IsAllowedDeviceAddress('quic://[fd00::5]:22000'));
+  Assert.IsFalse(TSyncthingAPI.IsAllowedDeviceAddress('tcp://8.8.8.8:22000'));
+  Assert.IsFalse(TSyncthingAPI.IsAllowedDeviceAddress('tcp://sync.example.com:22000'));
+  Assert.IsFalse(TSyncthingAPI.IsAllowedDeviceAddress(
+    'relay://10.0.0.9:22067/?id=' + StringOfChar('A', 56)),
+    'A device-level relay anchor bypasses relaysEnabled and must be dropped');
+  Assert.IsFalse(TSyncthingAPI.IsAllowedDeviceAddress(''), 'An empty address is not a usable endpoint');
+
+  Sanitized := TSyncthingAPI.SanitizeDeviceAddressList(
+    ['dynamic', 'tcp://10.0.0.5:22000', 'tcp://8.8.8.8:22000']);
+  Assert.IsTrue(Length(Sanitized) = 2,
+    'Only the dynamic entry and the private literal survive');
+  Assert.IsTrue(Sanitized[0] = 'dynamic', 'The first surviving entry must be dynamic');
+  Assert.IsTrue(Sanitized[1] = 'tcp://10.0.0.5:22000',
+    'The private literal must survive the filter');
+
+  Sanitized := TSyncthingAPI.SanitizeDeviceAddressList(['tcp://8.8.8.8:22000']);
+  Assert.IsTrue(Length(Sanitized) = 1, 'An all-rejected list must yield exactly one entry');
+  Assert.IsTrue(Sanitized[0] = 'dynamic',
+    'A device stripped of every compliant address must fall back to dynamic discovery');
 end;
 
 procedure TTestAirGap.Test_PrivateHostPolicy_UsesParsedAddressRanges;

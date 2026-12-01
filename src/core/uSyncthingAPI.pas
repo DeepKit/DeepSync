@@ -84,6 +84,11 @@ type
     class function IsPrivateEndpoint(const AValue: string;
       const ASchemes: array of string): Boolean; static;
     class function IsPrivateHost(const AHost: string): Boolean; static;
+    /// <summary>Air-Gap 设备地址策略：dynamic 或私网 tcp/quic 字面量，其余（含 relay 锚点）一律丢弃。</summary>
+    class function IsAllowedDeviceAddress(const AAddress: string): Boolean; static;
+    /// <summary>按 IsAllowedDeviceAddress 过滤设备地址；全部被丢弃时回填 dynamic。</summary>
+    class function SanitizeDeviceAddressList(
+      const AAddresses: TArray<string>): TArray<string>; static;
     function DoGet(const APath: string): string;
     constructor Create(const ABaseURL: string = 'http://127.0.0.1:8384'; const AApiKey: string = '');
     destructor Destroy; override;
@@ -958,6 +963,34 @@ begin
   end;
 end;
 
+class function TSyncthingAPI.IsAllowedDeviceAddress(const AAddress: string): Boolean;
+var
+  AddressText: string;
+begin
+  AddressText := Trim(AAddress);
+  if SameText(AddressText, 'dynamic') then
+    Exit(True);
+  // 设备级 relay 锚点会绕过 relaysEnabled 开关，Air-Gap 只保留动态发现和私网字面量直连。
+  Result := (AddressText <> '') and
+    IsPrivateEndpoint(AddressText, ['tcp', 'tcp4', 'tcp6', 'quic', 'quic4', 'quic6']);
+end;
+
+class function TSyncthingAPI.SanitizeDeviceAddressList(
+  const AAddresses: TArray<string>): TArray<string>;
+var
+  Address: string;
+begin
+  SetLength(Result, 0);
+  for Address in AAddresses do
+    if IsAllowedDeviceAddress(Address) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Address;
+    end;
+  if Length(Result) = 0 then
+    Result := ['dynamic'];
+end;
+
 class function TSyncthingAPI.IsPrivateHost(const AHost: string): Boolean;
 var
   Host: string;
@@ -1146,7 +1179,6 @@ class procedure TSyncthingAPI.SanitizeDeviceAddressNodes(const ARoot: IXMLNode);
 var
   I, J: Integer;
   DeviceNode, AddrNode: IXMLNode;
-  AddressText: string;
   KeptCount: Integer;
 begin
   if not Assigned(ARoot) then
@@ -1165,16 +1197,7 @@ begin
       if not SameText(AddrNode.NodeName, 'address') then
         Continue;
 
-      AddressText := Trim(AddrNode.Text);
-      // 设备级 relay 锚点会绕过 relaysEnabled 开关，Air-Gap 只保留动态发现和私网字面量直连。
-      if SameText(AddressText, 'dynamic') then
-      begin
-        Inc(KeptCount);
-        AddrNode.Text := 'dynamic';
-      end
-      else if (AddressText <> '') and
-              IsPrivateEndpoint(AddressText,
-                ['tcp', 'tcp4', 'tcp6', 'quic', 'quic4', 'quic6']) then
+      if IsAllowedDeviceAddress(AddrNode.Text) then
         Inc(KeptCount)
       else
         DeviceNode.ChildNodes.Delete(J);
@@ -2032,9 +2055,14 @@ end;
 function TSyncthingAPI.AddDevice(const ADevice: TSTDevice): Boolean;
 var
   Json: TJSONObject;
+  Addresses: TArray<string>;
 begin
   try
-    Json := ADevice.ToJSON;
+    // 运行期写入与配置清洗共用 IsAllowedDeviceAddress：不合规地址不能借 AddDevice 进入运行中配置。
+    Addresses := ADevice.Addresses;
+    if GetConfigBool('Network.AirGappedMode', False) then
+      Addresses := SanitizeDeviceAddressList(Addresses);
+    Json := ADevice.ToJSON(Addresses);
     try
       DoPost('/rest/config/devices', Json.ToString);
       Result := True;

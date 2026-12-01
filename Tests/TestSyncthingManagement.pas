@@ -49,6 +49,9 @@ type
 
     [Test]
     procedure Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync;
+
+    [Test]
+    procedure Test_AddDevice_RuntimeAddresses_FollowAirGapAddressPolicy;
   end;
 
 implementation
@@ -412,6 +415,29 @@ begin
     'with open(ready_path, "w", encoding="utf-8") as handle:' + sLineBreak +
     '    handle.write("ready")' + sLineBreak +
     'log("READY " + device_id(ssl.PEM_cert_to_DER_cert(open(cert_path).read())))' + sLineBreak +
+    'server.serve_forever()';
+end;
+
+function GetMockGuiConfigServerScript: string;
+begin
+  Result :=
+    'import http.server, sys' + sLineBreak +
+    'port, ready_path, log_path = sys.argv[1:4]' + sLineBreak +
+    'class Handler(http.server.BaseHTTPRequestHandler):' + sLineBreak +
+    '    def log_message(self, fmt, *args):' + sLineBreak +
+    '        pass' + sLineBreak +
+    '    def do_POST(self):' + sLineBreak +
+    '        length = int(self.headers.get("Content-Length", "0"))' + sLineBreak +
+    '        body = self.rfile.read(length).decode("utf-8", "replace")' + sLineBreak +
+    '        with open(log_path, "a", encoding="utf-8") as handle:' + sLineBreak +
+    '            handle.write(self.path + " " + body + "\\n")' + sLineBreak +
+    '            handle.flush()' + sLineBreak +
+    '        self.send_response(200)' + sLineBreak +
+    '        self.send_header("Content-Length", "0")' + sLineBreak +
+    '        self.end_headers()' + sLineBreak +
+    'server = http.server.ThreadingHTTPServer(("127.0.0.1", int(port)), Handler)' + sLineBreak +
+    'with open(ready_path, "w", encoding="utf-8") as handle:' + sLineBreak +
+    '    handle.write("ready")' + sLineBreak +
     'server.serve_forever()';
 end;
 
@@ -852,6 +878,7 @@ begin
   OriginalDiscovery := '';
   OriginalRelay := '';
   OriginalAirGap := False;
+  UB := nil;
   try
     TDirectory.CreateDirectory(DataPath);
     UB := DeepBase.Manager.DeepBase;
@@ -1138,6 +1165,160 @@ begin
       DeleteTreeWithRetry(DataPath);
       Assert.IsFalse(TDirectory.Exists(DataPath),
         'private discovery temp dir must be removed; surviving processes keep it locked');
+    end;
+  end;
+end;
+
+procedure TTestSyncthingManagement.Test_AddDevice_RuntimeAddresses_FollowAirGapAddressPolicy;
+const
+  PrivateAddress = 'tcp://10.0.0.5:22000';
+  PublicAddress = 'tcp://8.8.8.8:22000';
+var
+  DataPath, ScriptPath, ReadyPath, LogPath, LogLine: string;
+  Port: Word;
+  PythonHandle: THandle;
+  PythonProcessId: Cardinal;
+  UB: TDeepBaseManager;
+  OriginalAirGap: Boolean;
+  InitializedHere, ConfigCaptured: Boolean;
+  Api: TSyncthingAPI;
+  Device: TSTDevice;
+  Addresses, CallerAddresses, LogLines: TArray<string>;
+  Deadline: UInt64;
+
+  function LastLoggedBody: string;
+  var
+    Lines: TArray<string>;
+  begin
+    Result := '';
+    if not TFile.Exists(LogPath) then
+      Exit;
+    Lines := TFile.ReadAllLines(LogPath, TEncoding.UTF8);
+    if Length(Lines) > 0 then
+      Result := Lines[High(Lines)];
+  end;
+
+  function AirGappedDevice(const AAddresses: TArray<string>): TSTDevice;
+  begin
+    Result := TSTDevice.Create;
+    Result.DeviceID := 'MOCK-DEVICE-RUNTIME-ADDRESS';
+    Result.Name := 'Runtime Address Policy';
+    Result.Compression := 'metadata';
+    Result.Addresses := AAddresses;
+  end;
+begin
+  PythonHandle := 0;
+  PythonProcessId := 0;
+  InitializedHere := False;
+  ConfigCaptured := False;
+  OriginalAirGap := False;
+  Api := nil;
+  UB := nil;
+  DataPath := TPath.Combine(TPath.GetTempPath,
+    'DeepSync_AddDevicePolicy_' + TGUID.NewGuid.ToString);
+  ScriptPath := TPath.Combine(DataPath, 'mock_gui_config.py');
+  ReadyPath := TPath.Combine(DataPath, 'gui-ready');
+  LogPath := TPath.Combine(DataPath, 'gui-post.log');
+  try
+    TDirectory.CreateDirectory(DataPath);
+    UB := DeepBase.Manager.DeepBase;
+    Assert.IsNotNull(UB, 'DeepBase manager should be available');
+    if not UB.IsInitialized then
+    begin
+      Assert.IsTrue(UB.InitializeWithDB(TPath.Combine(DataPath, 'config.db')),
+        'DeepBase must initialize for the runtime address policy test: ' + UB.LastError);
+      InitializedHere := True;
+    end;
+    OriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+    ConfigCaptured := True;
+    SetConfigBool('Network.AirGappedMode', True);
+
+    Port := AcquireFreeTcpPort;
+    TFile.WriteAllText(ScriptPath, GetMockGuiConfigServerScript, TEncoding.UTF8);
+    PythonHandle := StartHiddenProcess(Format('python -u "%s" %d "%s" "%s"',
+      [ScriptPath, Port, ReadyPath, LogPath]), DataPath, PythonProcessId);
+    Deadline := GetTickCount64 + 10000;
+    while not TFile.Exists(ReadyPath) do
+    begin
+      if WaitForSingleObject(PythonHandle, 0) = WAIT_OBJECT_0 then
+        raise Exception.Create('Mock Syncthing GUI server exited before readiness');
+      if GetTickCount64 >= Deadline then
+        raise Exception.Create('Mock Syncthing GUI server did not become ready');
+      Sleep(50);
+    end;
+
+    Api := TSyncthingAPI.Create(Format('http://127.0.0.1:%d', [Port]), 'mock-key');
+
+    SetLength(Addresses, 4);
+    Addresses[0] := 'dynamic';
+    Addresses[1] := PrivateAddress;
+    Addresses[2] := 'relay://10.0.0.9:22067/?id=' + StringOfChar('A', 56);
+    Addresses[3] := PublicAddress;
+    Device := AirGappedDevice(Addresses);
+    try
+      Assert.IsTrue(Api.AddDevice(Device),
+        'AddDevice must post to the running Syncthing config: ' + Api.LastError);
+      CallerAddresses := Device.Addresses;
+      Assert.AreEqual(Length(Addresses), Length(CallerAddresses),
+        'AddDevice must not mutate the caller''s device addresses');
+    finally
+      Device.Free;
+    end;
+    LogLine := LastLoggedBody;
+    Assert.IsTrue(LogLine.StartsWith('/rest/config/devices '),
+      'AddDevice must post a single device: ' + LogLine);
+    Assert.IsTrue(LogLine.Contains('"dynamic"') and LogLine.Contains(PrivateAddress),
+      'Air-Gap must keep dynamic discovery and private literals: ' + LogLine);
+    Assert.IsFalse(LogLine.Contains('relay://'),
+      'Air-Gap must drop device-level relay anchors at runtime: ' + LogLine);
+    Assert.IsFalse(LogLine.Contains('8.8.8.8'),
+      'Air-Gap must drop public literals at runtime: ' + LogLine);
+
+    SetLength(Addresses, 1);
+    Addresses[0] := PublicAddress;
+    Device := AirGappedDevice(Addresses);
+    try
+      Assert.IsTrue(Api.AddDevice(Device), 'Fallback write must still succeed: ' + Api.LastError);
+    finally
+      Device.Free;
+    end;
+    LogLine := LastLoggedBody;
+    Assert.IsTrue(LogLine.StartsWith('/rest/config/devices ') and
+      LogLine.Contains('"addresses":["dynamic"]') and not LogLine.Contains('8.8.8.8'),
+      'A device left without compliant addresses must fall back to dynamic discovery: ' + LogLine);
+
+    SetConfigBool('Network.AirGappedMode', False);
+    Device := AirGappedDevice(Addresses);
+    try
+      Assert.IsTrue(Api.AddDevice(Device),
+        'AddDevice outside Air-Gap must still post addresses: ' + Api.LastError);
+    finally
+      Device.Free;
+    end;
+    LogLines := TFile.ReadAllLines(LogPath, TEncoding.UTF8);
+    Assert.IsTrue(LogLines[High(LogLines)].Contains(PublicAddress),
+      'Outside Air-Gap mode AddDevice must not rewrite caller addresses: ' + LogLines[High(LogLines)]);
+  finally
+    FreeAndNil(Api);
+    if PythonHandle <> 0 then
+    begin
+      if WaitForSingleObject(PythonHandle, 0) <> WAIT_OBJECT_0 then
+      begin
+        TerminateProcess(PythonHandle, 0);
+        WaitForSingleObject(PythonHandle, 5000);
+      end;
+      CloseHandle(PythonHandle);
+    end;
+    try
+      if ConfigCaptured then
+        SetConfigBool('Network.AirGappedMode', OriginalAirGap);
+      if InitializedHere then
+        UB.Finalize;
+    finally
+      ConfigureQuietLogger;
+      DeleteTreeWithRetry(DataPath);
+      Assert.IsFalse(TDirectory.Exists(DataPath),
+        'runtime address policy temp dir must be removed');
     end;
   end;
 end;

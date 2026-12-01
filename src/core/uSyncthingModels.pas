@@ -27,7 +27,8 @@ type
   public
     constructor Create;
     procedure LoadFromJSON(AJson: TJSONObject);
-    function ToJSON: TJSONObject;
+    function ToJSON: TJSONObject; overload;
+    function ToJSON(const AAddresses: TArray<string>): TJSONObject; overload;
     
     property DeviceID: string read FDeviceID write FDeviceID;
     property Name: string read FName write FName;
@@ -197,6 +198,11 @@ begin
 end;
 
 function TSTDevice.ToJSON: TJSONObject;
+begin
+  Result := ToJSON(FAddresses);
+end;
+
+function TSTDevice.ToJSON(const AAddresses: TArray<string>): TJSONObject;
 var
   AddrArray: TJSONArray;
   Addr: string;
@@ -209,7 +215,7 @@ begin
   Result.AddPair('introducer', TJSONBool.Create(FIntroducer));
 
   AddrArray := TJSONArray.Create;
-  for Addr in FAddresses do
+  for Addr in AAddresses do
     AddrArray.Add(Addr);
   Result.AddPair('addresses', AddrArray);
 end;
