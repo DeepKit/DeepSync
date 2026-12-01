@@ -3,8 +3,8 @@
 | 字段 | 内容 |
 |---|---|
 | 工单 | `WO-20261128-DeepSync-V2-GA-MASTER` · Milestone 2 |
-| 执行日期 | 2026-11-28 至 2026-11-30（Asia/Shanghai） |
-| 状态 | 待主控复审（未 CLOSE；四项安全阻断已返工，终态 GUI/Air-Gap 复跑按用户操作约束待批） |
+| 执行日期 | 2026-11-28 至 2026-12-01（Asia/Shanghai） |
+| 状态 | 待主控复审（未 CLOSE；首轮四项安全契约与复审四项阻断均已独立提交，终态 GUI/Air-Gap/服务生命周期复跑按用户操作约束待批） |
 | 证据目录 | `.tmp/wo-v2-ga/m2/` |
 
 ## 0. Gate 0 三行准入（新建文件）
@@ -120,14 +120,39 @@
 2. **历史入口 UI smoke 未完成**：窗体与 IPC/CSV 单测通过，但主窗体历史入口的真实点击弹窗未取得可靠终态证据，保持“未实测/待批准”。
 3. **冲突裁决落盘重放残余**：M2.5 已接通 IPC 列表、UI 回传与 Agent 消费出队；当前 `conflicts.resolve` 只出队并记录 `conflict.resolved`，Keep Source / Keep Target / Keep Both 的文件落盘重放仍由同步引擎决策回路承担，不能宣称端到端文件裁决已完成。该口径已写入 `docs/debt.md`。
 4. **设置保存顺序另立 WP**：`SaveSettings` 先落配置再应用网络策略；若策略应用失败会返回错误，但配置已落盘。后续启动授权检查仍 fail-closed；该问题不混入本次四项安全契约返工。
-5. **离线许可导入回滚另立 WP**：`ImportOfflineLicenseFile` 在策略落盘失败时可能恢复到刚封存的新许可证，而非导入前旧许可证；当前 `FOfflineLicenseValid` 亦被直接置为 `False`。该范围外残余已写入 `docs/debt.md`，未混入本次返工。
+5. **离线许可导入回滚（已闭环）**：`8295be8` 已使导入失败保留导入前旧证书与授权状态；该项不再作为残余，`docs/debt.md` 对应对账已更新。
 6. **试用防回拨边界**：当前水位仅防普通系统时钟回拨，不宣称强防本地篡改。
-7. **服务脚本仅 WhatIf**：未实际安装/卸载 Windows 服务；真实系统级操作需单独批准后执行。
+7. **服务生命周期未实测**：`DeepSync.Agent.exe` 已是受支持的 SCM 宿主（`src/core/uWindowsServiceHost.pas`），安装脚本注释已同步；但真实安装/启动/停止/卸载仍需单独批准后执行，本轮无系统服务改动。
 
-## 5. 审核与下一步
+## 5. 复审阻断项返工（第二轮）
+
+四项主控阻断各自独立提交，均未 amend `4812ad3`，`837358e` 保持不变：
+
+| 阻断项 | 提交 | 处置要点 |
+|---|---|---|
+| 私网发现不可用：`globalAnnounceEnabled=false` 无条件写死 | `a3a1977` | 默认关闭公网公告；仅在显式配置且通过地址契约校验的私网 discovery 服务时启用，无公共 fallback；补双客户端实证 |
+| Air-Gap 未清洗已有设备地址 | `7af0aa1` | 应用 Air-Gap 时清除设备显式地址中的公网与设备级 relay 锚点，仅保留动态发现与私网字面量，全被清除时回填 `dynamic`；补冷启动与既有配置切入两类回归；新增 `scripts/airgap-egress-monitor.ps1` 供获批窗口执行 180 秒事件级 TCP/UDP 目的地址审计 |
+| 服务脚本把控制台 Agent 直接注册给 SCM | `e65cdc9` | 新增 `src/core/uWindowsServiceHost.pas`（dispatcher、状态上报、停止/关机控制）；服务与控制台共用同一初始化/运行/收尾工作体；停止等待 SCM 停止事件而非 IPC `sys.stop`；父进程 `services.exe` 判定替代本机不可用的 1063 错误码 |
+| 许可导入失败覆盖旧证书 | `8295be8` | 导入失败保留导入前旧证书与授权状态，运行期与重启后权限不再被降级 |
+
+门禁（逐项原始日志）：
+
+| 阻断项 | 门禁证据 |
+|---|---|
+| 私网发现 | 红测 1 failed（关闭态拒绝启用）`.tmp/wo-v2-ga/m2/private_discovery_red_tests3.log`；双客户端 1 passed `private_discovery_runtime_tests.log`；Fast 387/0/0 + AgentIPC 9/0/0 `private_discovery_full_tests.log`；Release 构建通过 `private_discovery_release_build.log` |
+| Air-Gap 设备地址 | 定向 12/12 `airgap_device_addresses_tests.log`；Fast 389/0/0 + AgentIPC 9/0/0 `airgap_device_addresses_full_tests.log`；Release 构建通过 `airgap_device_addresses_release_build.log` |
+| 许可导入回滚 | 红测失败（旧证书被覆盖）`license_rollback_red_tests.log`；Fast 386/0/0 + AgentIPC 9/0/0 `license_rollback_tests_final.log`；Release 构建通过 `license_rollback_build.log` |
+| 服务宿主 | 定向 `TestWindowsServiceHost` 2/2；Fast 391/0/0 + AgentIPC 9/0/0 `gate-blocker3.log`；Release 构建通过 `build-release-blocker3.log` |
+
+第二轮终态 `HEAD` = `e65cdc9`，二进制 SHA-256：
+
+- `bin/DeepSync.exe`：`f4af1a9c607cdabdf940936cc45e7bb3287d2f0a0ed6f1e92e62927db42f46ad`
+- `bin/DeepSync.Agent.exe`：`94169c716b4f12d2798a90c86e43158828bfa8cdf2586c57671b30ca0b645017`
+
+## 6. 审核与下一步
 
 - 本报告状态为“待主控复审”，不是 CLOSE；M2 审核通过前不启动 M3。
-- 本次返工仅覆盖主控指定的四项安全契约：地址解析、endpoint 规范、原子配置写入、许可绑定；设置保存顺序、冲突文件重放与许可导入回滚分别另立 WP。
-- M2 返工 Commit 仅包含本报告列出的 M2 文件；不得 amend 原提交 `4812ad3`，提交前核对 `git diff --cached --name-only`。
-- 主控复审重点：私网地址数值判定与边界、Discovery URL 严格契约、配置原子写失败保留旧值、许可证强制机器绑定，以及 QR 独立解码、配置导出零明文、冲突决策通道语义与上述残余口径。
-- 终态 Air-Gap 监控与历史入口 UI smoke 须在用户批准后，使用本报告所列最终二进制哈希另行实测并留存证据。
+- 首轮返工覆盖主控指定的四项安全契约：地址解析、endpoint 规范、原子配置写入、许可绑定；设置保存顺序与冲突文件重放另立 WP。
+- 第二轮覆盖复审四项阻断：私网发现启用契约、Air-Gap 设备地址清洗与审计脚本、Windows 服务宿主、许可导入回滚。
+- 仍未完成的终态门禁只有三项，均需用户批准后实测：最终二进制 180 秒 Air-Gap 事件级抓包、历史入口 UI smoke、服务安装/启动/停止/卸载。
+- 主控复审重点：私网发现启用与关闭两侧契约、Air-Gap 设备地址清洗后的配置合法性、服务宿主状态机与停止事件语义、许可导入失败路径的证书与权限保持。
