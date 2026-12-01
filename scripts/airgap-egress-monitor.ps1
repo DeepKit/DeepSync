@@ -38,7 +38,8 @@
 
 .PARAMETER AttributionCsv
   进程归属表（capture 模式写出的 egress-attribution.csv，列为
-  protocol,local_port,process,remote；remote 可空）。不提供时所有出向事件
+  protocol,local_port,process,path,remote；path 与 remote 可空；4 列旧格式
+  protocol,local_port,process,remote 仍可读）。不提供时所有出向事件
   按不可归属处理，判定 INSUFFICIENT_EVIDENCE。
 
 .PARAMETER SyncEvidence
@@ -66,10 +67,18 @@
 .PARAMETER SyncProcessNames
   内网同步进程名（不含 .exe，大小写不敏感），默认 syncthing 与 DeepSync.Agent。
 
+.PARAMETER ScopeRoot
+  被测产品运行根目录。给出后判定只覆盖「可执行文件路径位于该根目录下」的进程
+  所发出的流量，用于在仍连接到公网的开发机上验证隔离运行环境；其余流量不是丢弃，
+  而是按归属分别记入 out_of_scope_outbound / scope_undetermined_outbound，并写入
+  egress-out-of-scope.txt。归属到多个进程的端口若其中任一候选位于根目录下，按
+  Ambiguous 计入不可归属，判定不放行。窗口内一个根目录进程都没采样到记
+  scope_processes_missing，判 INSUFFICIENT_EVIDENCE。不给出时按整机流量判定（旧行为）。
+
 .NOTES
   退出码：0 证据充分且无公网目的地址；1 参数/工具错误；
   2 发现公网目的地址；3 证据不足（空抓包/解析失败/存在无法归属或归属歧义的
-  出向流量/同步证明缺失或复核失败/格式探针未命中）。
+  出向流量/同步证明缺失或复核失败/格式探针未命中/未观测到被测进程）。
 #>
 [CmdletBinding()]
 param(
@@ -95,7 +104,9 @@ param(
 
   [string]$CaptureComponents = 'nics',
 
-  [string[]]$SyncProcessNames = @('syncthing', 'DeepSync.Agent')
+  [string[]]$SyncProcessNames = @('syncthing', 'DeepSync.Agent'),
+
+  [string]$ScopeRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -342,6 +353,8 @@ function Get-EgressEvents {
       DestPort   = $parsed.DestPort
       Private    = $parsed.Private
       Process    = ''
+      ProcessPaths = ''
+      Scope      = 'In'
     })
   }
 
@@ -378,8 +391,21 @@ function Get-SocketOwnerName {
   return $name
 }
 
-# 采样结构：键 PROTO:LocalPort -> 进程名 -> 远端地址集合。
-# 保留每个端口上出现过的全部进程名和远端，分析时先按远端匹配消歧；
+function Get-SocketOwnerPath {
+  param([int]$OwnerPid)
+  if ($OwnerPid -le 0) { return '' }
+  if ($script:ProcessPathCache.ContainsKey($OwnerPid)) {
+    return $script:ProcessPathCache[$OwnerPid]
+  }
+  $path = ''
+  try { $path = [string](Get-Process -Id $OwnerPid -ErrorAction Stop).Path } catch { $path = '' }
+  if ($null -eq $path) { $path = '' }
+  $script:ProcessPathCache[$OwnerPid] = $path
+  return $path
+}
+
+# 采样结构：键 PROTO:LocalPort -> 进程名 -> { 远端地址集合, 可执行文件路径集合 }。
+# 保留每个端口上出现过的全部进程名、远端与路径，分析时先按远端匹配消歧；
 # 仍无法唯一确定则标记 (ambiguous) 并计入不可归属，绝不按「先到者」冒充归属。
 function Add-SampleEntry {
   param(
@@ -387,6 +413,7 @@ function Add-SampleEntry {
     [string]$Protocol,
     [int]$LocalPort,
     [string]$ProcessName,
+    [string]$ProcessPath,
     [string]$Remote
   )
   if ($ProcessName -eq '' -or $LocalPort -le 0) { return }
@@ -394,25 +421,44 @@ function Add-SampleEntry {
   if (-not $Samples.ContainsKey($key)) { $Samples[$key] = @{} }
   $byName = $Samples[$key]
   if (-not $byName.ContainsKey($ProcessName)) {
-    $byName[$ProcessName] = New-Object 'System.Collections.Generic.HashSet[string]'
+    $byName[$ProcessName] = @{
+      Remotes = New-Object 'System.Collections.Generic.HashSet[string]'
+      Paths   = New-Object 'System.Collections.Generic.HashSet[string]'
+    }
   }
-  if ($Remote -ne '') { [void]$byName[$ProcessName].Add($Remote) }
+  if (-not [string]::IsNullOrWhiteSpace($ProcessPath)) {
+    [void]$byName[$ProcessName].Paths.Add($ProcessPath)
+  }
+  if ($Remote -ne '') { [void]$byName[$ProcessName].Remotes.Add($Remote) }
+}
+
+function Test-PathUnderRoot {
+  param([string]$Path, [string]$Root)
+  if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) { return $false }
+  return $Path.StartsWith($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Add-SocketSnapshot {
-  param([hashtable]$Samples)
+  param([hashtable]$Samples, [string]$ScopeRoot)
 
+  $scopeMode = -not [string]::IsNullOrWhiteSpace($ScopeRoot)
   foreach ($conn in @(Get-NetTCPConnection -ErrorAction SilentlyContinue)) {
     $remote = ''
     if ($null -ne $conn.RemoteAddress -and $null -ne $conn.RemotePort) {
       $remote = [string]$conn.RemoteAddress + ':' + [string]$conn.RemotePort
     }
+    $ownerPid = [int]$conn.OwningProcess
+    $ownerPath = Get-SocketOwnerPath $ownerPid
     Add-SampleEntry -Samples $Samples -Protocol 'TCP' -LocalPort ([int]$conn.LocalPort) `
-      -ProcessName (Get-SocketOwnerName ([int]$conn.OwningProcess)) -Remote $remote
+      -ProcessName (Get-SocketOwnerName $ownerPid) -ProcessPath $ownerPath -Remote $remote
+    if ($scopeMode -and (Test-PathUnderRoot $ownerPath $ScopeRoot)) { [void]$script:ScopePids.Add($ownerPid) }
   }
   foreach ($ep in @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
+    $ownerPid = [int]$ep.OwningProcess
+    $ownerPath = Get-SocketOwnerPath $ownerPid
     Add-SampleEntry -Samples $Samples -Protocol 'UDP' -LocalPort ([int]$ep.LocalPort) `
-      -ProcessName (Get-SocketOwnerName ([int]$ep.OwningProcess)) -Remote ''
+      -ProcessName (Get-SocketOwnerName $ownerPid) -ProcessPath $ownerPath -Remote ''
+    if ($scopeMode -and (Test-PathUnderRoot $ownerPath $ScopeRoot)) { [void]$script:ScopePids.Add($ownerPid) }
   }
 }
 
@@ -425,10 +471,19 @@ function Resolve-ProcessName {
   if ($names.Count -eq 1) { return $names[0] }
   $remoteMatches = @()
   foreach ($name in $names) {
-    if ($byName[$name].Contains($Dest)) { $remoteMatches += $name }
+    if ($byName[$name].Remotes.Contains($Dest)) { $remoteMatches += $name }
   }
   if ($remoteMatches.Count -eq 1) { return $remoteMatches[0] }
   return '(ambiguous)'
+}
+
+function Get-SamplePaths {
+  param([hashtable]$Samples, [string]$Protocol, [int]$LocalPort, [string]$ProcessName)
+  $key = $Protocol + ':' + $LocalPort
+  if (-not $Samples.ContainsKey($key)) { return @() }
+  $byName = $Samples[$key]
+  if (-not $byName.ContainsKey($ProcessName)) { return @() }
+  return @($byName[$ProcessName].Paths | Sort-Object)
 }
 
 function Read-AttributionMap {
@@ -441,12 +496,18 @@ function Read-AttributionMap {
   for ($i = 1; $i -lt $lines.Length; $i++) {
     $cells = $lines[$i].Split(',')
     if ($cells.Length -lt 3) { continue }
+    $processPath = ''
     $remote = ''
-    if ($cells.Length -ge 4) { $remote = $cells[3] }
+    if ($cells.Length -ge 5) {
+      $processPath = $cells[3]
+      $remote = $cells[4]
+    } elseif ($cells.Length -eq 4) {
+      $remote = $cells[3]
+    }
     $port = 0
     if (-not [int]::TryParse($cells[1], [ref]$port)) { continue }
     Add-SampleEntry -Samples $samples -Protocol $cells[0] -LocalPort $port `
-      -ProcessName $cells[2] -Remote $remote
+      -ProcessName $cells[2] -ProcessPath $processPath -Remote $remote
   }
   return $samples
 }
@@ -454,17 +515,18 @@ function Read-AttributionMap {
 function Write-AttributionMap {
   param([string]$OutDir, [hashtable]$Samples)
   $lines = @()
-  $lines += 'protocol,local_port,process,remote'
+  $lines += 'protocol,local_port,process,path,remote'
   foreach ($key in ($Samples.Keys | Sort-Object)) {
     $parts = $key.Split(':')
     $byName = $Samples[$key]
     foreach ($name in ($byName.Keys | Sort-Object)) {
-      $remotes = @($byName[$name])
-      if ($remotes.Count -eq 0) {
-        $lines += ('{0},{1},{2},' -f $parts[0], $parts[1], $name)
-      } else {
-        foreach ($remote in ($remotes | Sort-Object)) {
-          $lines += ('{0},{1},{2},{3}' -f $parts[0], $parts[1], $name, $remote)
+      $paths = @($byName[$name].Paths | Sort-Object)
+      if ($paths.Count -eq 0) { $paths = @('') }
+      $remotes = @($byName[$name].Remotes | Sort-Object)
+      if ($remotes.Count -eq 0) { $remotes = @('') }
+      foreach ($processPath in $paths) {
+        foreach ($remote in $remotes) {
+          $lines += ('{0},{1},{2},{3},{4}' -f $parts[0], $parts[1], $name, $processPath, $remote)
         }
       }
     }
@@ -472,11 +534,56 @@ function Write-AttributionMap {
   [System.IO.File]::WriteAllLines((Join-Path $OutDir 'egress-attribution.csv'), $lines, [System.Text.Encoding]::UTF8)
 }
 
+# Scope 取值：In=可执行路径位于被测根目录；Out=归属确定且在被测根目录之外；
+# Undetermined=端口从未被采样到属主；Ambiguous=同一端口多个候选且其中有被测候选。
 function Add-Attribution {
-  param([object]$Analysis, [hashtable]$Samples)
+  param([object]$Analysis, [hashtable]$Samples, [string]$ScopeRoot)
+  $scopeMode = -not [string]::IsNullOrWhiteSpace($ScopeRoot)
   foreach ($evt in $Analysis.Events) {
-    $evt.Process = Resolve-ProcessName -Samples $Samples -Protocol $evt.Protocol `
+    $name = Resolve-ProcessName -Samples $Samples -Protocol $evt.Protocol `
       -LocalPort $evt.SourcePort -Dest $evt.Dest
+    $evt.Process = $name
+    $evt.ProcessPaths = ''
+    $evt.Scope = 'In'
+    if (-not $scopeMode) { continue }
+
+    if ($name -eq '(ambiguous)') {
+      $candidatePaths = @()
+      $key = $evt.Protocol + ':' + $evt.SourcePort
+      if ($Samples.ContainsKey($key)) {
+        foreach ($candidate in $Samples[$key].Keys) {
+          $candidatePaths += @($Samples[$key][$candidate].Paths)
+        }
+      }
+      $candidatePaths = @($candidatePaths | Sort-Object -Unique)
+      $evt.ProcessPaths = ($candidatePaths -join ';')
+      $couldBeScoped = $false
+      foreach ($candidatePath in $candidatePaths) {
+        if ([string]::IsNullOrWhiteSpace($candidatePath) -or
+          (Test-PathUnderRoot $candidatePath $ScopeRoot)) { $couldBeScoped = $true }
+      }
+      $evt.Scope = $(if ($couldBeScoped) { 'Ambiguous' } else { 'Out' })
+      continue
+    }
+    if ($name -eq '') {
+      $evt.Scope = $(if ($evt.Direction -eq 'Tx') { 'Undetermined' } else { 'Out' })
+      continue
+    }
+
+    $paths = @(Get-SamplePaths -Samples $Samples -Protocol $evt.Protocol `
+      -LocalPort $evt.SourcePort -ProcessName $name)
+    $evt.ProcessPaths = ($paths -join ';')
+    $inRoot = $false
+    foreach ($processPath in $paths) {
+      if (Test-PathUnderRoot $processPath $ScopeRoot) { $inRoot = $true }
+    }
+    if ($paths.Count -eq 0) {
+      $evt.Scope = $(if ($evt.Direction -eq 'Tx') { 'Undetermined' } else { 'Out' })
+    } elseif ($inRoot) {
+      $evt.Scope = 'In'
+    } else {
+      $evt.Scope = 'Out'
+    }
   }
 }
 
@@ -641,19 +748,43 @@ function Write-Evidence {
     [string]$CaptureMode,
     [object]$SyncProof,
     [object]$ProbeResult,
-    [object]$WindowInfo
+    [object]$WindowInfo,
+    [string]$ScopeRoot,
+    [int]$ScopeProcessCount = -1
   )
 
-  $outbound = @($Analysis.Events | Where-Object { $_.Direction -eq 'Tx' })
+  $scopeMode = -not [string]::IsNullOrWhiteSpace($ScopeRoot)
+  $publicDests = New-Object System.Collections.Generic.List[string]
+  $outOfScopePublic = New-Object System.Collections.Generic.List[string]
+  $allOutbound = @($Analysis.Events | Where-Object { $_.Direction -eq 'Tx' })
   $inbound = @($Analysis.Events | Where-Object { $_.Direction -eq 'Rx' })
-  $unattributable = @($outbound | Where-Object { $_.Process -eq '' -or $_.Process -eq '(ambiguous)' })
-  $ambiguous = @($outbound | Where-Object { $_.Process -eq '(ambiguous)' })
+  if ($scopeMode) {
+    $outbound = @($allOutbound | Where-Object { $_.Scope -eq 'In' })
+    $outOfScope = @($allOutbound | Where-Object { $_.Scope -eq 'Out' })
+    $undetermined = @($allOutbound | Where-Object { $_.Scope -eq 'Undetermined' })
+    $ambiguous = @($allOutbound | Where-Object { $_.Scope -eq 'Ambiguous' })
+    $unattributable = @($ambiguous)
+    $scopedEvents = @($Analysis.Events | Where-Object { $_.Scope -eq 'In' })
+  } else {
+    $outbound = $allOutbound
+    $outOfScope = @()
+    $undetermined = @()
+    $ambiguous = @($allOutbound | Where-Object { $_.Process -eq '(ambiguous)' })
+    $unattributable = @($allOutbound | Where-Object { $_.Process -eq '' -or $_.Process -eq '(ambiguous)' })
+    $scopedEvents = [object[]]$Analysis.Events
+  }
+  if ($scopeMode) {
+    foreach ($outsideEvt in ($outOfScope + $undetermined)) {
+      if (-not $outsideEvt.Private -and -not $outOfScopePublic.Contains($outsideEvt.Dest)) {
+        [void]$outOfScopePublic.Add($outsideEvt.Dest)
+      }
+    }
+  }
 
   $summary = @()
   $summary += 'protocol,direction,dest,process,count,private'
-  $publicDests = New-Object System.Collections.Generic.List[string]
 
-  foreach ($group in ($Analysis.Events | Group-Object -Property Protocol, Direction, Dest, Process | Sort-Object Name)) {
+  foreach ($group in ($scopedEvents | Group-Object -Property Protocol, Direction, Dest, Process | Sort-Object Name)) {
     $first = $group.Group[0]
     $processText = $first.Process
     if ($processText -eq '') {
@@ -667,7 +798,11 @@ function Write-Evidence {
   }
   # 非 TCP/UDP 报文没有端口可言，但仍可能发往公网；只要目的主机可解析就计入。
   foreach ($host_ in $Analysis.OtherPublic) {
-    if (-not $publicDests.Contains($host_)) { $publicDests.Add($host_) }
+    if ($scopeMode) {
+      if (-not $outOfScopePublic.Contains($host_)) { $outOfScopePublic.Add($host_) }
+    } elseif (-not $publicDests.Contains($host_)) {
+      $publicDests.Add($host_)
+    }
   }
 
   [System.IO.File]::WriteAllLines((Join-Path $OutDir 'egress-destinations.csv'), $summary, [System.Text.Encoding]::UTF8)
@@ -686,6 +821,14 @@ function Write-Evidence {
   }
   [System.IO.File]::WriteAllLines((Join-Path $OutDir 'egress-unattributable.txt'), $unattributableLines, [System.Text.Encoding]::UTF8)
 
+  if ($scopeMode) {
+    $outScopeLines = @('protocol,local,dest,process,path,scope')
+    $outScopeLines += (@($outOfScope) + @($undetermined) | Sort-Object Protocol, Source, Dest -Unique |
+      ForEach-Object { '{0},{1},{2},{3},{4},{5}' -f $_.Protocol, $_.Source, $_.Dest, $_.Process, $_.ProcessPaths, $_.Scope })
+    $outScopeLines += @($outOfScopePublic | Sort-Object | ForEach-Object { 'OTHER,,{0},,,Out' -f $_ })
+    [System.IO.File]::WriteAllLines((Join-Path $OutDir 'egress-out-of-scope.txt'), $outScopeLines, [System.Text.Encoding]::UTF8)
+  }
+
   $syncIntranet = @($outbound | Where-Object {
     $_.Private -and (Test-SyncProcessName -Name $_.Process -Names $SyncNames)
   })
@@ -695,8 +838,9 @@ function Write-Evidence {
     $reasons.Add('empty_capture')
   }
   if ($Analysis.Unparsed -gt 0) { $reasons.Add('parse_failures') }
-  if ($outbound.Count -eq 0) { $reasons.Add('no_outbound_events') }
+  if ($allOutbound.Count -eq 0) { $reasons.Add('no_outbound_events') }
   if ($unattributable.Count -gt 0) { $reasons.Add('unattributable_outbound_traffic') }
+  if ($scopeMode -and $ScopeProcessCount -eq 0) { $reasons.Add('scope_processes_missing') }
   if ($null -eq $SyncProof -or -not $SyncProof.Ok) { $reasons.Add('no_sync_transfer_evidence') }
   if ($null -ne $ProbeResult -and -not $ProbeResult.Hit) { $reasons.Add('format_probe_failed') }
 
@@ -732,6 +876,17 @@ function Write-Evidence {
     ('public_destinations=' + $publicDests.Count)
   )
 
+  if ($scopeMode) {
+    $verdictLines += @(
+      ('scope_root=' + $ScopeRoot),
+      ('scope_processes_seen=' + $ScopeProcessCount),
+      ('all_outbound_events=' + $allOutbound.Count),
+      ('out_of_scope_outbound=' + $outOfScope.Count),
+      ('scope_undetermined_outbound=' + $undetermined.Count),
+      ('out_of_scope_public_destinations=' + $outOfScopePublic.Count)
+    )
+  }
+
   if ($null -ne $ProbeResult) {
     $verdictLines += ('format_probe_hit=' + $ProbeResult.Hit)
     $verdictLines += ('format_probe_detail=' + $ProbeResult.Detail)
@@ -758,6 +913,8 @@ function Write-Evidence {
 }
 
 $script:ProcessNameCache = @{}
+$script:ProcessPathCache = @{}
+$script:ScopePids = New-Object 'System.Collections.Generic.HashSet[int]'
 
 function Get-VerdictExitCode {
   param([string]$Verdict)
@@ -777,7 +934,8 @@ if ($AnalyzeOnly) {
   }
   New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
   $analysis = Get-EgressEvents -TextPath $InputText
-  Add-Attribution -Analysis $analysis -Samples (Read-AttributionMap -Path $AttributionCsv)
+  Add-Attribution -Analysis $analysis -Samples (Read-AttributionMap -Path $AttributionCsv) `
+    -ScopeRoot $ScopeRoot
 
   $windowStartUtc = ConvertTo-ComparableTime $WindowStart
   $windowEndUtc = ConvertTo-ComparableTime $WindowEnd
@@ -794,7 +952,8 @@ if ($AnalyzeOnly) {
   }
 
   $result = Write-Evidence -OutDir $OutputDir -Analysis $analysis -SyncNames $SyncProcessNames `
-    -CaptureMode 'analyze' -SyncProof $syncProof -ProbeResult $probeResult -WindowInfo $windowInfo
+    -CaptureMode 'analyze' -SyncProof $syncProof -ProbeResult $probeResult -WindowInfo $windowInfo `
+    -ScopeRoot $ScopeRoot -ScopeProcessCount -1
   Write-Host ("Events: {0}; outbound: {1}; public destinations: {2}; verdict: {3}" -f
     $analysis.Events.Count, @($analysis.Events | Where-Object { $_.Direction -eq 'Tx' }).Count,
     $result.PublicDests.Count, $result.Verdict)
@@ -838,7 +997,7 @@ Write-Host ("Capturing TCP/UDP events for {0} seconds; components: {1}; syncthin
 $attribution = @{}
 $captureDeadline = $captureStart.AddSeconds($DurationSeconds)
 while ((Get-Date) -lt $captureDeadline) {
-  Add-SocketSnapshot -Samples $attribution
+  Add-SocketSnapshot -Samples $attribution -ScopeRoot $ScopeRoot
   Start-Sleep -Seconds 1
 }
 
@@ -855,7 +1014,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $textPath) -or (Get-Ite
 Write-AttributionMap -OutDir $OutputDir -Samples $attribution
 
 $analysis = Get-EgressEvents -TextPath $textPath
-Add-Attribution -Analysis $analysis -Samples $attribution
+Add-Attribution -Analysis $analysis -Samples $attribution -ScopeRoot $ScopeRoot
 
 $syncProof = Test-SyncProof -Path $SyncEvidence `
   -WindowStartUtc $captureStart.ToUniversalTime() -WindowEndUtc $captureEnd.ToUniversalTime()
@@ -872,7 +1031,8 @@ $windowInfo = [pscustomobject]@{
 }
 
 $result = Write-Evidence -OutDir $OutputDir -Analysis $analysis -SyncNames $SyncProcessNames `
-  -CaptureMode 'capture' -SyncProof $syncProof -ProbeResult $probeResult -WindowInfo $windowInfo
+  -CaptureMode 'capture' -SyncProof $syncProof -ProbeResult $probeResult -WindowInfo $windowInfo `
+  -ScopeRoot $ScopeRoot -ScopeProcessCount $script:ScopePids.Count
 
 Add-Content -LiteralPath (Join-Path $OutputDir 'egress-verdict.txt') -Value ('syncthing_processes_start=' + $syncthingAtStart)
 Add-Content -LiteralPath (Join-Path $OutputDir 'egress-verdict.txt') -Value ('syncthing_processes_end=' + $syncthingAtEnd)
