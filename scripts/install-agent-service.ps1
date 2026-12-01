@@ -8,6 +8,10 @@
     is stopped before a path change and restarted only when it was running or
     -StartAfterInstall is requested. Requires elevation.
 
+    DeepSync.Agent.exe hosts the SCM entry point itself (src\core\uWindowsServiceHost.pas):
+    SCM 启动时接管服务生命周期，控制台启动时退化回控制台模式，因此直接注册该
+    可执行文件本身就是受支持的服务宿主，不需要额外的 service wrapper。
+
     Usage:
         powershell -File scripts\install-agent-service.ps1
         powershell -File scripts\install-agent-service.ps1 -StartAfterInstall -TimeoutSec 45

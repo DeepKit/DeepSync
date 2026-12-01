@@ -27,6 +27,7 @@ uses
   TestImeGuard in 'TestImeGuard.pas',
   TestNamedPipeJsonTransport in 'TestNamedPipeJsonTransport.pas',
   TestAgentIPC in 'TestAgentIPC.pas',
+  TestWindowsServiceHost in 'TestWindowsServiceHost.pas',
   TestTaskManager in 'TestTaskManager.pas',
   TestTaskManagerSmoke in 'TestTaskManagerSmoke.pas',
   TestAsyncLifetime in 'TestAsyncLifetime.pas',
