@@ -121,6 +121,6 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-agent-service.ps1 -Fo
 | 5 | **3 分钟窗口内零外联 + 真实同步** | 用 `.tmp` 之外的证据目录跑满 180 秒正式抓包，并同时传 `-SyncEvidence <proof.json>`：公网目的地址数 = **0**，且证明来自窗口内一次真实文件传输（两端 SHA-256 一致、传输时间落在窗口内）。单凭 `NO_PUBLIC_EGRESS` 字样不放行 |
 | 6 | 证据充分性 | 判定必须为 `NO_PUBLIC_EGRESS`；空抓包、解析失败行、存在无法归属（含端口复用歧义的 `(ambiguous)` 归属）的出向流量，或同步证明缺失、两端文件缺失、大小不一致、SHA-256 不一致、传输时间不在抓包窗口内，均为 `INSUFFICIENT_EVIDENCE` |
 | 7 | 卸载干净 | 卸载后 `Get-Service DeepSyncAgent` 返回不存在、无残留进程 |
-| 8 | 被测范围判定（验收机仍有其它软件联网时必用） | 抓包加 `-ScopeRoot <产品运行根目录>`：判定只覆盖可执行文件位于该根目录下的进程所发出的流量，根目录之外与无法归属的流量逐条写入 `egress-out-of-scope.txt`（`scope=Out/Undetermined`），不影响被测判定但必须交代；窗口内一个根目录进程都没采样到记 `scope_processes_missing`，判 `INSUFFICIENT_EVIDENCE`。端口候选里只要有一个可执行路径位于根目录下或路径未知，按 `Ambiguous` 计入不可归属，不放行。不传 `-ScopeRoot` 时按整机流量判定 |
+| 8 | 被测范围判定（验收机仍有其它软件联网时必用） | 抓包加 `-ScopeRoot <产品运行根目录>`：判定只覆盖可执行文件位于该根目录下的进程所发出的流量，根目录之外与无法归属的流量逐条写入 `egress-out-of-scope.txt`（`scope=Out/Undetermined`），不影响被测判定但必须交代；窗口内一个根目录进程都没采样到记 `scope_processes_missing`，判 `INSUFFICIENT_EVIDENCE`。属主按「进程名 + 可执行文件路径」登记，同名不同路径的进程（产品自带 syncthing 与系统安装的 syncthing）不合并候选；先按远端地址消歧，仅当端口候选无法唯一确定、且其中有可执行路径位于根目录下或路径未知时，按 `Ambiguous` 计入不可归属，不放行。不传 `-ScopeRoot` 时按整机流量判定 |
 
 > §5 第 4–6、8 项为硬门禁：公网外联非 0、格式预检未命中、范围判定为 `Ambiguous`/`scope_processes_missing`、或判定为 `INSUFFICIENT_EVIDENCE`，均不得宣告本项完工。参数语义、证明 JSON 字段与退出码见 `scripts/airgap-egress-monitor.ps1` 头部注释，此处不复述。

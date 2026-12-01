@@ -71,9 +71,11 @@
   被测产品运行根目录。给出后判定只覆盖「可执行文件路径位于该根目录下」的进程
   所发出的流量，用于在仍连接到公网的开发机上验证隔离运行环境；其余流量不是丢弃，
   而是按归属分别记入 out_of_scope_outbound / scope_undetermined_outbound，并写入
-  egress-out-of-scope.txt。归属到多个进程的端口若其中任一候选位于根目录下，按
-  Ambiguous 计入不可归属，判定不放行。窗口内一个根目录进程都没采样到记
-  scope_processes_missing，判 INSUFFICIENT_EVIDENCE。不给出时按整机流量判定（旧行为）。
+  egress-out-of-scope.txt。属主按「进程名 + 可执行文件路径」登记，同名但不同路径
+  的进程（如产品自带 syncthing 与系统安装的 syncthing）是不同属主，先按远端地址
+  消歧；仍不能唯一确定的端口按 Ambiguous 计入不可归属，判定不放行。窗口内一个
+  根目录进程都没采样到记 scope_processes_missing，判 INSUFFICIENT_EVIDENCE。
+  不给出时按整机流量判定（旧行为）。
 
 .NOTES
   退出码：0 证据充分且无公网目的地址；1 参数/工具错误；
@@ -404,9 +406,10 @@ function Get-SocketOwnerPath {
   return $path
 }
 
-# 采样结构：键 PROTO:LocalPort -> 进程名 -> { 远端地址集合, 可执行文件路径集合 }。
-# 保留每个端口上出现过的全部进程名、远端与路径，分析时先按远端匹配消歧；
-# 仍无法唯一确定则标记 (ambiguous) 并计入不可归属，绝不按「先到者」冒充归属。
+# 采样结构：键 PROTO:LocalPort -> (进程名 + 可执行文件路径) -> { 远端地址集合 }。
+# 同名不同路径的两个进程（例如产品自带 syncthing 与系统安装的 syncthing）必须
+# 分开登记，否则会按名字合并候选、把范围外的远端算进被测进程。分析时先按远端
+# 匹配消歧；仍无法唯一确定则标记 (ambiguous) 并计入不可归属，绝不冒充归属。
 function Add-SampleEntry {
   param(
     [hashtable]$Samples,
@@ -419,17 +422,16 @@ function Add-SampleEntry {
   if ($ProcessName -eq '' -or $LocalPort -le 0) { return }
   $key = $Protocol + ':' + $LocalPort
   if (-not $Samples.ContainsKey($key)) { $Samples[$key] = @{} }
-  $byName = $Samples[$key]
-  if (-not $byName.ContainsKey($ProcessName)) {
-    $byName[$ProcessName] = @{
+  $byOwner = $Samples[$key]
+  $ownerKey = $ProcessName + '|' + $ProcessPath
+  if (-not $byOwner.ContainsKey($ownerKey)) {
+    $byOwner[$ownerKey] = [pscustomobject]@{
+      Name    = $ProcessName
+      Path    = $ProcessPath
       Remotes = New-Object 'System.Collections.Generic.HashSet[string]'
-      Paths   = New-Object 'System.Collections.Generic.HashSet[string]'
     }
   }
-  if (-not [string]::IsNullOrWhiteSpace($ProcessPath)) {
-    [void]$byName[$ProcessName].Paths.Add($ProcessPath)
-  }
-  if ($Remote -ne '') { [void]$byName[$ProcessName].Remotes.Add($Remote) }
+  if ($Remote -ne '') { [void]$byOwner[$ownerKey].Remotes.Add($Remote) }
 }
 
 function Test-PathUnderRoot {
@@ -462,28 +464,20 @@ function Add-SocketSnapshot {
   }
 }
 
-function Resolve-ProcessName {
+# 返回 { Resolved, Entries }。远端匹配到唯一属主才算确定；匹配到多个属主是
+# 歧义；一个都没匹配上时，只有该端口全程仅有一个属主才可确定，否则仍歧义。
+function Resolve-PortCandidates {
   param([hashtable]$Samples, [string]$Protocol, [int]$LocalPort, [string]$Dest)
   $key = $Protocol + ':' + $LocalPort
-  if (-not $Samples.ContainsKey($key)) { return '' }
-  $byName = $Samples[$key]
-  $names = @($byName.Keys)
-  if ($names.Count -eq 1) { return $names[0] }
-  $remoteMatches = @()
-  foreach ($name in $names) {
-    if ($byName[$name].Remotes.Contains($Dest)) { $remoteMatches += $name }
+  if (-not $Samples.ContainsKey($key)) {
+    return [pscustomobject]@{ Resolved = $false; Entries = @() }
   }
-  if ($remoteMatches.Count -eq 1) { return $remoteMatches[0] }
-  return '(ambiguous)'
-}
-
-function Get-SamplePaths {
-  param([hashtable]$Samples, [string]$Protocol, [int]$LocalPort, [string]$ProcessName)
-  $key = $Protocol + ':' + $LocalPort
-  if (-not $Samples.ContainsKey($key)) { return @() }
-  $byName = $Samples[$key]
-  if (-not $byName.ContainsKey($ProcessName)) { return @() }
-  return @($byName[$ProcessName].Paths | Sort-Object)
+  $entries = @($Samples[$key].Values)
+  $matched = @($entries | Where-Object { $_.Remotes.Contains($Dest) })
+  if ($matched.Count -eq 1) { return [pscustomobject]@{ Resolved = $true; Entries = $matched } }
+  if ($matched.Count -gt 1) { return [pscustomobject]@{ Resolved = $false; Entries = $matched } }
+  if ($entries.Count -eq 1) { return [pscustomobject]@{ Resolved = $true; Entries = $entries } }
+  return [pscustomobject]@{ Resolved = $false; Entries = $entries }
 }
 
 function Read-AttributionMap {
@@ -518,16 +512,11 @@ function Write-AttributionMap {
   $lines += 'protocol,local_port,process,path,remote'
   foreach ($key in ($Samples.Keys | Sort-Object)) {
     $parts = $key.Split(':')
-    $byName = $Samples[$key]
-    foreach ($name in ($byName.Keys | Sort-Object)) {
-      $paths = @($byName[$name].Paths | Sort-Object)
-      if ($paths.Count -eq 0) { $paths = @('') }
-      $remotes = @($byName[$name].Remotes | Sort-Object)
+    foreach ($owner in @($Samples[$key].Values | Sort-Object Name, Path)) {
+      $remotes = @($owner.Remotes | Sort-Object)
       if ($remotes.Count -eq 0) { $remotes = @('') }
-      foreach ($processPath in $paths) {
-        foreach ($remote in $remotes) {
-          $lines += ('{0},{1},{2},{3},{4}' -f $parts[0], $parts[1], $name, $processPath, $remote)
-        }
+      foreach ($remote in $remotes) {
+        $lines += ('{0},{1},{2},{3},{4}' -f $parts[0], $parts[1], $owner.Name, $owner.Path, $remote)
       }
     }
   }
@@ -538,48 +527,39 @@ function Write-AttributionMap {
 # Undetermined=端口从未被采样到属主；Ambiguous=同一端口多个候选且其中有被测候选。
 function Add-Attribution {
   param([object]$Analysis, [hashtable]$Samples, [string]$ScopeRoot)
+
   $scopeMode = -not [string]::IsNullOrWhiteSpace($ScopeRoot)
   foreach ($evt in $Analysis.Events) {
-    $name = Resolve-ProcessName -Samples $Samples -Protocol $evt.Protocol `
+    $candidates = Resolve-PortCandidates -Samples $Samples -Protocol $evt.Protocol `
       -LocalPort $evt.SourcePort -Dest $evt.Dest
-    $evt.Process = $name
-    $evt.ProcessPaths = ''
+    $entries = @($candidates.Entries)
+    $names = @($entries | ForEach-Object { $_.Name } | Sort-Object -Unique)
+    $paths = @($entries | ForEach-Object { $_.Path } | Sort-Object -Unique)
+    $evt.Process = $(if ($candidates.Resolved -and $names.Count -eq 1) { $names[0] } else { '(ambiguous)' })
+    $evt.ProcessPaths = ($paths -join ';')
     $evt.Scope = 'In'
     if (-not $scopeMode) { continue }
 
-    if ($name -eq '(ambiguous)') {
-      $candidatePaths = @()
-      $key = $evt.Protocol + ':' + $evt.SourcePort
-      if ($Samples.ContainsKey($key)) {
-        foreach ($candidate in $Samples[$key].Keys) {
-          $candidatePaths += @($Samples[$key][$candidate].Paths)
-        }
-      }
-      $candidatePaths = @($candidatePaths | Sort-Object -Unique)
-      $evt.ProcessPaths = ($candidatePaths -join ';')
+    if ($entries.Count -eq 0) {
+      $evt.Process = ''
+      $evt.Scope = $(if ($evt.Direction -eq 'Tx') { 'Undetermined' } else { 'Out' })
+      continue
+    }
+
+    if (-not $candidates.Resolved) {
       $couldBeScoped = $false
-      foreach ($candidatePath in $candidatePaths) {
+      foreach ($candidatePath in $paths) {
         if ([string]::IsNullOrWhiteSpace($candidatePath) -or
           (Test-PathUnderRoot $candidatePath $ScopeRoot)) { $couldBeScoped = $true }
       }
       $evt.Scope = $(if ($couldBeScoped) { 'Ambiguous' } else { 'Out' })
       continue
     }
-    if ($name -eq '') {
-      $evt.Scope = $(if ($evt.Direction -eq 'Tx') { 'Undetermined' } else { 'Out' })
-      continue
-    }
 
-    $paths = @(Get-SamplePaths -Samples $Samples -Protocol $evt.Protocol `
-      -LocalPort $evt.SourcePort -ProcessName $name)
-    $evt.ProcessPaths = ($paths -join ';')
-    $inRoot = $false
-    foreach ($processPath in $paths) {
-      if (Test-PathUnderRoot $processPath $ScopeRoot) { $inRoot = $true }
-    }
-    if ($paths.Count -eq 0) {
+    $ownerPath = $entries[0].Path
+    if ([string]::IsNullOrWhiteSpace($ownerPath)) {
       $evt.Scope = $(if ($evt.Direction -eq 'Tx') { 'Undetermined' } else { 'Out' })
-    } elseif ($inRoot) {
+    } elseif (Test-PathUnderRoot $ownerPath $ScopeRoot) {
       $evt.Scope = 'In'
     } else {
       $evt.Scope = 'Out'
