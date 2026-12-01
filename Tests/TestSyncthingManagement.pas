@@ -5,9 +5,9 @@ interface
 uses
   DUnitX.TestFramework,
   System.SysUtils, System.IOUtils, System.Generics.Collections, System.Variants, System.Classes,
-  System.JSON, Xml.XMLIntf, Xml.XMLDoc,
+  System.DateUtils, System.JSON, Xml.XMLIntf, Xml.XMLDoc,
   uSyncthingModels, uSyncthingAPI, uSyncthingProcess, uTaskManager,
-  uNewRemoteTaskForm, uTaskContracts, uLogger,
+  uNewRemoteTaskForm, uTaskContracts, uFileHasher, uLogger,
   DeepBase.Config, DeepBase.Manager
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, Winapi.Winsock2
@@ -834,7 +834,16 @@ var
   PeerAddresses, FolderDevices: TArray<string>;
   Connection: TJSONObject;
   ConnectedA, ConnectedB, Synced: Boolean;
+  SourceHash, TargetHash, ProofOut: string;
+  SyncStartedAt, SyncCompletedAt: TDateTime;
+  ProofData: TJSONObject;
+  ProofSize: Integer;
   Deadline: UInt64;
+  function IsoUtc(const AValue: TDateTime): string;
+  begin
+    Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss.zzz"Z"',
+      TTimeZone.Local.ToUniversalTime(AValue), TFormatSettings.Invariant);
+  end;
   function ReadDiscoveryLog: string;
   begin
     Result := '';
@@ -1102,6 +1111,7 @@ begin
     SourceFile := TPath.Combine(SyncA, 'discovered.txt');
     TargetFile := TPath.Combine(SyncB, 'discovered.txt');
     Payload := 'private discovery synchronized payload';
+    SyncStartedAt := Now;
     TFile.WriteAllText(SourceFile, Payload, TEncoding.UTF8);
     Assert.IsTrue(ApiA.ScanFolder(FolderID), 'Client A must rescan the shared folder');
     Deadline := GetTickCount64 + 30000;
@@ -1121,6 +1131,33 @@ begin
     end;
     Assert.IsTrue(Synced,
       'A file created after discovery must synchronize to client B. Logs: ' + ReadDiscoveryLog);
+
+    SyncCompletedAt := Now;
+    SourceHash := TFileHasher.ComputeSHA256(SourceFile);
+    TargetHash := TFileHasher.ComputeSHA256(TargetFile);
+    Assert.IsTrue(SourceHash <> '', 'Source file must produce a SHA-256 digest');
+    Assert.AreEqual(SourceHash, TargetHash,
+      'Both ends of the synchronized file must hash identically');
+
+    ProofOut := GetEnvironmentVariable('DEEPSYNC_SYNC_PROOF_OUT');
+    if ProofOut <> '' then
+    begin
+      ProofData := TJSONObject.Create;
+      try
+        ProofSize := Length(TFile.ReadAllBytes(SourceFile));
+        ProofData.AddPair('source_path', SourceFile);
+        ProofData.AddPair('target_path', TargetFile);
+        ProofData.AddPair('source_sha256', SourceHash);
+        ProofData.AddPair('target_sha256', TargetHash);
+        ProofData.AddPair('size_bytes', TJSONNumber.Create(ProofSize));
+        ProofData.AddPair('started_at', IsoUtc(SyncStartedAt));
+        ProofData.AddPair('completed_at', IsoUtc(SyncCompletedAt));
+        TDirectory.CreateDirectory(TPath.GetDirectoryName(ProofOut));
+        TFile.WriteAllText(ProofOut, ProofData.ToJSON, TEncoding.UTF8);
+      finally
+        ProofData.Free;
+      end;
+    end;
   finally
     FreeAndNil(ApiB);
     FreeAndNil(ApiA);
