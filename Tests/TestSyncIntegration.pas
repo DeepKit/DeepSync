@@ -141,6 +141,8 @@ type
     procedure Test_Csv_NeutralizesSpreadsheetFormulaPrefixes;
     [Test]
     procedure Test_CsvFile_WritesUTF8BOM_AndPreservesUnicode;
+    [Test]
+    procedure Test_HistoryForm_ConstructsAndRenders_WithoutListViewNPE;
   end;
 
   [TestFixture]
@@ -1371,6 +1373,37 @@ begin
       'CSV must retain its stable header');
   finally
     TDirectory.Delete(TempDir, True);
+  end;
+end;
+
+procedure TTestHistoryCsv.Test_HistoryForm_ConstructsAndRenders_WithoutListViewNPE;
+var
+  Form: TSyncHistoryForm;
+  Items: TArray<TOmniHistoryItem>;
+begin
+  // 回归：CreateControls 里 ComboFilter.ItemIndex := 0 会同步触发 DoChange，
+  // 若此时 OnChange 已挂上，回调进 UpdateListView 就解引用尚未创建的 ListView。
+  // 直接把整条构造+渲染路径跑一遍，构造期 AV 会在这里复现。
+  Form := TSyncHistoryForm.Create(nil);
+  try
+    SetLength(Items, 2);
+    Items[0].ID := 1;
+    Items[0].TaskID := 5;
+    Items[0].SyncType := 'manual';
+    Items[0].Status := 'success';
+    Items[0].StartTime := Now;
+    Items[0].EndTime := Now;
+    Items[1].ID := 2;
+    Items[1].TaskID := 5;
+    Items[1].SyncType := 'realtime';
+    Items[1].Status := 'error';
+    Items[1].ErrorMessage := 'boom';
+    Items[1].StartTime := Now - 40;
+    Items[1].EndTime := Now;
+
+    Form.SetHistoryItems(Items, 5);
+  finally
+    Form.Free;
   end;
 end;
 

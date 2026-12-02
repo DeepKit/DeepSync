@@ -174,7 +174,6 @@ begin
   ComboFilter.Position.Y := 0;
   ComboFilter.Width := 150;
   ComboFilter.Height := 30;
-  ComboFilter.OnChange := ComboFilterChange;
 
   Item := TListBoxItem.Create(ComboFilter);
   Item.Text := T('History.FilterAll');
@@ -208,6 +207,10 @@ begin
   ListView.ItemAppearanceObjects.ItemObjects.Text.Visible := True;
   ListView.ItemAppearanceObjects.ItemObjects.Detail.Visible := True;
   ListView.OnItemClick := ListViewItemClick;
+
+  // 过滤回调必须在 ListView 建好之后再挂：ItemIndex := 0 会同步触发 DoChange，
+  // 回调进 UpdateListView 直接解引用 ListView，构造期即空指针。
+  ComboFilter.OnChange := ComboFilterChange;
 
   // 详情区
   LayoutDetails := TLayout.Create(Self);
