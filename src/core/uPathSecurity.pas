@@ -7,7 +7,7 @@ interface
 
 uses
   System.SysUtils, System.IOUtils, System.NetEncoding, Winapi.Windows,
-  DeepBase.i18n;
+  DeepBase.i18n, uI18nText;
 
 type
   TPathValidationResult = (
@@ -189,15 +189,15 @@ end;
 class function TPathSecurity.GetValidationErrorMessage(AResult: TPathValidationResult): string;
 begin
   case AResult of
-    pvrValid: Result := T('PathSecurity.Valid');
-    pvrContainsTraversal: Result := T('PathSecurity.ContainsTraversal');
-    pvrAbsolutePathOutsideRoot: Result := T('PathSecurity.OutsideRoot');
-    pvrContainsInvalidChars: Result := T('PathSecurity.InvalidChars');
-    pvrSymlinkDetected: Result := T('PathSecurity.SymlinkDetected');
-    pvrEmpty: Result := T('PathSecurity.Empty');
-    pvrInvalidEncoding: Result := T('PathSecurity.InvalidEncoding');
+    pvrValid: Result := Tr('PathSecurity.Valid', '路径有效');
+    pvrContainsTraversal: Result := Tr('PathSecurity.ContainsTraversal', '路径包含非法的目录遍历序列（../)');
+    pvrAbsolutePathOutsideRoot: Result := Tr('PathSecurity.OutsideRoot', '路径超出根目录范围');
+    pvrContainsInvalidChars: Result := Tr('PathSecurity.InvalidChars', '路径包含非法字符');
+    pvrSymlinkDetected: Result := Tr('PathSecurity.SymlinkDetected', '检测到符号链接或重解析点');
+    pvrEmpty: Result := Tr('PathSecurity.Empty', '路径为空');
+    pvrInvalidEncoding: Result := Tr('PathSecurity.InvalidEncoding', '路径包含非法或无法解码的字符');
   else
-    Result := T('PathSecurity.UnknownError');
+    Result := Tr('PathSecurity.UnknownError', '未知错误');
   end;
 end;
 

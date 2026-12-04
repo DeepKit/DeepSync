@@ -88,19 +88,7 @@ implementation
 {$R *.fmx}
 
 uses
-  FMX.Platform, FMX.DialogService, DeepBase.i18n;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if Result = AKey then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
-end;
+  FMX.Platform, FMX.DialogService, DeepBase.i18n, uI18nText;
 
 function CloneDevices(ADevices: TObjectList<TSTDevice>): TObjectList<TSTDevice>;
 var

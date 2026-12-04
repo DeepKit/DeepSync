@@ -10,7 +10,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Layouts,
   FMX.Controls.Presentation, FMX.Memo, FMX.ScrollBox, FMX.Memo.Types, FMX.Graphics,
   FMX.Platform,
-  uAppTheme, DeepBase.i18n;
+  uAppTheme, DeepBase.i18n, uI18nText;
 
 type
   TRemoteCommandDialog = class
@@ -20,13 +20,6 @@ type
   end;
 
 implementation
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if Result = AKey then
-    Result := ADefault;
-end;
 
 type
   TRemoteCommandDialogForm = class(TForm)

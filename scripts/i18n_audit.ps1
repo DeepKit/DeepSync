@@ -122,19 +122,51 @@ function Get-EmptyValues([string]$Path) {
 
 function Get-SourceFiles([string]$Root, [string[]]$Extensions) {
   $include = $Extensions | ForEach-Object { "*$_" }
-  $files = Get-ChildItem -Path $Root -Recurse -File -Include $include
 
-  $files = $files | Where-Object {
-    $p = $_.FullName
-    if ($p -match '\\langs\\') { return $false }
-    if ($p -match '\\dist\\') { return $false }
-    if ($p -match '\\bin\\') { return $false }
-    if ($p -match '\\.git\\') { return $false }
-    if (-not $IncludeTests -and $p -match '\\tests\\') { return $false }
-    return $true
+  # WHY not Get-ChildItem -Recurse -Include with a post-filter:
+  #   -Recurse walks into out\ and .tmp\ before the filter runs, and out\symtest\linkj
+  #   is a historical symlink-test leftover whose target no longer exists. PowerShell
+  #   reports "Could not find a part of the path" for it, which used to bury the real
+  #   result and swallow the EXITCODE line in the archived log.
+  # Fix: enumerate with explicit -Directory exclusion so the dangling path is never
+  # entered, plus a defensive Test-Path on every candidate.
+  $skipDirs = @('langs', 'dist', 'bin', 'out', '.tmp', '.git', '__history',
+                '__recovery', '.svn', 'node_modules')
+  if (-not $IncludeTests) { $skipDirs += 'tests' }
+
+  $files = New-Object 'System.Collections.Generic.List[System.IO.FileInfo]'
+  $queue = New-Object 'System.Collections.Generic.Queue[string]'
+  $queue.Enqueue($Root)
+
+  while ($queue.Count -gt 0) {
+    $dir = $queue.Dequeue()
+    # A dangling path (broken symlink / junction into a deleted tree) would throw here;
+    # skipping it keeps one bad entry from killing the whole audit.
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    try {
+      $subDirs = Get-ChildItem -LiteralPath $dir -Directory -ErrorAction Stop
+    } catch {
+      Write-Warning "skip unreadable directory: $dir ($($_.Exception.Message))"
+      continue
+    }
+    foreach ($d in $subDirs) {
+      if ($skipDirs -contains $d.Name.ToLowerInvariant()) { continue }
+      $queue.Enqueue($d.FullName)
+    }
+    foreach ($ext in $Extensions) {
+      try {
+        $matched = Get-ChildItem -LiteralPath $dir -File -Filter "*$ext" -ErrorAction Stop
+      } catch {
+        Write-Warning "skip unreadable directory: $dir ($($_.Exception.Message))"
+        continue
+      }
+      foreach ($m in $matched) {
+        if (Test-Path -LiteralPath $m.FullName -PathType Leaf) { [void]$files.Add($m) }
+      }
+    }
   }
 
-  return $files
+  return $files.ToArray()
 }
 
 $zhPath = Join-Path $RepoRoot 'langs\zh-CN.ini'
@@ -145,8 +177,20 @@ $enKeys = Parse-IniKeys $enPath
 
 $pasFiles = Get-SourceFiles $RepoRoot @('.pas', '.dpr')
 
-# Match i18n calls only when T/TFmt is not part of a larger identifier (avoid false positives like DoGet(...))
-$pattern = "(?<![A-Za-z0-9_])TFmt\('([^']+)'\)|(?<![A-Za-z0-9_])T\('([^']+)'\)"
+# Match i18n calls only when the callee is not part of a larger identifier
+# (avoid false positives like DoGet(...)).
+# AUDIT BLIND SPOT FIXED (2026-12-04, WP05 B1-REWORK P0-2):
+#   The old pattern only knew T( and TFmt(. After the Tr/TrFmt facade migration
+#   every migrated call site left this scanner's field of view, so a pack could
+#   report missing=0 while genuinely lacking the keys the UI now asks for.
+#   Tr/TrFmt are now first-class: they are the REQUIRED form for user-visible text.
+# Groups: 1=TFmt 2=T 3=TrFmt 4=Tr. The Tr/TrFmt patterns require the second
+# string-literal argument so a plain helper named Tr with an expression argument
+# cannot be mistaken for an i18n lookup.
+$pattern = "(?<![A-Za-z0-9_])TFmt\('([^']+)'\)" +
+           "|(?<![A-Za-z0-9_])T\('([^']+)'\)" +
+           "|(?<![A-Za-z0-9_])TrFmt\('([^']+)'\s*," +
+           "|(?<![A-Za-z0-9_])Tr\('([^']+)'\s*,"
 $usedKeys = New-Object 'System.Collections.Generic.HashSet[string]'
 
 # Comment lines are skipped first: prose that mentions T('X.Y') is documentation,
@@ -156,7 +200,10 @@ foreach ($f in $pasFiles) {
   foreach ($line in Get-Content -LiteralPath $f.FullName) {
     if ($line -match $commentStart) { continue }
     foreach ($x in [regex]::Matches($line, $pattern)) {
-      $key = if ($x.Groups[1].Success) { $x.Groups[1].Value } else { $x.Groups[2].Value }
+      $key = $null
+      for ($g = 1; $g -le 4; $g++) {
+        if ($x.Groups[$g].Success) { $key = $x.Groups[$g].Value; break }
+      }
       if ($key -and $key.Length -gt 0) {
         [void]$usedKeys.Add($key)
       }

@@ -62,14 +62,7 @@ type
 implementation
 
 uses
-  FMX.Platform, DeepBase.i18n, System.StrUtils;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
+  FMX.Platform, DeepBase.i18n, System.StrUtils, uI18nText;
 
 constructor TImportRemoteSyncWizardForm.Create(AOwner: TComponent);
 var

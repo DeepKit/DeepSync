@@ -116,7 +116,7 @@ uses
   {$IFDEF MSWINDOWS}
   Winapi.Windows, System.Win.Registry,
   {$ENDIF}
-  DeepBase.i18n, DeepBase.Config, DeepBase.HB.Core, DeepBase.HB.Palettes;
+  DeepBase.i18n, DeepBase.Config, DeepBase.HB.Core, DeepBase.HB.Palettes, uI18nText;
 
 class procedure TAppTheme.Initialize;
 var
@@ -295,12 +295,12 @@ end;
 class function TAppTheme.GetStatusText(AStatus: Integer): string;
 begin
   case TSyncStatus(AStatus) of
-    ssRunning:  Result := T('Common.StatusRunning');
-    ssPaused:   Result := T('Common.StatusPaused');
-    ssComplete: Result := T('Common.StatusComplete');
-    ssError:    Result := T('Common.Error');
+    ssRunning:  Result := Tr('Common.StatusRunning', '运行中');
+    ssPaused:   Result := Tr('Common.StatusPaused', '已暂停');
+    ssComplete: Result := Tr('Common.StatusComplete', '已完成');
+    ssError:    Result := Tr('Common.Error', '错误');
   else
-    Result := T('Common.StatusIdle');
+    Result := Tr('Common.StatusIdle', '待机');
   end;
 end;
 

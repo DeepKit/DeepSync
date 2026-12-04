@@ -204,6 +204,7 @@ uses
   {$ENDIF}
   FMX.Platform, System.Rtti, DeepBase.i18n, DeepBase.Config, DeepBase.Manager,
   DeepBase.Protection, DeepBase.Security, DeepBase.Exceptions,
+  uI18nText,
   FMX.DialogService;
 
 type
@@ -252,13 +253,6 @@ begin
       Result := I;
       Exit;
     end;
-end;
-
-function Tr(const Key, Fallback: string): string;
-begin
-  Result := T(Key);
-  if SameText(Result, Key) or (Trim(Result) = '') then
-    Result := Fallback;
 end;
 
 { TSettingsConfigTransfer }
@@ -524,23 +518,23 @@ begin
   FTabGeneral := TTabItem.Create(Self);
   FTabGeneral.Parent := FSettingsTabs;
   FTabGeneral.Stored := False;
-  FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+  FTabGeneral.Text := uI18nText.Tr('Settings.SyncSection', 'Sync');
 
   FTabRemote := TTabItem.Create(Self);
   FTabRemote.Parent := FSettingsTabs;
   FTabRemote.Stored := False;
-  FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+  FTabRemote.Text := uI18nText.Tr('Settings.RemoteSection', 'Remote');
 
   FTabAppearance := TTabItem.Create(Self);
   FTabAppearance.Parent := FSettingsTabs;
   FTabAppearance.Stored := False;
-  FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+  FTabAppearance.Text := uI18nText.Tr('Settings.ThemeMode', 'Appearance');
 
   {$IFDEF MSWINDOWS}
   FTabStartup := TTabItem.Create(Self);
   FTabStartup.Parent := FSettingsTabs;
   FTabStartup.Stored := False;
-  FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+  FTabStartup.Text := uI18nText.Tr('Settings.StartupSection', 'Startup');
   {$ENDIF}
 
   FGeneralSurface := CreateTabSurface(FTabGeneral);
@@ -580,7 +574,7 @@ begin
   FLblRemoteTitle.Parent := FLayoutRemote;
   FLblRemoteTitle.Align := TAlignLayout.Top;
   FLblRemoteTitle.Height := 30;
-  FLblRemoteTitle.Text := '🌐 ' + T('Settings.RemoteSection');
+  FLblRemoteTitle.Text := '🌐 ' + Tr('Settings.RemoteSection', '远程同步');
   FLblRemoteTitle.StyledSettings := [];
   FLblRemoteTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblRemoteTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
@@ -591,7 +585,7 @@ begin
   FLblMyDeviceID.Position.X := 10;
   FLblMyDeviceID.Position.Y := 35;
   FLblMyDeviceID.Width := 100;
-  FLblMyDeviceID.Text := T('Settings.MyDeviceID');
+  FLblMyDeviceID.Text := Tr('Settings.MyDeviceID', '本机设备 ID');
   FLblMyDeviceID.StyledSettings := [];
   FLblMyDeviceID.TextSettings.FontColor := TAppTheme.TextPrimary;
   
@@ -603,7 +597,7 @@ begin
   FEditMyDeviceID.Width := 350;
   FEditMyDeviceID.Height := 28;
   FEditMyDeviceID.ReadOnly := True;
-  FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+  FEditMyDeviceID.TextPrompt := Tr('Settings.MyDeviceIDUnavailable', 'Syncthing 未运行');
   
   // 复制按钮
   FBtnCopyID := TRectangle.Create(Self);
@@ -621,7 +615,7 @@ begin
   FLblBtnCopyID := TLabel.Create(Self);
   FLblBtnCopyID.Parent := FBtnCopyID;
   FLblBtnCopyID.Align := TAlignLayout.Client;
-  FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+  FLblBtnCopyID.Text := '📋 ' + Tr('Settings.CopyID', '复制');
   FLblBtnCopyID.StyledSettings := [];
   FLblBtnCopyID.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   FLblBtnCopyID.TextSettings.HorzAlign := TTextAlign.Center;
@@ -644,7 +638,7 @@ begin
   FLblBtnShowQR := TLabel.Create(Self);
   FLblBtnShowQR.Parent := FBtnShowQR;
   FLblBtnShowQR.Align := TAlignLayout.Client;
-  FLblBtnShowQR.Text := T('Settings.ShowQR');
+  FLblBtnShowQR.Text := Tr('Settings.ShowQR', '二维码');
   FLblBtnShowQR.StyledSettings := [];
   FLblBtnShowQR.TextSettings.FontColor := TAppTheme.TextPrimary;
   FLblBtnShowQR.TextSettings.HorzAlign := TTextAlign.Center;
@@ -658,7 +652,7 @@ begin
   FLblSyncthingPath.Width := 160;
   FLblSyncthingPath.StyledSettings := [];
   FLblSyncthingPath.TextSettings.FontColor := TAppTheme.TextPrimary;
-  FLblSyncthingPath.Text := T('Settings.SyncthingPath');
+  FLblSyncthingPath.Text := Tr('Settings.SyncthingPath', 'Syncthing 可执行文件路径');
 
   FEditSyncthingPath := TEdit.Create(Self);
   FEditSyncthingPath.Parent := FLayoutRemote;
@@ -666,7 +660,7 @@ begin
   FEditSyncthingPath.Position.Y := 110;
   FEditSyncthingPath.Width := 350;
   FEditSyncthingPath.Height := 28;
-  FEditSyncthingPath.TextPrompt := T('Settings.SyncthingPathHint');
+  FEditSyncthingPath.TextPrompt := Tr('Settings.SyncthingPathHint', '可选：syncthing.exe 的完整路径');
 
   FBtnBrowseSyncthing := TRectangle.Create(Self);
   FBtnBrowseSyncthing.Parent := FLayoutRemote;
@@ -688,7 +682,7 @@ begin
   FLblBtnBrowseSyncthing.TextSettings.FontColor := TAppTheme.TextSecondary;
   FLblBtnBrowseSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnBrowseSyncthing.HitTest := False;
-  FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+  FLblBtnBrowseSyncthing.Text := Tr('Common.Browse', 'Browse...');
 
   FBtnRunSyncthing := TRectangle.Create(Self);
   FBtnRunSyncthing.Parent := FLayoutRemote;
@@ -709,7 +703,7 @@ begin
   FLblBtnRunSyncthing.TextSettings.FontColor := TAppTheme.TextOnPrimary;
   FLblBtnRunSyncthing.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnRunSyncthing.HitTest := False;
-  FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
+  FLblBtnRunSyncthing.Text := uI18nText.Tr('Settings.RunSyncthing', '运行');
 
   // 帮助说明
   // 私有发现服务器：Air-Gapped 模式下写入 Syncthing globalAnnounceServer；留空=不启用公网发现
@@ -720,7 +714,7 @@ begin
   FLblDiscoveryServer.Width := 200;
   FLblDiscoveryServer.StyledSettings := [];
   FLblDiscoveryServer.TextSettings.FontColor := TAppTheme.TextPrimary;
-  FLblDiscoveryServer.Text := Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
+  FLblDiscoveryServer.Text := uI18nText.Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
 
   FEditDiscoveryServer := TEdit.Create(Self);
   FEditDiscoveryServer.Parent := FLayoutRemote;
@@ -728,7 +722,7 @@ begin
   FEditDiscoveryServer.Position.Y := 163;
   FEditDiscoveryServer.Width := 485;
   FEditDiscoveryServer.Height := 28;
-  FEditDiscoveryServer.TextPrompt := Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
+  FEditDiscoveryServer.TextPrompt := uI18nText.Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
 
   // 私有中继地址：显式 relay:// 监听；仅在填写时启用 Syncthing relay 支持
   FLblRelayServer := TLabel.Create(Self);
@@ -738,7 +732,7 @@ begin
   FLblRelayServer.Width := 200;
   FLblRelayServer.StyledSettings := [];
   FLblRelayServer.TextSettings.FontColor := TAppTheme.TextPrimary;
-  FLblRelayServer.Text := Tr('Settings.PrivateRelayAddress', '私有中继地址');
+  FLblRelayServer.Text := uI18nText.Tr('Settings.PrivateRelayAddress', '私有中继地址');
 
   FEditRelayServer := TEdit.Create(Self);
   FEditRelayServer.Parent := FLayoutRemote;
@@ -746,7 +740,7 @@ begin
   FEditRelayServer.Position.Y := 216;
   FEditRelayServer.Width := 485;
   FEditRelayServer.Height := 28;
-  FEditRelayServer.TextPrompt := Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
+  FEditRelayServer.TextPrompt := uI18nText.Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
 
   FLblAirGapHint := TLabel.Create(Self);
   FLblAirGapHint.Parent := FLayoutRemote;
@@ -758,7 +752,7 @@ begin
   FLblAirGapHint.StyledSettings := [];
   FLblAirGapHint.TextSettings.Font.Size := 11;
   FLblAirGapHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblAirGapHint.Text := Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
+  FLblAirGapHint.Text := uI18nText.Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
 
   FLblRemoteHint := TLabel.Create(Self);
   FLblRemoteHint.Parent := FLayoutRemote;
@@ -770,7 +764,7 @@ begin
   FLblRemoteHint.StyledSettings := [];
   FLblRemoteHint.TextSettings.Font.Size := 11;
   FLblRemoteHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblRemoteHint.Text := T('Settings.RemoteHint');
+  FLblRemoteHint.Text := Tr('Settings.RemoteHint', '将此 ID 分享给其他设备，对方在"设备管理"中添加后即可建立连接。\n双方都需要添加对方的设备 ID 才能同步。');
 
   // 凭据加密导出/导入：口令保护，导出的文件不含任何明文凭据。
   FBtnExportConfig := TRectangle.Create(Self);
@@ -793,7 +787,7 @@ begin
   FLblBtnExportConfig.TextSettings.FontColor := TAppTheme.TextPrimary;
   FLblBtnExportConfig.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnExportConfig.HitTest := False;
-  FLblBtnExportConfig.Text := Tr('Settings.ExportSecrets', '导出凭据');
+  FLblBtnExportConfig.Text := uI18nText.Tr('Settings.ExportSecrets', '导出凭据');
 
   FBtnImportConfig := TRectangle.Create(Self);
   FBtnImportConfig.Parent := FLayoutRemote;
@@ -815,7 +809,7 @@ begin
   FLblBtnImportConfig.TextSettings.FontColor := TAppTheme.TextPrimary;
   FLblBtnImportConfig.TextSettings.HorzAlign := TTextAlign.Center;
   FLblBtnImportConfig.HitTest := False;
-  FLblBtnImportConfig.Text := Tr('Settings.ImportSecrets', '导入凭据');
+  FLblBtnImportConfig.Text := uI18nText.Tr('Settings.ImportSecrets', '导入凭据');
 
   FLblTransferHint := TLabel.Create(Self);
   FLblTransferHint.Parent := FLayoutRemote;
@@ -827,7 +821,7 @@ begin
   FLblTransferHint.StyledSettings := [];
   FLblTransferHint.TextSettings.Font.Size := 11;
   FLblTransferHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblTransferHint.Text := Tr('Settings.SecretTransferHint',
+  FLblTransferHint.Text := uI18nText.Tr('Settings.SecretTransferHint',
     '导出文件整体加密；导入会覆盖同名任务凭据。');
 end;
 
@@ -850,7 +844,7 @@ begin
   FLblLanguageTitle.Parent := FLayoutLanguage;
   FLblLanguageTitle.Align := TAlignLayout.Top;
   FLblLanguageTitle.Height := 30;
-  FLblLanguageTitle.Text := '🌐 ' + T('Settings.LanguageSection');
+  FLblLanguageTitle.Text := '🌐 ' + Tr('Settings.LanguageSection', '语言');
   FLblLanguageTitle.StyledSettings := [];
   FLblLanguageTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblLanguageTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
@@ -861,7 +855,7 @@ begin
   FLblFollowSystem.Position.X := 10;
   FLblFollowSystem.Position.Y := 40;
   FLblFollowSystem.Width := 200;
-  FLblFollowSystem.Text := T('Settings.FollowSystemLanguage');
+  FLblFollowSystem.Text := Tr('Settings.FollowSystemLanguage', '跟随系统语言');
   FLblFollowSystem.StyledSettings := [];
   FLblFollowSystem.TextSettings.FontColor := TAppTheme.TextPrimary;
   
@@ -878,7 +872,7 @@ begin
   FLblLanguage.Position.X := 10;
   FLblLanguage.Position.Y := 75;
   FLblLanguage.Width := 200;
-  FLblLanguage.Text := T('Settings.Language');
+  FLblLanguage.Text := Tr('Settings.Language', '界面语言');
   FLblLanguage.StyledSettings := [];
   FLblLanguage.TextSettings.FontColor := TAppTheme.TextPrimary;
   
@@ -912,7 +906,7 @@ begin
   FLblThemeTitle.Parent := FLayoutTheme;
   FLblThemeTitle.Align := TAlignLayout.Top;
   FLblThemeTitle.Height := 30;
-  FLblThemeTitle.Text := '🎨 ' + T('Settings.ThemeSection');
+  FLblThemeTitle.Text := '🎨 ' + Tr('Settings.ThemeSection', '主题');
   FLblThemeTitle.StyledSettings := [];
   FLblThemeTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblThemeTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
@@ -923,7 +917,7 @@ begin
   FLblThemeMode.Position.X := 10;
   FLblThemeMode.Position.Y := 40;
   FLblThemeMode.Width := 200;
-  FLblThemeMode.Text := T('Settings.ThemeMode');
+  FLblThemeMode.Text := Tr('Settings.ThemeMode', 'Appearance');
   FLblThemeMode.StyledSettings := [];
   FLblThemeMode.TextSettings.FontColor := TAppTheme.TextPrimary;
   
@@ -936,9 +930,9 @@ begin
   FCboThemeMode.Height := 28;
   
   // 添加主题选项
-  FCboThemeMode.Items.Add(T('Settings.ThemeSystem'));  // 跟随系统
-  FCboThemeMode.Items.Add(T('Settings.ThemeLight'));   // 浅色
-  FCboThemeMode.Items.Add(T('Settings.ThemeDark'));    // 深色
+  FCboThemeMode.Items.Add(Tr('Settings.ThemeSystem', '跟随系统'));  // 跟随系统
+  FCboThemeMode.Items.Add(Tr('Settings.ThemeLight', '浅色模式'));   // 浅色
+  FCboThemeMode.Items.Add(Tr('Settings.ThemeDark', '深色模式'));    // 深色
 end;
 
 procedure TSettingsForm.CreateDisplayControls;
@@ -955,7 +949,7 @@ begin
   FLblDisplayTitle.Parent := FLayoutDisplay;
   FLblDisplayTitle.Align := TAlignLayout.Top;
   FLblDisplayTitle.Height := 30;
-  FLblDisplayTitle.Text := T('Settings.DisplaySection');
+  FLblDisplayTitle.Text := Tr('Settings.DisplaySection', '显示');
   FLblDisplayTitle.StyledSettings := [];
   FLblDisplayTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblDisplayTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
@@ -965,7 +959,7 @@ begin
   FLblDeviceView.Position.X := 10;
   FLblDeviceView.Position.Y := 40;
   FLblDeviceView.Width := 200;
-  FLblDeviceView.Text := T('Settings.DeviceViewMode');
+  FLblDeviceView.Text := Tr('Settings.DeviceViewMode', '设备视图');
   FLblDeviceView.StyledSettings := [];
   FLblDeviceView.TextSettings.FontColor := TAppTheme.TextPrimary;
 
@@ -975,8 +969,8 @@ begin
   FCboDeviceView.Position.Y := 35;
   FCboDeviceView.Width := 180;
   FCboDeviceView.Height := 28;
-  FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
-  FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+  FCboDeviceView.Items.Add(Tr('Settings.DeviceViewCards', '卡片'));
+  FCboDeviceView.Items.Add(Tr('Settings.DeviceViewList', '列表'));
 
   FLblDeviceViewHint := TLabel.Create(Self);
   FLblDeviceViewHint.Parent := FLayoutDisplay;
@@ -988,7 +982,7 @@ begin
   FLblDeviceViewHint.StyledSettings := [];
   FLblDeviceViewHint.TextSettings.Font.Size := 11;
   FLblDeviceViewHint.TextSettings.FontColor := TAppTheme.TextMuted;
-  FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
+  FLblDeviceViewHint.Text := Tr('Settings.DeviceViewHint', '多数用户使用卡片视图即可。当设备较多、需要更密集地浏览时切换到列表视图。');
 end;
 
 procedure TSettingsForm.BtnCopyIDClick(Sender: TObject);
@@ -1001,12 +995,12 @@ begin
   if TPlatformServices.Current.SupportsPlatformService(IFMXClipboardService, ClipboardService) then
   begin
     ClipboardService.SetClipboard(TValue.From<string>(FEditMyDeviceID.Text));
-    FLblBtnCopyID.Text := '✓ ' + T('Settings.CopyIDSucceeded');
+    FLblBtnCopyID.Text := '✓ ' + Tr('Settings.CopyIDSucceeded', '已复制');
     AsyncRef := GetAsyncRef;
     TAsyncLifetime.QueueDelayed(2000, AsyncRef,
       procedure(AOwner: TObject)
       begin
-        TSettingsForm(AOwner).FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+        TSettingsForm(AOwner).FLblBtnCopyID.Text := '📋 ' + Tr('Settings.CopyID', '复制');
       end);
   end;
 end;
@@ -1023,7 +1017,7 @@ begin
   DeviceID := FEditMyDeviceID.Text;
   if DeviceID = '' then
   begin
-    THbDialog.ShowInfo(T('Settings.Title'), T('Settings.MyDeviceIDUnavailable'));
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'), Tr('Settings.MyDeviceIDUnavailable', 'Syncthing 未运行'));
     Exit;
   end;
   
@@ -1031,7 +1025,7 @@ begin
   try
     if not QRGen.Generate(DeviceID, qrMedium) then
     begin
-      THbDialog.ShowInfo(T('Settings.Title'), T('Settings.QRCodeGenerateFailed'));
+      THbDialog.ShowInfo(Tr('Settings.Title', '设置'), Tr('Settings.QRCodeGenerateFailed', '二维码生成失败'));
       Exit;
     end;
     
@@ -1040,7 +1034,7 @@ begin
       // 创建弹出窗口显示 QR 码
       QRForm := TForm.CreateNew(Self);
       try
-        QRForm.Caption := T('Settings.QRCodeTitle');
+        QRForm.Caption := Tr('Settings.QRCodeTitle', '设备 ID 二维码');
         QRForm.ClientWidth := 280;
         QRForm.ClientHeight := 320;
         QRForm.Position := TFormPosition.ScreenCenter;
@@ -1068,7 +1062,7 @@ begin
         LblHint.TextSettings.Font.Size := 11;
         LblHint.TextSettings.FontColor := TAppTheme.TextSecondary;
         LblHint.WordWrap := True;
-        LblHint.Text := T('Settings.QRCodeHint');
+        LblHint.Text := Tr('Settings.QRCodeHint', '其他设备可扫描此二维码快速添加本设备');
         
         QRForm.ShowModal;
       finally
@@ -1088,8 +1082,8 @@ var
 begin
   Dlg := TOpenDialog.Create(Self);
   try
-    Dlg.Title := T('Settings.SyncthingSelectTitle');
-    Dlg.Filter := 'syncthing.exe|syncthing.exe|' + T('Common.AllFiles') + '|*.*';
+    Dlg.Title := Tr('Settings.SyncthingSelectTitle', '选择 syncthing.exe');
+    Dlg.Filter := 'syncthing.exe|syncthing.exe|' + Tr('Common.AllFiles', '所有文件') + '|*.*';
     Dlg.Options := [TOpenOption.ofFileMustExist];
     if Dlg.Execute and Assigned(FEditSyncthingPath) then
       FEditSyncthingPath.Text := Dlg.FileName;
@@ -1106,15 +1100,15 @@ var
 begin
   if not DeepSyncUnlock.HasFeature(dfConfigTransfer) then
   begin
-    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-      Tr('Upgrade.FeatureUnavailable',
+    THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+      uI18nText.Tr('Upgrade.FeatureUnavailable',
         'This feature requires a Professional or Enterprise edition'));
     Exit;
   end;
   Dlg := TSaveDialog.Create(Self);
   try
-    Dlg.Title := Tr('Settings.ExportSecretsTitle', '导出加密凭据');
-    Dlg.Filter := 'DeepSync secrets|*.dss|' + Tr('Common.AllFiles', '所有文件') + '|*.*';
+    Dlg.Title := uI18nText.Tr('Settings.ExportSecretsTitle', '导出加密凭据');
+    Dlg.Filter := 'DeepSync secrets|*.dss|' + uI18nText.Tr('Common.AllFiles', '所有文件') + '|*.*';
     Dlg.DefaultExt := 'dss';
     if not Dlg.Execute then
       Exit;
@@ -1124,19 +1118,19 @@ begin
   end;
 
   Password := '';
-  if (not THbDialog.Prompt(Tr('Settings.ExportSecretsTitle', '导出加密凭据'),
-    Tr('Settings.ExportPasswordPrompt', '设置导出口令（留空取消）：'), Password))
+  if (not THbDialog.Prompt(uI18nText.Tr('Settings.ExportSecretsTitle', '导出加密凭据'),
+    uI18nText.Tr('Settings.ExportPasswordPrompt', '设置导出口令（留空取消）：'), Password))
     or (Trim(Password) = '') then
     Exit;
 
   try
     Count := TSettingsConfigTransfer.ExportToFile(FileName, Password);
-    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-      Format(Tr('Settings.ExportDoneFmt', '已加密导出 %d 条凭据。'), [Count]));
+    THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+      Format(uI18nText.Tr('Settings.ExportDoneFmt', '已加密导出 %d 条凭据。'), [Count]));
   except
     on E: Exception do
-      THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-        Format(Tr('Settings.ExportFailedFmt', '导出失败：%s'), [E.Message]));
+      THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+        Format(uI18nText.Tr('Settings.ExportFailedFmt', '导出失败：%s'), [E.Message]));
   end;
 end;
 
@@ -1148,15 +1142,15 @@ var
 begin
   if not DeepSyncUnlock.HasFeature(dfConfigTransfer) then
   begin
-    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-      Tr('Upgrade.FeatureUnavailable',
+    THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+      uI18nText.Tr('Upgrade.FeatureUnavailable',
         'This feature requires a Professional or Enterprise edition'));
     Exit;
   end;
   Dlg := TOpenDialog.Create(Self);
   try
-    Dlg.Title := Tr('Settings.ImportSecretsTitle', '导入加密凭据');
-    Dlg.Filter := 'DeepSync secrets|*.dss|' + Tr('Common.AllFiles', '所有文件') + '|*.*';
+    Dlg.Title := uI18nText.Tr('Settings.ImportSecretsTitle', '导入加密凭据');
+    Dlg.Filter := 'DeepSync secrets|*.dss|' + uI18nText.Tr('Common.AllFiles', '所有文件') + '|*.*';
     Dlg.Options := [TOpenOption.ofFileMustExist];
     if not Dlg.Execute then
       Exit;
@@ -1166,19 +1160,19 @@ begin
   end;
 
   Password := '';
-  if (not THbDialog.Prompt(Tr('Settings.ImportSecretsTitle', '导入加密凭据'),
-    Tr('Settings.ImportPasswordPrompt', '输入导出时设置的口令：'), Password))
+  if (not THbDialog.Prompt(uI18nText.Tr('Settings.ImportSecretsTitle', '导入加密凭据'),
+    uI18nText.Tr('Settings.ImportPasswordPrompt', '输入导出时设置的口令：'), Password))
     or (Trim(Password) = '') then
     Exit;
 
   try
     Count := TSettingsConfigTransfer.ImportFromFile(FileName, Password);
-    THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-      Format(Tr('Settings.ImportDoneFmt', '已导入 %d 条凭据。'), [Count]));
+    THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+      Format(uI18nText.Tr('Settings.ImportDoneFmt', '已导入 %d 条凭据。'), [Count]));
   except
     on E: Exception do
-      THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-        Format(Tr('Settings.ImportFailedFmt', '导入失败（口令错误或文件已损坏，未写入任何凭据）：%s'), [E.Message]));
+      THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+        Format(uI18nText.Tr('Settings.ImportFailedFmt', '导入失败（口令错误或文件已损坏，未写入任何凭据）：%s'), [E.Message]));
   end;
 end;
 
@@ -1207,7 +1201,7 @@ begin
   if Assigned(FEditMyDeviceID) then
   begin
     FEditMyDeviceID.Text := '';
-    FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDLoading');
+    FEditMyDeviceID.TextPrompt := Tr('Settings.MyDeviceIDLoading', '正在获取...');
   end;
 
   TThread.CreateAnonymousThread(procedure
@@ -1264,7 +1258,7 @@ begin
         if MyID <> '' then
           Form.FEditMyDeviceID.Text := MyID
         else
-          Form.FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+          Form.FEditMyDeviceID.TextPrompt := Tr('Settings.MyDeviceIDUnavailable', 'Syncthing 未运行');
       end);
   end).Start;
 end;
@@ -1282,7 +1276,7 @@ begin
     SetConfig('Syncthing.Path', SyncthingPath);
 
   if Assigned(FLblBtnRunSyncthing) then
-    FLblBtnRunSyncthing.Text := Tr('Settings.StartingSyncthing', '启动中');
+    FLblBtnRunSyncthing.Text := uI18nText.Tr('Settings.StartingSyncthing', '启动中');
 
   AsyncRef := GetAsyncRef;
   // 启动权归 Agent 进程：UI 侧只发 IPC 请求，避免两套进程同时拉起 Syncthing
@@ -1315,18 +1309,18 @@ begin
       begin
         Form := TSettingsForm(AOwner);
         if Assigned(Form.FLblBtnRunSyncthing) then
-          Form.FLblBtnRunSyncthing.Text := Tr('Settings.RunSyncthing', '运行');
+          Form.FLblBtnRunSyncthing.Text := uI18nText.Tr('Settings.RunSyncthing', '运行');
 
         if Queued then
         begin
           Form.LoadMyDeviceIDAsync(SyncthingPath);
-          THbDialog.ShowInfo(Tr('Settings.Title', '设置'),
-            Tr('Settings.SyncthingWarmupQueued',
+          THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'),
+            uI18nText.Tr('Settings.SyncthingWarmupQueued',
               '已向设备服务请求启动 Syncthing，正在读取机器 ID。'));
         end
         else
-          THbDialog.ShowInfo(Tr('Settings.Title', '设置'), Format(
-            Tr('Settings.SyncthingStartFailedFmt', 'Syncthing 启动失败: %s'),
+          THbDialog.ShowInfo(uI18nText.Tr('Settings.Title', '设置'), Format(
+            uI18nText.Tr('Settings.SyncthingStartFailedFmt', 'Syncthing 启动失败: %s'),
             [ErrorText]));
       end);
   end).Start;
@@ -1349,7 +1343,7 @@ begin
   FLblStartupTitle.Parent := FLayoutStartup;
   FLblStartupTitle.Align := TAlignLayout.Top;
   FLblStartupTitle.Height := 30;
-  FLblStartupTitle.Text := '🚀 ' + T('Settings.StartupSection');
+  FLblStartupTitle.Text := '🚀 ' + Tr('Settings.StartupSection', '启动设置');
   FLblStartupTitle.TextSettings.FontColor := TAppTheme.Primary;
   FLblStartupTitle.TextSettings.Font.Style := [TFontStyle.fsBold];
   
@@ -1359,7 +1353,7 @@ begin
   FLblAutoStart.Position.X := 10;
   FLblAutoStart.Position.Y := 35;
   FLblAutoStart.Width := 200;
-  FLblAutoStart.Text := T('Settings.AutoStart');
+  FLblAutoStart.Text := Tr('Settings.AutoStart', '开机自动启动');
   FLblAutoStart.TextSettings.FontColor := TAppTheme.TextPrimary;
   
   // 开机自启动开关
@@ -1463,57 +1457,57 @@ end;
 procedure TSettingsForm.InitializeUI;
 begin
   // 标题
-  LblTitle.Text := '⚙️ ' + T('Settings.Title');
+  LblTitle.Text := '⚙️ ' + Tr('Settings.Title', '设置');
 
   if Assigned(FTabGeneral) then
-    FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+    FTabGeneral.Text := uI18nText.Tr('Settings.SyncSection', 'Sync');
   if Assigned(FTabRemote) then
-    FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+    FTabRemote.Text := uI18nText.Tr('Settings.RemoteSection', 'Remote');
   if Assigned(FTabAppearance) then
-    FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+    FTabAppearance.Text := uI18nText.Tr('Settings.ThemeMode', 'Appearance');
   {$IFDEF MSWINDOWS}
   if Assigned(FTabStartup) then
-    FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+    FTabStartup.Text := uI18nText.Tr('Settings.StartupSection', 'Startup');
   {$ENDIF}
   
   // 同步设置
-  LblSyncTitle.Text := '🔄 ' + T('Settings.SyncSection');
-  LblParallelCopy.Text := T('Settings.ParallelCopy');
-  LblParallelThreads.Text := T('Settings.ParallelThreads');
-  LblHashCompare.Text := T('Settings.HashCompare');
+  LblSyncTitle.Text := '🔄 ' + Tr('Settings.SyncSection', '同步设置');
+  LblParallelCopy.Text := Tr('Settings.ParallelCopy', '启用并行复制');
+  LblParallelThreads.Text := Tr('Settings.ParallelThreads', '并行线程数');
+  LblHashCompare.Text := Tr('Settings.HashCompare', '启用哈希比对');
   
   // 文件复制设置
-  LblFileCopyTitle.Text := '📁 ' + T('Settings.FileCopySection');
-  LblBufferSize.Text := T('Settings.BufferSize');
-  LblRetryCount.Text := T('Settings.RetryCount');
+  LblFileCopyTitle.Text := '📁 ' + Tr('Settings.FileCopySection', '文件复制');
+  LblBufferSize.Text := Tr('Settings.BufferSize', '缓冲区大小 (MB)');
+  LblRetryCount.Text := Tr('Settings.RetryCount', '重试次数');
   
   // 回收站设置
-  LblRecycleTitle.Text := '🗑️ ' + T('Settings.RecycleSection');
-  LblRetentionDays.Text := T('Settings.RetentionDays');
-  LblCleanupInterval.Text := T('Settings.CleanupInterval');
+  LblRecycleTitle.Text := '🗑️ ' + Tr('Settings.RecycleSection', '回收站');
+  LblRetentionDays.Text := Tr('Settings.RetentionDays', '保留天数');
+  LblCleanupInterval.Text := Tr('Settings.CleanupInterval', '清理间隔 (小时)');
   
   // 日志设置
-  LblLogTitle.Text := '📝 ' + T('Settings.LogSection');
-  LblDebugOutput.Text := T('Settings.DebugOutput');
-  LblFileLogging.Text := T('Settings.FileLogging');
-  LblLogInterval.Text := T('Settings.LogInterval');
+  LblLogTitle.Text := '📝 ' + Tr('Settings.LogSection', '日志');
+  LblDebugOutput.Text := Tr('Settings.DebugOutput', '调试输出');
+  LblFileLogging.Text := Tr('Settings.FileLogging', '文件日志');
+  LblLogInterval.Text := Tr('Settings.LogInterval', '详细日志间隔（文件数）');
   
   // 按钮
-  LblBtnSave.Text := '💾 ' + T('Common.Save');
-  LblBtnReset.Text := '🔄 ' + T('Settings.ResetDefaults');
-  LblBtnCancel.Text := T('Common.Cancel');
+  LblBtnSave.Text := '💾 ' + Tr('Common.Save', '保存');
+  LblBtnReset.Text := '🔄 ' + Tr('Settings.ResetDefaults', '恢复默认');
+  LblBtnCancel.Text := Tr('Common.Cancel', '取消');
 
   if Assigned(FLblDisplayTitle) then
-    FLblDisplayTitle.Text := '🗂️ ' + T('Settings.DisplaySection');
+    FLblDisplayTitle.Text := '🗂️ ' + Tr('Settings.DisplaySection', '显示');
   if Assigned(FLblDeviceView) then
-    FLblDeviceView.Text := T('Settings.DeviceViewMode');
+    FLblDeviceView.Text := Tr('Settings.DeviceViewMode', '设备视图');
   if Assigned(FLblDeviceViewHint) then
-    FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
+    FLblDeviceViewHint.Text := Tr('Settings.DeviceViewHint', '多数用户使用卡片视图即可。当设备较多、需要更密集地浏览时切换到列表视图。');
   if Assigned(FCboDeviceView) then
   begin
     FCboDeviceView.Items.Clear;
-    FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
-    FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+    FCboDeviceView.Items.Add(Tr('Settings.DeviceViewCards', '卡片'));
+    FCboDeviceView.Items.Add(Tr('Settings.DeviceViewList', '列表'));
   end;
   
   // SpinBox 范围
@@ -1540,147 +1534,147 @@ begin
 
   // 标题
   if Assigned(LblTitle) then
-    LblTitle.Text := '⚙️ ' + T('Settings.Title');
+    LblTitle.Text := '⚙️ ' + Tr('Settings.Title', '设置');
 
   // 分类 Tab
   if Assigned(FTabGeneral) then
-    FTabGeneral.Text := Tr('Settings.SyncSection', 'Sync');
+    FTabGeneral.Text := uI18nText.Tr('Settings.SyncSection', 'Sync');
   if Assigned(FTabRemote) then
-    FTabRemote.Text := Tr('Settings.RemoteSection', 'Remote');
+    FTabRemote.Text := uI18nText.Tr('Settings.RemoteSection', 'Remote');
   if Assigned(FTabAppearance) then
-    FTabAppearance.Text := Tr('Settings.ThemeMode', 'Appearance');
+    FTabAppearance.Text := uI18nText.Tr('Settings.ThemeMode', 'Appearance');
   {$IFDEF MSWINDOWS}
   if Assigned(FTabStartup) then
-    FTabStartup.Text := Tr('Settings.StartupSection', 'Startup');
+    FTabStartup.Text := uI18nText.Tr('Settings.StartupSection', 'Startup');
   {$ENDIF}
 
   // 远程同步
   if Assigned(FLblRemoteTitle) then
-    FLblRemoteTitle.Text := '🌐 ' + T('Settings.RemoteSection');
+    FLblRemoteTitle.Text := '🌐 ' + Tr('Settings.RemoteSection', '远程同步');
   if Assigned(FLblMyDeviceID) then
-    FLblMyDeviceID.Text := T('Settings.MyDeviceID');
+    FLblMyDeviceID.Text := Tr('Settings.MyDeviceID', '本机设备 ID');
   if Assigned(FEditMyDeviceID) then
-    FEditMyDeviceID.TextPrompt := T('Settings.MyDeviceIDUnavailable');
+    FEditMyDeviceID.TextPrompt := Tr('Settings.MyDeviceIDUnavailable', 'Syncthing 未运行');
   if Assigned(FLblBtnCopyID) then
-    FLblBtnCopyID.Text := '📋 ' + T('Settings.CopyID');
+    FLblBtnCopyID.Text := '📋 ' + Tr('Settings.CopyID', '复制');
   if Assigned(FLblBtnShowQR) then
-    FLblBtnShowQR.Text := T('Settings.ShowQR');
+    FLblBtnShowQR.Text := Tr('Settings.ShowQR', '二维码');
   if Assigned(FLblSyncthingPath) then
-    FLblSyncthingPath.Text := T('Settings.SyncthingPath');
+    FLblSyncthingPath.Text := Tr('Settings.SyncthingPath', 'Syncthing 可执行文件路径');
   if Assigned(FEditSyncthingPath) then
-    FEditSyncthingPath.TextPrompt := T('Settings.SyncthingPathHint');
+    FEditSyncthingPath.TextPrompt := Tr('Settings.SyncthingPathHint', '可选：syncthing.exe 的完整路径');
   if Assigned(FLblBtnBrowseSyncthing) then
-    FLblBtnBrowseSyncthing.Text := T('Common.Browse');
+    FLblBtnBrowseSyncthing.Text := Tr('Common.Browse', 'Browse...');
   if Assigned(FLblDiscoveryServer) then
-    FLblDiscoveryServer.Text := Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
+    FLblDiscoveryServer.Text := uI18nText.Tr('Settings.PrivateDiscoveryServer', '私有发现服务器');
   if Assigned(FEditDiscoveryServer) then
-    FEditDiscoveryServer.TextPrompt := Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
+    FEditDiscoveryServer.TextPrompt := uI18nText.Tr('Settings.PrivateDiscoveryServerHint', 'https://192.168.x.x:8443/?id=SERVER_ID，留空不启用');
   if Assigned(FLblRelayServer) then
-    FLblRelayServer.Text := Tr('Settings.PrivateRelayAddress', '私有中继地址');
+    FLblRelayServer.Text := uI18nText.Tr('Settings.PrivateRelayAddress', '私有中继地址');
   if Assigned(FEditRelayServer) then
-    FEditRelayServer.TextPrompt := Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
+    FEditRelayServer.TextPrompt := uI18nText.Tr('Settings.PrivateRelayAddressHint', 'relay://192.168.x.x:22067/?id=<RELAY_DEVICE_ID>，留空使用默认监听');
   if Assigned(FLblAirGapHint) then
-    FLblAirGapHint.Text := Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
+    FLblAirGapHint.Text := uI18nText.Tr('Settings.AirGapNetworkHint', '仅放行显式填写的内网地址；公网地址视为配置错误。修改后需重启 Syncthing。');
   if Assigned(FLblRemoteHint) then
-    FLblRemoteHint.Text := T('Settings.RemoteHint');
+    FLblRemoteHint.Text := Tr('Settings.RemoteHint', '将此 ID 分享给其他设备，对方在"设备管理"中添加后即可建立连接。\n双方都需要添加对方的设备 ID 才能同步。');
   if Assigned(FLblBtnExportConfig) then
-    FLblBtnExportConfig.Text := Tr('Settings.ExportSecrets', '导出凭据');
+    FLblBtnExportConfig.Text := uI18nText.Tr('Settings.ExportSecrets', '导出凭据');
   if Assigned(FLblBtnImportConfig) then
-    FLblBtnImportConfig.Text := Tr('Settings.ImportSecrets', '导入凭据');
+    FLblBtnImportConfig.Text := uI18nText.Tr('Settings.ImportSecrets', '导入凭据');
   if Assigned(FLblTransferHint) then
-    FLblTransferHint.Text := Tr('Settings.SecretTransferHint',
+    FLblTransferHint.Text := uI18nText.Tr('Settings.SecretTransferHint',
       '导出文件整体加密；导入会覆盖同名任务凭据。');
 
   // 语言
   if Assigned(FLblLanguageTitle) then
-    FLblLanguageTitle.Text := '🌐 ' + T('Settings.LanguageSection');
+    FLblLanguageTitle.Text := '🌐 ' + Tr('Settings.LanguageSection', '语言');
   if Assigned(FLblFollowSystem) then
-    FLblFollowSystem.Text := T('Settings.FollowSystemLanguage');
+    FLblFollowSystem.Text := Tr('Settings.FollowSystemLanguage', '跟随系统语言');
   if Assigned(FLblLanguage) then
-    FLblLanguage.Text := T('Settings.Language');
+    FLblLanguage.Text := Tr('Settings.Language', '界面语言');
 
   // 外观
   if Assigned(FLblThemeTitle) then
-    FLblThemeTitle.Text := '🎨 ' + T('Settings.ThemeSection');
+    FLblThemeTitle.Text := '🎨 ' + Tr('Settings.ThemeSection', '主题');
   if Assigned(FLblThemeMode) then
-    FLblThemeMode.Text := T('Settings.ThemeMode');
+    FLblThemeMode.Text := Tr('Settings.ThemeMode', 'Appearance');
   if Assigned(FCboThemeMode) then
   begin
     ThemeIdx := FCboThemeMode.ItemIndex;
     FCboThemeMode.Items.Clear;
-    FCboThemeMode.Items.Add(T('Settings.ThemeSystem'));
-    FCboThemeMode.Items.Add(T('Settings.ThemeLight'));
-    FCboThemeMode.Items.Add(T('Settings.ThemeDark'));
+    FCboThemeMode.Items.Add(Tr('Settings.ThemeSystem', '跟随系统'));
+    FCboThemeMode.Items.Add(Tr('Settings.ThemeLight', '浅色模式'));
+    FCboThemeMode.Items.Add(Tr('Settings.ThemeDark', '深色模式'));
     FCboThemeMode.ItemIndex := ThemeIdx;
   end;
 
   // 显示
   if Assigned(FLblDisplayTitle) then
-    FLblDisplayTitle.Text := '🗂️ ' + T('Settings.DisplaySection');
+    FLblDisplayTitle.Text := '🗂️ ' + Tr('Settings.DisplaySection', '显示');
   if Assigned(FLblDeviceView) then
-    FLblDeviceView.Text := T('Settings.DeviceViewMode');
+    FLblDeviceView.Text := Tr('Settings.DeviceViewMode', '设备视图');
   if Assigned(FLblDeviceViewHint) then
-    FLblDeviceViewHint.Text := T('Settings.DeviceViewHint');
+    FLblDeviceViewHint.Text := Tr('Settings.DeviceViewHint', '多数用户使用卡片视图即可。当设备较多、需要更密集地浏览时切换到列表视图。');
   if Assigned(FCboDeviceView) then
   begin
     DeviceIdx := FCboDeviceView.ItemIndex;
     FCboDeviceView.Items.Clear;
-    FCboDeviceView.Items.Add(T('Settings.DeviceViewCards'));
-    FCboDeviceView.Items.Add(T('Settings.DeviceViewList'));
+    FCboDeviceView.Items.Add(Tr('Settings.DeviceViewCards', '卡片'));
+    FCboDeviceView.Items.Add(Tr('Settings.DeviceViewList', '列表'));
     FCboDeviceView.ItemIndex := DeviceIdx;
   end;
 
   // 启动
   {$IFDEF MSWINDOWS}
   if Assigned(FLblStartupTitle) then
-    FLblStartupTitle.Text := '🚀 ' + T('Settings.StartupSection');
+    FLblStartupTitle.Text := '🚀 ' + Tr('Settings.StartupSection', '启动设置');
   if Assigned(FLblAutoStart) then
-    FLblAutoStart.Text := T('Settings.AutoStart');
+    FLblAutoStart.Text := Tr('Settings.AutoStart', '开机自动启动');
   {$ENDIF}
 
   // 同步设置
   if Assigned(LblSyncTitle) then
-    LblSyncTitle.Text := '🔄 ' + T('Settings.SyncSection');
+    LblSyncTitle.Text := '🔄 ' + Tr('Settings.SyncSection', '同步设置');
   if Assigned(LblParallelCopy) then
-    LblParallelCopy.Text := T('Settings.ParallelCopy');
+    LblParallelCopy.Text := Tr('Settings.ParallelCopy', '启用并行复制');
   if Assigned(LblParallelThreads) then
-    LblParallelThreads.Text := T('Settings.ParallelThreads');
+    LblParallelThreads.Text := Tr('Settings.ParallelThreads', '并行线程数');
   if Assigned(LblHashCompare) then
-    LblHashCompare.Text := T('Settings.HashCompare');
+    LblHashCompare.Text := Tr('Settings.HashCompare', '启用哈希比对');
 
   // 文件复制设置
   if Assigned(LblFileCopyTitle) then
-    LblFileCopyTitle.Text := '📁 ' + T('Settings.FileCopySection');
+    LblFileCopyTitle.Text := '📁 ' + Tr('Settings.FileCopySection', '文件复制');
   if Assigned(LblBufferSize) then
-    LblBufferSize.Text := T('Settings.BufferSize');
+    LblBufferSize.Text := Tr('Settings.BufferSize', '缓冲区大小 (MB)');
   if Assigned(LblRetryCount) then
-    LblRetryCount.Text := T('Settings.RetryCount');
+    LblRetryCount.Text := Tr('Settings.RetryCount', '重试次数');
 
   // 回收站设置
   if Assigned(LblRecycleTitle) then
-    LblRecycleTitle.Text := '🗑️ ' + T('Settings.RecycleSection');
+    LblRecycleTitle.Text := '🗑️ ' + Tr('Settings.RecycleSection', '回收站');
   if Assigned(LblRetentionDays) then
-    LblRetentionDays.Text := T('Settings.RetentionDays');
+    LblRetentionDays.Text := Tr('Settings.RetentionDays', '保留天数');
   if Assigned(LblCleanupInterval) then
-    LblCleanupInterval.Text := T('Settings.CleanupInterval');
+    LblCleanupInterval.Text := Tr('Settings.CleanupInterval', '清理间隔 (小时)');
 
   // 日志设置
   if Assigned(LblLogTitle) then
-    LblLogTitle.Text := '📝 ' + T('Settings.LogSection');
+    LblLogTitle.Text := '📝 ' + Tr('Settings.LogSection', '日志');
   if Assigned(LblDebugOutput) then
-    LblDebugOutput.Text := T('Settings.DebugOutput');
+    LblDebugOutput.Text := Tr('Settings.DebugOutput', '调试输出');
   if Assigned(LblFileLogging) then
-    LblFileLogging.Text := T('Settings.FileLogging');
+    LblFileLogging.Text := Tr('Settings.FileLogging', '文件日志');
   if Assigned(LblLogInterval) then
-    LblLogInterval.Text := T('Settings.LogInterval');
+    LblLogInterval.Text := Tr('Settings.LogInterval', '详细日志间隔（文件数）');
 
   // 按钮
   if Assigned(LblBtnSave) then
-    LblBtnSave.Text := '💾 ' + T('Common.Save');
+    LblBtnSave.Text := '💾 ' + Tr('Common.Save', '保存');
   if Assigned(LblBtnReset) then
-    LblBtnReset.Text := '🔄 ' + T('Settings.ResetDefaults');
+    LblBtnReset.Text := '🔄 ' + Tr('Settings.ResetDefaults', '恢复默认');
   if Assigned(LblBtnCancel) then
-    LblBtnCancel.Text := T('Common.Cancel');
+    LblBtnCancel.Text := Tr('Common.Cancel', '取消');
 end;
 
 procedure TSettingsForm.HandleLanguageChanged(Sender: TObject);
@@ -1782,7 +1776,7 @@ begin
      Assigned(FEditRelayServer) and (Trim(FEditRelayServer.Text) <> '')) and
      not DeepSyncUnlock.HasFeature(dfPrivateRelay) then
   begin
-    FLblAirGapHint.Text := Tr('Upgrade.FeatureUnavailable',
+    FLblAirGapHint.Text := uI18nText.Tr('Upgrade.FeatureUnavailable',
       'This feature requires a Professional or Enterprise edition');
     FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
     Exit;
@@ -1790,7 +1784,7 @@ begin
   if Assigned(FEditDiscoveryServer) and
      not TSyncthingAPI.IsPrivateDiscoveryServer(Trim(FEditDiscoveryServer.Text)) then
   begin
-    FLblAirGapHint.Text := Tr('Settings.InvalidPrivateEndpoint',
+    FLblAirGapHint.Text := uI18nText.Tr('Settings.InvalidPrivateEndpoint',
       '发现服务器仅允许私网 IP、回环地址或 localhost；公网地址和主机名将被拒绝。');
     FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
     Exit;
@@ -1798,7 +1792,7 @@ begin
   if Assigned(FEditRelayServer) and
      not TSyncthingAPI.IsPrivateRelayAddress(Trim(FEditRelayServer.Text)) then
   begin
-    FLblAirGapHint.Text := Tr('Settings.InvalidPrivateEndpoint',
+    FLblAirGapHint.Text := uI18nText.Tr('Settings.InvalidPrivateEndpoint',
       '中继地址仅允许私网 IP、回环地址或 localhost；公网地址和主机名将被拒绝。');
     FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
     Exit;
@@ -1856,7 +1850,7 @@ begin
     try
       if not Supervisor.TryApplyNetworkPolicy then
       begin
-        FLblAirGapHint.Text := Format(Tr('Settings.NetworkApplyFailedFmt',
+        FLblAirGapHint.Text := Format(uI18nText.Tr('Settings.NetworkApplyFailedFmt',
           '网络策略应用失败：%s'), [Supervisor.LastError]);
         FLblAirGapHint.TextSettings.FontColor := TAppTheme.Error;
         Exit;
@@ -1911,7 +1905,7 @@ begin
   begin
     DeepBase.Manager.DeepBase.I18n.CurrentLanguage := NewLang;
     // 提示用户重启应用以完全应用新语言
-    THbDialog.ShowInfo(T('Settings.Title'), T('Settings.LanguageChangeHint'));
+    THbDialog.ShowInfo(Tr('Settings.Title', '设置'), Tr('Settings.LanguageChangeHint', '语言设置已变更，部分界面元素需重启后生效。'));
   end;
 end;
 

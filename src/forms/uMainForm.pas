@@ -490,7 +490,7 @@ uses
   System.SyncObjs,
   System.JSON,
   DeepBase.Manager, DeepBase.Config, DeepBase.i18n,
-  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase, uDeepSyncUnlock
+  uStoragePaths, uAtomicWrite, uPlatformUtils, uSyncDatabase, uDeepSyncUnlock, uI18nText
   {$IFDEF MSWINDOWS}
   , Winapi.Windows, FMX.Platform.Win
   {$ENDIF}
@@ -571,18 +571,6 @@ begin
     Result := Trim(GetEnvironmentVariable('COMPUTERNAME'));
   if Result = '' then
     Result := 'This-PC';
-end;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
 end;
 
 function CloneTaskForUI(ASource: TOmniTask): TOmniTask;
@@ -4239,14 +4227,11 @@ begin
   if not Assigned(ATask) then
     Exit(Tr('Main.UI.TaskModeUnknown', '未知'));
 
+  // 直接走门面：命中取译文，未命中取默认值。不再先取 T() 裸键再比对，
+  // 那种写法在"取到空串"与"键名大小写不一致"时会漏判。
   if ATask.LocalTaskData.SyncMode = 1 then
-    Result := T('SyncMode.Realtime')
-  else
-    Result := T('SyncMode.Manual');
-
-  if (Result = '') or SameText(Result, 'SyncMode.Realtime') then
     Result := Tr('Main.UI.TaskModeRealtime', '实时')
-  else if SameText(Result, 'SyncMode.Manual') then
+  else
     Result := Tr('Main.UI.TaskModeManual', '手动');
 end;
 
@@ -4256,18 +4241,11 @@ begin
     Exit(Tr('Main.UI.TaskDirectionUnknown', '未知'));
 
   case ATask.LocalTaskData.SyncDirection of
-    1: Result := T('LocalTask.DirectionReverse');
-    2: Result := T('LocalTask.DirectionTwoWay');
+    1: Result := Tr('Main.UI.TaskDirectionReverse', '反向');
+    2: Result := Tr('Main.UI.TaskDirectionTwoWay', '双向');
   else
-    Result := T('LocalTask.DirectionOneWay');
+    Result := Tr('Main.UI.TaskDirectionOneWay', '单向');
   end;
-
-  if (Result = '') or SameText(Result, 'LocalTask.DirectionOneWay') then
-    Result := Tr('Main.UI.TaskDirectionOneWay', '单向')
-  else if SameText(Result, 'LocalTask.DirectionReverse') then
-    Result := Tr('Main.UI.TaskDirectionReverse', '反向')
-  else if SameText(Result, 'LocalTask.DirectionTwoWay') then
-    Result := Tr('Main.UI.TaskDirectionTwoWay', '双向');
 end;
 
 class function TMainForm.GetCloudStorageTypeText(ATask: TOmniTask): string;
@@ -4275,36 +4253,23 @@ begin
   if not Assigned(ATask) then
     Exit(Tr('Main.UI.TaskModeUnknown', '未知'));
 
+  // 与 NewCloudTaskForm 的 combo 文案同一批键，缺 key 时回退中文默认值
   case ATask.CloudTaskData.StorageType of
     cstS3:
-      Result := T('CloudTask.ProviderS3Compatible');
+      Result := Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS');
     cstAliyunDrive:
-      Result := T('CloudTask.ProviderAliyunDrive');
+      Result := Tr('CloudTask.ProviderAliyunDrive', '阿里云盘');
     cstOneDrive:
-      Result := T('CloudTask.ProviderOneDrive');
+      Result := Tr('CloudTask.ProviderOneDrive', 'OneDrive');
     cstBaiduPan:
-      Result := T('CloudTask.ProviderBaiduPan');
+      Result := Tr('CloudTask.ProviderBaiduPan', '百度网盘');
     cstGoogleDrive:
-      Result := T('CloudTask.ProviderGoogleDrive');
+      Result := Tr('CloudTask.ProviderGoogleDrive', 'Google Drive');
     cstWebDAV:
-      Result := T('CloudTask.ProviderWebDAV');
+      Result := Tr('CloudTask.ProviderWebDAV', 'WebDAV');
   else
-    Result := T('CloudTask.ProviderS3Compatible');
+    Result := Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS');
   end;
-
-  // 与 NewCloudTaskForm 的 combo 文案同一批键，缺 key 时回退中文默认值
-  if (Result = '') or SameText(Result, 'CloudTask.ProviderS3Compatible') then
-    Result := Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS')
-  else if SameText(Result, 'CloudTask.ProviderAliyunDrive') then
-    Result := Tr('CloudTask.ProviderAliyunDrive', '阿里云盘')
-  else if SameText(Result, 'CloudTask.ProviderOneDrive') then
-    Result := Tr('CloudTask.ProviderOneDrive', 'OneDrive')
-  else if SameText(Result, 'CloudTask.ProviderBaiduPan') then
-    Result := Tr('CloudTask.ProviderBaiduPan', '百度网盘')
-  else if SameText(Result, 'CloudTask.ProviderGoogleDrive') then
-    Result := Tr('CloudTask.ProviderGoogleDrive', 'Google Drive')
-  else if SameText(Result, 'CloudTask.ProviderWebDAV') then
-    Result := Tr('CloudTask.ProviderWebDAV', 'WebDAV');
 end;
 
 class function TMainForm.GetCloudTaskDirectionText(ATask: TOmniTask): string;
@@ -4313,18 +4278,11 @@ begin
     Exit(Tr('Main.UI.TaskDirectionUnknown', '未知'));
 
   case ATask.CloudTaskData.Direction of
-    ctdUpload: Result := T('CloudTask.DirectionUpload');
-    ctdDownload: Result := T('CloudTask.DirectionDownload');
+    ctdUpload: Result := Tr('CloudTask.DirectionUpload', '上传到云端');
+    ctdDownload: Result := Tr('CloudTask.DirectionDownload', '从云端下载');
   else
-    Result := T('CloudTask.DirectionBidirectional');
-  end;
-
-  if (Result = '') or SameText(Result, 'CloudTask.DirectionUpload') then
-    Result := Tr('CloudTask.DirectionUpload', '上传到云端')
-  else if SameText(Result, 'CloudTask.DirectionDownload') then
-    Result := Tr('CloudTask.DirectionDownload', '从云端下载')
-  else if SameText(Result, 'CloudTask.DirectionBidirectional') then
     Result := Tr('CloudTask.DirectionBidirectional', '双向同步');
+  end;
 end;
 
 class function TMainForm.BuildLocalTaskListItem(AOwner: TComponent; AListBox: TListBox;
@@ -9591,9 +9549,9 @@ begin
   {$IFDEF MSWINDOWS}
   if AShowBalloon and Assigned(FTrayIcon) then
     FTrayIcon.ShowBalloon(
-      Tr('Minimized', 'Minimized to system tray'),
-      Tr('MinimizedBalloon',
-        'Program minimized to tray, double-click icon to open main window'));
+      Tr('App.Minimized', '已最小化到系统托盘'),
+      Tr('App.MinimizedBalloon',
+        '程序已最小化到托盘，双击图标打开主窗口'));
   {$ENDIF}
 end;
 

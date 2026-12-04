@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Types, System.UITypes,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Layouts,
   FMX.Controls.Presentation, FMX.Graphics,
-  uAppTheme, DeepBase.i18n;
+  uAppTheme, DeepBase.i18n, uI18nText;
 
 type
   TRemoteSyncModeDialog = class
@@ -20,18 +20,6 @@ type
   end;
 
 implementation
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if Result = AKey then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
-end;
 
 function GetModeName(const Mode: Integer): string;
 begin

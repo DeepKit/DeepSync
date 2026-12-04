@@ -14,7 +14,7 @@ uses
   FMX.Effects,
   DeepBase.i18n, DeepBase.FMX.HB.Dialogs,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
-  uPlatformUtils, uTaskContracts, uDeepSyncUnlock;
+  uPlatformUtils, uTaskContracts, uDeepSyncUnlock, uI18nText;
 
 type
   TNewCloudTaskForm = class(TForm)
@@ -92,18 +92,6 @@ implementation
 function TNewCloudTaskForm.SecretFieldMayBeEmpty: Boolean;
 begin
   Result := FIsEdit and FTaskData.HasS3SecretKey and FTaskData.HasS3AccessKey;
-end;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
 end;
 
 constructor TNewCloudTaskForm.Create(AOwner: TComponent);

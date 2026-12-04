@@ -14,7 +14,7 @@ uses
   FireDAC.Phys, FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
   FireDAC.Stan.ExprFuncs, FireDAC.Phys.SQLiteWrapper.Stat,
   FireDAC.Stan.Param, System.Hash, DeepBase.i18n, DeepBase.DB.DoQry, DeepBase.Config, uDatabaseConfig, uPathSecurity, uLogger,
-  uExceptionHandler, uFileScanner, uScanPolicy;
+  uExceptionHandler, uFileScanner, uScanPolicy, uI18nText;
 
 type
   // 同步模式枚举
@@ -636,7 +636,7 @@ begin
       FConnected := True;
       Result := True;
       
-      LogInfo(T('Database.Connected'));
+      LogInfo(Tr('Database.Connected', '数据库连接成功'));
     except
       on E: Exception do
       begin
@@ -678,7 +678,7 @@ begin
       end;
       FConnected := False;
       try
-        LogInfo(T('Database.Disconnected'));
+        LogInfo(Tr('Database.Disconnected', '数据库已断开连接'));
       except
       end;
     end;
@@ -983,7 +983,7 @@ begin
     on E: Exception do
     begin
       LogDebug('CreateTables: Exception: ' + E.Message);
-      LogError(TFmt('Database.CreateTablesFailedFmt', [E.Message]));
+      LogError(TrFmt('Database.CreateTablesFailedFmt', '创建数据库表失败: %s', [E.Message]));
       raise;
     end;
   end;
@@ -1016,13 +1016,13 @@ begin
     try
       if not Assigned(FConnection) then
       begin
-        LogError(T('Database.ConnectionNotInitialized'));
+        LogError(Tr('Database.ConnectionNotInitialized', '数据库连接未建立'));
         Exit;
       end;
       
       if not FConnection.Connected then
       begin
-        LogError(T('Database.ConnectionDisconnected'));
+        LogError(Tr('Database.ConnectionDisconnected', '数据库连接已断开'));
         Exit;
       end;
       
@@ -1030,8 +1030,8 @@ begin
       if ValidationResult <> pvrValid then
       begin
         var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
-        LogError(TFmt('Database.SourcePathValidationFailedFmt', [ValidationMsg]));
-        raise Exception.Create(TFmt('Database.SourcePathUnsafeFmt', [ValidationMsg]));
+        LogError(TrFmt('Database.SourcePathValidationFailedFmt', '源路径安全验证失败: %s', [ValidationMsg]));
+        raise Exception.Create(TrFmt('Database.SourcePathUnsafeFmt', '源路径不安全: %s', [ValidationMsg]));
       end;
       
       // WebDAV URL 跳过本地路径验证
@@ -1041,8 +1041,8 @@ begin
         if ValidationResult <> pvrValid then
         begin
           var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
-          LogError(TFmt('Database.TargetPathValidationFailedFmt', [ValidationMsg]));
-          raise Exception.Create(TFmt('Database.TargetPathUnsafeFmt', [ValidationMsg]));
+          LogError(TrFmt('Database.TargetPathValidationFailedFmt', '目标路径安全验证失败: %s', [ValidationMsg]));
+          raise Exception.Create(TrFmt('Database.TargetPathUnsafeFmt', '目标路径不安全: %s', [ValidationMsg]));
         end;
       end;
       
@@ -1061,7 +1061,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.CreateSyncTaskFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.CreateSyncTaskFailedFmt', '创建同步任务失败: %s', [E.Message]));
         LogDebug('CreateSyncTask: Exception: ' + E.Message);
         raise;
       end;
@@ -1084,8 +1084,8 @@ begin
       if ValidationResult <> pvrValid then
       begin
         var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
-        LogError(TFmt('Database.SourcePathValidationFailedFmt', [ValidationMsg]));
-        raise Exception.Create(TFmt('Database.SourcePathUnsafeFmt', [ValidationMsg]));
+        LogError(TrFmt('Database.SourcePathValidationFailedFmt', '源路径安全验证失败: %s', [ValidationMsg]));
+        raise Exception.Create(TrFmt('Database.SourcePathUnsafeFmt', '源路径不安全: %s', [ValidationMsg]));
       end;
       
       // WebDAV URL 跳过本地路径验证
@@ -1095,8 +1095,8 @@ begin
         if ValidationResult <> pvrValid then
         begin
           var ValidationMsg := TPathSecurity.GetValidationErrorMessage(ValidationResult);
-          LogError(TFmt('Database.TargetPathValidationFailedFmt', [ValidationMsg]));
-          raise Exception.Create(TFmt('Database.TargetPathUnsafeFmt', [ValidationMsg]));
+          LogError(TrFmt('Database.TargetPathValidationFailedFmt', '目标路径安全验证失败: %s', [ValidationMsg]));
+          raise Exception.Create(TrFmt('Database.TargetPathUnsafeFmt', '目标路径不安全: %s', [ValidationMsg]));
         end;
       end;
       
@@ -1114,7 +1114,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.UpdateSyncTaskFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.UpdateSyncTaskFailedFmt', '更新同步任务失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1133,13 +1133,13 @@ begin
     try
       if not Assigned(FConnection) then
     begin
-      LogError(T('Database.DeleteTaskFailedNoConnection'));
+      LogError(Tr('Database.DeleteTaskFailedNoConnection', '删除任务失败: 数据库连接未建立'));
       Exit;
     end;
     
     if not FConnection.Connected then
     begin
-      LogError(T('Database.DeleteTaskFailedDisconnected'));
+      LogError(Tr('Database.DeleteTaskFailedDisconnected', '删除任务失败: 数据库连接已断开'));
       Exit;
     end;
     
@@ -1153,7 +1153,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.DeleteSyncTaskFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeleteSyncTaskFailedFmt', '删除同步任务失败: %s', [E.Message]));
         LogDebug('DeleteSyncTask: Exception: ' + E.Message);
         Result := False;
       end;
@@ -1191,7 +1191,7 @@ begin
       end;
     except
       on E: Exception do
-        LogError(TFmt('Database.GetSyncTaskFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetSyncTaskFailedFmt', '获取同步任务失败: %s', [E.Message]));
     end;
   finally
     FDatabaseLock.Leave;
@@ -1232,7 +1232,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetAllSyncTasksFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetAllSyncTasksFailedFmt', '获取所有同步任务失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1276,7 +1276,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetEnabledSyncTasksFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetEnabledSyncTasksFailedFmt', '获取启用的同步任务失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1565,7 +1565,7 @@ begin
   except
     on E: Exception do
     begin
-      LogError(TFmt('Database.CreatePresetFailedFmt', [E.Message]));
+      LogError(TrFmt('Database.CreatePresetFailedFmt', '创建预设模板失败: %s', [E.Message]));
       Result := -1;
     end;
   end;
@@ -1600,7 +1600,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.UpdatePresetFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.UpdatePresetFailedFmt', '更新预设模板失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -1624,7 +1624,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.DeletePresetFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeletePresetFailedFmt', '删除预设模板失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -1655,7 +1655,7 @@ begin
       end;
     except
       on E: Exception do
-        LogError(TFmt('Database.GetPresetFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetPresetFailedFmt', '获取预设模板失败: %s', [E.Message]));
     end;
   finally
     FDatabaseLock.Leave;
@@ -1695,7 +1695,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetAllPresetsFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetAllPresetsFailedFmt', '获取所有预设模板失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1738,7 +1738,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetSystemPresetsFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetSystemPresetsFailedFmt', '获取系统预设模板失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1770,7 +1770,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.CreateSyncHistoryFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.CreateSyncHistoryFailedFmt', '创建同步历史失败: %s', [E.Message]));
         Result := -1;
       end;
     end;
@@ -1832,7 +1832,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetSyncHistoryFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetSyncHistoryFailedFmt', '获取同步历史失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1858,7 +1858,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.DeleteSyncHistoryFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeleteSyncHistoryFailedFmt', '删除同步历史失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -1888,7 +1888,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.UpdateFileStateFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.UpdateFileStateFailedFmt', '更新文件状态失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -1931,7 +1931,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.GetFileStatesFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.GetFileStatesFailedFmt', '获取文件状态失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -1957,7 +1957,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.DeleteFileStatesFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeleteFileStatesFailedFmt', '删除文件状态失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -1989,7 +1989,7 @@ begin
     except
       on E: Exception do
       begin
-        LogError(TFmt('Database.DeleteFileStateFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeleteFileStateFailedFmt', '删除文件状态失败: %s', [E.Message]));
         Result := False;
       end;
     end;
@@ -2300,7 +2300,7 @@ begin
       on E: Exception do
       begin
         SetLength(Result, 0);
-        LogError(TFmt('Database.PreviewExcludedFileStatesFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.PreviewExcludedFileStatesFailedFmt', '预览排除文件状态失败: %s', [E.Message]));
         raise;
       end;
     end;
@@ -2374,7 +2374,7 @@ begin
           begin
             if FConnection.InTransaction then
               FConnection.Rollback;
-            LogError(TFmt('Database.DeleteExcludedFileStatesFailedFmt', [E.Message]));
+            LogError(TrFmt('Database.DeleteExcludedFileStatesFailedFmt', '删除排除文件状态失败: %s', [E.Message]));
             // 回滚本任务批次后停止: 后续任务依赖同一清单, 不停下会反复撞同一错误
             Deleted := Deleted - BatchCount;
             Break;
@@ -2386,7 +2386,7 @@ begin
       begin
         if FConnection.InTransaction then
           FConnection.Rollback;
-        LogError(TFmt('Database.DeleteExcludedFileStatesFailedFmt', [E.Message]));
+        LogError(TrFmt('Database.DeleteExcludedFileStatesFailedFmt', '删除排除文件状态失败: %s', [E.Message]));
         Deleted := 0;
       end;
     end;
@@ -2746,8 +2746,8 @@ begin
     end;
 
     // 创建基础同步预设
-    Preset.Name := T('Presets.BasicSyncName');
-    Preset.Description := T('Presets.BasicSyncDesc');
+    Preset.Name := Tr('Presets.BasicSyncName', '基础文件同步');
+    Preset.Description := Tr('Presets.BasicSyncDesc', '基本的文件同步设置，适用于大多数场景');
     Preset.FilterRules := '{"include":["*"],"exclude":[]}';
     Preset.ConflictStrategy := csSourcePriority;
     Preset.IsSystem := True;
@@ -2756,8 +2756,8 @@ begin
       LogDebug('CreateDefaultPresets: Created basic sync preset');
 
     // 创建图片同步预设
-    Preset.Name := T('Presets.ImageSyncName');
-    Preset.Description := T('Presets.ImageSyncDesc');
+    Preset.Name := Tr('Presets.ImageSyncName', '图片同步');
+    Preset.Description := Tr('Presets.ImageSyncDesc', '专门用于图片文件同步的设置');
     Preset.FilterRules := '{"include":["*.jpg","*.jpeg","*.png","*.gif","*.bmp","*.tiff"],"exclude":[]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
@@ -2766,8 +2766,8 @@ begin
       LogDebug('CreateDefaultPresets: Created image sync preset');
 
     // 创建文档同步预设
-    Preset.Name := T('Presets.DocumentSyncName');
-    Preset.Description := T('Presets.DocumentSyncDesc');
+    Preset.Name := Tr('Presets.DocumentSyncName', '文档同步');
+    Preset.Description := Tr('Presets.DocumentSyncDesc', '文档文件同步设置，排除临时文件');
     Preset.FilterRules := '{"include":["*.doc","*.docx","*.pdf","*.txt","*.rtf"],"exclude":["*.tmp","*.temp","~$*"]}';
     Preset.ConflictStrategy := csNewerPriority;
     Preset.IsSystem := True;
@@ -2781,7 +2781,7 @@ begin
     on E: Exception do
     begin
       LogDebug('CreateDefaultPresets: Exception: ' + E.Message);
-      LogError(TFmt('Database.CreateDefaultPresetsFailedFmt', [E.Message]));
+      LogError(TrFmt('Database.CreateDefaultPresetsFailedFmt', '创建默认预设失败: %s', [E.Message]));
     end;
   end;
 end;
@@ -2791,7 +2791,7 @@ begin
   FDatabaseLock.Enter;
   try
     if not Assigned(FConnection) or not FConnection.Connected then
-      raise Exception.Create(T('Database.NotConnected'));
+      raise Exception.Create(Tr('Database.NotConnected', '数据库未连接'));
     
     if not FConnection.InTransaction then
       FConnection.StartTransaction;

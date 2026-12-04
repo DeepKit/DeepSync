@@ -95,7 +95,7 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, System.IOUtils, DeepBase.i18n;
+  FMX.Platform, System.IOUtils, DeepBase.i18n, uI18nText;
 
 procedure TNewLocalTaskForm.FormCreate(Sender: TObject);
 begin
@@ -186,7 +186,7 @@ begin
   LblSyncDirection.Position.Y := Y;
   LblSyncDirection.Width := 100;
   LblSyncDirection.Height := 20;
-  LblSyncDirection.Text := T('LocalTask.DirectionLabel');
+  LblSyncDirection.Text := Tr('LocalTask.DirectionLabel', '同步方向');
   LblSyncDirection.StyledSettings := [];
 
   Y := LblSyncDirection.Position.Y + LblSyncDirection.Height + GapTight;
@@ -231,7 +231,7 @@ begin
   LblFilterRules.Position.Y := Y;
   LblFilterRules.Width := 100;
   LblFilterRules.Height := 20;
-  LblFilterRules.Text := T('LocalTask.FilterRulesLabel');
+  LblFilterRules.Text := Tr('LocalTask.FilterRulesLabel', '过滤规则');
   LblFilterRules.StyledSettings := [];
 
   Y := LblFilterRules.Position.Y + LblFilterRules.Height + GapTight;
@@ -243,7 +243,7 @@ begin
   EditFilterRules.Position.Y := Y;
   EditFilterRules.Width := 290;
   EditFilterRules.Height := 30;
-  EditFilterRules.TextPrompt := T('LocalTask.FilterRulesPrompt');
+  EditFilterRules.TextPrompt := Tr('LocalTask.FilterRulesPrompt', '分号分隔的规则，例如 *.tmp;.git');
   EditFilterRules.ReadOnly := True;
 
   BtnFilterRules := TRectangle.Create(Self);
@@ -257,7 +257,7 @@ begin
   LblBtnFilterRules := TLabel.Create(Self);
   LblBtnFilterRules.Parent := BtnFilterRules;
   LblBtnFilterRules.Align := TAlignLayout.Client;
-  LblBtnFilterRules.Text := T('LocalTask.FilterRulesEdit');
+  LblBtnFilterRules.Text := Tr('LocalTask.FilterRulesEdit', '编辑');
   LblBtnFilterRules.StyledSettings := [];
   LblBtnFilterRules.HitTest := False;
 
@@ -281,7 +281,7 @@ begin
   ChkUseDefaultExcludes.Position.Y := Y;
   ChkUseDefaultExcludes.Width := 120;
   ChkUseDefaultExcludes.Height := 22;
-  ChkUseDefaultExcludes.Text := T('LocalTask.UseDefaultExcludes');
+  ChkUseDefaultExcludes.Text := Tr('LocalTask.UseDefaultExcludes', '使用默认排除规则');
   ChkUseDefaultExcludes.IsChecked := True;
   ChkUseDefaultExcludes.OnChange := ChkUseDefaultExcludesChange;
 
@@ -306,16 +306,16 @@ procedure TNewLocalTaskForm.ComboSyncDirectionChange(Sender: TObject);
 begin
   case ComboSyncDirection.ItemIndex of
     0: begin
-      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintOneWay');
-      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorOneWay');
+      LblSyncDirectionHint.Text := Tr('LocalTask.DirectionHintOneWay', '源文件夹的更改将同步到目标文件夹');
+      LblDeleteBehavior.Text := Tr('LocalTask.DeleteBehaviorOneWay', '⚠️ 源文件删除后，目标对应文件将移入回收站');
     end;
     1: begin
-      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintReverse');
-      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorReverse');
+      LblSyncDirectionHint.Text := Tr('LocalTask.DirectionHintReverse', '目标文件夹的更改将同步到源文件夹');
+      LblDeleteBehavior.Text := Tr('LocalTask.DeleteBehaviorReverse', '⚠️ 目标文件删除后，源对应文件将移入回收站');
     end;
     2: begin
-      LblSyncDirectionHint.Text := T('LocalTask.DirectionHintTwoWay');
-      LblDeleteBehavior.Text := T('LocalTask.DeleteBehaviorTwoWay');
+      LblSyncDirectionHint.Text := Tr('LocalTask.DirectionHintTwoWay', '两个文件夹相互同步，保持一致');
+      LblDeleteBehavior.Text := Tr('LocalTask.DeleteBehaviorTwoWay', '⚠️ 任一方删除文件，另一方对应文件将移入回收站');
     end;
   end;
 end;
@@ -323,9 +323,9 @@ end;
 function TNewLocalTaskForm.FilterSummary(const ARules: string): string;
 begin
   if StringReplace(ARules, ';', '', [rfReplaceAll]).Trim() <> '' then
-    Result := T('LocalTask.FilterRulesAppliedFmt') + ': ' + ARules
+    Result := Tr('LocalTask.FilterRulesAppliedFmt', '已应用过滤规则') + ': ' + ARules
   else
-    Result := T('LocalTask.FilterRulesAppliedEmpty');
+    Result := Tr('LocalTask.FilterRulesAppliedEmpty', '未配置过滤规则');
 end;
 
 procedure TNewLocalTaskForm.BtnFilterRulesClick(Sender: TObject);
@@ -336,7 +336,7 @@ begin
   if ShowFilterRulesDialog(Rules) then
   begin
     EditFilterRules.Text := Rules;
-    LblFilterRulesHint.Text := LblFilterRulesHint.Text + #13#10 + T('LocalTask.FilterRulesRestartRequired');
+    LblFilterRulesHint.Text := LblFilterRulesHint.Text + #13#10 + Tr('LocalTask.FilterRulesRestartRequired', '修改过滤规则后需要重启任务才会生效');
   end;
 end;
 
@@ -345,9 +345,9 @@ begin
   if Assigned(ChkUseDefaultExcludes) then
   begin
     if ChkUseDefaultExcludes.IsChecked and (LblUseDefaultExcludesHint <> nil) then
-      LblUseDefaultExcludesHint.Text := T('LocalTask.UseDefaultExcludesHintOn')
+      LblUseDefaultExcludesHint.Text := Tr('LocalTask.UseDefaultExcludesHintOn', '已启用默认排除规则（临时文件、缓存、版本控制目录等）')
     else if LblUseDefaultExcludesHint <> nil then
-      LblUseDefaultExcludesHint.Text := T('LocalTask.UseDefaultExcludesHintOff');
+      LblUseDefaultExcludesHint.Text := Tr('LocalTask.UseDefaultExcludesHintOff', '未启用默认排除规则，将同步目录下所有文件');
     LblFilterRulesHint.Text := FilterSummary(EditFilterRules.Text);
   end;
 end;
@@ -425,40 +425,40 @@ end;
 
 procedure TNewLocalTaskForm.InitializeUI;
 begin
-  LblTitle.Text := T('LocalTask.TitleNew');
-  LblTaskName.Text := T('NewTask.TaskName');
-  LblSourcePath.Text := T('NewTask.SourcePath');
-  LblTargetPath.Text := T('NewTask.TargetPath');
-  LblSyncMode.Text := T('NewTask.SyncMode');
-  LblFileCategory.Text := T('LocalTask.FileCategoryLabel');
-  LblBtnBrowseSource.Text := T('LocalTask.Browse');
-  LblBtnBrowseTarget.Text := T('LocalTask.Browse');
-  LblBtnCancel.Text := T('Common.Cancel');
-  LblBtnCreate.Text := T('LocalTask.Create');
+  LblTitle.Text := Tr('LocalTask.TitleNew', '新建局域网同步任务');
+  LblTaskName.Text := Tr('NewTask.TaskName', '任务名称');
+  LblSourcePath.Text := Tr('NewTask.SourcePath', '源路径');
+  LblTargetPath.Text := Tr('NewTask.TargetPath', '目标路径');
+  LblSyncMode.Text := Tr('NewTask.SyncMode', '同步模式');
+  LblFileCategory.Text := Tr('LocalTask.FileCategoryLabel', '文件类型');
+  LblBtnBrowseSource.Text := Tr('LocalTask.Browse', '浏览...');
+  LblBtnBrowseTarget.Text := Tr('LocalTask.Browse', '浏览...');
+  LblBtnCancel.Text := Tr('Common.Cancel', '取消');
+  LblBtnCreate.Text := Tr('LocalTask.Create', '创建任务');
   
   // 同步模式
   ComboSyncMode.Items.Clear;
-  ComboSyncMode.Items.Add(T('SyncMode.Manual'));
-  ComboSyncMode.Items.Add(T('SyncMode.Realtime'));
+  ComboSyncMode.Items.Add(Tr('SyncMode.Manual', '手动'));
+  ComboSyncMode.Items.Add(Tr('SyncMode.Realtime', '实时'));
   ComboSyncMode.ItemIndex := 0;
-  LblSyncModeHint.Text := T('LocalTask.SyncModeHint');
+  LblSyncModeHint.Text := Tr('LocalTask.SyncModeHint', '手动：需手动触发 | 实时：文件变化自动同步');
   
   // 同步方向
   ComboSyncDirection.Items.Clear;
-  ComboSyncDirection.Items.Add(T('LocalTask.DirectionOneWay'));
-  ComboSyncDirection.Items.Add(T('LocalTask.DirectionReverse'));
-  ComboSyncDirection.Items.Add(T('LocalTask.DirectionTwoWay'));
+  ComboSyncDirection.Items.Add(Tr('LocalTask.DirectionOneWay', '单向备份 (源 → 目标)'));
+  ComboSyncDirection.Items.Add(Tr('LocalTask.DirectionReverse', '单向反向 (目标 → 源)'));
+  ComboSyncDirection.Items.Add(Tr('LocalTask.DirectionTwoWay', '双向同步 (相互同步)'));
   ComboSyncDirection.ItemIndex := 0;
   ComboSyncDirectionChange(nil); // 触发初始说明更新
   
   // 文件类型
   ComboFileCategory.Items.Clear;
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryCustom'));
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryImages'));
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryMusic'));
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryVideo'));
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryDocs'));
-  ComboFileCategory.Items.Add(T('LocalTask.FileCategoryCode'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryCustom', '自定义'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryImages', '图片文件'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryMusic', '音乐文件'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryVideo', '视频文件'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryDocs', '文档文件'));
+  ComboFileCategory.Items.Add(Tr('LocalTask.FileCategoryCode', '代码项目'));
   ComboFileCategory.ItemIndex := 0;
 end;
 
@@ -479,15 +479,15 @@ begin
   ChkUseDefaultExcludes.IsChecked := AData.UseDefaultExcludes;
   ChkUseDefaultExcludesChange(nil); // 更新说明
 
-  LblTitle.Text := T('LocalTask.TitleEdit');
-  LblBtnCreate.Text := T('LocalTask.SaveChanges');
+  LblTitle.Text := Tr('LocalTask.TitleEdit', '编辑局域网同步任务');
+  LblBtnCreate.Text := Tr('LocalTask.SaveChanges', '保存更改');
 end;
 
 procedure TNewLocalTaskForm.BtnBrowseSourceClick(Sender: TObject);
 var
   SelectedPath: string;
 begin
-  SelectedPath := BrowseForFolder(T('LocalTask.SelectSourceFolder'));
+  SelectedPath := BrowseForFolder(Tr('LocalTask.SelectSourceFolder', '选择源文件夹'));
   if SelectedPath <> '' then
     EditSourcePath.Text := SelectedPath;
 end;
@@ -496,7 +496,7 @@ procedure TNewLocalTaskForm.BtnBrowseTargetClick(Sender: TObject);
 var
   SelectedPath: string;
 begin
-  SelectedPath := BrowseForFolder(T('LocalTask.SelectTargetFolder'));
+  SelectedPath := BrowseForFolder(Tr('LocalTask.SelectTargetFolder', '选择目标文件夹'));
   if SelectedPath <> '' then
     EditTargetPath.Text := SelectedPath;
 end;
@@ -514,7 +514,7 @@ begin
   
   if Trim(EditTaskName.Text) = '' then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.EnterTaskName'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('NewTask.EnterTaskName', '请输入任务名称'));
     EditTaskName.SetFocus;
     Exit;
   end;
@@ -524,14 +524,14 @@ begin
   
   if SrcPath = '' then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.SelectSourcePath'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('NewTask.SelectSourcePath', '请选择源路径'));
     EditSourcePath.SetFocus;
     Exit;
   end;
   
   if DstPath = '' then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('NewTask.SelectTargetPath'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('NewTask.SelectTargetPath', '请选择目标路径'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -539,7 +539,7 @@ begin
   // 验证源路径存在
   if not System.IOUtils.TDirectory.Exists(SrcPath) then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SourceNotExist'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('TaskManager.SourceNotExist', '源路径不存在'));
     EditSourcePath.SetFocus;
     Exit;
   end;
@@ -553,7 +553,7 @@ begin
     except
       on E: Exception do
       begin
-        THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), TFmt('TaskManager.CreateTargetFailed', [E.Message]));
+        THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), TrFmt('TaskManager.CreateTargetFailed', '创建目标目录失败: %s', [E.Message]));
         EditTargetPath.SetFocus;
         Exit;
       end;
@@ -563,7 +563,7 @@ begin
   // 验证路径不能相同或嵌套
   if SameText(SrcPath, DstPath) then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SamePathError'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('TaskManager.SamePathError', '源路径和目标路径不能相同'));
     EditTargetPath.SetFocus;
     Exit;
   end;
@@ -572,7 +572,7 @@ begin
   if SrcPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(DstPath.ToLower)) or
      DstPath.ToLower.StartsWith(IncludeTrailingPathDelimiter(SrcPath.ToLower)) then
   begin
-    THbDialog.ShowInfo(T('NewTask.LocalTaskTitle'), T('TaskManager.SamePathError'));
+    THbDialog.ShowInfo(Tr('NewTask.LocalTaskTitle', '新建局域网同步任务'), Tr('TaskManager.SamePathError', '源路径和目标路径不能相同'));
     EditTargetPath.SetFocus;
     Exit;
   end;

@@ -166,7 +166,7 @@ implementation
 
 uses
   System.IOUtils, System.NetEncoding, System.Variants, Xml.XMLDoc,
-  DeepBase.Config, DeepBase.i18n, uNetworkResilience, uStoragePaths;
+  DeepBase.Config, DeepBase.i18n, uNetworkResilience, uStoragePaths, uI18nText;
 
 function InetPtonW(Family: Integer; AddressString: PWideChar;
   AddressBuffer: Pointer): Integer; stdcall;
@@ -1708,7 +1708,7 @@ begin
     on E: Exception do
     begin
       FLastError := E.Message;
-      raise TSyncthingAPIError.CreateFmt(T('Syncthing.RequestFailedRetryFmt'), [FMaxRetries, FLastError]);
+      raise TSyncthingAPIError.CreateFmt(Tr('Syncthing.RequestFailedRetryFmt', '请求失败 (已重试 %d 次): %s'), [FMaxRetries, FLastError]);
     end;
   end;
 end;
@@ -1797,7 +1797,7 @@ begin
             FConnected := False;
             FLastError := ERetry.Message;
             ErrorCallback := FOnError;
-            ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, ERetry.Message]);
+            ErrorMessage := TrFmt('Syncthing.ConnectionAttemptFailedFmt', '连接失败 (第 %d 次尝试): %s', [FConnectionAttempts, ERetry.Message]);
             if Assigned(ErrorCallback) then
               if FDispatchCallbacksOnMainThread then
                 TThread.ForceQueue(nil,
@@ -1816,7 +1816,7 @@ begin
       FConnected := False;
       FLastError := E.Message;
       ErrorCallback := FOnError;
-      ErrorMessage := TFmt('Syncthing.ConnectionAttemptFailedFmt', [FConnectionAttempts, E.Message]);
+      ErrorMessage := TrFmt('Syncthing.ConnectionAttemptFailedFmt', '连接失败 (第 %d 次尝试): %s', [FConnectionAttempts, E.Message]);
       if Assigned(ErrorCallback) then
         if FDispatchCallbacksOnMainThread then
           TThread.ForceQueue(nil,

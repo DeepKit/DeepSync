@@ -44,7 +44,8 @@ uses
   TestScanCli in 'TestScanCli.pas',
   TestTaskContracts in 'TestTaskContracts.pas',
   TestSyncSchemaUpgrade in 'TestSyncSchemaUpgrade.pas',
-  TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas';
+  TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas',
+  TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

@@ -11,7 +11,7 @@ uses
   System.Threading,
   Winapi.Windows, DeepBase.Config, DeepBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
-  uFileHasher, uFileCopyUtils, uStoragePaths, uScanPolicy;
+  uFileHasher, uFileCopyUtils, uStoragePaths, uScanPolicy, uI18nText;
 
 const
   // Sync constants
@@ -246,18 +246,6 @@ implementation
 
 var
   GRetainedSyncTaskCount: Integer = 0;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
-end;
 
 { TSyncTask }
 
@@ -675,7 +663,8 @@ begin
   if ValidationResult <> pvrValid then
   begin
     Success := False;
-    ErrMsg := TFmt('SyncEngine.SourcePathSecurityCheckFailedFmt',
+    ErrMsg := TrFmt('SyncEngine.SourcePathSecurityCheckFailedFmt',
+      '源路径安全检查失败: %s',
       [TPathSecurity.GetValidationErrorMessage(ValidationResult)]);
     if Assigned(FOnComplete) then
       FOnComplete(False, ErrMsg);
@@ -687,7 +676,8 @@ begin
   if ValidationResult <> pvrValid then
   begin
     Success := False;
-    ErrMsg := TFmt('SyncEngine.TargetPathSecurityCheckFailedFmt',
+    ErrMsg := TrFmt('SyncEngine.TargetPathSecurityCheckFailedFmt',
+      '目标路径安全检查失败: %s',
       [TPathSecurity.GetValidationErrorMessage(ValidationResult)]);
     if Assigned(FOnComplete) then
       FOnComplete(False, ErrMsg);
@@ -702,7 +692,8 @@ begin
     if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FSourcePath).CheckAndWaitIfNeeded(FCancelEvent) then
     begin
       Success := False;
-      ErrMsg := TFmt('SyncEngine.SourceNetworkPathUnreachableFmt', [FSourcePath]);
+      ErrMsg := TrFmt('SyncEngine.SourceNetworkPathUnreachableFmt',
+        '源路径网络不可达，已尝试自动恢复但失败: %s', [FSourcePath]);
       if Assigned(FOnComplete) then
         FOnComplete(False, ErrMsg);
       Logger.LogError('SyncTask', ErrMsg);
@@ -716,7 +707,8 @@ begin
     if not TNetworkRecoveryManager.Instance.GetOrCreateRecovery(FTargetPath).CheckAndWaitIfNeeded(FCancelEvent) then
     begin
       Success := False;
-      ErrMsg := TFmt('SyncEngine.TargetNetworkPathUnreachableFmt', [FTargetPath]);
+      ErrMsg := TrFmt('SyncEngine.TargetNetworkPathUnreachableFmt',
+        '目标路径网络不可达，已尝试自动恢复但失败: %s', [FTargetPath]);
       if Assigned(FOnComplete) then
         FOnComplete(False, ErrMsg);
       Logger.LogError('SyncTask', ErrMsg);
@@ -736,14 +728,16 @@ begin
         on E: Exception do
         begin
           Success := False;
-          ErrMsg := TFmt('SyncEngine.CreateSourcePathFailedFmt', [FSourcePath, E.Message]);
+          ErrMsg := TrFmt('SyncEngine.CreateSourcePathFailedFmt',
+            '创建源路径失败: %s (%s)', [FSourcePath, E.Message]);
         end;
       end;
     end
     else
     begin
       Success := False;
-      ErrMsg := TFmt('SyncEngine.SourcePathNotFoundFmt', [FSourcePath]);
+      ErrMsg := TrFmt('SyncEngine.SourcePathNotFoundFmt',
+        '源路径不存在: %s', [FSourcePath]);
     end;
   end;
   
@@ -756,7 +750,8 @@ begin
       on E: Exception do
       begin
         Success := False;
-        ErrMsg := TFmt('SyncEngine.CreateTargetPathFailedFmt', [FTargetPath, E.Message]);
+        ErrMsg := TrFmt('SyncEngine.CreateTargetPathFailedFmt',
+          '创建目标路径失败: %s (%s)', [FTargetPath, E.Message]);
       end;
     end;
   end;
@@ -764,7 +759,8 @@ begin
   if not Success then
   begin
     if Assigned(FOnComplete) then
-      FOnComplete(False, TFmt('SyncEngine.TaskSyncFailedFmt', [FName, ErrMsg]));
+      FOnComplete(False, TrFmt('SyncEngine.TaskSyncFailedFmt',
+        '任务[%s] 同步失败：%s', [FName, ErrMsg]));
     Exit;
   end;
 
@@ -772,7 +768,8 @@ begin
   ParseIgnoreRules;
   FillChar(Info, SizeOf(Info), 0);
   
-  Logger.LogInfo('SyncTask', TFmt('SyncEngine.StartingTaskFmt', [FName]));
+  Logger.LogInfo('SyncTask', TrFmt('SyncEngine.StartingTaskFmt',
+    '开始同步任务: %s', [FName]));
   
   // 根据同步方向执行同步
   case FSyncDirection of
@@ -850,9 +847,11 @@ procedure TSyncTask.ExecuteThrottled(ThrottleMs: Cardinal = 5);
 var
   PrevLimitOverride: Integer;
 begin
-  Logger.LogInfo('SyncTask', TFmt('SyncEngine.BackgroundScanStarted', [FName]));
+  Logger.LogInfo('SyncTask', TrFmt('SyncEngine.BackgroundScanStarted',
+    '后台补偿扫描开始: %s', [FName]));
   if Assigned(FOnLog) then
-    FOnLog(TFmt('SyncEngine.BackgroundScanStarted', [FName]), 0);
+    FOnLog(TrFmt('SyncEngine.BackgroundScanStarted',
+      '后台补偿扫描开始: %s', [FName]), 0);
 
   FThrottleMs := ThrottleMs;
   PrevLimitOverride := FFileStatePreloadLimitOverride;
@@ -864,9 +863,11 @@ begin
     FFileStatePreloadLimitOverride := PrevLimitOverride;
   end;
 
-  Logger.LogInfo('SyncTask', TFmt('SyncEngine.BackgroundScanCompleted', [FName]));
+  Logger.LogInfo('SyncTask', TrFmt('SyncEngine.BackgroundScanCompleted',
+    '后台补偿扫描完成: %s', [FName]));
   if Assigned(FOnLog) then
-    FOnLog(TFmt('SyncEngine.BackgroundScanCompleted', [FName]), 0);
+    FOnLog(TrFmt('SyncEngine.BackgroundScanCompleted',
+      '后台补偿扫描完成: %s', [FName]), 0);
 end;
 
 function TSyncTask.LoadFileStateMap: TDictionary<string, TFileStateCache>;
@@ -1374,7 +1375,8 @@ begin
     if BatchResult.FailedCount > 0 then
     begin
       Success := False;
-      ErrMsg := TFmt('SyncEngine.CopyFailedCountFmt', [Integer(BatchResult.FailedCount)]);
+      ErrMsg := TrFmt('SyncEngine.CopyFailedCountFmt',
+        '%d 个文件复制失败', [Integer(BatchResult.FailedCount)]);
       
       RetryMgr := nil;
       if Assigned(FDatabase) then
@@ -1396,7 +1398,8 @@ begin
       end;
     end;
     
-    var BatchMsg := TFmt('SyncEngine.CopyBatchCompletedFmt',
+    var BatchMsg := TrFmt('SyncEngine.CopyBatchCompletedFmt',
+      '批量复制完成: %d 成功, %d 失败, 耗时 %d ms',
       [BatchResult.SuccessCount, BatchResult.FailedCount, BatchResult.ElapsedMs]);
     Logger.LogInfo('SyncTask', BatchMsg);
     if Assigned(FOnLog) then FOnLog(BatchMsg, 0);
@@ -1427,7 +1430,8 @@ begin
     begin
       if IsCancelled then
       begin
-        Logger.LogInfo('SyncTask', T('SyncEngine.CopyStoppedCancelled'));
+        Logger.LogInfo('SyncTask', Tr('SyncEngine.CopyStoppedCancelled',
+          '任务已取消，停止复制'));
         Break;
       end;
       
@@ -1493,7 +1497,8 @@ begin
   if (FilesToCopy.Count = 0) or IsCancelled then
     Exit;
 
-  var StartCopyMsg := TFmt('SyncEngine.StartCopyFilesFmt', [Integer(FilesToCopy.Count)]);
+  var StartCopyMsg := TrFmt('SyncEngine.StartCopyFilesFmt',
+    '开始复制 %d 个文件...', [Integer(FilesToCopy.Count)]);
   Logger.LogInfo('SyncTask', StartCopyMsg);
   if Assigned(FOnLog) then
     FOnLog(StartCopyMsg, 0);
@@ -2381,7 +2386,8 @@ begin
               begin
                 TDelayedDeleteManager.MoveToRecycle(DstPath, SyncToPath, FTaskID, FDatabase.Connection);
                 Inc(DeletedCount);
-                AddSample(TFmt('SyncEngine.IncrementalSampleDeletedFmt', [Rel]));
+                AddSample(TrFmt('SyncEngine.IncrementalSampleDeletedFmt',
+                  '删除 %s', [Rel]));
               end;
             except
               on E: Exception do

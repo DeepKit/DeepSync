@@ -33,7 +33,7 @@ type
 implementation
 
 uses
-  System.IOUtils;
+  System.IOUtils, uI18nText;
 
 const
   BUFFER_SIZE = 65536;         // 64KB 缓冲区
@@ -55,7 +55,7 @@ begin
   Result := '';
   
   if not TFile.Exists(AFilePath) then
-    raise Exception.Create(TFmt('FileHasher.FileNotExistFmt', [AFilePath]));
+    raise Exception.Create(TrFmt('FileHasher.FileNotExistFmt', '文件不存在: %s', [AFilePath]));
 
   try
     FileStream := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
@@ -141,7 +141,7 @@ begin
   except
     on E: Exception do
     begin
-      raise Exception.Create(TFmt('FileHasher.HashFailedFmt', [AFilePath, E.Message]));
+      raise Exception.Create(TrFmt('FileHasher.HashFailedFmt', '计算文件哈希失败 [%s]: %s', [AFilePath, E.Message]));
     end;
   end;
 end;

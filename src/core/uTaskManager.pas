@@ -401,7 +401,7 @@ uses
   uCloudStorageFactory,
   uS3Client,
   uS3SyncProvider,
-  uStoragePaths;
+  uStoragePaths, uI18nText;
 
 // WO-002 R3 返工2：因后台线程未退出而阻断 FreeMem 的累计次数（诊断口径）。
 // 用单元级变量而不是类字段：FreeInstance 在实现段，读它没有额外可见性代价，
@@ -552,9 +552,9 @@ begin
   if Msg <> '' then
     Mgr.DoLog(Format('[%s] %s', [FTaskName, Msg]), LogLevel)
   else if Success then
-    Mgr.DoLog(TFmt('TaskManager.Core.SyncCompleted', [FTaskName]), 0)
+    Mgr.DoLog(TrFmt('TaskManager.Core.SyncCompleted', '同步完成: %s', [FTaskName]), 0)
   else
-    Mgr.DoLog(TFmt('TaskManager.Core.SyncFailed', [FTaskName]), 2);
+    Mgr.DoLog(TrFmt('TaskManager.Core.SyncFailed', '同步失败: %s', [FTaskName]), 2);
 end;
 
 { TSyncLogHelper }
@@ -1339,7 +1339,7 @@ var
   MessageText: string;
   NowTick: UInt64;
 begin
-  MessageText := TFmt('TaskManager.Core.SyncthingDeviceListGetFailed', [ADetail]);
+  MessageText := TrFmt('TaskManager.Core.SyncthingDeviceListGetFailed', 'Syncthing 设备列表获取失败: %s', [ADetail]);
   NowTick := GetTaskManagerTickCount;
   if SameText(FLastSyncthingDeviceListError, MessageText) and
      (FLastSyncthingDeviceListErrorTick <> 0) and
@@ -2416,7 +2416,7 @@ begin
         Task := TOmniTask.Create;
         Task.FID := Folder.FolderID;
         Task.FTaskType := ottRemote;
-        Task.FTargetPath := T('TaskManager.Core.RemoteTargetPath');
+        Task.FTargetPath := Tr('TaskManager.Core.RemoteTargetPath', 'Syncthing 多设备同步');
         FRemoteTasks.Add(Task);
       end;
 
@@ -2502,7 +2502,7 @@ begin
     end;
   except
     on E: Exception do
-      DoLog(TFmt('TaskManager.Core.LoadRemoteTasksFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.LoadRemoteTasksFailed', '恢复远端同步任务失败: %s', [E.Message]), 2);
   end;
 end;
 
@@ -2734,7 +2734,7 @@ begin
       Draining.CompleteHelper.Free;
     if Assigned(Draining.LogHelper) then
       Draining.LogHelper.Free;
-    DoLog(TFmt('TaskManager.Core.RealtimeEngineReleasedAfterDrain', [Draining.TaskName]), 0);
+    DoLog(TrFmt('TaskManager.Core.RealtimeEngineReleasedAfterDrain', '实时同步引擎已在其防抖线程退出后释放: %s', [Draining.TaskName]), 0);
   end;
 end;
 
@@ -2838,9 +2838,9 @@ begin
 
     ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
     if ErrorDetails <> '' then
-      DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+      DoLog(TrFmt('TaskManager.Core.SyncthingStartFailedFmt', 'Syncthing：启动失败: %s', [ErrorDetails]), 2)
     else
-      DoLog(T('TaskManager.Core.SyncthingApiKeyFailed'), 2);
+      DoLog(Tr('TaskManager.Core.SyncthingApiKeyFailed', 'Syncthing: 无法加载 API Key，请检查配置'), 2);
   finally
     if Assigned(FSyncthingConnectLock) then
       FSyncthingConnectLock.Leave;
@@ -2868,9 +2868,9 @@ begin
 
     Result := FSyncthingAPI.Connect;
     if Result then
-      DoLog(TFmt('TaskManager.Core.SyncthingConnected', [Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7)]), 0)
+      DoLog(TrFmt('TaskManager.Core.SyncthingConnected', 'Syncthing: 已连接 (ID: %s...)', [Copy(FSyncthingAPI.SystemStatus.MyID, 1, 7)]), 0)
     else
-      DoLog(T('TaskManager.Core.SyncthingConnectionFailed'), 2);
+      DoLog(Tr('TaskManager.Core.SyncthingConnectionFailed', 'Syncthing: 连接 API 失败'), 2);
   finally
     if Assigned(FSyncthingConnectLock) then
       FSyncthingConnectLock.Leave;
@@ -2915,9 +2915,9 @@ begin
         FSyncthingProcess.Stop;
       ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
       if ErrorDetails <> '' then
-        DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+        DoLog(TrFmt('TaskManager.Core.SyncthingStartFailedFmt', 'Syncthing：启动失败: %s', [ErrorDetails]), 2)
       else
-        DoLog(T('TaskManager.Core.SyncthingNotFound'), 2);
+        DoLog(Tr('TaskManager.Core.SyncthingNotFound', 'Syncthing: 未找到 syncthing.exe'), 2);
       Exit(False);
     end;
 
@@ -2960,14 +2960,14 @@ begin
 
     if not FSyncthingProcess.IsRunning then
     begin
-      DoLog(T('TaskManager.Core.SyncthingStarting'), 0);
+      DoLog(Tr('TaskManager.Core.SyncthingStarting', 'Syncthing: 正在启动服务...'), 0);
       if not FSyncthingProcess.Start then
       begin
         ErrorDetails := GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
         if ErrorDetails <> '' then
-          DoLog(TFmt('TaskManager.Core.SyncthingStartFailedFmt', [ErrorDetails]), 2)
+          DoLog(TrFmt('TaskManager.Core.SyncthingStartFailedFmt', 'Syncthing：启动失败: %s', [ErrorDetails]), 2)
         else
-          DoLog(T('TaskManager.Core.SyncthingStartFailed'), 2);
+          DoLog(Tr('TaskManager.Core.SyncthingStartFailed', 'Syncthing: 启动失败'), 2);
         Exit(False);
       end;
     end;
@@ -3182,7 +3182,7 @@ begin
         if Completion >= 100 then
         begin
           Task.FStatus := otsComplete;
-          LogMessage := TFmt('TaskManager.Core.SyncthingRemoteSyncCompleted', [Task.Name]);
+          LogMessage := TrFmt('TaskManager.Core.SyncthingRemoteSyncCompleted', '远程同步完成: %s', [Task.Name]);
         end
         else if Completion > 0 then
         begin
@@ -3190,8 +3190,7 @@ begin
           if (GlobalBytes > 0) and (NeedBytes > 0) then
           begin
             ProgressPercent := Round((GlobalBytes - NeedBytes) / GlobalBytes * 100);
-            LogMessage := TFmt('TaskManager.Core.SyncthingRemoteSyncProgress',
-              [ProgressPercent]);
+            LogMessage := TrFmt('TaskManager.Core.SyncthingRemoteSyncProgress', '%s: %.1f%% (剩余 %.2f MB)', [ProgressPercent]);
           end;
         end;
         MatchedTask := Task;
@@ -3230,18 +3229,18 @@ begin
   begin
     DeviceID := AEvent.Data.GetValue<string>('id', '');
     DeviceName := AEvent.Data.GetValue<string>('deviceName', DeviceID);
-    DoLog(TFmt('TaskManager.Core.SyncthingDeviceConnected', [DeviceName]), 0);
+    DoLog(TrFmt('TaskManager.Core.SyncthingDeviceConnected', '🟢 设备已连接: %s', [DeviceName]), 0);
   end
   else if AEvent.EventType = TSTEventTypes.DeviceDisconnected then
   begin
     DeviceID := AEvent.Data.GetValue<string>('id', '');
-    DoLog(TFmt('TaskManager.Core.SyncthingDeviceDisconnected', [Copy(DeviceID, 1, 7)]), 1);
+    DoLog(TrFmt('TaskManager.Core.SyncthingDeviceDisconnected', '🔴 设备已断开: %s...', [Copy(DeviceID, 1, 7)]), 1);
   end
   else if AEvent.EventType = TSTEventTypes.ItemFinished then
   begin
     FileName := AEvent.Data.GetValue<string>('item', '');
     if FileName <> '' then
-      DoLog(TFmt('TaskManager.Core.SyncthingFileSynced', [ExtractFileName(FileName)]), 0);
+      DoLog(TrFmt('TaskManager.Core.SyncthingFileSynced', '✓ 文件同步: %s', [ExtractFileName(FileName)]), 0);
   end
   else if AEvent.EventType = TSTEventTypes.StateChanged then
   begin
@@ -3258,7 +3257,7 @@ begin
         if ToState = 'syncing' then
         begin
           Task.FStatus := otsRunning;
-          LogMessage := TFmt('TaskManager.Core.SyncthingSyncing', [Task.Name]);
+          LogMessage := TrFmt('TaskManager.Core.SyncthingSyncing', '🔄 正在同步: %s', [Task.Name]);
         end
         else if ToState = 'idle' then
         begin
@@ -3268,11 +3267,11 @@ begin
             Task.FStatus := otsIdle;
         end
         else if ToState = 'scanning' then
-          LogMessage := TFmt('TaskManager.Core.SyncthingScanning', [Task.Name])
+          LogMessage := TrFmt('TaskManager.Core.SyncthingScanning', '🔍 正在扫描: %s', [Task.Name])
         else if ToState = 'error' then
         begin
           Task.FStatus := otsError;
-          LogMessage := TFmt('TaskManager.Core.SyncthingError', [Task.Name]);
+          LogMessage := TrFmt('TaskManager.Core.SyncthingError', '❌ 同步错误: %s', [Task.Name]);
           LogLevel := 2;
         end;
         MatchedTask := Task;
@@ -3291,7 +3290,7 @@ end;
 
 procedure TTaskManager.HandleSyncthingError(Sender: TObject; const AError: string);
 begin
-  DoLog(TFmt('TaskManager.Core.SyncthingError2', [AError]), 2);
+  DoLog(TrFmt('TaskManager.Core.SyncthingError2', 'Syncthing 错误: %s', [AError]), 2);
 end;
 
 procedure TTaskManager.RecordTaskMRU(Task: TOmniTask);
@@ -3365,11 +3364,11 @@ begin
     end;
   except
     on E: Exception do
-      DoLog(TFmt('TaskManager.Core.LoadingDbFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.LoadingDbFailed', '从数据库加载局域网任务失败: %s', [E.Message]), 2);
   end;
 
   if FLocalTasks.Count > 0 then
-    DoLog(TFmt('TaskManager.Core.LoadingFromDb', [FLocalTasks.Count]), 0);
+    DoLog(TrFmt('TaskManager.Core.LoadingFromDb', '已从数据库加载 %d 个局域网同步任务', [FLocalTasks.Count]), 0);
 end;
 
 procedure TTaskManager.LoadRemoteTasks;
@@ -3416,7 +3415,7 @@ begin
       if Trim(Task.FName) = '' then
         Task.FName := Folder.FolderID;
       Task.FSourcePath := Folder.Path;
-      Task.FTargetPath := T('TaskManager.Core.RemoteTargetPath');
+      Task.FTargetPath := Tr('TaskManager.Core.RemoteTargetPath', 'Syncthing 多设备同步');
       Task.FEnabled := not Folder.Paused;
       if Folder.Paused then
         Task.FStatus := otsPaused
@@ -3431,12 +3430,12 @@ begin
     end;
   except
     on E: Exception do
-      DoLog(TFmt('TaskManager.Core.LoadRemoteTasksFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.LoadRemoteTasksFailed', '恢复远端同步任务失败: %s', [E.Message]), 2);
   end;
 
   RemoteCount := FRemoteTasks.Count;
   if RemoteCount > 0 then
-    DoLog(TFmt('TaskManager.Core.LoadedRemoteTasks', [RemoteCount]), 0);
+    DoLog(TrFmt('TaskManager.Core.LoadedRemoteTasks', '已恢复 %d 个远端同步任务', [RemoteCount]), 0);
 end;
 
 procedure TTaskManager.SaveLocalTasks;
@@ -3742,7 +3741,7 @@ begin
     end;
 
     if FCloudTasks.Count > 0 then
-      DoLog(TFmt('TaskManager.Core.LoadedCloudTasks', [FCloudTasks.Count]), 0);
+      DoLog(TrFmt('TaskManager.Core.LoadedCloudTasks', '已加载 %d 个云同步任务', [FCloudTasks.Count]), 0);
 
     // 有任务从 v1 明文格式迁到引用格式：立刻回写，把 deepsync.db 升级为 v2。
     // 否则每次启动都要重新迁移一遍，且库里长期留着明文凭据。
@@ -3753,7 +3752,7 @@ begin
     end;
   except
     on E: Exception do
-      DoLog(TFmt('TaskManager.Core.LoadCloudTasksFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.LoadCloudTasksFailed', '加载云同步任务失败: %s', [E.Message]), 2);
   end;
 end;
 
@@ -3770,7 +3769,7 @@ begin
     end;
   except
     on E: Exception do
-      DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.SaveCloudTasksFailed', '保存云同步任务失败: %s', [E.Message]), 2);
   end;
 end;
 
@@ -3798,7 +3797,7 @@ begin
   // 检查路径嵌套
   if IsPathNested(NormData.SourcePath, NormData.TargetPath) then
   begin
-    DoLog(T('TaskManager.Core.CreateTaskFailed'), 2);
+    DoLog(Tr('TaskManager.Core.CreateTaskFailed', '创建任务失败: 源目录和目标目录不能相同或相互包含'), 2);
     Exit;
   end;
 
@@ -3832,14 +3831,14 @@ begin
   except
     on E: Exception do
     begin
-      DoLog(TFmt('TaskManager.Core.CreateLocalTaskDbError', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.CreateLocalTaskDbError', '创建局域网任务失败（数据库错误）: %s', [E.Message]), 2);
       Exit;
     end;
   end;
 
   if NewID <= 0 then
   begin
-    DoLog(T('TaskManager.Core.CreateLocalTaskNoDb'), 2);
+    DoLog(Tr('TaskManager.Core.CreateLocalTaskNoDb', '创建局域网任务失败: 无法写入数据库'), 2);
     Exit;
   end;
 
@@ -3855,7 +3854,7 @@ begin
   Result.FLocalTaskData := NormData;
   
   FLocalTasks.Add(Result);
-  DoLog(TFmt('TaskManager.Core.CreatedLocalTask', [NormData.TaskName]), 0);
+  DoLog(TrFmt('TaskManager.Core.CreatedLocalTask', '创建局域网任务: %s', [NormData.TaskName]), 0);
   
   if Assigned(FOnTaskAdded) then
     FOnTaskAdded(Self, Result);
@@ -3863,7 +3862,7 @@ begin
   // 任务创建后自动启动同步
   if Result.Enabled then
   begin
-    DoLog(TFmt('TaskManager.Core.AutoStartTask', [NormData.TaskName]), 0);
+    DoLog(TrFmt('TaskManager.Core.AutoStartTask', '自动启动任务: %s', [NormData.TaskName]), 0);
     StartLocalTask(Result.ID);
   end;
 end;
@@ -3892,7 +3891,7 @@ begin
   // 检查路径嵌套
   if IsPathNested(NormData.SourcePath, NormData.TargetPath) then
   begin
-    DoLog(T('TaskManager.Core.UpdateTaskFailed'), 2);
+    DoLog(Tr('TaskManager.Core.UpdateTaskFailed', '更新任务失败: 源目录和目标目录不能相同或相互包含'), 2);
     Exit;
   end;
 
@@ -3913,7 +3912,7 @@ begin
   // 更新 DataDB
   if not TryStrToInt(Task.ID, DbID) then
   begin
-    DoLog(TFmt('TaskManager.Core.UpdateLocalTaskInvalidIdFmt', [Task.ID]), 2);
+    DoLog(TrFmt('TaskManager.Core.UpdateLocalTaskInvalidIdFmt', '更新局域网任务失败: 无效的任务 ID（非数字）: %s', [Task.ID]), 2);
     Exit;
   end;
 
@@ -3937,19 +3936,19 @@ begin
   try
     if not FSyncDatabase.UpdateSyncTask(DbTask) then
     begin
-      DoLog(T('TaskManager.Core.UpdateLocalTaskDbFailed'), 2);
+      DoLog(Tr('TaskManager.Core.UpdateLocalTaskDbFailed', '更新局域网任务失败: 数据库更新失败'), 2);
       Exit;
     end;
   except
     on E: Exception do
     begin
-      DoLog(TFmt('TaskManager.Core.UpdateLocalTaskDbError', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.UpdateLocalTaskDbError', '更新局域网任务失败（数据库错误）: %s', [E.Message]), 2);
       Exit;
     end;
   end;
   
   Result := True;
-  DoLog(TFmt('TaskManager.Core.UpdatedLocalTask', [Data.TaskName]), 0);
+  DoLog(TrFmt('TaskManager.Core.UpdatedLocalTask', '更新局域网任务: %s', [Data.TaskName]), 0);
 
   // 修改运行中的任务：旧引擎仍持有修改前的路径/规则，会继续按旧配置同步，
   // 必须先停止（StopLocalTask 现为有界等待，不会卡住 Agent 的 IPC 线程），
@@ -3997,7 +3996,7 @@ begin
       if (not Stopped) or
          ((Task.LocalTaskData.SyncMode = 1) and IsTaskRunning(TaskID)) then
       begin
-        DoLog(TFmt('TaskManager.Core.DeleteLocalTaskStillStopping', [Task.Name]), 2);
+        DoLog(TrFmt('TaskManager.Core.DeleteLocalTaskStillStopping', '暂无法删除任务（后台同步线程仍在退出）: %s', [Task.Name]), 2);
         Exit(False);
       end;
 
@@ -4006,7 +4005,7 @@ begin
       DbDeleted := False;
       if not TryStrToInt(Task.ID, DbID) then
       begin
-        DoLog(TFmt('TaskManager.Core.UpdateLocalTaskInvalidIdFmt', [Task.ID]), 2);
+        DoLog(TrFmt('TaskManager.Core.UpdateLocalTaskInvalidIdFmt', '更新局域网任务失败: 无效的任务 ID（非数字）: %s', [Task.ID]), 2);
         Exit(False);
       end;
 
@@ -4014,18 +4013,18 @@ begin
         DbDeleted := Assigned(FSyncDatabase) and FSyncDatabase.DeleteSyncTask(DbID);
         if not DbDeleted then
         begin
-          DoLog(TFmt('TaskManager.Core.DeleteLocalTaskDbWarning', [Task.Name]), 1);
+          DoLog(TrFmt('TaskManager.Core.DeleteLocalTaskDbWarning', '删除局域网任务数据库记录失败: %s', [Task.Name]), 1);
           Exit(False);
         end;
       except
         on E: Exception do
         begin
-          DoLog(TFmt('TaskManager.Core.DeleteLocalTaskDbError', [E.Message]), 2);
+          DoLog(TrFmt('TaskManager.Core.DeleteLocalTaskDbError', '删除局域网任务数据库记录异常: %s', [E.Message]), 2);
           Exit(False);
         end;
       end;
       
-      DoLog(TFmt('TaskManager.Core.DeletedLocalTask', [Task.Name]), 0);
+      DoLog(TrFmt('TaskManager.Core.DeletedLocalTask', '删除局域网任务: %s', [Task.Name]), 0);
       
       // 触发 UI 事件
       if Assigned(FOnTaskRemoved) then
@@ -4073,9 +4072,9 @@ begin
   if BlockReason <> 0 then
   begin
     if BlockReason = 1 then
-      DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1)
+      DoLog(TrFmt('TaskManager.Core.TaskAlreadyRunning', '任务已在运行中: %s', [Task.Name]), 1)
     else
-      DoLog(TFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', [Task.Name]), 1);
+      DoLog(TrFmt('TaskManager.Core.RealtimeTaskAlreadyRunning', '实时同步任务已在运行中: %s', [Task.Name]), 1);
     Exit;
   end;
 
@@ -4092,7 +4091,7 @@ begin
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
   SetLocalTaskResumeState(TaskID, True);
-  DoLog(TFmt('TaskManager.Core.StartedLocalTask', [Task.Name]), 0);
+  DoLog(TrFmt('TaskManager.Core.StartedLocalTask', '启动局域网任务: %s', [Task.Name]), 0);
   
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -4258,7 +4257,7 @@ begin
                         FOnTaskUpdated(Self, LocalTask);
                     end;
                     if IsNew then
-                      DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
+                      DoLog(TrFmt('TaskManager.Core.StartingRealtimeMonitor', '启动实时监控: %s', [TaskName]), 0);
                   end);
 
                 // 后台节流补偿扫描（降低磁盘 IO / 峰值内存压力）。
@@ -4343,7 +4342,7 @@ begin
                 FRunningStateLock.Leave;
               end;
               if FallbackRegistered then
-                DoLog(TFmt('TaskManager.Core.StartingRealtimeMonitor', [TaskName]), 0);
+                DoLog(TrFmt('TaskManager.Core.StartingRealtimeMonitor', '启动实时监控: %s', [TaskName]), 0);
 
               LocalTask := GetTaskByID(TaskID);
               if Assigned(LocalTask) then
@@ -4357,7 +4356,7 @@ begin
                     SetLocalTaskResumeState(TaskID, True)
                   else
                     SetLocalTaskResumeState(TaskID, False);
-                  DoLog(TFmt('TaskManager.Core.CancelledLocalTask', [TaskName]), 1);
+                  DoLog(TrFmt('TaskManager.Core.CancelledLocalTask', '局域网任务已取消: %s', [TaskName]), 1);
                 end
                 else if IsActiveRealtime then
                 begin
@@ -4367,7 +4366,7 @@ begin
                   LocalTask.FWatcherHealthText := '';
                   LocalTask.FLastSync := Now;
                   SetLocalTaskResumeState(TaskID, True);
-                  DoLog(TFmt('TaskManager.Core.StartedRealtimeSync', [TaskName]), 0);
+                  DoLog(TrFmt('TaskManager.Core.StartedRealtimeSync', '实时同步已启动: %s', [TaskName]), 0);
                 end
                 else if IsRealtimeMode then
                 begin
@@ -4389,7 +4388,7 @@ begin
                   LocalTask.FWatcherHealthText := '';
                   LocalTask.FLastSync := Now;
                   SetLocalTaskResumeState(TaskID, False);
-                  DoLog(TFmt('TaskManager.Core.CompletedLocalTask', [TaskName]), 0);
+                  DoLog(TrFmt('TaskManager.Core.CompletedLocalTask', '局域网任务完成: %s', [TaskName]), 0);
                   RecordTaskMRU(LocalTask);  // Record to MRU history
                 end;
 
@@ -4469,7 +4468,7 @@ begin
                   LocalTask.FRuntimePhase := otrpNone;
                   LocalTask.FWatcherHealthText := '';
                   SetLocalTaskResumeState(TaskID, False);
-                  DoLog(TFmt('TaskManager.Core.FailedLocalTask', [TaskName, FailureMessage]), 2);
+                  DoLog(TrFmt('TaskManager.Core.FailedLocalTask', '局域网任务失败: %s - %s', [TaskName, FailureMessage]), 2);
                   if Assigned(FOnTaskUpdated) then
                     FOnTaskUpdated(Self, LocalTask);
                 end;
@@ -4609,7 +4608,7 @@ begin
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
     Task.FWatcherHealthText := '';
-    DoLog(TFmt('TaskManager.Core.StoppedRealtimeSync', [Task.Name]), 0);
+    DoLog(TrFmt('TaskManager.Core.StoppedRealtimeSync', '停止实时同步: %s', [Task.Name]), 0);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
     Exit;
@@ -4631,7 +4630,7 @@ begin
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
     Task.FWatcherHealthText := '';
-    DoLog(TFmt('TaskManager.Core.SendingCancelSignal', [Task.Name]), 1);
+    DoLog(TrFmt('TaskManager.Core.SendingCancelSignal', '发送取消信号: %s', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
   end
@@ -4642,7 +4641,7 @@ begin
     Task.FStatus := otsPaused;
     Task.FRuntimePhase := otrpNone;
     Task.FWatcherHealthText := '';
-    DoLog(TFmt('TaskManager.Core.PausedLocalTask', [Task.Name]), 1);
+    DoLog(TrFmt('TaskManager.Core.PausedLocalTask', '暂停局域网任务: %s', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
   end;
@@ -4720,7 +4719,7 @@ begin
   begin
     if SameText(Existing.RemoteTaskData.FolderID, Data.FolderID) then
     begin
-      DoLog(TFmt('TaskManager.Core.DuplicateRemoteTask', [Data.FolderLabel]), 1);
+      DoLog(TrFmt('TaskManager.Core.DuplicateRemoteTask', '已忽略重复的远端任务: %s', [Data.FolderLabel]), 1);
       Exit(Existing);
     end;
   end;
@@ -4738,13 +4737,13 @@ begin
   Result.FTaskType := ottRemote;
   Result.FName := Data.FolderLabel;
   Result.FSourcePath := Data.LocalPath;
-  Result.FTargetPath := T('TaskManager.Core.RemoteTargetPath');
+  Result.FTargetPath := Tr('TaskManager.Core.RemoteTargetPath', 'Syncthing 多设备同步');
   Result.FEnabled := Data.Enabled;
   Result.FStatus := otsIdle;
   Result.FRemoteTaskData := Data;
   
   FRemoteTasks.Add(Result);
-  DoLog(TFmt('TaskManager.Core.CreatedRemoteTask', [Data.FolderLabel]), 0);
+  DoLog(TrFmt('TaskManager.Core.CreatedRemoteTask', '创建远程任务: %s', [Data.FolderLabel]), 0);
   
   if Assigned(FOnTaskAdded) then
     FOnTaskAdded(Self, Result);
@@ -4768,7 +4767,7 @@ begin
   Task.FRemoteTaskData := UpdatedData;
 
   Result := True;
-  DoLog(TFmt('TaskManager.Core.UpdatedRemoteTask', [UpdatedData.FolderLabel]), 0);
+  DoLog(TrFmt('TaskManager.Core.UpdatedRemoteTask', '更新远程任务: %s', [UpdatedData.FolderLabel]), 0);
 
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -4835,10 +4834,10 @@ begin
       end;
       if not FolderRemoved then
       begin
-        DoLog(TFmt('TaskManager.Core.DeleteRemoteTaskFolderWarning', [Task.Name]), 1);
+        DoLog(TrFmt('TaskManager.Core.DeleteRemoteTaskFolderWarning', '删除远端任务时未能移除 Syncthing 文件夹: %s', [Task.Name]), 1);
         Exit(False);
       end;
-      DoLog(TFmt('TaskManager.Core.DeletedRemoteTask', [Task.Name]), 0);
+      DoLog(TrFmt('TaskManager.Core.DeletedRemoteTask', '删除远程任务: %s', [Task.Name]), 0);
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
       FRemoteTasks.Delete(I);
@@ -4868,7 +4867,7 @@ begin
   if RemoteDeviceCount = 0 then
   begin
     Task.FStatus := otsError;
-    DoLog(T('TaskManager.Core.RemoteSyncMissingDevices'), 2);
+    DoLog(Tr('TaskManager.Core.RemoteSyncMissingDevices', '启动远端任务失败：未选择远端设备'), 2);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
     Exit;
@@ -4877,9 +4876,8 @@ begin
   // 更新状态为正在连接
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
-  DoLog(T('TaskManager.Core.RemoteSyncConnecting'), 0);
-  DoLog(TFmt('TaskManager.Core.RemoteSyncPreparingFmt',
-    [Task.Name]), 0);
+  DoLog(Tr('TaskManager.Core.RemoteSyncConnecting', '正在连接 Syncthing...'), 0);
+  DoLog(TrFmt('TaskManager.Core.RemoteSyncPreparingFmt', '正在准备远端同步: %s | 本地文件夹: %s | 设备数: %d', [Task.Name]), 0);
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
   
@@ -4895,7 +4893,7 @@ begin
 
     if EnsureSyncthingConnected then
     begin
-      DoLog(T('TaskManager.Core.RemoteSyncConfiguring'), 0);
+      DoLog(Tr('TaskManager.Core.RemoteSyncConfiguring', 'Syncthing 已连接，正在配置文件夹...'), 0);
       DeviceList[0] := FSyncthingAPI.SystemStatus.MyID;
     end
     else if EnsureSyncthingProcessReady then
@@ -4914,11 +4912,11 @@ begin
     else
     begin
       Task.FStatus := otsError;
-      ErrorMsg := T('TaskManager.Core.RemoteSyncConnectionFailed');
+      ErrorMsg := Tr('TaskManager.Core.RemoteSyncConnectionFailed', 'Syncthing 未连接');
       if GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI) <> '' then
         ErrorMsg := ErrorMsg + ': ' + GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
       DoLog(ErrorMsg, 2);
-      DoLog(T('TaskManager.Core.RemoteSyncNotConnectedHint'), 1);
+      DoLog(Tr('TaskManager.Core.RemoteSyncNotConnectedHint', '提示: 请确保 Syncthing 已安装并正在运行'), 1);
       Exit;
     end;
 
@@ -4966,28 +4964,28 @@ begin
     begin
       Task.FStatus := otsRunning;
       Task.FEnabled := True;
-      DoLog(TFmt('TaskManager.Core.RemoteSyncStarted', [Task.Name]), 0);
+      DoLog(TrFmt('TaskManager.Core.RemoteSyncStarted', '启动远程任务成功: %s', [Task.Name]), 0);
 
       if not UseConfigFallback then
       begin
-        DoLog(T('TaskManager.Core.RemoteSyncScanning'), 0);
+        DoLog(Tr('TaskManager.Core.RemoteSyncScanning', '正在扫描文件夹...'), 0);
         FSyncthingAPI.ScanFolder(Task.RemoteTaskData.FolderID);
       end;
     end
     else
     begin
       Task.FStatus := otsError;
-      ErrorMsg := T('TaskManager.Core.RemoteSyncAddFolderFailed');
+      ErrorMsg := Tr('TaskManager.Core.RemoteSyncAddFolderFailed', '添加文件夹失败');
       if GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI) <> '' then
         ErrorMsg := ErrorMsg + ': ' + GetSyncthingFailureDetails(FSyncthingProcess, FSyncthingAPI);
-      DoLog(TFmt('TaskManager.Core.RemoteSyncStartFailed', [ErrorMsg]), 2);
+      DoLog(TrFmt('TaskManager.Core.RemoteSyncStartFailed', '启动远程任务失败: %s', [ErrorMsg]), 2);
     end;
   except
     on E: Exception do
     begin
       Task.FStatus := otsError;
-      DoLog(TFmt('TaskManager.Core.RemoteSyncStartException', [E.Message]), 2);
-      DoLog(T('TaskManager.Core.RemoteSyncRetryHint'), 1);
+      DoLog(TrFmt('TaskManager.Core.RemoteSyncStartException', '启动远程任务异常: %s', [E.Message]), 2);
+      DoLog(Tr('TaskManager.Core.RemoteSyncRetryHint', '提示: Syncthing 服务可能未启动或网络不可用'), 1);
     end;
   end;
   
@@ -5012,12 +5010,12 @@ begin
       if PausedOk then
       begin
         Task.FStatus := otsPaused;
-        DoLog(TFmt('TaskManager.Core.RemoteSyncPaused', [Task.Name]), 1);
+        DoLog(TrFmt('TaskManager.Core.RemoteSyncPaused', '暂停远程任务: %s', [Task.Name]), 1);
       end
       else
       begin
         Task.FStatus := otsPaused;  // 即使 API 失败也标记为暂停
-        DoLog(TFmt('TaskManager.Core.RemoteSyncPausedApiError', [Task.Name]), 1);
+        DoLog(TrFmt('TaskManager.Core.RemoteSyncPausedApiError', '暂停远程任务 (API 响应异常): %s', [Task.Name]), 1);
       end;
     end
     else if EnsureSyncthingProcessReady then
@@ -5032,20 +5030,20 @@ begin
 
       Task.FStatus := otsPaused;
       if PausedOk then
-        DoLog(TFmt('TaskManager.Core.RemoteSyncPaused', [Task.Name]), 1)
+        DoLog(TrFmt('TaskManager.Core.RemoteSyncPaused', '暂停远程任务: %s', [Task.Name]), 1)
       else
-        DoLog(TFmt('TaskManager.Core.RemoteSyncPausedApiError', [Task.Name]), 1);
+        DoLog(TrFmt('TaskManager.Core.RemoteSyncPausedApiError', '暂停远程任务 (API 响应异常): %s', [Task.Name]), 1);
     end
     else
     begin
       Task.FStatus := otsPaused;
-      DoLog(T('TaskManager.Core.RemoteSyncPausedNotConnected'), 1);
+      DoLog(Tr('TaskManager.Core.RemoteSyncPausedNotConnected', 'Syncthing 未连接，任务已标记为暂停'), 1);
     end;
   except
     on E: Exception do
     begin
       Task.FStatus := otsPaused;
-      DoLog(TFmt('TaskManager.Core.RemoteSyncPauseException', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.RemoteSyncPauseException', '暂停远程任务异常: %s', [E.Message]), 2);
     end;
   end;
   
@@ -5069,7 +5067,7 @@ begin
 
   FCloudTasks.Add(Result);
   SaveCloudTasks;  // 持久化
-  DoLog(TFmt('TaskManager.Core.CreatedCloudTask', [Data.TaskName]), 0);
+  DoLog(TrFmt('TaskManager.Core.CreatedCloudTask', '云同步任务已创建: %s', [Data.TaskName]), 0);
 
   if Assigned(FOnTaskAdded) then
     FOnTaskAdded(Self, Result);
@@ -5125,7 +5123,7 @@ begin
 
   Result := True;
   SaveCloudTasks;  // 持久化
-  DoLog(TFmt('TaskManager.Core.UpdatedCloudTask', [MergedData.TaskName]), 0);
+  DoLog(TrFmt('TaskManager.Core.UpdatedCloudTask', '云同步任务已更新: %s', [MergedData.TaskName]), 0);
 
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -5146,12 +5144,12 @@ begin
         FSyncDatabase.DeleteCloudTask(TaskID);
       except
         on E: Exception do
-          DoLog(TFmt('TaskManager.Core.SaveCloudTasksFailed', [E.Message]), 2);
+          DoLog(TrFmt('TaskManager.Core.SaveCloudTasksFailed', '保存云同步任务失败: %s', [E.Message]), 2);
       end;
       // WO-002 R2 返工：任务没了，它名下的密钥必须一起清掉，否则
       // DeepSync.AgentConfig.db 会永久留下无法再被任何任务引用的密钥行。
       DeleteCloudTaskSecrets(TaskID);
-      DoLog(TFmt('TaskManager.Core.DeletedCloudTask', [Task.Name]), 0);
+      DoLog(TrFmt('TaskManager.Core.DeletedCloudTask', '云同步任务已删除: %s', [Task.Name]), 0);
       if Assigned(FOnTaskRemoved) then
         FOnTaskRemoved(Self, Task);
       FCloudTasks.Delete(I);
@@ -5219,7 +5217,7 @@ begin
   try
     if FRunningTaskIDs.Contains(TaskID) then
     begin
-      DoLog(TFmt('TaskManager.Core.TaskAlreadyRunning', [Task.Name]), 1);
+      DoLog(TrFmt('TaskManager.Core.TaskAlreadyRunning', '任务已在运行中: %s', [Task.Name]), 1);
       Exit;
     end;
     FRunningTaskIDs.Add(TaskID);
@@ -5237,7 +5235,7 @@ begin
 
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
-  DoLog(TFmt('TaskManager.Core.StartedCloudTask', [Task.Name]), 0);
+  DoLog(TrFmt('TaskManager.Core.StartedCloudTask', '云同步任务已启动: %s', [Task.Name]), 0);
 
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
@@ -5439,19 +5437,19 @@ begin
               if WasCancelled then
               begin
                 LocalTask.FStatus := otsPaused;
-                DoLog(TFmt('TaskManager.Core.CancelledCloudTask', [TaskName]), 1);
+                DoLog(TrFmt('TaskManager.Core.CancelledCloudTask', '云同步任务已取消: %s', [TaskName]), 1);
               end
               else if FailureMessage <> '' then
               begin
                 LocalTask.FStatus := otsError;
-                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
+                DoLog(TrFmt('TaskManager.Core.FailedCloudTask', '云同步任务失败: %s - %s', [TaskName, FailureMessage]), 2);
               end
               else
               begin
                 LocalTask.FStatus := otsComplete;
                 LocalTask.FProgress := 100;
                 LocalTask.FLastSync := Now;
-                DoLog(TFmt('TaskManager.Core.CompletedCloudTask', [TaskName]), 0);
+                DoLog(TrFmt('TaskManager.Core.CompletedCloudTask', '云同步任务已完成: %s', [TaskName]), 0);
                 RecordTaskMRU(LocalTask);
               end;
 
@@ -5487,7 +5485,7 @@ begin
               if Assigned(LocalTask) then
               begin
                 LocalTask.FStatus := otsError;
-                DoLog(TFmt('TaskManager.Core.FailedCloudTask', [TaskName, FailureMessage]), 2);
+                DoLog(TrFmt('TaskManager.Core.FailedCloudTask', '云同步任务失败: %s - %s', [TaskName, FailureMessage]), 2);
                 if Assigned(FOnTaskUpdated) then
                   FOnTaskUpdated(Self, LocalTask);
               end;
@@ -5517,14 +5515,14 @@ begin
     CancelEvent.SetEvent;
     // 立即更新状态为暂停，不等待线程响应
     Task.FStatus := otsPaused;
-    DoLog(TFmt('TaskManager.Core.SendingCancelSignalCloud', [Task.Name]), 1);
+    DoLog(TrFmt('TaskManager.Core.SendingCancelSignalCloud', '正在发送云任务取消信号: %s', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
   end
   else
   begin
     Task.FStatus := otsPaused;
-    DoLog(TFmt('TaskManager.Core.PausedCloudTask', [Task.Name]), 1);
+    DoLog(TrFmt('TaskManager.Core.PausedCloudTask', '云同步任务已暂停: %s', [Task.Name]), 1);
     if Assigned(FOnTaskUpdated) then
       FOnTaskUpdated(Self, Task);
   end;
@@ -5558,7 +5556,7 @@ begin
   except
     on E: Exception do
     begin
-      DoLog(TFmt('TaskManager.Core.SyncthingDeviceGetFailed', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.SyncthingDeviceGetFailed', 'Syncthing 设备获取失败: %s', [E.Message]), 2);
       SetLength(Result, 0);
     end;
   end;
@@ -5583,16 +5581,16 @@ begin
       end;
       Result := FSyncthingAPI.AddDevice(ADevice);
       if Result then
-        DoLog(TFmt('TaskManager.Core.AddDeviceSuccess', [ADevice.Name]), 0)
+        DoLog(TrFmt('TaskManager.Core.AddDeviceSuccess', '添加设备成功: %s', [ADevice.Name]), 0)
       else
-        DoLog(TFmt('TaskManager.Core.AddDeviceFailed', [ADevice.Name]), 2);
+        DoLog(TrFmt('TaskManager.Core.AddDeviceFailed', '添加设备失败: %s', [ADevice.Name]), 2);
     end
     else
-      DoLog(T('TaskManager.Core.AddDeviceNotConnected'), 2);
+      DoLog(Tr('TaskManager.Core.AddDeviceNotConnected', 'Syncthing 未连接，无法添加设备'), 2);
   except
     on E: Exception do
     begin
-      DoLog(TFmt('TaskManager.Core.AddDeviceException', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.AddDeviceException', '添加设备异常: %s', [E.Message]), 2);
       Result := False;
     end;
   end;
@@ -5606,16 +5604,16 @@ begin
     begin
       Result := FSyncthingAPI.RemoveDevice(ADeviceID);
       if Result then
-        DoLog(TFmt('TaskManager.Core.RemoveDeviceSuccess', [Copy(ADeviceID, 1, 7)]), 0)
+        DoLog(TrFmt('TaskManager.Core.RemoveDeviceSuccess', '移除设备成功: %s...', [Copy(ADeviceID, 1, 7)]), 0)
       else
-        DoLog(T('TaskManager.Core.RemoveDeviceFailed'), 2);
+        DoLog(Tr('TaskManager.Core.RemoveDeviceFailed', '移除设备失败'), 2);
     end
     else
-      DoLog(T('TaskManager.Core.RemoveDeviceNotConnected'), 2);
+      DoLog(Tr('TaskManager.Core.RemoveDeviceNotConnected', 'Syncthing 未连接，无法移除设备'), 2);
   except
     on E: Exception do
     begin
-      DoLog(TFmt('TaskManager.Core.RemoveDeviceException', [E.Message]), 2);
+      DoLog(TrFmt('TaskManager.Core.RemoveDeviceException', '移除设备异常: %s', [E.Message]), 2);
       Result := False;
     end;
   end;

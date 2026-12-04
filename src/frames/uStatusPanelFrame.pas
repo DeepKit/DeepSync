@@ -6,7 +6,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes,
   System.Math, System.Generics.Collections,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls, FMX.Effects,
-  uAppTheme, DeepBase.i18n;
+  uAppTheme, DeepBase.i18n, uI18nText;
 
 type
   TStatusPanelTaskType = (sptLocal, sptRemote, sptCloud);
@@ -163,7 +163,7 @@ begin
   FHeaderTitle.Parent := FHeaderArea;
   FHeaderTitle.Align := TAlignLayout.Left;
   FHeaderTitle.Width := FHeaderArea.Width - 20;
-  FHeaderTitle.Text := T('StatusPanel.ToggleSync');
+  FHeaderTitle.Text := Tr('StatusPanel.ToggleSync', '同步');
   if (FHeaderTitle.Text = '') or SameText(FHeaderTitle.Text, 'StatusPanel.ToggleSync') then
     FHeaderTitle.Text := 'Sync';
   FHeaderTitle.StyledSettings := [];
@@ -274,11 +274,11 @@ begin
   NameLabel.HitTest := False;
 
   if ATask.TaskType = sptLocal then
-    Prefix := T('StatusPanel.TaskPrefixLocal')
+    Prefix := Tr('StatusPanel.TaskPrefixLocal', '[局域网]')
   else if ATask.TaskType = sptCloud then
-    Prefix := T('StatusPanel.TaskPrefixCloud')
+    Prefix := Tr('StatusPanel.TaskPrefixCloud', '[云端]')
   else
-    Prefix := T('StatusPanel.TaskPrefixRemote');
+    Prefix := Tr('StatusPanel.TaskPrefixRemote', '[远端]');
 
   if (Prefix = '') or
      ((ATask.TaskType = sptLocal) and SameText(Prefix, 'StatusPanel.TaskPrefixLocal')) or
@@ -324,7 +324,7 @@ begin
     EmptyLabel.TextSettings.Font.Size := 9;
     EmptyLabel.TextSettings.FontColor := TAppTheme.TextSecondary;
     EmptyLabel.TextSettings.HorzAlign := TTextAlign.Leading;
-    EmptyLabel.Text := T('StatusPanel.NoTasks');
+    EmptyLabel.Text := Tr('StatusPanel.NoTasks', '暂无任务');
     if (EmptyLabel.Text = '') or SameText(EmptyLabel.Text, 'StatusPanel.NoTasks') then
       EmptyLabel.Text := 'No tasks';
     EmptyLabel.HitTest := False;

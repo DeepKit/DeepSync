@@ -161,7 +161,7 @@ uses
   DeepBase.Security,
   DeepBase.Security.MachineIdentity,
   DeepBase.TimeSource,
-  uAppConfig;
+  uAppConfig, uI18nText;
 
 const
   LICENSE_PUBLIC_KEY_PEM =
@@ -972,7 +972,7 @@ function TDeepSyncUnlock.ApplyUnlockCode(const Code: string; out ErrorMsg: strin
 begin
   if FAirGappedMode then
   begin
-    ErrorMsg := T('Upgrade.OfflineLicenseRequired');
+    ErrorMsg := Tr('Upgrade.OfflineLicenseRequired', '此功能需要离线许可证');
     Exit(False);
   end;
   Result := FLicensing.ApplyUnlockCode(Code, ErrorMsg);
@@ -994,7 +994,7 @@ begin
   AError := '';
   if not HasFeature(dfAirGappedMode) then
   begin
-    AError := T('Upgrade.FeatureUnavailable');
+    AError := Tr('Upgrade.FeatureUnavailable', '当前版本不可用此功能');
     Exit(False);
   end;
   try
@@ -1199,16 +1199,16 @@ begin
   if IsOfflineLicenseActive then
   begin
     if FOfflineLicenseInfo.Edition = deEnterprise then
-      Result := T('Unlock.Enterprise')
+      Result := Tr('Unlock.Enterprise', '企业版')
     else
-      Result := T('Unlock.Pro');
+      Result := Tr('Unlock.Pro', '专业版');
   end
   else if IsOfflineTrialActive then
-    Result := T('Unlock.Trial')
+    Result := Tr('Unlock.Trial', '试用版')
   else if not FAirGappedMode and (FLicensing.GetTier = ltPro) then
-    Result := T('Unlock.Pro')
+    Result := Tr('Unlock.Pro', '专业版')
   else
-    Result := T('Unlock.Free');
+    Result := Tr('Unlock.Free', '免费版');
 end;
 
 end.

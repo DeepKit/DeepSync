@@ -10,7 +10,7 @@ uses
   System.SysUtils, System.Classes,
   Winapi.Windows, Winapi.Messages, Winapi.ShellAPI,
   FMX.Forms, FMX.Platform.Win,
-  DeepBase.i18n;
+  DeepBase.i18n, uI18nText;
 
 const
   WM_TRAYICON = WM_USER + 100;
@@ -149,7 +149,7 @@ begin
   FOwnerForm := AOwnerForm;
   FHandle := 0;
   FVisible := False;
-  FTooltip := T('App.Name');
+  FTooltip := Tr('App.Name', '全能同步');
   TrayIconInstance := Self;
   FOldWndProc := nil;
 
@@ -193,27 +193,10 @@ begin
   CreateTrayMenu;
 end;
 
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
-
-// Tray menu uses DeepBase i18n directly (T() is available because the tray
-// icon is created after DeepBase.Manager.Initialize installed the global
-// translate callback). No lang.ini bridge needed.
+// TrayMenuText 与门面 Tr 的取舍完全一致，直接委托，避免第二套回落语义。
 function TrayMenuText(const AKey, AFallbackEn: string): string;
-var
-  TResult: string;
 begin
-  // Use DeepBase T() — if it returns a real translation, use it.
-  TResult := T(AKey);
-  if (TResult <> '') and not SameText(TResult, AKey) then
-    Exit(TResult);
-
-  // Otherwise fallback to English.
-  Result := AFallbackEn;
+  Result := Tr(AKey, AFallbackEn);
 end;
 
 procedure TTrayIcon.CreateTrayMenu;

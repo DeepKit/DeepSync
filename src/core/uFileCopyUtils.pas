@@ -9,7 +9,7 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.SyncObjs,
   System.Generics.Collections, System.Threading, Winapi.Windows,
   uLogger, uAppConfig, uExceptionHandler,
-  DeepBase.i18n;
+  DeepBase.i18n, uI18nText;
 
 type
   // 复制进度回调
@@ -336,7 +336,9 @@ begin
   // 检查源文件是否存在
   if not FileExists(LongSrc) then
   begin
-    Result.ErrorMessage := T('FileCopy.SourceNotExist');
+    // 调用点自带默认值：Agent 侧 i18n 未命中时必须回落到可读文本，
+    // 不得把 FileCopy.SourceNotExist 这类裸资源键写进 history.error_message。
+    Result.ErrorMessage := Tr('FileCopy.SourceNotExist', '源文件不存在');
     Result.IsPermanentFailure := True; // 源文件缺失不可通过重试自愈
     Result.ElapsedMs := GetTickCount64 - StartTick;
     Exit;
@@ -358,7 +360,7 @@ begin
   // 检查是否覆盖
   if FileExists(LongDst) and not FOptions.OverwriteExisting then
   begin
-    Result.ErrorMessage := T('FileCopy.DestExists');
+    Result.ErrorMessage := Tr('FileCopy.DestExists', '目标文件已存在');
     Result.IsPermanentFailure := True;
     Result.ElapsedMs := GetTickCount64 - StartTick;
     Exit;
@@ -390,7 +392,7 @@ begin
           // 检查取消
           if IsCancelled then
           begin
-            Result.ErrorMessage := T('FileCopy.Cancelled');
+            Result.ErrorMessage := Tr('FileCopy.Cancelled', '用户取消');
             // 清理部分写入的目标文件
             DstStream.Free;
             DstStream := nil;
@@ -425,7 +427,7 @@ begin
               FOnProgress(Src, BytesCopied, TotalBytes, Cancel);
               if Cancel then
               begin
-                Result.ErrorMessage := T('FileCopy.Cancelled');
+                Result.ErrorMessage := Tr('FileCopy.Cancelled', '用户取消');
                 // 清理部分写入的目标文件
                 DstStream.Free;
                 DstStream := nil;
@@ -497,7 +499,8 @@ begin
     // 瞬态错误延迟重试（最后一次不等待）
     if I < FOptions.RetryCount - 1 then
     begin
-      Logger.LogWarning('FileCopy', TFmt('FileCopy.RetryWarnFmt',
+      Logger.LogWarning('FileCopy', TrFmt('FileCopy.RetryWarnFmt',
+        '复制失败 [%s]，%d 秒后重试 (%d/%d): %s',
         [ExtractFileName(Src), FOptions.RetryDelayMs div 1000, I + 1, FOptions.RetryCount, Result.ErrorMessage]));
       // 分片睡眠：同步引擎在取消任务时只做有界等待，整段 Sleep 会让它等到超时，
       // 进而把"停止/删除任务"拖成数秒级的卡顿
@@ -518,7 +521,8 @@ begin
       Logger.LogError('FileCopy', Format('Permanent failure copying [%s] -> [%s]: %s (no retry)',
         [ExtractFileName(Src), ExtractFileName(Dst), Result.ErrorMessage]))
     else
-      Logger.LogError('FileCopy', TFmt('FileCopy.RetryExhaustedFmt', [Src, Result.ErrorMessage]));
+      Logger.LogError('FileCopy', TrFmt('FileCopy.RetryExhaustedFmt',
+        '复制失败，已耗尽重试次数 [%s]: %s', [Src, Result.ErrorMessage]));
   end;
 end;
 
@@ -527,7 +531,8 @@ begin
   Result := CopyWithRetry(Src, Dst);
   
   if Result.Success then
-    Logger.LogDebug('FileCopy', TFmt('FileCopy.CopySuccessFmt',
+    Logger.LogDebug('FileCopy', TrFmt('FileCopy.CopySuccessFmt',
+      '复制成功 [%s] -> [%s]，%d 字节，耗时 %d ms',
       [ExtractFileName(Src), ExtractFileName(Dst), Result.BytesCopied, Result.ElapsedMs]));
 end;
 
@@ -635,7 +640,8 @@ begin
   
   Result.ElapsedMs := GetTickCount64 - StartTick;
   
-  Logger.LogInfo('FileCopy', TFmt('FileCopy.BatchCopyDoneFmt',
+  Logger.LogInfo('FileCopy', TrFmt('FileCopy.BatchCopyDoneFmt',
+    '批量复制完成：成功 %d，失败 %d，总计 %d 字节，耗时 %d ms',
     [Result.SuccessCount, Result.FailedCount, Result.TotalBytes, Result.ElapsedMs]));
 end;
 

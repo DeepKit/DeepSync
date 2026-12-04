@@ -17,7 +17,7 @@ uses
   FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.Platform,
   uAppTheme, uDeepSyncUnlock, uQRCode, uAsyncLifetime, DeepBase.i18n,
   DeepBase.Licensing, DeepBase.Commerce.Types, DeepBase.FMX.HB.Dialogs,
-  uAgentSupervisor;
+  uAgentSupervisor, uI18nText;
 
 type
   TUpgradeForm = class(TForm)
@@ -137,7 +137,7 @@ end;
 
 procedure TUpgradeForm.FormCreate(Sender: TObject);
 begin
-  Caption := T('Upgrade.Title');
+  Caption := Tr('Upgrade.Title', '升级到 PRO');
   FLifetime := TAsyncLifetime.Create(Self);
   FQRCodeGenerator := TQRCodeGenerator.Create;
 
@@ -186,7 +186,7 @@ begin
   MainLayout.AddObject(LayoutHeader);
 
   LblTitle := TLabel.Create(Self);
-  LblTitle.Text := T('Upgrade.Title');
+  LblTitle.Text := Tr('Upgrade.Title', '升级到 PRO');
   LblTitle.Font.Size := 18;
   LblTitle.Font.Style := [TFontStyle.fsBold];
   LblTitle.Align := TAlignLayout.Left;
@@ -205,7 +205,7 @@ begin
   LayoutHeader.AddObject(BtnClose);
 
   LblBtnClose := TLabel.Create(Self);
-  LblBtnClose.Text := T('Common.Close');
+  LblBtnClose.Text := Tr('Common.Close', '关闭');
   LblBtnClose.Align := TAlignLayout.Client;
   LblBtnClose.TextAlign := TTextAlign.Center;
   BtnClose.AddObject(LblBtnClose);
@@ -220,7 +220,7 @@ begin
   ScrollContent.AddObject(LayoutStatus);
 
   LblCurrentTier := TLabel.Create(Self);
-  LblCurrentTier.Text := T('Upgrade.CurrentTier');
+  LblCurrentTier.Text := Tr('Upgrade.CurrentTier', '当前等级：');
   LblCurrentTier.Align := TAlignLayout.Top;
   LblCurrentTier.Height := 25;
   LblCurrentTier.StyledSettings := [];
@@ -253,7 +253,7 @@ begin
   ScrollContent.AddObject(LayoutFeatures);
 
   LblFeaturesTitle := TLabel.Create(Self);
-  LblFeaturesTitle.Text := T('Upgrade.Features');
+  LblFeaturesTitle.Text := Tr('Upgrade.Features', 'PRO 功能');
   LblFeaturesTitle.Align := TAlignLayout.Top;
   LblFeaturesTitle.Height := 25;
   LblFeaturesTitle.StyledSettings := [];
@@ -272,7 +272,7 @@ begin
   ScrollContent.AddObject(LayoutProducts);
 
   LblProductsTitle := TLabel.Create(Self);
-  LblProductsTitle.Text := T('Upgrade.Products');
+  LblProductsTitle.Text := Tr('Upgrade.Products', '选择套餐');
   LblProductsTitle.Align := TAlignLayout.Top;
   LblProductsTitle.Height := 25;
   LblProductsTitle.StyledSettings := [];
@@ -300,7 +300,7 @@ begin
   LayoutLoading.AddObject(CircleLoading);
 
   LblLoading := TLabel.Create(Self);
-  LblLoading.Text := T('Upgrade.Loading');
+  LblLoading.Text := Tr('Upgrade.Loading', '加载中...');
   LblLoading.Align := TAlignLayout.Left;
   LblLoading.Width := 240;
   LblLoading.Height := 30;
@@ -316,7 +316,7 @@ begin
   ScrollContent.AddObject(LayoutPayment);
 
   LblPaymentTitle := TLabel.Create(Self);
-  LblPaymentTitle.Text := T('Upgrade.Payment');
+  LblPaymentTitle.Text := Tr('Upgrade.Payment', '扫码支付');
   LblPaymentTitle.Align := TAlignLayout.Top;
   LblPaymentTitle.Height := 25;
   LblPaymentTitle.StyledSettings := [];
@@ -339,7 +339,7 @@ begin
   RectQRCode.AddObject(ImgQRCode);
 
   LblPaymentHint := TLabel.Create(Self);
-  LblPaymentHint.Text := T('Upgrade.PaymentHint');
+  LblPaymentHint.Text := Tr('Upgrade.PaymentHint', '请使用微信或支付宝扫码支付');
   LblPaymentHint.Align := TAlignLayout.Top;
   LblPaymentHint.Height := 25;
   LblPaymentHint.StyledSettings := [];
@@ -367,7 +367,7 @@ begin
   LayoutPayment.AddObject(BtnCancelPayment);
 
   LblBtnCancelPayment := TLabel.Create(Self);
-  LblBtnCancelPayment.Text := T('Upgrade.CancelPayment');
+  LblBtnCancelPayment.Text := Tr('Upgrade.CancelPayment', '取消支付');
   LblBtnCancelPayment.Align := TAlignLayout.Client;
   LblBtnCancelPayment.TextAlign := TTextAlign.Center;
   BtnCancelPayment.AddObject(LblBtnCancelPayment);
@@ -378,7 +378,7 @@ begin
   ScrollContent.AddObject(LayoutUnlock);
 
   LblUnlockTitle := TLabel.Create(Self);
-  LblUnlockTitle.Text := T('Upgrade.UnlockCode');
+  LblUnlockTitle.Text := Tr('Upgrade.UnlockCode', '解锁码');
   LblUnlockTitle.Align := TAlignLayout.Top;
   LblUnlockTitle.Height := 25;
   LblUnlockTitle.StyledSettings := [];
@@ -390,7 +390,7 @@ begin
   EditUnlockCode := TEdit.Create(Self);
   EditUnlockCode.Align := TAlignLayout.Top;
   EditUnlockCode.Height := 35;
-  EditUnlockCode.TextPrompt := T('Upgrade.EnterCode');
+  EditUnlockCode.TextPrompt := Tr('Upgrade.EnterCode', '输入解锁码');
   EditUnlockCode.TextSettings.Font.Size := 14;
   EditUnlockCode.Margins.Left := 10;
   EditUnlockCode.Margins.Right := 10;
@@ -407,13 +407,13 @@ begin
   LayoutUnlock.AddObject(BtnApplyCode);
 
   LblBtnApplyCode := TLabel.Create(Self);
-  LblBtnApplyCode.Text := T('Upgrade.ApplyCode');
+  LblBtnApplyCode.Text := Tr('Upgrade.ApplyCode', '激活');
   LblBtnApplyCode.Align := TAlignLayout.Client;
   LblBtnApplyCode.TextAlign := TTextAlign.Center;
   BtnApplyCode.AddObject(LblBtnApplyCode);
 
   LblUnlockHint := TLabel.Create(Self);
-  LblUnlockHint.Text := T('Upgrade.UnlockHint');
+  LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '关注微信公众号获取解锁码');
   LblUnlockHint.Align := TAlignLayout.Top;
   LblUnlockHint.Height := 30;
   LblUnlockHint.StyledSettings := [];
@@ -432,7 +432,7 @@ begin
   LayoutUnlock.AddObject(BtnImportLicense);
 
   LblBtnImportLicense := TLabel.Create(Self);
-  LblBtnImportLicense.Text := T('Upgrade.ImportLicense');
+  LblBtnImportLicense.Text := Tr('Upgrade.ImportLicense', '导入许可证');
   LblBtnImportLicense.Align := TAlignLayout.Client;
   LblBtnImportLicense.TextAlign := TTextAlign.Center;
   BtnImportLicense.AddObject(LblBtnImportLicense);
@@ -448,7 +448,7 @@ begin
   LayoutUnlock.AddObject(BtnStartTrial);
 
   LblBtnStartTrial := TLabel.Create(Self);
-  LblBtnStartTrial.Text := T('Upgrade.StartTrial');
+  LblBtnStartTrial.Text := Tr('Upgrade.StartTrial', '开始试用');
   LblBtnStartTrial.Align := TAlignLayout.Client;
   LblBtnStartTrial.TextAlign := TTextAlign.Center;
   BtnStartTrial.AddObject(LblBtnStartTrial);
@@ -500,18 +500,18 @@ begin
   if Unlock.IsOfflineTrialActive then
   begin
     TrialDays := Unlock.TrialDaysRemaining;
-    LblTrialInfo.Text := Format(T('Upgrade.TrialDays'), [TrialDays]);
+    LblTrialInfo.Text := Format(Tr('Upgrade.TrialDays', '试用剩余 %d 天'), [TrialDays]);
   end
   else if not Unlock.AirGappedMode and Unlock.Licensing.IsTrialActive then
   begin
     TrialDays := Unlock.Licensing.GetTrialDaysRemaining;
     if TrialDays > 0 then
-      LblTrialInfo.Text := Format(T('Upgrade.TrialDays'), [TrialDays])
+      LblTrialInfo.Text := Format(Tr('Upgrade.TrialDays', '试用剩余 %d 天'), [TrialDays])
     else
-      LblTrialInfo.Text := T('Upgrade.TrialExpired');
+      LblTrialInfo.Text := Tr('Upgrade.TrialExpired', '试用已过期');
   end
   else if not Unlock.IsFullyUnlocked then
-    LblTrialInfo.Text := T('Upgrade.FreeUser');
+    LblTrialInfo.Text := Tr('Upgrade.FreeUser', '当前为免费版');
 
   LoadFeatures;
   ApplyOfflineControls;
@@ -562,14 +562,14 @@ begin
   Unlock := DeepSyncUnlock;
   if Unlock.AirGappedMode then
   begin
-    LblUnlockTitle.Text := T('Upgrade.OfflineLicense');
-    LblUnlockHint.Text := T('Upgrade.OfflineLicenseHint');
+    LblUnlockTitle.Text := Tr('Upgrade.OfflineLicense', '离线许可证');
+    LblUnlockHint.Text := Tr('Upgrade.OfflineLicenseHint', '无网络时请导入离线许可证文件');
     HidePayment;
   end
   else
   begin
-    LblUnlockTitle.Text := T('Upgrade.UnlockCode');
-    LblUnlockHint.Text := T('Upgrade.UnlockHint');
+    LblUnlockTitle.Text := Tr('Upgrade.UnlockCode', '解锁码');
+    LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '关注微信公众号获取解锁码');
   end;
   EditUnlockCode.Visible := not Unlock.AirGappedMode;
   BtnApplyCode.Visible := not Unlock.AirGappedMode;
@@ -580,17 +580,17 @@ procedure TUpgradeForm.LoadProducts;
 var
   LLifetime: IAsyncLifetime;
 begin
-  LblProductsTitle.Text := T('Upgrade.Products');
+  LblProductsTitle.Text := Tr('Upgrade.Products', '选择套餐');
   if DeepSyncUnlock.AirGappedMode then
   begin
     SetLength(FProducts, 2);
     FProducts[0].ProductId := 'offline-pro';
-    FProducts[0].Name := T('Upgrade.ProductPro');
-    FProducts[0].Description := T('Upgrade.ProductProDescription');
+    FProducts[0].Name := Tr('Upgrade.ProductPro', '专业版');
+    FProducts[0].Description := Tr('Upgrade.ProductProDescription', '适用于个人高阶需求');
     FProducts[0].Currency := 'CNY';
     FProducts[1].ProductId := 'offline-enterprise';
-    FProducts[1].Name := T('Upgrade.ProductEnterprise');
-    FProducts[1].Description := T('Upgrade.ProductEnterpriseDescription');
+    FProducts[1].Name := Tr('Upgrade.ProductEnterprise', '企业版');
+    FProducts[1].Description := Tr('Upgrade.ProductEnterpriseDescription', '适用于团队与多设备场景');
     FProducts[1].Currency := 'CNY';
     LayoutLoading.Visible := False;
     ScrollProducts.Visible := True;
@@ -599,7 +599,7 @@ begin
   end;
 
   SetLength(FProducts, 0);
-  LblLoading.Text := T('Upgrade.Loading');
+  LblLoading.Text := Tr('Upgrade.Loading', '加载中...');
   LayoutLoading.Visible := True;
   ScrollProducts.Visible := False;
   LLifetime := FLifetime;
@@ -646,7 +646,7 @@ begin
           TUpgradeForm(AOwner).LayoutLoading.Visible := False;
           TUpgradeForm(AOwner).ScrollProducts.Visible := True;
           if Length(Products) = 0 then
-            TUpgradeForm(AOwner).LblProductsTitle.Text := T('Upgrade.ProductsUnavailable');
+            TUpgradeForm(AOwner).LblProductsTitle.Text := Tr('Upgrade.ProductsUnavailable', '套餐暂时不可用，请稍后重试');
         end);
     end);
 end;
@@ -706,7 +706,7 @@ begin
 
     LblPrice := TLabel.Create(Self);
     if DeepSyncUnlock.AirGappedMode then
-      LblPrice.Text := T('Upgrade.ImportLicenseShort')
+      LblPrice.Text := Tr('Upgrade.ImportLicenseShort', '导入许可证')
     else
       LblPrice.Text := Format('%.2f %s',
         [FProducts[I].AmountMinor / 100, FProducts[I].Currency]);
@@ -739,7 +739,7 @@ begin
   ProductId := AProduct.ProductId;
 
   LayoutPayment.Visible := True;
-  LblOrderStatus.Text := T('Upgrade.CreatingOrder');
+  LblOrderStatus.Text := Tr('Upgrade.CreatingOrder', '创建订单中...');
   LblOrderStatus.TextSettings.FontColor := TAppTheme.TextSecondary;
 
   TTask.Run(
@@ -757,12 +757,12 @@ begin
       try
         Started := Unlock.Licensing.StartPurchase(ProductId, QR);
         if not Started then
-          ErrorText := T('Upgrade.CreateOrderFailed');
+          ErrorText := Tr('Upgrade.CreateOrderFailed', '创建订单失败');
       except
         on E: Exception do
         begin
           Started := False;
-          ErrorText := T('Upgrade.Error') + E.Message;
+          ErrorText := Tr('Upgrade.Error', '错误：') + E.Message;
         end;
       end;
 
@@ -787,7 +787,7 @@ begin
           on E: Exception do
           begin
             Confirmed := False;
-            ErrorText := T('Upgrade.Error') + E.Message;
+            ErrorText := Tr('Upgrade.Error', '错误：') + E.Message;
           end;
         end;
         if Confirmed then
@@ -823,7 +823,7 @@ begin
     Exit;
   end;
   DisplayPaymentQR(AQRData);
-  LblOrderStatus.Text := T('Upgrade.WaitingPayment');
+  LblOrderStatus.Text := Tr('Upgrade.WaitingPayment', '等待支付...');
   LblOrderStatus.TextSettings.FontColor := TAppTheme.Success;
 end;
 
@@ -835,13 +835,13 @@ begin
   if ASuccess then
   begin
     HidePayment;
-    THbDialog.ShowInfo(T('Upgrade.Title'), T('Upgrade.PurchaseSuccess'));
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.PurchaseSuccess', '购买成功'));
     LoadCurrentStatus;
     Exit;
   end;
   if ATimedOut then
   begin
-    LblOrderStatus.Text := T('Upgrade.PaymentTimeout');
+    LblOrderStatus.Text := Tr('Upgrade.PaymentTimeout', '支付超时，请重新发起');
     LblOrderStatus.TextSettings.FontColor := TAppTheme.Warning;
   end
   else
@@ -879,7 +879,7 @@ begin
   if Rendered then
     Exit;
   ClearQRImage;
-  LblOrderStatus.Text := T('Upgrade.QRUnavailable');
+  LblOrderStatus.Text := Tr('Upgrade.QRUnavailable', '二维码生成失败，请稍后重试或改用解锁码');
   LblOrderStatus.TextSettings.FontColor := TAppTheme.Warning;
 end;
 
@@ -932,8 +932,8 @@ var
 begin
   Dialog := TOpenDialog.Create(Self);
   try
-    Dialog.Title := T('Upgrade.SelectLicense');
-    Dialog.Filter := T('Upgrade.LicenseFileFilter');
+    Dialog.Title := Tr('Upgrade.SelectLicense', '选择许可证文件');
+    Dialog.Filter := Tr('Upgrade.LicenseFileFilter', '许可证文件 (*.lic)|*.lic|所有文件 (*.*)|*.*');
     if not Dialog.Execute then
       Exit;
     Success := DeepSyncUnlock.ImportOfflineLicenseFile(Dialog.FileName, ErrorMsg);
@@ -943,14 +943,14 @@ begin
 
   if Success then
   begin
-    THbDialog.ShowInfo(T('Upgrade.Title'), T('Upgrade.ImportLicenseSuccess'));
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.ImportLicenseSuccess', '许可证导入成功'));
     ApplyOfflineNetworkPolicy;
     LoadCurrentStatus;
     LoadProducts;
   end
   else
-    THbDialog.ShowInfo(T('Upgrade.Title'),
-      T('Upgrade.ImportLicenseFailed') + ErrorMsg);
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'),
+      Tr('Upgrade.ImportLicenseFailed', '许可证导入失败：') + ErrorMsg);
 end;
 
 procedure TUpgradeForm.StartOfflineTrial;
@@ -959,14 +959,14 @@ var
 begin
   if DeepSyncUnlock.StartOfflineTrial(ErrorMsg) then
   begin
-    THbDialog.ShowInfo(T('Upgrade.Title'), T('Upgrade.StartTrialSuccess'));
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.StartTrialSuccess', '试用已开始'));
     ApplyOfflineNetworkPolicy;
     LoadCurrentStatus;
     LoadProducts;
   end
   else
-    THbDialog.ShowInfo(T('Upgrade.Title'),
-      T('Upgrade.StartTrialFailed') + ErrorMsg);
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'),
+      Tr('Upgrade.StartTrialFailed', '试用开启失败：') + ErrorMsg);
 end;
 
 procedure TUpgradeForm.ApplyOfflineNetworkPolicy;
@@ -976,8 +976,8 @@ begin
   Supervisor := TOmniAgentSupervisor.Create;
   try
     if not Supervisor.TryApplyNetworkPolicy then
-      THbDialog.ShowInfo(T('Upgrade.Title'),
-        Format(T('Upgrade.NetworkApplyFailedFmt'), [Supervisor.LastError]));
+      THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'),
+        Format(Tr('Upgrade.NetworkApplyFailedFmt', '网络申请失败：%s'), [Supervisor.LastError]));
   finally
     Supervisor.Free;
   end;
@@ -992,7 +992,7 @@ begin
   Code := Trim(EditUnlockCode.Text);
   if Code.IsEmpty then
   begin
-    THbDialog.ShowInfo(T('Upgrade.Title'), T('Upgrade.CodeEmpty'));
+    THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.CodeEmpty', '请输入解锁码'));
     Exit;
   end;
 
@@ -1002,14 +1002,14 @@ begin
 
     if Success then
     begin
-      THbDialog.ShowInfo(T('Upgrade.Title'), T('Upgrade.UnlockSuccess'));
+      THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'), Tr('Upgrade.UnlockSuccess', '解锁成功！'));
       EditUnlockCode.Text := '';
       LoadCurrentStatus;
     end
     else
     begin
-      THbDialog.ShowInfo(T('Upgrade.Title'),
-        T('Upgrade.UnlockFailed') + ErrorMsg);
+      THbDialog.ShowInfo(Tr('Upgrade.Title', '升级到 PRO'),
+        Tr('Upgrade.UnlockFailed', '解锁失败：') + ErrorMsg);
     end;
   finally
     BtnApplyCode.Enabled := True;

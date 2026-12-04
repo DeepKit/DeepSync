@@ -7,7 +7,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Objects, FMX.Effects,
   FMX.Graphics,
   FMX.Controls.Presentation, FMX.Ani, System.Skia, FMX.Skia,
-  uAppTheme, uAsyncLifetime, DeepBase.i18n;
+  uAppTheme, uAsyncLifetime, DeepBase.i18n, uI18nText;
 
 type
   TDeviceCardState = (dcsIdle, dcsHover, dcsDragOver, dcsTransferring, dcsError);
@@ -97,10 +97,10 @@ end;
 
 procedure TFrameDeviceCard.ApplyLocalizedText;
 begin
-  BtnSync.Text := T('DeviceCard.Sync');
+  BtnSync.Text := Tr('DeviceCard.Sync', 'Sync');
   if (BtnSync.Text = '') or SameText(BtnSync.Text, 'DeviceCard.Sync') then
     BtnSync.Text := 'Sync';
-  BtnSync.Hint := T('DeviceCard.SyncHint');
+  BtnSync.Hint := Tr('DeviceCard.SyncHint', '与这台电脑创建或管理同步');
   if (BtnSync.Hint = '') or SameText(BtnSync.Hint, 'DeviceCard.SyncHint') then
     BtnSync.Hint := 'Create or manage sync with this computer';
   BtnSync.ShowHint := True;
@@ -251,7 +251,7 @@ begin
       if SameText(AState, 'Transferring') then
       begin
         FloatAnimationBorder.Enabled := True;
-        DeviceStatusLabel.Text := Format(T('DeviceCard.TransferringFmt'), [AProgress * 100]);
+        DeviceStatusLabel.Text := Format(Tr('DeviceCard.TransferringFmt', '传输中 %.0f%%'), [AProgress * 100]);
         if SameText(DeviceStatusLabel.Text, 'DeviceCard.TransferringFmt') then
           DeviceStatusLabel.Text := Format('Transferring %.0f%%', [AProgress * 100]);
       end

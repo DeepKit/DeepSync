@@ -91,7 +91,7 @@ uses
   {$IFDEF MSWINDOWS}
   uDialogUtils,
   {$ENDIF}
-  FMX.Platform, DeepBase.i18n;
+  FMX.Platform, DeepBase.i18n, uI18nText;
 
 function TNewRemoteTaskForm.GenerateFolderID: string;
 var
@@ -196,18 +196,18 @@ end;
 procedure TNewRemoteTaskForm.ComboSyncTypeChange(Sender: TObject);
 begin
   case ComboSyncType.ItemIndex of
-    0: LblSyncTypeHint.Text := T('RemoteTask.SyncTypeHintSendReceive');
-    1: LblSyncTypeHint.Text := T('RemoteTask.SyncTypeHintSendOnly');
-    2: LblSyncTypeHint.Text := T('RemoteTask.SyncTypeHintReceiveOnly');
+    0: LblSyncTypeHint.Text := Tr('RemoteTask.SyncTypeHintSendReceive', '双向同步：本地和远程设备相互同步，保持文件一致');
+    1: LblSyncTypeHint.Text := Tr('RemoteTask.SyncTypeHintSendOnly', '仅发送：本地文件发送到远程，远程更改不会同步回来');
+    2: LblSyncTypeHint.Text := Tr('RemoteTask.SyncTypeHintReceiveOnly', '仅接收：接收远程文件，本地更改不会发送出去');
   end;
 end;
 
 procedure TNewRemoteTaskForm.ComboVersioningChange(Sender: TObject);
 begin
   case ComboVersioning.ItemIndex of
-    0: LblVersioningHint.Text := T('RemoteTask.VersioningHintNone');
-    1: LblVersioningHint.Text := T('RemoteTask.VersioningHintSimple');
-    2: LblVersioningHint.Text := T('RemoteTask.VersioningHintTimestamp');
+    0: LblVersioningHint.Text := Tr('RemoteTask.VersioningHintNone', '不保留历史版本，文件覆盖后旧版本丢失');
+    1: LblVersioningHint.Text := Tr('RemoteTask.VersioningHintSimple', '保留被覆盖文件到 .stversions 目录');
+    2: LblVersioningHint.Text := Tr('RemoteTask.VersioningHintTimestamp', '保留带时间戳的历史版本，可追溯文件变更');
   end;
 end;
 
@@ -288,35 +288,35 @@ end;
 
 procedure TNewRemoteTaskForm.InitializeUI;
 begin
-  LblTitle.Text := T('RemoteTask.TitleNew');
-  LblFolderLabel.Text := T('RemoteTask.FolderLabel');
-  LblFolderID.Text := T('RemoteTask.FolderID');
-  LblLocalPath.Text := T('RemoteTask.LocalPath');
-  LblSyncType.Text := T('RemoteTask.SyncType');
-  LblVersioning.Text := T('RemoteTask.Versioning');
-  LblDevices.Text := T('RemoteTask.DevicesLabel');
+  LblTitle.Text := Tr('RemoteTask.TitleNew', '新建远程同步任务');
+  LblFolderLabel.Text := Tr('RemoteTask.FolderLabel', '文件夹名称');
+  LblFolderID.Text := Tr('RemoteTask.FolderID', '文件夹ID');
+  LblLocalPath.Text := Tr('RemoteTask.LocalPath', '本地路径');
+  LblSyncType.Text := Tr('RemoteTask.SyncType', '同步类型');
+  LblVersioning.Text := Tr('RemoteTask.Versioning', '版本管理');
+  LblDevices.Text := Tr('RemoteTask.DevicesLabel', '同步设备');
   if Assigned(LblBtnManageDevices) then
-    LblBtnManageDevices.Text := T('DeviceManager.Title');
-  LblBtnBrowsePath.Text := T('RemoteTask.Browse');
-  LblBtnCancel.Text := T('Common.Cancel');
-  LblBtnCreate.Text := T('RemoteTask.Create');
+    LblBtnManageDevices.Text := Tr('DeviceManager.Title', '设备管理');
+  LblBtnBrowsePath.Text := Tr('RemoteTask.Browse', '浏览...');
+  LblBtnCancel.Text := Tr('Common.Cancel', '取消');
+  LblBtnCreate.Text := Tr('RemoteTask.Create', '创建任务');
   
   // 生成默认ID
   EditFolderID.Text := GenerateFolderID;
-  LblFolderIDHint.Text := T('RemoteTask.FolderIDHintNew');
+  LblFolderIDHint.Text := Tr('RemoteTask.FolderIDHintNew', '自动生成的唯一标识，用于在多台设备间匹配同一个同步文件夹。对端设备创建任务时必须填写相同的文件夹 ID。');
   
   // 同步类型
   ComboSyncType.Items.Clear;
-  ComboSyncType.Items.Add(T('RemoteTask.SyncTypeSendReceive'));
-  ComboSyncType.Items.Add(T('RemoteTask.SyncTypeSendOnly'));
-  ComboSyncType.Items.Add(T('RemoteTask.SyncTypeReceiveOnly'));
+  ComboSyncType.Items.Add(Tr('RemoteTask.SyncTypeSendReceive', '发送与接收'));
+  ComboSyncType.Items.Add(Tr('RemoteTask.SyncTypeSendOnly', '仅发送'));
+  ComboSyncType.Items.Add(Tr('RemoteTask.SyncTypeReceiveOnly', '仅接收'));
   ComboSyncType.ItemIndex := 0;
   
   // 版本管理
   ComboVersioning.Items.Clear;
-  ComboVersioning.Items.Add(T('RemoteTask.VersioningNone'));
-  ComboVersioning.Items.Add(T('RemoteTask.VersioningSimple'));
-  ComboVersioning.Items.Add(T('RemoteTask.VersioningTimestamp'));
+  ComboVersioning.Items.Add(Tr('RemoteTask.VersioningNone', '无'));
+  ComboVersioning.Items.Add(Tr('RemoteTask.VersioningSimple', '简单版本'));
+  ComboVersioning.Items.Add(Tr('RemoteTask.VersioningTimestamp', '带时间戳'));
   ComboVersioning.ItemIndex := 0;
   
   // 触发初始说明更新
@@ -334,9 +334,9 @@ begin
   EditFolderID.Text := AData.FolderID;
   EditFolderID.ReadOnly := ALockFolderID;
   if ALockFolderID then
-    LblFolderIDHint.Text := T('RemoteTask.FolderIDHintEdit')
+    LblFolderIDHint.Text := Tr('RemoteTask.FolderIDHintEdit', '文件夹 ID 是本同步任务的唯一标识，创建后不可更改。对端设备必须使用相同 ID 才能同步。')
   else
-    LblFolderIDHint.Text := T('RemoteTask.FolderIDHintNew');
+    LblFolderIDHint.Text := Tr('RemoteTask.FolderIDHintNew', '自动生成的唯一标识，用于在多台设备间匹配同一个同步文件夹。对端设备创建任务时必须填写相同的文件夹 ID。');
   EditLocalPath.Text := AData.LocalPath;
 
   if (AData.SyncType >= 0) and (AData.SyncType < ComboSyncType.Items.Count) then
@@ -359,8 +359,8 @@ begin
   FIsEdit := True;
   PrefillTaskData(AData, True);
 
-  LblTitle.Text := T('RemoteTask.TitleEdit');
-  LblBtnCreate.Text := T('RemoteTask.SaveChanges');
+  LblTitle.Text := Tr('RemoteTask.TitleEdit', '编辑远程同步任务');
+  LblBtnCreate.Text := Tr('RemoteTask.SaveChanges', '保存更改');
   ReflowLayout;
 end;
 
@@ -375,7 +375,7 @@ begin
   if Length(ADevices) = 0 then
   begin
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := T('RemoteTask.NoDevicesTitle');
+    Item.Text := Tr('RemoteTask.NoDevicesTitle', '⚠️ 尚未添加任何设备');
     Item.Enabled := False;
     Item.Selectable := False;
     Item.Height := 25;
@@ -384,7 +384,7 @@ begin
     ListDevices.AddObject(Item);
     
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := T('RemoteTask.NoDevicesIntro');
+    Item.Text := Tr('RemoteTask.NoDevicesIntro', '请先执行以下步骤：');
     Item.Enabled := False;
     Item.Selectable := False;
     Item.Height := 22;
@@ -394,7 +394,7 @@ begin
     ListDevices.AddObject(Item);
     
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := T('RemoteTask.NoDevicesStep1');
+    Item.Text := Tr('RemoteTask.NoDevicesStep1', '1. 设置 → 复制本机设备 ID → 发给对方');
     Item.Enabled := False;
     Item.Selectable := False;
     Item.Height := 20;
@@ -404,7 +404,7 @@ begin
     ListDevices.AddObject(Item);
     
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := T('RemoteTask.NoDevicesStep2');
+    Item.Text := Tr('RemoteTask.NoDevicesStep2', '2. 获取对方设备 ID → 设备管理 → 添加');
     Item.Enabled := False;
     Item.Selectable := False;
     Item.Height := 20;
@@ -414,7 +414,7 @@ begin
     ListDevices.AddObject(Item);
     
     Item := TListBoxItem.Create(ListDevices);
-    Item.Text := T('RemoteTask.NoDevicesStep3');
+    Item.Text := Tr('RemoteTask.NoDevicesStep3', '3. 等待双方都添加完成后，设备将出现在此');
     Item.Enabled := False;
     Item.Selectable := False;
     Item.Height := 20;
@@ -498,28 +498,28 @@ begin
   
   if Trim(EditFolderLabel.Text) = '' then
   begin
-    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.EnterFolderLabel'));
+    THbDialog.ShowInfo(Tr('RemoteTask.TitleNew', '新建远程同步任务'), Tr('RemoteTask.EnterFolderLabel', '请输入文件夹名称'));
     EditFolderLabel.SetFocus;
     Exit;
   end;
   
   if Trim(EditFolderID.Text) = '' then
   begin
-    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.EnterFolderID'));
+    THbDialog.ShowInfo(Tr('RemoteTask.TitleNew', '新建远程同步任务'), Tr('RemoteTask.EnterFolderID', '请输入文件夹ID'));
     EditFolderID.SetFocus;
     Exit;
   end;
   
   if Trim(EditLocalPath.Text) = '' then
   begin
-    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.SelectLocalPath'));
+    THbDialog.ShowInfo(Tr('RemoteTask.TitleNew', '新建远程同步任务'), Tr('RemoteTask.SelectLocalPath', '请选择本地路径'));
     EditLocalPath.SetFocus;
     Exit;
   end;
 
   if Length(GetSelectedDevices) = 0 then
   begin
-    THbDialog.ShowInfo(T('RemoteTask.TitleNew'), T('RemoteTask.SelectDevices'));
+    THbDialog.ShowInfo(Tr('RemoteTask.TitleNew', '新建远程同步任务'), Tr('RemoteTask.SelectDevices', '请至少选择一台设备'));
     Exit;
   end;
   
@@ -530,7 +530,7 @@ procedure TNewRemoteTaskForm.BtnBrowsePathClick(Sender: TObject);
 var
   Path: string;
 begin
-  Path := BrowseForFolder(T('RemoteTask.SelectLocalFolder'));
+  Path := BrowseForFolder(Tr('RemoteTask.SelectLocalFolder', '选择本地文件夹'));
   if Path <> '' then
     EditLocalPath.Text := Path;
 end;

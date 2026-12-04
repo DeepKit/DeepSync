@@ -183,7 +183,7 @@ function SafeExecute(const AProc: TProc; const AContext: string = ''): Boolean;
 implementation
 
 uses
-  System.Math, System.SyncObjs, uLogger;
+  System.Math, System.SyncObjs, uLogger, uI18nText;
 
 const
   CategoryNames: array[TExceptionCategory] of string = (
@@ -314,7 +314,7 @@ var
 begin
   Msg := AMessage;
   if Msg = '' then
-    Msg := T('Exception.Cancelled');
+    Msg := Tr('Exception.Cancelled', '操作已取消');
 
   inherited Create(Msg, ecCancelled, esInfo);
 end;

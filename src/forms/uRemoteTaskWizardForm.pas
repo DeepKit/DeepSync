@@ -132,19 +132,7 @@ type
 implementation
 
 uses
-  FMX.Platform, DeepBase.i18n, DeepBase.FMX.HB.Dialogs;
-
-function Tr(const AKey, ADefault: string): string;
-begin
-  Result := T(AKey);
-  if (Result = '') or SameText(Result, AKey) then
-    Result := ADefault;
-end;
-
-function TrFmt(const AKey, ADefault: string; const Args: array of const): string;
-begin
-  Result := Format(Tr(AKey, ADefault), Args);
-end;
+  FMX.Platform, DeepBase.i18n, DeepBase.FMX.HB.Dialogs, uI18nText;
 
 constructor TRemoteTaskWizardForm.Create(AOwner: TComponent);
 begin
