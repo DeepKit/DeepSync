@@ -21,6 +21,16 @@ type
 
     [Test]
     procedure ServerSecurityDescriptorUsesExplicitCurrentUserAcl;
+
+    // WO-20261204 REWORK: 消息管道单次 ReadFile 的 4096 字节分块边界。
+    [Test]
+    procedure Exact4096ByteResponseRoundTrips;
+
+    [Test]
+    procedure MultiChunkUtf8ResponseRoundTrips;
+
+    [Test]
+    procedure LargeRequestAndLargeResponseRoundTrip;
   end;
 
 implementation
@@ -47,6 +57,19 @@ type
     SidStart: Cardinal;
   end;
   PAccessAllowedAce = ^TAccessAllowedAce;
+
+  // WO-20261204 REWORK: 用可控响应长度确定性地踩中 4096 字节 ReadFile 分块边界。
+  TSizeControlledHost = class
+  private
+    FTargetBytes: Integer;
+    FLastReply: string;
+  public
+    constructor Create(ATargetBytes: Integer);
+    function ExactSizeReply(const ARequestJSON: string): string;
+    function ChunkedUtf8Reply(const ARequestJSON: string): string;
+    function LargeRequestEcho(const ARequestJSON: string): string;
+    property LastReply: string read FLastReply;
+  end;
 
 const
   // ACE 继承标志的 SDK 值。Winapi.Windows 不导出这几个名字，本用例只用来断言
@@ -95,6 +118,130 @@ begin
   if not TOmniIPC.TryParseObject(AResponseJSON, Result) then
     raise Exception.CreateFmt('Invalid JSON response for %s: %s',
       [AContext, AResponseJSON]);
+end;
+
+function RequestIdOf(const ARequestJSON: string): string;
+var
+  Obj: TJSONObject;
+begin
+  Obj := nil;
+  Result := '';
+  if TOmniIPC.TryParseObject(ARequestJSON, Obj) then
+  try
+    Result := TOmniIPC.GetString(Obj, 'requestId', '');
+  finally
+    Obj.Free;
+  end;
+end;
+
+function ReplyJson(const ARequestId, AReply: string): string;
+var
+  Payload: TJSONObject;
+begin
+  Payload := TJSONObject.Create;
+  try
+    Payload.AddPair('reply', AReply);
+    Result := TOmniIPC.BuildResponse(ARequestId, True, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+function BuildChunkedUtf8Text(ARepeat: Integer): string;
+const
+  PATTERN = '同步历史记录中文分块校验';
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to ARepeat do
+    Result := Result + PATTERN + IntToStr(I) + ';';
+end;
+
+function ReplyTextOf(const AResponseJSON: string): string;
+var
+  Obj: TJSONObject;
+  Payload: TJSONObject;
+begin
+  Obj := ParseResponseOrFail(AResponseJSON, 'reply-text');
+  try
+    Payload := Obj.GetValue<TJSONObject>('payload');
+    Assert.IsNotNull(Payload, 'Response payload should exist');
+    Result := TOmniIPC.GetString(Payload, 'reply', '');
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure AssertUtf8BytesEqual(const AExpected, AActual, AContext: string);
+var
+  ExpectedBytes, ActualBytes: TBytes;
+  Same: Boolean;
+  I: Integer;
+begin
+  ExpectedBytes := TEncoding.UTF8.GetBytes(AExpected);
+  ActualBytes := TEncoding.UTF8.GetBytes(AActual);
+  Same := Length(ExpectedBytes) = Length(ActualBytes);
+  if Same then
+    for I := 0 to High(ExpectedBytes) do
+      if ExpectedBytes[I] <> ActualBytes[I] then
+      begin
+        Same := False;
+        Break;
+      end;
+  Assert.IsTrue(Same, AContext + ': UTF-8 bytes do not match exactly');
+end;
+
+constructor TSizeControlledHost.Create(ATargetBytes: Integer);
+begin
+  inherited Create;
+  FTargetBytes := ATargetBytes;
+end;
+
+function TSizeControlledHost.ExactSizeReply(const ARequestJSON: string): string;
+var
+  RequestId: string;
+  Reply: string;
+  Bytes: TBytes;
+  Need: Integer;
+begin
+  RequestId := RequestIdOf(ARequestJSON);
+  Reply := '';
+  repeat
+    Result := ReplyJson(RequestId, Reply);
+    Bytes := TEncoding.UTF8.GetBytes(Result);
+    Need := FTargetBytes - Length(Bytes);
+    if Need <= 0 then
+      Break;
+    Reply := Reply + StringOfChar('A', Need);
+  until False;
+  FLastReply := Reply;
+end;
+
+function TSizeControlledHost.ChunkedUtf8Reply(const ARequestJSON: string): string;
+begin
+  FLastReply := BuildChunkedUtf8Text(220);
+  Result := ReplyJson(RequestIdOf(ARequestJSON), FLastReply);
+end;
+
+function TSizeControlledHost.LargeRequestEcho(const ARequestJSON: string): string;
+var
+  Obj: TJSONObject;
+  Payload: TJSONObject;
+  EchoText: string;
+begin
+  Obj := nil;
+  EchoText := '';
+  if TOmniIPC.TryParseObject(ARequestJSON, Obj) then
+  try
+    Payload := Obj.GetValue<TJSONObject>('payload');
+    if Assigned(Payload) then
+      EchoText := TOmniIPC.GetString(Payload, 'echo', '');
+  finally
+    Obj.Free;
+  end;
+  FLastReply := EchoText;
+  Result := ReplyJson(RequestIdOf(ARequestJSON), EchoText);
 end;
 
 constructor TPipeHandlerHost.Create;
@@ -417,6 +564,93 @@ begin
       'Pipe DACL should include BA for service mode');
   finally
     TNamedPipeJsonServer.DestroyPipeSecurityDescriptor(SecurityDescriptor);
+  end;
+end;
+
+procedure TTestNamedPipeJsonTransport.Exact4096ByteResponseRoundTrips;
+var
+  PipeName: string;
+  Host: TSizeControlledHost;
+  Server: TNamedPipeJsonServer;
+  RawResponse: string;
+begin
+  PipeName := BuildTestPipeName('exact4096');
+  Host := TSizeControlledHost.Create(4096);
+  Server := TNamedPipeJsonServer.Create(PipeName, Host.ExactSizeReply);
+  try
+    Server.Start;
+    RawResponse := TNamedPipeJsonClient.Call(PipeName,
+      TOmniIPC.BuildRequest('test.exact4096'), 10000);
+    Assert.AreEqual(4096, TEncoding.UTF8.GetByteCount(RawResponse),
+      'Response should be exactly 4096 UTF-8 bytes at the ReadFile chunk boundary');
+    AssertUtf8BytesEqual(Host.LastReply, ReplyTextOf(RawResponse),
+      'exact-4096 reply');
+  finally
+    Server.Free;
+    Host.Free;
+  end;
+end;
+
+procedure TTestNamedPipeJsonTransport.MultiChunkUtf8ResponseRoundTrips;
+var
+  PipeName: string;
+  Host: TSizeControlledHost;
+  Server: TNamedPipeJsonServer;
+  RawResponse: string;
+  ActualReply: string;
+begin
+  PipeName := BuildTestPipeName('multichunk');
+  Host := TSizeControlledHost.Create(0);
+  Server := TNamedPipeJsonServer.Create(PipeName, Host.ChunkedUtf8Reply);
+  try
+    Server.Start;
+    RawResponse := TNamedPipeJsonClient.Call(PipeName,
+      TOmniIPC.BuildRequest('test.multichunk'), 10000);
+    Assert.IsTrue(TEncoding.UTF8.GetByteCount(RawResponse) > 8192,
+      'Response must exceed two 4096-byte chunks to exercise multi-chunk reads');
+    ActualReply := ReplyTextOf(RawResponse);
+    Assert.AreEqual(Host.LastReply, ActualReply,
+      'Multi-chunk UTF-8 reply should be restored verbatim');
+    AssertUtf8BytesEqual(Host.LastReply, ActualReply, 'multichunk reply');
+  finally
+    Server.Free;
+    Host.Free;
+  end;
+end;
+
+procedure TTestNamedPipeJsonTransport.LargeRequestAndLargeResponseRoundTrip;
+var
+  PipeName: string;
+  Host: TSizeControlledHost;
+  Server: TNamedPipeJsonServer;
+  RequestPayload: TJSONObject;
+  RequestJSON: string;
+  EchoText: string;
+  RawResponse: string;
+begin
+  PipeName := BuildTestPipeName('largebothways');
+  Host := TSizeControlledHost.Create(0);
+  Server := TNamedPipeJsonServer.Create(PipeName, Host.LargeRequestEcho);
+  try
+    Server.Start;
+    EchoText := BuildChunkedUtf8Text(180);
+    RequestPayload := TJSONObject.Create;
+    try
+      RequestPayload.AddPair('echo', EchoText);
+      RequestJSON := TOmniIPC.BuildRequest('test.large-both-ways', RequestPayload);
+      Assert.IsTrue(TEncoding.UTF8.GetByteCount(RequestJSON) > 4096,
+        'Request must exceed one 4096-byte chunk');
+      RawResponse := TNamedPipeJsonClient.Call(PipeName, RequestJSON, 10000);
+    finally
+      RequestPayload.Free;
+    end;
+    Assert.IsTrue(TEncoding.UTF8.GetByteCount(RawResponse) > 4096,
+      'Response must exceed one 4096-byte chunk');
+    AssertUtf8BytesEqual(EchoText, ReplyTextOf(RawResponse),
+      'large request/response echo');
+  finally
+    Server.Free;
+    Host.Free;
   end;
 end;
 

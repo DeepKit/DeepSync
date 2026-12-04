@@ -291,24 +291,44 @@ var
   Buffer: TBytes;
   BytesRead: Cardinal;
   Chunk: TBytes;
-  LastError: Cardinal;
+  OldLen: Integer;
+  MoreData: Boolean;
+  ReadOk: BOOL;
+  LastErr: Cardinal;
 begin
   Result := '';
   SetLength(Buffer, 0);
+  SetLength(Chunk, 4096);
 
+  // WO-20261204 REWORK: 按 Win32 消息管道的真实读语义处理。
+  // 消息大于缓冲区时，第 1 次 ReadFile 返回 FALSE + BytesRead=4096 +
+  // GetLastError=ERROR_MORE_DATA，这个首块必须拼进 Buffer；第 2 次返回 TRUE
+  // + 余下字节，但 GetLastError 仍残留 234，因此只在 ReadFile=FALSE 分支读
+  // 错误码，ReadOk=TRUE 分支直接判定消息读完。
   repeat
-    SetLength(Chunk, 4096);
-    if ReadFile(APipe, Chunk[0], Length(Chunk), BytesRead, nil) then
-    begin
-      if BytesRead = 0 then
-        Break;
-      SetLength(Buffer, Length(Buffer) + BytesRead);
-      Move(Chunk[0], Buffer[Length(Buffer) - BytesRead], BytesRead);
-      LastError := ERROR_SUCCESS;
-    end
+    FillChar(Chunk[0], Length(Chunk), 0);
+    ReadOk := ReadFile(APipe, Chunk[0], Length(Chunk), BytesRead, nil);
+    if ReadOk then
+      MoreData := False
     else
-      LastError := GetLastError;
-  until LastError <> ERROR_MORE_DATA;
+    begin
+      LastErr := GetLastError;
+      if LastErr = ERROR_MORE_DATA then
+        MoreData := True
+      else if (LastErr = ERROR_BROKEN_PIPE) and (Length(Buffer) = 0) and
+              (BytesRead = 0) then
+        Exit('')
+      else
+        RaiseLastOSError(LastErr);
+    end;
+
+    if BytesRead > 0 then
+    begin
+      OldLen := Length(Buffer);
+      SetLength(Buffer, OldLen + Integer(BytesRead));
+      Move(Chunk[0], Buffer[OldLen], BytesRead);
+    end;
+  until not MoreData;
 
   if Length(Buffer) > 0 then
     Result := TEncoding.UTF8.GetString(Buffer);
