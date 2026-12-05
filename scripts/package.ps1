@@ -22,11 +22,11 @@
       - *.dcu/*.rsm/*.map/*.log/*.bak   build debris.
       - DeepSync.Scan.exe   dev/CLI tool, not a shipped product (same call as build_all.bat).
 
-    Usage:  powershell -File scripts\package.ps1 [-Version 1.1.3.0]
+    Usage:  powershell -File scripts\package.ps1 [-Version 2.0.0.0]
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.1.3.0',
+    [string]$Version = '2.0.0.0',
     [string]$OutDir  = 'dist',
     [string]$Staging = 'deepsync-stage',
     [switch]$SkipFreshness
@@ -84,6 +84,11 @@ $whitelist = [ordered]@{
     'bin\DeepSync.Agent.exe'                     = 'DeepSync.Agent.exe'
     'bin\sk4d.dll'                               = 'sk4d.dll'
     'bin\syncthing\syncthing.exe'                = 'syncthing\syncthing.exe'
+    # 便携说明与两个服务脚本：用户拿到 zip 后没有任何其他渠道知道怎么注册服务、
+    # 怎么清干净、防火墙要放行什么。缺了它们，便携包就只是四个文件加一堆语言包。
+    'docs\README-portable.txt'                   = 'README-portable.txt'
+    'scripts\install-agent-service.ps1'          = 'scripts\install-agent-service.ps1'
+    'scripts\uninstall-agent-service.ps1'        = 'scripts\uninstall-agent-service.ps1'
 }
 
 Info 'Collecting whitelisted artifacts...'
@@ -115,17 +120,14 @@ if (-not $inis -or $inis.Count -eq 0) {
     Ok ('langs\*.ini ({0} packs)                              -> langs\' -f $inis.Count)
 }
 
-# Syncthing self-extraction fallback (bugfix.md #45). Soft dependency: syncthing.exe
-# is already staged, so a missing archive degrades resilience, not function.
-$fallbackRel = 'dist\DeepSync-friend-test-20260409-fix02-win64\syncthing-windows-amd64-v2.0.12.zip'
-$fallbackSrc = Join-Path $RepoRoot $fallbackRel
-if (Test-Path -LiteralPath $fallbackSrc) {
-    $fbDst = Join-Path $StagingPath 'syncthing\syncthing-windows-amd64-v2.0.12.zip'
-    Copy-Item -LiteralPath $fallbackSrc -Destination $fbDst -Force
-    Ok ('{0,-48} -> syncthing\syncthing-windows-amd64-v2.0.12.zip' -f 'dist\...\syncthing-windows-amd64-v2.0.12.zip')
-} else {
-    Write-Host "[WARN] Syncthing fallback zip missing ($fallbackRel) - shipping without it." -ForegroundColor Yellow
-}
+# Syncthing self-extraction fallback (bugfix.md #45) was removed on 2026-12-05.
+# The old path pointed at dist\DeepSync-friend-test-20260409-fix02-win64\... --
+# a friend-test build from an unrelated release train. Copying an archive out of
+# a stale throwaway build tree meant the shipped fallback could silently drift
+# from the pinned syncthing that is actually staged and exercised. If a
+# self-extraction fallback is reintroduced, it must be sourced from a repo-tracked,
+# version-pinned location (e.g. vendor\syncthing\), and the pin recorded here.
+Info 'Syncthing self-extraction fallback: DISABLED (no fallback archive is packaged).'
 
 if ($failures.Count -gt 0) {
     Write-Host ''
@@ -253,7 +255,11 @@ if ($failures.Count -gt 0) {
 if (-not (Test-Path -LiteralPath $OutPath)) {
     New-Item -ItemType Directory -Path $OutPath -Force | Out-Null
 }
-$zipPath = Join-Path $OutPath ("DeepSync-$Version-win64.zip")
+# 产物名必须带 -portable：这个 zip 是免安装的便携包，和安装版
+# （DeepSync-<ver>-win64-setup.exe，见 scripts\installer\DeepSync-v2.iss）是
+# 两个不同交付物。名字里不标 portable 时用户分不清该下哪个。
+# scripts\installer\build-installer.ps1 按同一规则定位便携包，改名时必须同步。
+$zipPath = Join-Path $OutPath ("DeepSync-$Version-win64-portable.zip")
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
 # Collect first, then compress: -Path with a wildcard silently no-ops if the

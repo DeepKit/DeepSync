@@ -29,8 +29,8 @@
     that; it only makes the action safe to run once authorized.
 
     Usage:
-        powershell -File scripts\create_release.ps1 -Version 1.1.3.0
-        powershell -File scripts\create_release.ps1 -Version 1.1.3.0 -Publish
+        powershell -File scripts\create_release.ps1 -Version 2.0.0.0
+        powershell -File scripts\create_release.ps1 -Version 2.0.0.0 -Publish
 #>
 [CmdletBinding()]
 param(
@@ -70,7 +70,7 @@ Set-StrictMode -Version Latest
 # is present on Windows PowerShell 5.1, so resolve it here, after binding.
 $ScriptDir  = $PSScriptRoot
 $RepoRoot   = (Resolve-Path (Join-Path $ScriptDir '..')).Path
-if (-not $ZipPath)       { $ZipPath       = Join-Path $RepoRoot ("dist\DeepSync-$Version-win64.zip") }
+if (-not $ZipPath)       { $ZipPath       = Join-Path $RepoRoot ("dist\DeepSync-$Version-win64-portable.zip") }
 if (-not $ChangelogPath) { $ChangelogPath = Join-Path $RepoRoot 'docs\CHANGELOG.md' }
 
 function Info([string]$m) { Write-Host "[INFO] $m" -ForegroundColor Cyan }

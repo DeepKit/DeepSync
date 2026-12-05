@@ -10,7 +10,7 @@
 | 02 Air-Gap | 机主授权、确认无在用抓包会话或过滤器后，30 秒格式预检命中，再完成 180 秒事件级抓包。必存被测进程路径、范围内外流量、时间窗和同窗真实传输的双端哈希。证据不足不得记零外联。 | **已通过（r3 批次）**：180 秒事件级抓包命中窗口（`formal-180-r3d`，exit=0），见[SUMMARY-r3d.md](../.tmp/wo-v2-ga/m2/live/SUMMARY-r3d.md) |
 | 03 历史与服务 | 同一候选从主窗体点击历史、展示隔离记录；独立测试目录和服务名完成安装、RUNNING、停止、卸载，确认无残留。不得覆盖既有服务或终止他人会话。 | **已通过（r3 批次）**：WP03-a 主窗体点击见[复测结论](WP03A-RETEST-PASS-20261204.md)（自动判据缺陷导致原判 FAIL，非产品缺陷，改用 `PostMessage` + 按 PID 枚举 + `PrintWindow` 后一次通过）；WP03-b 独立测试服务安装→RUNNING→停止→卸载无残留 |
 | 04 M2 复审 | 核对 01–03 的原始输出、候选哈希、未清债务。代码或产物变动后重新建立相应证据；通过后才解锁 M3。 | **已通过（r3 批次）**：01–03 原始输出与 r3 候选哈希已交叉核对，未清债务为零，据此解锁 M3 |
-| 05 M3 开发 | 按主工单 M3.1–3.3 分批实施：双语词条对称、测试超时治理、版本与包白名单、敏感文件及调试节检查、便携包与静默安装包。每批先测试、再实现、独立提交。 | M3.1 已过审（`3b6d04b`，4 项 P0 清零）；M3.2 / M3.3 由 B2B3 连续执行单推进，见下方 2026-12-05 条 |
+| 05 M3 开发 | 按主工单 M3.1–3.3 分批实施：双语词条对称、测试超时治理、版本与包白名单、敏感文件及调试节检查、便携包与静默安装包。每批先测试、再实现、独立提交。 | **M3.1 已过审**（`3b6d04b`，4 项 P0 清零）；**M3.2 已提交**（`7cc75ad`，双阶段门禁 0 失败 + 3 项 P2 尾账清零）；**M3.3 已提交**（版本 2.0.0.0 + 便携包 + Inno 安装脚本，见下方 2026-12-05 M3.3 条），**待主控 WP05 终审** |
 | 06 GA 终验 | 干净目录验证安装与便携两种形态：冷启动、同步、离线授权、导出、卸载与残留。核对包版本和哈希、记录回滚办法，主控签核后才可 CLOSE；不自动对外发布。 | 未启动 |
 
 本轮证据位于 `.tmp/wo-v2-ga/m2/closeout-*`；M3 使用主工单约定位置。保留失败记录至复审完毕。临时证据不进入发布包。
@@ -44,5 +44,16 @@
   - **P2 尾账④（台账）**：本表 WP01–WP04 更新为已通过（r3 批次）；M3.1 条目 5 处日志相对路径由裸文件名修正为 `../.tmp/wo-v2-ga/m3/...`。
   - **门禁证据**：见下方 2026-12-05 门禁行（`m3.2-tests.log` 双阶段 + `m3.2-i18n-audit.log`），独立提交 **Commit M3.2**。
 - **2026-12-05 `docs/debt.md` 关闭**：`2026-10-31 TestSyncthingManagement 集成测试等待无超时` 条目置为**已关闭**，附关闭结论（挂死根因、`IsGuiAddressServed` 经隔离实验证明无需改动、审计确认的 6 处已带超时等待清单、3 轮 10/10 通过且零孤儿进程、顺带修复的 `RemoteSyncPreparingFmt` 缺陷）。
+- **2026-12-05 M3.3（B2B3 连续执行单 Batch 3）**：按 [WO-20261205-DeepSync-GA-M3-WP05-B2B3-开发甲.md](WO-20261205-DeepSync-GA-M3-WP05-B2B3-开发甲.md) 完成版本升级、发布打包与安装脚本。
+  - **版本统一 2.0.0.0**：`DeepSync.dproj` 4 处（1 处主 `VerInfo_Keys`、3 处配置覆盖）与 `DeepSync.Agent.dproj` 1 处全部由 `1.1.3.0` 升为 `2.0.0.0`；`scripts/package.ps1` 默认 `$Version`、`scripts/create_release.ps1` 示例同改。二进制实测 `File=2.0.0.0 Product=2.0.0.0`，见 [二进制审计](../.tmp/wo-v2-ga/m3/m3.3-binary-audit.log)。
+  - **便携包白名单扩为 7 项**：新增 `docs\README-portable.txt` 与 `scripts\install-agent-service.ps1`/`uninstall-agent-service.ps1`。原白名单只有 4 个运行文件，用户拿到 zip 后没有任何渠道知道服务怎么注册、怎么清干净、防火墙要放行什么；缺这三项便携包不成立。
+  - **`friend-test-20260409` 回退路径移除**：该路径指向一个与本发布列车无关的临时构建树（`dist\DeepSync-friend-test-20260409-fix02-win64\...`），会把一个陈旧归档冒充成受控回退，静默偏离实际 staged 且被测试的 syncthing 版本。若日后重引入，必须来自仓库内、版本已钉死的 `vendor\syncthing\` 并在此处登记。
+  - **产物名改为 `-portable.zip`**：`package.ps1` 与 `create_release.ps1` 同步；免安装包与安装版（`DeepSync-<ver>-win64-setup.exe`）是两个交付物，名字不区分会导致用户下错。`scripts/installer/build-installer.ps1` 按同一规则定位，改名须三处同步。
+  - **旧打包脚本清理**：`git rm create_release.ps1`（根目录，硬编码 v1.1.1 与 GitHub PAT 占位）、`git rm package_release.ps1`（硬编码 1.1.1 与绝对路径）、删除未跟踪的 `package_friend_test.ps1`（引用已不存在的邀请文档）。全仓交叉检索确认零依赖，`scripts/create_release.ps1` 为替代实现。
+  - **`html\assets\` 处置**：13 个文件（`app.js`/`style.css`/9 个屏享与快传 SVG 等）全仓 `assets/` 引用数为 **0**，`html/` 下只有 `robots.txt` 与 `sitemap.xml`；引用这些资源的落地页不在本仓库，删除无法从仓库内验证影响。按工单「或明确留待官网单独立项」**判定留待官网单独立项，不删除**。
+  - **Inno Setup 静默安装脚本**：新增 `scripts\installer\DeepSync-v2.iss`（向导安装 + `/VERYSILENT` + 可选 Windows 服务 + 干净卸载）与 `scripts\installer\build-installer.ps1`（7 段核验）。**`ISCC.exe` 本机不存在，本次未编译**——已尝试 `-IsccPath`、PATH、Inno Setup 6 两个标准目录、注册表与磁盘递归扫描，均无；脚本如实记录「未执行真实编译。安装包未生成。」，只做结构/版本/白名单静态核验，**未编造编译通过**。见 [安装核验日志](../.tmp/wo-v2-ga/m3/m3.3-installer.log) `INSTALLER_EXIT=0`。
+  - **诊断脚手架核对**：`git diff --stat HEAD -- DeepSync.dpr` 空输出，`WriteLn`/`OutputDebugString`/`GDiagnostic`/`Diagnostic` 零命中，与 HEAD 一致。
+  - **产物哈希**：`dist\DeepSync-2.0.0.0-win64-portable.zip` 46,648,324 字节，SHA-256 `232D1628494F29A40D4DCEE7077CF57D38DB2C3CFCAADA868615D91543746491`，见 [便携包哈希](../.tmp/wo-v2-ga/m3/m3.3-package-sha256.log)。
+  - **门禁证据**：Release 重建退出 0、0 Error 0 Warning（[构建](../.tmp/wo-v2-ga/m3/m3.3-build.log)）；双阶段门禁 Fast 406 通过 / AgentIPC 9 通过、全 0 失败 0 错误、两阶段完整性对账一致（[测试](../.tmp/wo-v2-ga/m3/m3.3-tests.log)）；20 包全 `OK`、`missing=0` `empty=0`（[i18n 审计](../.tmp/wo-v2-ga/m3/m3.3-i18n-audit.log)）；打包 `PKG_EXIT=0`（[打包](../.tmp/wo-v2-ga/m3/m3.3-package.log)）。独立提交 **Commit M3.3**。
 - **M2 关闭时点**：最早在下一次获批的管理员离屏窗口结束、WP04 复审通过后。窗口内用同一批已记录哈希产物完成三项实测（WP02 180 秒 Air-Gap 抓包且含同窗真实文件同步双端哈希、WP03 主窗体打开历史显示测试记录 + 独立测试服务安装至卸载无残留），预留约 10 分钟；该窗口是实测窗口，不是封版倒计时。权限不足或证据不完整则 M2 继续未关闭。- **GA 封版时点**：最早在 M3 双包终验通过后。M2 通过后才启动 M3（WP05：中英文资源、发布打包、测试收尾），安装版与便携版经 WP06 干净环境验收双通过、最终哈希归档并获独立签核，方为封版点。M3 未启动，不承诺发布日期。
 - 先定 M2 验收时段，不先定发布日期。当前非管理员会话不具备实测条件；未获管理员离屏时段与三项实测明确授权前，不操作桌面、不抓包、不变更服务。
