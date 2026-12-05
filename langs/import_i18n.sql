@@ -1319,7 +1319,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'ar-SA', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'ar-SA', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'ar-SA', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ar-SA', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ar-SA', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'ar-SA', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'ar-SA', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'ar-SA', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -2739,7 +2739,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'de-DE', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'de-DE', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'de-DE', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'de-DE', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'de-DE', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'de-DE', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'de-DE', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'de-DE', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -4051,7 +4051,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'en-US', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'en-US', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'en-US', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'en-US', 'Follow our WeChat Official Account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'en-US', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'en-US', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'en-US', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('App.Name', 'es-ES', 'Sincronización universal', '2026-12-05T11:57:42');
@@ -5369,7 +5369,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'es-ES', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'es-ES', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'es-ES', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'es-ES', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'es-ES', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'es-ES', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'es-ES', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'es-ES', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -6789,7 +6789,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'fr-FR', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'fr-FR', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'fr-FR', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'fr-FR', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'fr-FR', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'fr-FR', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'fr-FR', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'fr-FR', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -8209,7 +8209,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'hi-IN', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'hi-IN', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'hi-IN', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'hi-IN', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'hi-IN', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'hi-IN', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'hi-IN', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'hi-IN', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -9629,7 +9629,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'id-ID', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'id-ID', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'id-ID', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'id-ID', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'id-ID', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'id-ID', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'id-ID', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'id-ID', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -11049,7 +11049,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'it-IT', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'it-IT', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'it-IT', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'it-IT', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'it-IT', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'it-IT', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'it-IT', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'it-IT', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -12469,7 +12469,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'ja-JP', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'ja-JP', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'ja-JP', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ja-JP', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ja-JP', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'ja-JP', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'ja-JP', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'ja-JP', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -13889,7 +13889,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'ko-KR', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'ko-KR', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'ko-KR', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ko-KR', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ko-KR', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'ko-KR', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'ko-KR', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'ko-KR', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -15309,7 +15309,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'nl-NL', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'nl-NL', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'nl-NL', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'nl-NL', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'nl-NL', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'nl-NL', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'nl-NL', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'nl-NL', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -16729,7 +16729,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'pl-PL', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'pl-PL', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'pl-PL', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'pl-PL', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'pl-PL', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'pl-PL', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'pl-PL', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'pl-PL', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -18149,7 +18149,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'pt-BR', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'pt-BR', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'pt-BR', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'pt-BR', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'pt-BR', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'pt-BR', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'pt-BR', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'pt-BR', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -19569,7 +19569,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'ru-RU', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'ru-RU', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'ru-RU', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ru-RU', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'ru-RU', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'ru-RU', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'ru-RU', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'ru-RU', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -20989,7 +20989,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'sv-SE', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'sv-SE', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'sv-SE', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'sv-SE', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'sv-SE', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'sv-SE', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'sv-SE', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'sv-SE', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -22409,7 +22409,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'th-TH', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'th-TH', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'th-TH', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'th-TH', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'th-TH', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'th-TH', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'th-TH', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'th-TH', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -23829,7 +23829,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'tr-TR', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'tr-TR', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'tr-TR', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'tr-TR', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'tr-TR', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'tr-TR', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'tr-TR', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'tr-TR', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -25249,7 +25249,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'vi-VN', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'vi-VN', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'vi-VN', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'vi-VN', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'vi-VN', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'vi-VN', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'vi-VN', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'vi-VN', 'Adding machine: %s', '2026-12-05T11:57:42');
@@ -26516,7 +26516,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'zh-CN', '试用已过期', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'zh-CN', '解锁码', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'zh-CN', '解锁失败：', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'zh-CN', '关注微信公众号获取解锁码', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'zh-CN', '输入授权解锁码，或导入离线许可证文件（.lic）', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'zh-CN', '解锁成功！', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'zh-CN', '等待支付...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.QRUnavailable', 'zh-CN', '二维码生成失败，请稍后重试或改用解锁码', '2026-12-05T11:57:42');
@@ -27879,7 +27879,7 @@ INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsed
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.TrialExpired', 'zh-TW', 'Trial expired', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockCode', 'zh-TW', 'Unlock code', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockFailed', 'zh-TW', 'Unlock failed:', '2026-12-05T11:57:42');
-INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'zh-TW', 'Follow our official account to get an unlock code', '2026-12-05T11:57:42');
+INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockHint', 'zh-TW', 'Enter your unlock code or import an offline license file (.lic)', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.UnlockSuccess', 'zh-TW', 'Unlocked successfully!', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('Upgrade.WaitingPayment', 'zh-TW', 'Waiting for payment...', '2026-12-05T11:57:42');
 INSERT OR REPLACE INTO I18nTexts (SourceText, LangCode, TranslatedText, LastUsedAt) VALUES ('MachineWizard.AddingFmt', 'zh-TW', 'Adding machine: %s', '2026-12-05T11:57:42');

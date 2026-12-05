@@ -547,7 +547,7 @@ begin
     if DetectedRelease <> '' then
       Config.Release := DetectedRelease
     else
-      Config.Release := '1.1.1-dev';
+      Config.Release := '2.0.0.0';
   end;
 
   FSentryInstance := TSentryClient.Create(Config);

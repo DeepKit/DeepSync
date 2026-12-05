@@ -888,7 +888,7 @@ function TAgentHost.BuildInfoPayload: TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.AddPair('role', 'agent');
-  Result.AddPair('version', '1.1.1-dev');
+  Result.AddPair('version', '2.0.0.0');
   {$IFDEF MSWINDOWS}
   Result.AddPair('pid', TJSONNumber.Create(GetCurrentProcessId));
   {$ENDIF}

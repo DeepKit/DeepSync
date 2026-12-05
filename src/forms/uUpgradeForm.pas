@@ -413,7 +413,7 @@ begin
   BtnApplyCode.AddObject(LblBtnApplyCode);
 
   LblUnlockHint := TLabel.Create(Self);
-  LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '关注微信公众号获取解锁码');
+  LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '输入授权解锁码，或导入离线许可证文件（.lic）');
   LblUnlockHint.Align := TAlignLayout.Top;
   LblUnlockHint.Height := 30;
   LblUnlockHint.StyledSettings := [];
@@ -524,6 +524,12 @@ const
     'Upgrade.FeatureConfigTransfer', 'Upgrade.FeatureServiceInstall',
     'Upgrade.FeatureAuditExport', 'Upgrade.FeaturePrivateRelay',
     'Upgrade.FeatureUnlimitedSync');
+  // 动态键不能走静态正则审计，必须在调用点给出中文兜底，杜绝裸键外泄。
+  FeatureDefaults: array[TDeepSyncFeature] of string = (
+    'S3 云同步', '纯离线内网模式',
+    '配置导入导出', '后台服务安装',
+    '审计记录导出', '私有中继转发',
+    '不限设备数量');
 var
   Feature: TDeepSyncFeature;
   FeatureLabel: TLabel;
@@ -543,12 +549,12 @@ begin
     FeatureLabel.Margins.Left := 10;
     if Enabled then
     begin
-      FeatureLabel.Text := '[x] ' + T(FeatureKeys[Feature]);
+      FeatureLabel.Text := '[x] ' + Tr(FeatureKeys[Feature], FeatureDefaults[Feature]);
       FeatureLabel.TextSettings.FontColor := TAppTheme.Success;
     end
     else
     begin
-      FeatureLabel.Text := '[ ] ' + T(FeatureKeys[Feature]);
+      FeatureLabel.Text := '[ ] ' + Tr(FeatureKeys[Feature], FeatureDefaults[Feature]);
       FeatureLabel.TextSettings.FontColor := TAppTheme.TextMuted;
     end;
     ScrollFeatures.AddObject(FeatureLabel);
@@ -569,7 +575,7 @@ begin
   else
   begin
     LblUnlockTitle.Text := Tr('Upgrade.UnlockCode', '解锁码');
-    LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '关注微信公众号获取解锁码');
+    LblUnlockHint.Text := Tr('Upgrade.UnlockHint', '输入授权解锁码，或导入离线许可证文件（.lic）');
   end;
   EditUnlockCode.Visible := not Unlock.AirGappedMode;
   BtnApplyCode.Visible := not Unlock.AirGappedMode;

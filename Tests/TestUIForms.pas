@@ -17,6 +17,7 @@ uses
   uSettingsForm,
   uTaskManager, uMainForm, uSyncthingAPI,
   uRemoteCommandDialog, uSimpleConfirmDialog, uRemoteSyncModeDialog,
+  uUpgradeForm,
   FMX.Memo, FMX.ScrollBox, FMX.ListBox, FMX.TabControl;
 
 type
@@ -150,6 +151,12 @@ type
 
     [Test]
     procedure Test_FormStateBinder_InstallsHooksAndRoundTripsGeometry;
+
+    [Test]
+    procedure Test_UpgradeForm_Create_DoesNotRaiseEReadError;
+
+    [Test]
+    procedure Test_FmxResources_TextPropertiesAreQuoted;
   end;
 
 implementation
@@ -1406,6 +1413,82 @@ begin
   finally
     if OwnedInitialization then
       Manager.Finalize;
+  end;
+end;
+
+procedure TTestUIForms.Test_UpgradeForm_Create_DoesNotRaiseEReadError;
+var
+  Form: TUpgradeForm;
+begin
+  Form := nil;
+  try
+    try
+      Form := TUpgradeForm.Create(nil);
+    except
+      on E: EReadError do
+        Assert.Fail('TUpgradeForm.Create leaked EReadError - .fmx resource ' +
+          'has an unquoted property token: ' + E.Message);
+    end;
+    Assert.IsNotNull(Form, 'TUpgradeForm must be constructible');
+
+    // 关键控件必须由 BuildUI/资源共同创建完成
+    Assert.IsNotNull(Form.LblUnlockHint, 'LblUnlockHint must be created');
+    Assert.IsNotNull(Form.BtnStartTrial, 'BtnStartTrial must be created');
+    Assert.IsNotNull(Form.EditUnlockCode, 'EditUnlockCode must be created');
+
+    // i18n 回落必须给人话，不能向用户暴露裸键
+    Assert.IsFalse(Form.LblUnlockHint.Text.StartsWith('Upgrade.'),
+      'UnlockHint must not leak a bare i18n key');
+    Assert.IsFalse(Form.LblUnlockHint.Text.Contains('关注微信公众号'),
+      'UnlockHint must not carry the obsolete official-account wording');
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_FmxResources_TextPropertiesAreQuoted;
+var
+  Root, FileName: string;
+  Files: TArray<string>;
+  Lines: TStringList;
+  Violations: TStringList;
+  I, EqPos: Integer;
+  Trimmed, PropName, PropValue: string;
+begin
+  Root := System.IOUtils.TPath.Combine(GetTestRepoRoot, 'src');
+  Files := System.IOUtils.TDirectory.GetFiles(Root, '*.fmx',
+    System.IOUtils.TSearchOption.soAllDirectories);
+  Assert.IsTrue(Length(Files) > 0, 'fmx scan must find files under src');
+
+  Violations := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    for FileName in Files do
+    begin
+      Lines.LoadFromFile(FileName, TEncoding.UTF8);
+      for I := 0 to Lines.Count - 1 do
+      begin
+        Trimmed := Trim(Lines[I]);
+        if not (Trimmed.StartsWith('Caption =') or Trimmed.StartsWith('Text =') or
+                Trimmed.StartsWith('Hint =')) then
+          Continue;
+        EqPos := Pos('=', Trimmed);
+        PropName := Trim(Copy(Trimmed, 1, EqPos - 1));
+        PropValue := Trim(Copy(Trimmed, EqPos + 1, MaxInt));
+        if PropValue = '' then
+          Continue;
+        // 合法 fmx 字符串值以单引号开头；#NNNNN'xxx' 为等价格式，不可误报。
+        if not (PropValue.StartsWith('''') or PropValue.StartsWith('#')) then
+          Violations.Add(Format('%s:%d %s = %s',
+            [FileName, I + 1, PropName, PropValue]));
+      end;
+    end;
+    Assert.IsTrue(Violations.Count = 0,
+      'fmx Caption/Text/Hint must be quoted strings; unquoted tokens: ' +
+      sLineBreak + Violations.Text);
+  finally
+    Lines.Free;
+    Violations.Free;
   end;
 end;
 
