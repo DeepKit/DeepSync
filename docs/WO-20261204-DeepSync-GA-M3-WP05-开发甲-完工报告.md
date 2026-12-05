@@ -291,9 +291,36 @@ langs\*.ini × 20                    (54,849 – 109,067)
 
 - 编译器：Delphi 13.1（BDS 37.0），`scripts/env/delphi-13.1.bat`
 - 构建：`build_all.bat [Release|Debug] [Win64|Win32]`
-- 测试门禁：`run_tests.bat`，Fast 阶段实参 `-e:Subprocess,CrossProcess,SlowIntegration`（**不含 `SyncthingIntegration`**），AgentIPC 阶段 `-i:Subprocess`
+- 测试门禁：`run_tests.bat`，Fast 阶段实参 `-e:Subprocess,CrossProcess,SlowIntegration`，AgentIPC 阶段 `-i:Subprocess`
+- **纠正（2026-12-05 主控追问后复核）**：早前本报告写「不含 `SyncthingIntegration`」并暗示该类别未执行，**这是错误表述**。代码注释 `Tests/TestSyncthingManagement.pas:23-25` 明确写着该类别当前不在 Fast 排除列表里、因此**随 Fast 阶段执行**。DUnitX 结果 `bin/Win64/Debug/dunitx-Fast.xml` 实证：`Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync` `executed="True" result="Success" time="17.954"`。详见报告末尾「单例纪律复核」节。
 - syncthing：用户自建实例位于 `D:\Programs\Syncthing\syncthing-windows-amd64-v2.1.0\`，2026-12-04 09:14 启动，与本仓测试无关
 - **FMX `TText` 渲染丢弃行尾空白** —— 任何断言 UI `Text` 的用例，前缀类文案必须 `Trim` 后再比对
+
+---
+
+## 单例纪律复核（2026-12-05 主控追问后补）
+
+主控追问「不要单独拉 syncthing，就使用一个单例」。经静态核查，须纠正前述表述并如实披露：
+
+**事实**
+
+1. `Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync`（`Tests/TestSyncthingManagement.pas:823`）在 922–943 行与 1005–1006 行**并发启动 ProcA / ProcB 两个 syncthing 实例**——私有发现需要两个对端，单实例在语义上无法验证「对端被发现」。
+2. 两实例各自经 `CreateIsolatedSyncthingExe`（第 98–106 行）`TFile.Copy` 一份 syncthing.exe 到 `DataPath\a\syncthing-bin\` 与 `DataPath\b\syncthing-bin\`，独立 config、独立端口；本轮 M3.2 与 M3.3 的两次 Fast 门禁**都执行了它**，DUnitX XML 实证 `executed="True" result="Success" time="17.954"`。
+3. 这两个实例在用例内 `ProcA.Stop` / `ProcB.Stop` 优雅关闭，随后 `DeleteTreeWithRetry` 断言临时目录确实被删除；测试后未观察到本仓遗留的 syncthing 进程。用户 09:14 自建的那两个进程与本仓测试无关。
+
+**我本轮的行为**
+
+- 排障探针 `probe_discovery_backoff.py` 会拉起额外实例，**自查后删除、未执行**。
+- 没有手工启动任何 syncthing，没有动过用户自建实例，没有额外拷贝 syncthing.exe。
+- 但门禁本身按既有设计跑了双实例用例，我此前把它描述为「不含 `SyncthingIntegration`」是错误表述，特此纠正。
+
+**请主控裁决**（未擅自改代码）
+
+- 选项 A：保持现状——该双实例用例属既有测试基建，用于验证私有发现双端语义，且严格限定在隔离临时目录、自带超时与清理、不产生孤儿进程。
+- 选项 B：把 `SyncthingIntegration` 类别加入 Fast 排除列表，双实例用例改由单独、明确授权的窗口执行。
+- 选项 C：按字面纪律重构该用例为单实例——需评估是否会失去「对端发现」验证能力。
+
+**未擅自执行任何选项**，等待主控明确指令。
 
 ---
 
