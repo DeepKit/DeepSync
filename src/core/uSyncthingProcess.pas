@@ -87,6 +87,12 @@ uses
   , Winapi.Windows, Winapi.TlHelp32, Winapi.PsAPI, Winapi.Winsock
   {$ENDIF};
 
+const
+  // 监控线程每轮 Sleep(2000)，正常退出最多需要一个周期多一点。给 8 秒是
+  // 留足两轮余量；超过它就说明线程卡在 Start 里了，
+  // 此时继续等下去没有任何收益，只会把 Stop 拖成无界等待。
+  MONITOR_STOP_TIMEOUT_MS = 8000;
+
 function GetSyncthingExecutableName: string;begin
   {$IFDEF MSWINDOWS}
   Result := 'syncthing.exe';
@@ -272,14 +278,39 @@ begin
 end;
 
 procedure TSyncthingProcess.StopMonitorThread;
+var
+  ThreadRef: TThread;
+  WaitedMs: Integer;
 begin
   FStopMonitor := True;
-  if Assigned(FMonitorThread) then
+  ThreadRef := FMonitorThread;
+  if not Assigned(ThreadRef) then
+    Exit;
+
+  FMonitorThread := nil;
+
+  // 绝不无界 WaitFor：监控线程每轮 Sleep(2000)，且 Stop 分支里会再次进入 Start
+  // （CreateProcess 等）。任一处卡住时无界等待
+  // 会把 Stop/Destroy 连同上层任务管理器一起拖死 —— 全量门禁"偶发整轮挂死"
+  // 就是这么来的。这里只轮询一个有界窗口，超时就不再等它。
+  ThreadRef.Terminate;
+  WaitedMs := 0;
+  while (WaitedMs < MONITOR_STOP_TIMEOUT_MS) and not ThreadRef.Finished do
   begin
-    FMonitorThread.Terminate;
-    FMonitorThread.WaitFor;
-    FreeAndNil(FMonitorThread);
+    TThread.Sleep(50);
+    Inc(WaitedMs, 50);
   end;
+
+  if not ThreadRef.Finished then
+  begin
+    // 超时：线程仍可能在跑。FreeOnTerminate=False 的线程此时既不能等也不能立即
+    // Free（Free 内部等价于无界等它结束）。放开 FreeOnTerminate，让线程自己
+    // 退出时释放自身，Stop 得以立刻返回。
+    ThreadRef.FreeOnTerminate := True;
+    Exit;
+  end;
+
+  ThreadRef.Free;
 end;
 
 function TSyncthingProcess.FindSyncthing: Boolean;

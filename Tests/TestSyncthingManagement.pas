@@ -18,6 +18,12 @@ function AcquireFreeTcpPort: Word;
 procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer = 5);
 
 type
+  // 本 fixture 混合两类用例：配置解析类（毫秒级、不拉起进程）与真实 syncthing
+  // 集成类（拉起真实 syncthing 等 REST 就绪，数十秒）。统一归入
+  // SyncthingIntegration 类别，让常规门禁能按类别排除；该类别**当前不在**
+  // run_tests.bat 的 Fast 排除列表里，因此仍随 Fast 阶段执行 —— 这是有意为之：
+  // 例外的只有下面那组真正拉起进程的用例，它们自带独立超时窗口。
+  // 所有等待均已带截止时间（见 docs/debt.md 2026-10-31 条目关闭结论）。
   [TestFixture, Category('SyncthingIntegration')]
   TTestSyncthingManagement = class
   private

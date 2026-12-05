@@ -7,7 +7,7 @@ uses
   System.Classes, System.Types, System.UITypes, System.Generics.Collections, System.Generics.Defaults,
   System.Math,
   FMX.Types, FMX.Controls, FMX.Objects, FMX.StdCtrls, FMX.Forms, FMX.Edit,
-  DeepBase.i18n, DeepBase.Manager, DeepBase.FormState,
+  DeepBase.i18n, DeepBase.Manager, DeepBase.FormState, uI18nText,
   DeepBase.FMX.HB.Dialogs,
   uConflictResolveForm, uFilterRulesForm, uAppTheme, uFormStateBinder,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
@@ -476,8 +476,13 @@ begin
     Assert.AreEqual(Data.SyncType, Form.TaskData.SyncType);
     Assert.AreEqual(Data.VersioningMode, Form.TaskData.VersioningMode);
     Assert.AreEqual(Data.Enabled, Form.TaskData.Enabled);
-    Assert.AreEqual(T('RemoteTask.TitleEdit'), Form.LblTitle.Text, 'Edit mode title should be applied');
-    Assert.AreEqual(T('RemoteTask.SaveChanges'), Form.LblBtnCreate.Text, 'Edit mode action text should be applied');
+    // 这里必须用 Tr 而不是 T：本用例断言的是「窗体赋值 = 语言包词条」，
+    // 用 T() 直接和原始词条比，会把 uI18nText 的回落语义一起排除在外，
+    // 一旦词条缺失（T 返回裸键名）反而测不出来。Tr 带默认值，语义正确。
+    Assert.AreEqual(Tr('RemoteTask.TitleEdit', '编辑远程同步任务'), Form.LblTitle.Text,
+      'Edit mode title should be applied');
+    Assert.AreEqual(Tr('RemoteTask.SaveChanges', '保存更改'), Form.LblBtnCreate.Text,
+      'Edit mode action text should be applied');
   finally
     Form.Free;
   end;
@@ -1109,9 +1114,22 @@ begin
     Frame.SetTasks(Tasks);
     CollectLabelTexts(Frame, Texts);
 
-    Assert.IsTrue(Texts.IndexOf('[LAN] LAN Sync') >= 0, 'Local task row should be rendered');
-    Assert.IsTrue(Texts.IndexOf('[REMOTE] Remote Sync') >= 0, 'Remote task row should be rendered');
-    Assert.IsTrue(Texts.IndexOf('No tasks') < 0, 'Empty state should not be rendered when tasks exist');
+    // 前缀文案走 i18n（zh-CN 为 [局域网] / [远端]），断言必须按语言包取值，
+    // 不能写死英文兜底值：语言包一旦翻译，写死英文就会假红。
+    // 这里用 Tr 而不是 T：测试进程没有导入语言包（DeepSyncTests.dpr 只做
+    // CheckCommandLine + CreateRunner），T() 会返回裸键名，只有 Tr 能拿到
+    // uI18nText 的回落默认值，与产品侧 Prefix + ATask.Name 的拼接结果对齐。
+    //
+    // 注意必须 Trim 后再拼：语言包的 TaskPrefix* 值带尾随空格（如 '[局域网] '），
+    // 但 FMX 的 TText 在渲染时会丢弃行尾空白，读回来的 Text 是 '[局域网]LAN Sync'。
+    // 直接按带空格的前缀去比对会永远匹配不上 —— 这是 2026-12-05 实测确认的行为
+    // （见 .tmp/wo-v2-ga/m3/probe/ 探针输出），不是断言写松。
+    Assert.IsTrue(Texts.IndexOf(Trim(Tr('StatusPanel.TaskPrefixLocal', '[局域网] ')) + 'LAN Sync') >= 0,
+      'Local task row should be rendered');
+    Assert.IsTrue(Texts.IndexOf(Trim(Tr('StatusPanel.TaskPrefixRemote', '[远端] ')) + 'Remote Sync') >= 0,
+      'Remote task row should be rendered');
+    Assert.IsTrue(Texts.IndexOf(Tr('StatusPanel.NoTasks', '暂无任务')) < 0,
+      'Empty state should not be rendered when tasks exist');
   finally
     Texts.Free;
     Frame.Free;

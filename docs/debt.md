@@ -168,11 +168,48 @@ dproj 搜索路径改序 hunk 已验证并暂存（`git diff --cached` 仅 1 hun
 真正的落盘重放由同步引擎的决策回路承担；`uTaskManager` 仍由内部同步流程调用
 `HandleCloudConflict` 入队。
 
-## 2026-10-31 `TestSyncthingManagement` 集成测试等待无超时（范围外，未修）
+## 2026-10-31 `TestSyncthingManagement` 集成测试等待无超时（**2026-12-05 已关闭**）
 
 来源：`docs/WO-20261031-DeepSync-IME-GUARD-开发甲-请求审核报告.md` §6.5。该测试拉起真实
 syncthing 等 REST API 就绪，等待**无超时兜底**；环境异常时无限挂起，看门狗按设计终止 runner
 （无 TESTING ENDS → 完整性检查正确拒绝放行），表现为全量门禁偶发整轮挂死（10-31 当日 4 轮中 2 挂 2 过，
-清孤儿 syncthing 后复绿）。与本日两工单改动零接触。**待办**：为该等待补超时（一个独立小改动，
-顺带审视同族集成测试的等待模式）。
+清孤儿 syncthing 后复绿）。与本日两工单改动零接触。
+
+**关闭结论（WO-20261205-DeepSync-GA-M3-WP05-B2B3，Batch 2）**：
+
+挂死根因不在测试侧等待，而在被测代码的两处**无界等待**：
+
+1. `TSyncthingProcess.StopMonitorThread` 用无参 `FMonitorThread.WaitFor`（Delphi 的
+   `TThread.WaitFor` 不接受超时参数）。监控线程每轮 `Sleep(2000)`，且 `Stop` 分支会再次进入
+   `Start`（`CreateProcess`），任一处卡住即把 `Stop`/`Destroy` 连同上层任务管理器一起拖死。
+   已改为**有界轮询** `ThreadRef.Finished`，上限 `MONITOR_STOP_TIMEOUT_MS = 8000`；超时后
+   放开 `FreeOnTerminate` 让线程自释放，`Stop` 立即返回，不再二次阻塞。
+2. 同族需要审视的 `IsGuiAddressServed` 阻塞 `connect`：**经隔离实验证明无需改动**。
+   该探测目标恒为 `127.0.0.1:<gui-port>`，回环地址上对已关闭端口 `connect` 会立即收到
+   RST 并返回失败（实测毫秒级），不存在远端不可达场景下的 SYN 重试（约 21 秒）。
+   曾尝试改为 `FIONBIO` + `select` + `SO_ERROR` 有界探测，**回退对照实验显示该改动会稳定
+   破坏 `Test_PrivateDiscovery_TwoClientsDiscoverConnectAndSync`（3/3 失败，耗时打满 60s
+   超时窗口）**，且引入非阻塞 socket 状态机复杂度，收益为零。故**撤销**，保留原阻塞实现。
+
+审计确认以下等待**均已带超时**，无需改动：`Stop`（`WaitForSingleObject` 8000/5000ms）、
+`TryGracefulShutdown`（`ConnectionTimeout=3000`/`ResponseTimeout=5000`）、
+`IsOurSyncthingInstance`（3000/5000）、`EnsureSyncthingProcessReady`（10 秒 `Deadline`）、
+测试侧 `WaitForDiscoveryTestClient`（`ADeadline` 参数 + `Sleep(200)`）、python 就绪等待
+（10 秒 `Deadline` + `WaitForSingleObject(PythonHandle, 0)` 提前退出检测）。
+
+验证：`-i:SyncthingIntegration` 连续 3 轮 **10/10 通过、0 Failed / 0 Errored**，
+测试结束零孤儿 `syncthing.exe`（本机仅存用户自装实例，非测试残留），
+日志 `.tmp/wo-v2-ga/m3/final-r1..r3.log`。
+
+**关于分类口径的更正**：`TestSyncthingManagement` 标注了 `Category('SyncthingIntegration')`，
+但 `run_tests.bat` 的 Fast 阶段排除列表是 `-e:Subprocess,CrossProcess,SlowIntegration`，
+**不含该类别**，因此本 fixture 实际仍随 Fast 阶段执行。这一点已核实并按实情写入
+`Tests/TestSyncthingManagement.pas` 的 fixture 注释；本批不擅自扩充门禁排除列表
+（属门禁策略变更，应由主控裁决）。测试侧等待与产品侧等待均已带截止时间，故不排除也不挂死。
+
+顺带修复同批检出的 M3.1 遗留缺陷：`uTaskManager.pas` `StartRemoteTask` 的
+`TrFmt('TaskManager.Core.RemoteSyncPreparingFmt', ...)` 中文模板含 3 个占位符
+（`%s`/`%s`/`%d`）而参数数组只传 `[Task.Name]`，运行期必抛
+`No argument for format`（`Test_TaskManager_StartAndPauseRemoteTask_UsesDedicatedConfig`
+即因此 Errored）。已补齐 `Task.RemoteTaskData.LocalPath` 与 `RemoteDeviceCount`。
 

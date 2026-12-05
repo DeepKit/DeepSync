@@ -4877,7 +4877,12 @@ begin
   Task.FStatus := otsRunning;
   Task.FProgress := 0;
   DoLog(Tr('TaskManager.Core.RemoteSyncConnecting', '正在连接 Syncthing...'), 0);
-  DoLog(TrFmt('TaskManager.Core.RemoteSyncPreparingFmt', '正在准备远端同步: %s | 本地文件夹: %s | 设备数: %d', [Task.Name]), 0);
+  // 占位符必须与参数数组一一对应：该串有 3 个占位符（%s / %s / %d），
+  // 少传会抛 "No argument for format"，多传则静默丢弃。设备数复用上面已算好的
+  // RemoteDeviceCount，不要在格式串里再调一次 Length。
+  DoLog(TrFmt('TaskManager.Core.RemoteSyncPreparingFmt',
+    '正在准备远端同步: %s | 本地文件夹: %s | 设备数: %d',
+    [Task.Name, Task.RemoteTaskData.LocalPath, RemoteDeviceCount]), 0);
   if Assigned(FOnTaskUpdated) then
     FOnTaskUpdated(Self, Task);
   
