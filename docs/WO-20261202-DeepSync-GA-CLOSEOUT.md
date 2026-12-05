@@ -44,6 +44,9 @@
   - **P2 尾账④（台账）**：本表 WP01–WP04 更新为已通过（r3 批次）；M3.1 条目 5 处日志相对路径由裸文件名修正为 `../.tmp/wo-v2-ga/m3/...`。
   - **门禁证据**：见下方 2026-12-05 门禁行（`m3.2-tests.log` 双阶段 + `m3.2-i18n-audit.log`），独立提交 **Commit M3.2**。
 - **2026-12-05 `docs/debt.md` 关闭**：`2026-10-31 TestSyncthingManagement 集成测试等待无超时` 条目置为**已关闭**，附关闭结论（挂死根因、`IsGuiAddressServed` 经隔离实验证明无需改动、审计确认的 6 处已带超时等待清单、3 轮 10/10 通过且零孤儿进程、顺带修复的 `RemoteSyncPreparingFmt` 缺陷）。
+- **2026-12-05 单例纪律复核与固定目录改造（机主指令）**：见 [完工报告单例纪律复核节](WO-20261204-DeepSync-GA-M3-WP05-开发甲-完工报告.md)。机主裁定：syncthing 测试数据不放系统 TEMP（路径每轮变化导致防火墙反复弹授权），改为仓库 `out\syncthing-live\` 下固定路径，双实例分别在 `private-discovery\a` 与 `private-discovery\b`，测试结束**保留现场不删**。
+  - **改造**：`Tests/TestSyncthingManagement.pas` 新增 `GetSyncthingLiveRoot`/`ResetSignalFile`，8 处 `TPath.GetTempPath` 全部改为固定子目录；删除目录的 finally 断言改为「目录必须保留」；每轮开始只清三类信号文件（ready 标记 / append 日志 / 同步样本），防止固定目录复用导致假绿。`DeleteTreeWithRetry` 实现保留但本单元不再调用（`TestTaskManagerSmoke.pas` 仍复用它清理自己的临时数据）。
+  - **验证**：固定目录改造后连续 2 轮完整门禁全绿（406 + 9，0 失败 0 错误，完整性对账一致），见 [r2](../.tmp/wo-v2-ga/m3/m3.4-tests-fixedpath-r2.log)、[r3 复跑](../.tmp/wo-v2-ga/m3/m3.4-tests-fixedpath-r3-repeat.log)；首轮 r1 因漏改跨单元引用编译失败（已修复并保留该失败记录）。`out/syncthing-live/` 现场完整保留且被 .gitignore 覆盖，未污染 git；进程核对仅见机主 12-04 09:14 自建的两个 syncthing 实例，本仓目录零残留。
 - **2026-12-05 M3.3（B2B3 连续执行单 Batch 3）**：按 [WO-20261205-DeepSync-GA-M3-WP05-B2B3-开发甲.md](WO-20261205-DeepSync-GA-M3-WP05-B2B3-开发甲.md) 完成版本升级、发布打包与安装脚本。
   - **版本统一 2.0.0.0**：`DeepSync.dproj` 4 处（1 处主 `VerInfo_Keys`、3 处配置覆盖）与 `DeepSync.Agent.dproj` 1 处全部由 `1.1.3.0` 升为 `2.0.0.0`；`scripts/package.ps1` 默认 `$Version`、`scripts/create_release.ps1` 示例同改。二进制实测 `File=2.0.0.0 Product=2.0.0.0`，见 [二进制审计](../.tmp/wo-v2-ga/m3/m3.3-binary-audit.log)。
   - **便携包白名单扩为 7 项**：新增 `docs\README-portable.txt` 与 `scripts\install-agent-service.ps1`/`uninstall-agent-service.ps1`。原白名单只有 4 个运行文件，用户拿到 zip 后没有任何渠道知道服务怎么注册、怎么清干净、防火墙要放行什么；缺这三项便携包不成立。

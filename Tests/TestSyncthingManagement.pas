@@ -62,6 +62,42 @@ type
 
 implementation
 
+function GetSyncthingLiveRoot: string;
+var
+  StartDir, RepoRoot: string;
+begin
+  // 2026-12-05 机主指令：syncthing 测试数据不得放系统 TEMP。
+  // TEMP 目录每轮带 GUID/时间戳，exe 副本路径随之变化，Windows 防火墙
+  // 会把每个新路径当成新程序反复弹授权。固定落在仓库 out\syncthing-live
+  // （out/ 已被 .gitignore 覆盖，不污染 git），exe 路径不随轮次变化，
+  // 只需授权一次；测试结束保留目录与 config/证书/exe，供复核。
+  StartDir := TPath.GetDirectoryName(ParamStr(0));
+  RepoRoot := '';
+  while StartDir <> '' do
+  begin
+    if TFile.Exists(TPath.Combine(StartDir, 'DeepSync.dproj')) then
+    begin
+      RepoRoot := StartDir;
+      Break;
+    end;
+    StartDir := ExtractFileDir(StartDir);
+  end;
+  if RepoRoot = '' then
+    RepoRoot := TDirectory.GetCurrentDirectory;
+  Result := TPath.Combine(TPath.Combine(RepoRoot, 'out'), 'syncthing-live');
+  TDirectory.CreateDirectory(Result);
+end;
+
+procedure ResetSignalFile(const APath: string);
+begin
+  // 每轮开始只清「就绪标记 / append 日志 / 同步样本」三类信号文件：
+  // 不清，上一轮残留的 ready 标记会让 while-not-exists 直接通过，
+  // append 日志会让断言读到旧记录，同步样本会让文件比对假绿。
+  // 目录、config.xml、cert.pem/key.pem、exe 副本一律保留。
+  if TFile.Exists(APath) then
+    TFile.Delete(APath);
+end;
+
 function FindBundledSyncthingExe: string;
 var
   StartDir: string;
@@ -187,9 +223,10 @@ begin
 end;
 
 // syncthing 的父进程之外还会 re-exec 一个同命令行的子进程，两个都加载着
-// DataPath\syncthing-bin\syncthing.exe。Manager.Free 走的是 REST /rest/system/shutdown
-// 优雅关闭，实测会把这父子两个一起收掉；但只要有任何一个活着，下面的目录删除必然
-// 失败。所以删除带重试，并且最后断言目录真的没了 —— 孤儿进程从"静默漏水"变成红灯。
+// DataPath\syncthing-bin\syncthing.exe。优雅关闭后句柄释放是异步的，删除
+// 带重试。注意：本单元（TestSyncthingManagement）已按 2026-12-05 机主指令
+// 改为固定目录并保留现场，不再调用本函数；保留实现是因为
+// TestTaskManagerSmoke.pas 通过 uses 复用它清理自己的临时数据。
 procedure DeleteTreeWithRetry(const APath: string; AAttempts: Integer);
 var
   I: Integer;
@@ -505,8 +542,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingApi_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TempDir := TPath.Combine(GetSyncthingLiveRoot, 'api-configdir');
   TDirectory.CreateDirectory(TempDir);
   try
     ConfigFile := TPath.Combine(TempDir, 'config.xml');
@@ -525,8 +561,9 @@ begin
       Api.Free;
     end;
   finally
-    if TDirectory.Exists(TempDir) then
-      TDirectory.Delete(TempDir, True);
+    // 2026-12-05 机主指令：测试结束保留现场（config.xml 供复核），不删目录。
+    Assert.IsTrue(TDirectory.Exists(TempDir),
+      'test data dir must be retained for review: ' + TempDir);
   end;
 end;
 
@@ -536,8 +573,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingApiFile_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TempDir := TPath.Combine(GetSyncthingLiveRoot, 'api-configfile');
   TDirectory.CreateDirectory(TempDir);
   try
     ConfigFile := TPath.Combine(TempDir, 'config.xml');
@@ -558,8 +594,9 @@ begin
       Api.Free;
     end;
   finally
-    if TDirectory.Exists(TempDir) then
-      TDirectory.Delete(TempDir, True);
+    // 2026-12-05 机主指令：测试结束保留现场（config.xml 供复核），不删目录。
+    Assert.IsTrue(TDirectory.Exists(TempDir),
+      'test data dir must be retained for review: ' + TempDir);
   end;
 end;
 
@@ -569,8 +606,7 @@ var
   ConfigFile: string;
   Api: TSyncthingAPI;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingMissing_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TempDir := TPath.Combine(GetSyncthingLiveRoot, 'api-configmissing');
   TDirectory.CreateDirectory(TempDir);
   try
     ConfigFile := TPath.Combine(TempDir, 'config.xml');
@@ -589,8 +625,9 @@ begin
       Api.Free;
     end;
   finally
-    if TDirectory.Exists(TempDir) then
-      TDirectory.Delete(TempDir, True);
+    // 2026-12-05 机主指令：测试结束保留现场（config.xml 供复核），不删目录。
+    Assert.IsTrue(TDirectory.Exists(TempDir),
+      'test data dir must be retained for review: ' + TempDir);
   end;
 end;
 
@@ -601,8 +638,7 @@ var
   Api: TSyncthingAPI;
   Devices: TObjectList<TSTDevice>;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingDevicesFile_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TempDir := TPath.Combine(GetSyncthingLiveRoot, 'api-devicesfile');
   TDirectory.CreateDirectory(TempDir);
   try
     ConfigFile := TPath.Combine(TempDir, 'config.xml');
@@ -632,8 +668,9 @@ begin
       Api.Free;
     end;
   finally
-    if TDirectory.Exists(TempDir) then
-      TDirectory.Delete(TempDir, True);
+    // 2026-12-05 机主指令：测试结束保留现场（config.xml 供复核），不删目录。
+    Assert.IsTrue(TDirectory.Exists(TempDir),
+      'test data dir must be retained for review: ' + TempDir);
   end;
 end;
 
@@ -676,8 +713,7 @@ begin
   Assert.IsTrue(TFile.Exists(SyncthingExe),
     'bundled syncthing.exe should be discoverable for directory-path resolution test');
 
-  TempDir := TPath.Combine(TPath.GetTempPath, 'DeepSync_SyncthingDirPath_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  TempDir := TPath.Combine(GetSyncthingLiveRoot, 'dirpath');
   TDirectory.CreateDirectory(TempDir);
   try
     IsolatedSyncthingExe := CreateIsolatedSyncthingExe(SyncthingExe, TempDir);
@@ -693,8 +729,9 @@ begin
       Proc.Free;
     end;
   finally
-    if TDirectory.Exists(TempDir) then
-      TDirectory.Delete(TempDir, True);
+    // 2026-12-05 机主指令：测试结束保留现场（config.xml 供复核），不删目录。
+    Assert.IsTrue(TDirectory.Exists(TempDir),
+      'test data dir must be retained for review: ' + TempDir);
   end;
 end;
 
@@ -729,8 +766,10 @@ begin
   end;
 
   ConfigureQuietLogger;
-  DataPath := TPath.Combine(TPath.GetTempPath, 'DeepSync_RemoteTask_' +
-    FormatDateTime('yyyymmddhhnnsszzz', Now));
+  DataPath := TPath.Combine(GetSyncthingLiveRoot, 'remote-task');
+  // config.db / stage.txt 是每轮重写的信号文件，先清掉避免残留干扰。
+  // syncthing 自己的 config.xml / cert.pem 保留，路径固定便于防火墙复用。
+  ResetSignalFile(TPath.Combine(DataPath, 'stage.txt'));
   SyncPath := TPath.Combine(DataPath, 'sync-root');
   ConfigPath := TPath.Combine(DataPath, 'syncthing-config');
   StageFile := TPath.Combine(DataPath, 'stage.txt');
@@ -812,11 +851,10 @@ begin
     Manager.Free;
     MarkStage('after-manager-free');
     ConfigureQuietLogger;
-    MarkStage('before-data-delete');
-    DeleteTreeWithRetry(DataPath);
-    Assert.IsFalse(TDirectory.Exists(DataPath),
-      'temp dir must be removed - a surviving syncthing process keeps it locked. ' +
-      'Stage=' + StageFile);
+    // 2026-12-05 机主指令：目录与 syncthing config/证书/exe 保留不删，
+    // 路径固定后防火墙只授权一次，现场可直接打开复核。
+    Assert.IsTrue(TDirectory.Exists(DataPath),
+      'test data dir must be retained for review: ' + DataPath + ' Stage=' + StageFile);
   end;
 end;
 
@@ -868,8 +906,9 @@ begin
   end;
 
   ConfigureQuietLogger;
-  DataPath := TPath.Combine(TPath.GetTempPath,
-    'DeepSync_PrivateDiscovery_' + TGUID.NewGuid.ToString);
+  // 2026-12-05 机主指令：不放系统 TEMP，固定在仓库 out\syncthing-live 下；
+  // 两个客户端各用 a / b 两个不同目录，exe 副本路径固定 → 防火墙只授权一次。
+  DataPath := TPath.Combine(GetSyncthingLiveRoot, 'private-discovery');
   RootA := TPath.Combine(DataPath, 'a');
   RootB := TPath.Combine(DataPath, 'b');
   ConfigA := TPath.Combine(RootA, 'config');
@@ -896,6 +935,13 @@ begin
   UB := nil;
   try
     TDirectory.CreateDirectory(DataPath);
+    // 固定目录会跨轮次复用，先清本轮信号文件，否则：
+    // ready 残留 → while-not-exists 直接通过；append 日志残留 → 断言读到旧
+    // ANNOUNCE/LOOKUP；上一轮的 discovered.txt 残留 → 文件同步比对假绿。
+    ResetSignalFile(ReadyPath);
+    ResetSignalFile(DiscoveryLogPath);
+    ResetSignalFile(TPath.Combine(SyncA, 'discovered.txt'));
+    ResetSignalFile(TPath.Combine(SyncB, 'discovered.txt'));
     UB := DeepBase.Manager.DeepBase;
     Assert.IsNotNull(UB, 'DeepBase manager should be available');
     if not UB.IsInitialized then
@@ -1205,9 +1251,10 @@ begin
         UB.Finalize;
     finally
       ConfigureQuietLogger;
-      DeleteTreeWithRetry(DataPath);
-      Assert.IsFalse(TDirectory.Exists(DataPath),
-        'private discovery temp dir must be removed; surviving processes keep it locked');
+      // 2026-12-05 机主指令：a/b 两个目录与其中的 config/证书/exe 全部保留，
+      // 供复核与防火墙授权复用；不再因「目录被删掉」间接判断有无孤儿进程。
+      Assert.IsTrue(TDirectory.Exists(RootA) and TDirectory.Exists(RootB),
+        'both private discovery client dirs must be retained for review: ' + DataPath);
     end;
   end;
 end;
@@ -1257,13 +1304,16 @@ begin
   OriginalAirGap := False;
   Api := nil;
   UB := nil;
-  DataPath := TPath.Combine(TPath.GetTempPath,
-    'DeepSync_AddDevicePolicy_' + TGUID.NewGuid.ToString);
+  DataPath := TPath.Combine(GetSyncthingLiveRoot, 'add-device-policy');
   ScriptPath := TPath.Combine(DataPath, 'mock_gui_config.py');
   ReadyPath := TPath.Combine(DataPath, 'gui-ready');
   LogPath := TPath.Combine(DataPath, 'gui-post.log');
   try
     TDirectory.CreateDirectory(DataPath);
+    // 清本轮信号：ready 残留会让等待直接通过，append 日志残留会让
+    // LastLoggedBody 读到上一轮的请求，造成断言假绿。
+    ResetSignalFile(ReadyPath);
+    ResetSignalFile(LogPath);
     UB := DeepBase.Manager.DeepBase;
     Assert.IsNotNull(UB, 'DeepBase manager should be available');
     if not UB.IsInitialized then
@@ -1359,9 +1409,9 @@ begin
         UB.Finalize;
     finally
       ConfigureQuietLogger;
-      DeleteTreeWithRetry(DataPath);
-      Assert.IsFalse(TDirectory.Exists(DataPath),
-        'runtime address policy temp dir must be removed');
+      // 2026-12-05 机主指令：目录保留不删，日志与配置供复核。
+      Assert.IsTrue(TDirectory.Exists(DataPath),
+        'test data dir must be retained for review: ' + DataPath);
     end;
   end;
 end;

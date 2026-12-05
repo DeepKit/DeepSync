@@ -314,13 +314,15 @@ langs\*.ini × 20                    (54,849 – 109,067)
 - 没有手工启动任何 syncthing，没有动过用户自建实例，没有额外拷贝 syncthing.exe。
 - 但门禁本身按既有设计跑了双实例用例，我此前把它描述为「不含 `SyncthingIntegration`」是错误表述，特此纠正。
 
-**请主控裁决**（未擅自改代码）
+**主控裁决与落地（2026-12-05）**
 
-- 选项 A：保持现状——该双实例用例属既有测试基建，用于验证私有发现双端语义，且严格限定在隔离临时目录、自带超时与清理、不产生孤儿进程。
-- 选项 B：把 `SyncthingIntegration` 类别加入 Fast 排除列表，双实例用例改由单独、明确授权的窗口执行。
-- 选项 C：按字面纪律重构该用例为单实例——需评估是否会失去「对端发现」验证能力。
+机主未选 A/B/C，另给明确指令：**不放临时目录，改在开发目录下两个不同目录打开，不要删除，然后继续测试**。已按指令落地：
 
-**未擅自执行任何选项**，等待主控明确指令。
+- `Tests/TestSyncthingManagement.pas` 8 处 `TPath.GetTempPath` 全部改为固定路径 `out\syncthing-live\<用例>\`；双实例分别在 `private-discovery\a` 与 `private-discovery\b`。
+- 测试结束**不再删目录**：config.xml、cert.pem/key.pem、exe 副本全部保留，现场可直接打开复核；`out/` 已被 .gitignore 覆盖，不污染仓库。
+- 每轮开始只清三类信号文件（就绪标记 / append 日志 / 同步样本），否则固定目录复用会让上一轮残留造成假绿。这是保留现场与保持测试真实性之间的必要边界。
+- 连续 2 轮完整门禁全绿（406 + 9，0 失败 0 错误）：[r2](../.tmp/wo-v2-ga/m3/m3.4-tests-fixedpath-r2.log)、[r3 复跑](../.tmp/wo-v2-ga/m3/m3.4-tests-fixedpath-r3-repeat.log)。首轮 r1 因漏改跨单元引用 `DeleteTreeWithRetry` 编译失败，已修复并保留失败记录 [r1](../.tmp/wo-v2-ga/m3/m3.4-tests-fixedpath-r1.log)。
+- 现场核实：`out/syncthing-live/` 下 a/b 与 config/证书/exe 全部在；进程核对仅见机主 12-04 09:14 自建的两个 syncthing 实例，本仓目录零残留。
 
 ---
 
