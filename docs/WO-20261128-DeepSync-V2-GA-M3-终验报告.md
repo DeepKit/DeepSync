@@ -26,7 +26,7 @@ WP05 已独立复审通过（APPROVED）。本轮开验前逐项复核锚点：
 | 锚点 | 工单值 | 实测 | 结论 |
 |---|---|---|---|
 | `dist\DeepSync-2.0.0.0-win64-portable.zip` SHA-256 | r2 `49DA78FF…`（首轮 `232D1628…` 已作废） | r2 `49DA78FFD33868BDE6C2BF1C0CE2C8850E0DEE2B38CF3D15768011A681A2C20E` 全 64 位一致 | ✅ |
-| zip 字节数 | 46,648,324 | 46,648,324 | ✅ |
+| zip 字节数 | 46,650,343 | 46,650,343（主控独立核验盘上实测） | ✅ |
 | `DeepSync.exe` | `067E2050…` | 与仓库 bin 一致，退出后零改写 | ✅ |
 | `DeepSync.Agent.exe` | `81C254E2…` | 与仓库 bin 一致，退出后零改写 | ✅ |
 | `sk4d.dll` | `50ED76EB…` | 与仓库 bin 一致，退出后零改写 | ✅ |
@@ -94,7 +94,7 @@ WP05 已独立复审通过（APPROVED）。本轮开验前逐项复核锚点：
 
 ### C-1 最终哈希清单
 
-见 [release-hashes.log](../.tmp/wo-v2-ga/wp06-r2/release-hashes.log)：r2 便携包 46,648,324 字节 / SHA-256 `49DA78FFD33868BDE6C2BF1C0CE2C8850E0DEE2B38CF3D15768011A681A2C20E`（关联 Commit `283e5cc`）；包内 4 运行文件（版本均 2.0.0.0，退出后哈希零改写）、20 语言包、README 与 2 服务脚本；禁夹带项 0；PE `.debug` 节缺失；`TPF0 TUpgradeForm` 资源 `Caption` 已由 `vaIdent(0x07)` 改为 `vaString(0x06)`（[fmx-resource-audit.log](../.tmp/wo-v2-ga/wp06-r2/fmx-resource-audit.log)）。首轮 `232D1628…46491` 包已作废。
+见 [release-hashes.log](../.tmp/wo-v2-ga/wp06-r2/release-hashes.log)（归档后以 [WO-20261202-DeepSync-GA-CLOSEOUT.md](WO-20261202-DeepSync-GA-CLOSEOUT.md) 封版锚点为准）：r2 便携包 46,650,343 字节 / SHA-256 `49DA78FFD33868BDE6C2BF1C0CE2C8850E0DEE2B38CF3D15768011A681A2C20E`（关联 Commit `283e5cc`）；包内 4 运行文件（版本均 2.0.0.0，退出后哈希零改写）、20 语言包、README 与 2 服务脚本；禁夹带项 0；PE `.debug` 节缺失；`TPF0 TUpgradeForm` 资源 `Caption` 已由 `vaIdent(0x07)` 改为 `vaString(0x06)`（[fmx-resource-audit.log](../.tmp/wo-v2-ga/wp06-r2/fmx-resource-audit.log)）。首轮 `232D1628…46491` 包已作废。
 
 ### C-2 回滚方案（可执行）
 
@@ -164,4 +164,4 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-agent-service.ps1
 
 ## 回报
 
-Part A（便携版干净目录冷启动、真实同步、授权弹窗/14 天试用/Air-Gapped/CSV 导出 GUI 全链路、零残留与哈希零改写）与 Part C（最终哈希清单、回滚方案、本终验报告）已完成。首轮 P0/P1 全部清零，首轮"遮挡"误判已纠偏，r2 包 `49DA78FF…46491` 关联 Commit `283e5cc`，全部告警项已消除。**请主控进行 WP06 最终签核**；签核后由主控统一封版、按 `.tmp/` 纪律清理临时证据。本单未自行封版、未发布、未 push、未改 CLOSEOUT。
+Part A（便携版干净目录冷启动、真实同步、授权弹窗/14 天试用/Air-Gapped/CSV 导出 GUI 全链路、零残留与哈希零改写）与 Part C（最终哈希清单、回滚方案、本终验报告）已完成。首轮 P0/P1 全部清零，首轮"遮挡"误判已纠偏，r2 包 `49DA78FF…2C20E` 关联 Commit `283e5cc`，全部告警项已消除。**主控已完成 WP06 独立复核并正式签核封版（2026-12-06）**，封版锚点记入 [WO-20261202-DeepSync-GA-CLOSEOUT.md](WO-20261202-DeepSync-GA-CLOSEOUT.md)；不自动对外发布。
