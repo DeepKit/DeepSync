@@ -59,15 +59,37 @@ function Info([string]$msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
 # ---------------------------------------------------------------- 0. process lock
 # F2039 ("Could not create output file") is what a locked exe looks like from the
 # compiler's side and is useless to whoever hits it. Check it up front instead.
-Info 'Checking for running DeepSync processes...'
+# Scope lock detection to executables running under $RepoRoot; fail closed when
+# a matching process's executable path cannot be queried.
+Info 'Checking for running repo-local DeepSync processes...'
 $lockedNames = 'DeepSync', 'DeepSync.Agent', 'DeepSync.Scan'
-$running = Get-Process -Name $lockedNames -ErrorAction SilentlyContinue
-if ($running) {
-    foreach ($p in $running) {
-        Fail "Process $($p.ProcessName) (PID $($p.Id)) is running and locks binaries. Stop it before packaging."
+$running = @(Get-Process -Name $lockedNames -ErrorAction SilentlyContinue)
+$repoPrefix = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\') + '\'
+$repoLocks = 0
+foreach ($p in $running) {
+    $procPath = $null
+    try { $procPath = $p.Path } catch { $procPath = $null }
+    if (-not $procPath) {
+        try {
+            $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $p.Id) -ErrorAction SilentlyContinue
+            if ($cim) { $procPath = $cim.ExecutablePath }
+        } catch { $procPath = $null }
     }
-} else {
-    Ok 'No DeepSync processes running.'
+    if (-not $procPath) {
+        $repoLocks++
+        Fail "Process $($p.ProcessName) (PID $($p.Id)) is running with unreadable executable path; stop it before packaging."
+    } else {
+        $fullProcPath = [System.IO.Path]::GetFullPath($procPath)
+        if ($fullProcPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $repoLocks++
+            Fail "Process $($p.ProcessName) (PID $($p.Id)) is running from repo ($fullProcPath) and locks binaries. Stop it before packaging."
+        } else {
+            Info "Ignoring external $($p.ProcessName) (PID $($p.Id)) running outside repo: $fullProcPath"
+        }
+    }
+}
+if ($repoLocks -eq 0) {
+    Ok 'No repo-local DeepSync processes running.'
 }
 
 # Stage into a clean directory every run. A leftover file from a previous run would
