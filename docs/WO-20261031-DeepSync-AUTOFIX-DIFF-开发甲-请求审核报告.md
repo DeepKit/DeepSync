@@ -64,4 +64,6 @@
 4. **DeepBase 门禁跑一次会向仓库根倾倒空目录 `-p`**（12:49 产生，Layout 门禁拦截过 commit 一次；已清理并在报告中记录复发点——其自身 known-non-Layout 清单里也列着它）。
 5. spike 脚本首版有一处 PowerShell 表达式错误（路径拼接）导致首次空跑，修正后执行。
 
-报告结束时间：**见文末补记**
+报告结束时间：**2026-10-31 14:26 +08:00**
+
+（补记：DeepSync 侧 `docs/debt.md` 原本未被 git 跟踪，本单将其首次入库（`efd35cb`，连同两单报告与 CRASH-013 修复设计文档）。DeepBase 提交 `5992abf6`、DeepSync 提交 `ddbebb4`（IME-GUARD）+ `efd35cb`（docs）。）

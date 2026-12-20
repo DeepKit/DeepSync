@@ -11,7 +11,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
-  uCloudStorageInterface, uS3Client;
+  uCloudStorageInterface, uS3Client, uWebDAVStorage;
 
 const
   // WO-002 R2: MinIO must not silently fall back to plaintext HTTP.
@@ -45,6 +45,10 @@ type
     
     /// <summary>创建华为云 OBS 客户端</summary>
     class function CreateHuaweiOBS(const AAccessKey, ASecretKey, ARegion: string): ICloudStorage;
+
+    /// <summary>创建 WebDAV 客户端</summary>
+    class function CreateWebDAV(const ABaseURL, AUsername, APassword: string;
+      AVerifySSL: Boolean = True; ATimeoutSec: Integer = 30): ICloudStorage;
 
     /// <summary>从 JSON 配置创建客户端</summary>
     class function CreateFromJSON(const AJsonConfig: string): ICloudStorage;
@@ -87,8 +91,9 @@ uses
 class constructor TCloudStorageFactory.Create;
 begin
   FRegisteredProviders := TDictionary<TCloudStorageType, TClass>.Create;
-  // v2.0: only S3-compatible providers (AWS/OSS/COS/MinIO/OBS) remain
+  // S3 兼容存储（AWS/OSS/COS/MinIO/OBS）与 WebDAV（群晖/威联通/NextCloud 等）
   FRegisteredProviders.Add(cstS3, TS3Client);
+  FRegisteredProviders.Add(cstWebDAV, TWebDAVStorage);
 end;
 
 class destructor TCloudStorageFactory.Destroy;
@@ -147,6 +152,13 @@ begin
   Result := CreateS3(s3pHuaweiOBS, AAccessKey, ASecretKey, ARegion);
 end;
 
+class function TCloudStorageFactory.CreateWebDAV(const ABaseURL, AUsername,
+  APassword: string; AVerifySSL: Boolean; ATimeoutSec: Integer): ICloudStorage;
+begin
+  Result := TWebDAVStorage.Create(ABaseURL, AUsername, APassword,
+    AVerifySSL, ATimeoutSec);
+end;
+
 class function TCloudStorageFactory.CreateFromJSON(const AJsonConfig: string): ICloudStorage;
 var
   JsonObj: TJSONObject;
@@ -185,6 +197,16 @@ begin
         Config.Provider := s3pAWS;
         
       Result := TS3Client.Create(Config, True);
+    end
+    else if SameText(StorageType, 'webdav') then
+    begin
+      Result := TWebDAVStorage.Create(
+        JsonObj.GetValue<string>('baseUrl', JsonObj.GetValue<string>('url', '')),
+        JsonObj.GetValue<string>('username', ''),
+        JsonObj.GetValue<string>('password', ''),
+        JsonObj.GetValue<Boolean>('verifySSL', True),
+        JsonObj.GetValue<Integer>('timeout', 30),
+        JsonObj.GetValue<Integer>('tlsMinVersion', 12));
     end
     else
       raise ECloudStorageException.Create('UNSUPPORTED_TYPE', 

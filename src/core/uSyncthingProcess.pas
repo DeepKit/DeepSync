@@ -43,6 +43,13 @@ type
     function IsOurSyncthingInstance: Boolean;
     function TryReadGuiApiKey(out AApiKey: string): Boolean;
     function GetProcessImagePath(APID: TSyncthingProcessID): string;
+    function GetProcessCommandLine(APID: TSyncthingProcessID): string;
+    { 端口上已有 Syncthing 在服务但不认我们的 key 时，尝试识别那个本机实例的
+      home（--home 参数 / 可执行文件旁的 home / 默认配置目录），并用它自己的
+      key 验明 API 归属。成功则接管该实例与配置，而不是报错或新拉一个抢端口。 }
+    function TryAdoptLocalInstance(out AConfigPath, AExePath, ABaseURL: string): Boolean;
+    function TryReadConfigEndpoint(const AConfigDir: string;
+      out AApiKey, ABaseURL: string): Boolean;
     procedure ResolveConfigPath;
     function GetDefaultSyncthingPath: string;
     function GetEffectiveGuiAddress: string;
@@ -56,6 +63,9 @@ type
     destructor Destroy; override;
 
     class function IsSupported: Boolean; static;
+    { 从 syncthing 命令行中提取 --home / -home 参数值（支持 "--home path"、
+      "--home=path" 与带引号路径）。供本机实例识别与单测使用。 }
+    class function ExtractHomeArgument(const ACmdLine: string): string; static;
 
     function Start: Boolean;
     function Stop: Boolean;
@@ -478,6 +488,412 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF MSWINDOWS}
+type
+  TSyncthingProcessBasicInformation = record
+    ExitStatus: NativeUInt;
+    PebBaseAddress: Pointer;
+    AffinityMask: NativeUInt;
+    BasePriority: NativeUInt;
+    UniqueProcessId: NativeUInt;
+    InheritedFromUniqueProcessId: NativeUInt;
+  end;
+  // 与 Win32 UNICODE_STRING 布局一致（x64 有 4 字节对齐填充）。
+  TSyncthingUnicodeString = record
+    Length: Word;
+    MaximumLength: Word;
+    Buffer: Pointer;
+  end;
+{$ENDIF}
+
+function NtQueryInformationProcess(ProcessHandle: THandle;
+  ProcessInformationClass: Cardinal; ProcessInformation: Pointer;
+  ProcessInformationLength: Cardinal; ReturnLength: PCardinal): Integer; stdcall;
+  external 'ntdll.dll' name 'NtQueryInformationProcess';
+
+{ 读指定进程的完整命令行（PEB -> ProcessParameters -> CommandLine）。
+  Syncthing 的配置目录（--home）只存在于命令行里：运行中的实例若来自用户自己
+  的安装（如 D:\Programs\Syncthing\...\syncthing.exe --home D:\Programs\Syncthing\home），
+  只靠可执行文件路径无法知道它的 home，也就无法找到它的 config.xml / API key。 }
+function TSyncthingProcess.GetProcessCommandLine(APID: TSyncthingProcessID): string;
+{$IFDEF MSWINDOWS}
+var
+  ProcHandle: THandle;
+  PBI: TSyncthingProcessBasicInformation;
+  Status: Integer;
+  RetLen: Cardinal;
+  ParamsPtr: Pointer;
+  CmdLineHeader: TSyncthingUnicodeString;
+  CmdLineBuf: UnicodeString;
+  BytesRead: NativeUInt;
+  ParamsOffset: NativeUInt;
+  CmdLineOffset: NativeUInt;
+begin
+  Result := '';
+  if APID = 0 then
+    Exit;
+  ProcHandle := OpenProcess(PROCESS_QUERY_INFORMATION or PROCESS_VM_READ, False, APID);
+  if ProcHandle = 0 then
+    Exit;
+  try
+    FillChar(PBI, SizeOf(PBI), 0);
+    RetLen := 0;
+    Status := NtQueryInformationProcess(ProcHandle, 0, @PBI, SizeOf(PBI), @RetLen);
+    if (Status <> 0) or (PBI.PebBaseAddress = nil) then
+      Exit;
+
+    {$IFDEF CPUX64}
+    ParamsOffset := $20;   // PEB.ProcessParameters
+    CmdLineOffset := $70;  // RTL_USER_PROCESS_PARAMETERS.CommandLine
+    {$ELSE}
+    ParamsOffset := $10;
+    CmdLineOffset := $40;
+    {$ENDIF}
+
+    ParamsPtr := nil;
+    if not ReadProcessMemory(ProcHandle,
+      Pointer(NativeUInt(PBI.PebBaseAddress) + ParamsOffset), @ParamsPtr,
+      SizeOf(ParamsPtr), BytesRead) then
+      Exit;
+    if ParamsPtr = nil then
+      Exit;
+
+    FillChar(CmdLineHeader, SizeOf(CmdLineHeader), 0);
+    if not ReadProcessMemory(ProcHandle,
+      Pointer(NativeUInt(ParamsPtr) + CmdLineOffset), @CmdLineHeader,
+      SizeOf(CmdLineHeader), BytesRead) then
+      Exit;
+    if (CmdLineHeader.Length = 0) or (CmdLineHeader.Buffer = nil) then
+      Exit;
+
+    SetLength(CmdLineBuf, CmdLineHeader.Length div SizeOf(Char));
+    if CmdLineBuf = '' then
+      Exit;
+    if not ReadProcessMemory(ProcHandle, CmdLineHeader.Buffer,
+      Pointer(CmdLineBuf), CmdLineHeader.Length, BytesRead) then
+      Exit;
+    Result := CmdLineBuf;
+  finally
+    CloseHandle(ProcHandle);
+  end;
+end;
+{$ELSE}
+begin
+  Result := '';
+end;
+{$ENDIF}
+
+{ 把命令行拆成与 Windows 类似的 token（引号内的空格不切分，引号本身去掉）。
+  与 ExtractHomeArgument 配套，独立成过程便于处理 "--home \"C:\\Program Files\\x\""。 }
+procedure SplitCommandLineTokens(const ACmdLine: string;
+  const AVisitor: TProc<string>);
+var
+  I, N: Integer;
+  Buf: string;
+  InToken: Boolean;
+begin
+  N := Length(ACmdLine);
+  I := 1;
+  Buf := '';
+  InToken := False;
+  while I <= N do
+  begin
+    if ACmdLine[I] = '"' then
+    begin
+      InToken := True;
+      Inc(I);
+      while (I <= N) and (ACmdLine[I] <> '"') do
+      begin
+        Buf := Buf + ACmdLine[I];
+        Inc(I);
+      end;
+      if I <= N then
+        Inc(I);
+    end
+    else if CharInSet(ACmdLine[I], [' ', #9, #13, #10]) then
+    begin
+      if InToken then
+      begin
+        AVisitor(Buf);
+        Buf := '';
+        InToken := False;
+      end;
+      Inc(I);
+    end
+    else
+    begin
+      InToken := True;
+      Buf := Buf + ACmdLine[I];
+      Inc(I);
+    end;
+  end;
+  if InToken then
+    AVisitor(Buf);
+end;
+
+class function TSyncthingProcess.ExtractHomeArgument(const ACmdLine: string): string;
+var
+  ExpectValue: Boolean;
+  Found: string;
+begin
+  Result := '';
+  Found := '';
+  ExpectValue := False;
+  SplitCommandLineTokens(ACmdLine,
+    procedure(AToken: string)
+    var
+      Lower: string;
+    begin
+      if Found <> '' then
+        Exit;
+      if ExpectValue then
+      begin
+        Found := AToken;
+        ExpectValue := False;
+        Exit;
+      end;
+      Lower := LowerCase(AToken);
+      if (Pos('--home=', Lower) = 1) or (Pos('-home=', Lower) = 1) then
+      begin
+        Found := Copy(AToken, Pos('=', AToken) + 1, MaxInt);
+        Exit;
+      end;
+      if (Lower = '--home') or (Lower = '-home') then
+        ExpectValue := True;
+    end);
+  Result := Trim(Found);
+end;
+
+function NormalizeSyncthingGuiAddress(const ARawAddress: string;
+  AUseTls: Boolean): string;
+var
+  RawAddress, Scheme, Host: string;
+  Uri: TURI;
+begin
+  Result := '';
+  RawAddress := Trim(ARawAddress);
+  if RawAddress = '' then
+    Exit;
+  if Pos('://', RawAddress) <= 0 then
+  begin
+    if RawAddress.StartsWith(':') then
+      RawAddress := '127.0.0.1' + RawAddress;
+    if AUseTls then
+      RawAddress := 'https://' + RawAddress
+    else
+      RawAddress := 'http://' + RawAddress;
+  end;
+  try
+    Uri := TURI.Create(RawAddress);
+    Scheme := Trim(Uri.Scheme);
+    if Scheme = '' then
+    begin
+      if AUseTls then
+        Scheme := 'https'
+      else
+        Scheme := 'http';
+    end;
+    Host := Trim(Uri.Host);
+    if (Host = '') or SameText(Host, '0.0.0.0') or SameText(Host, '::') or
+       SameText(Host, '[::]') then
+      Host := '127.0.0.1';
+    Result := Scheme + '://' + Host;
+    if Uri.Port > 0 then
+      Result := Result + ':' + IntToStr(Uri.Port);
+  except
+    Result := '';
+  end;
+end;
+
+function ExtractXmlElementText(const AXml, ATagName: string): string;
+var
+  LowerXml, OpenTag, CloseTag: string;
+  StartPos, EndPos: Integer;
+begin
+  Result := '';
+  LowerXml := LowerCase(AXml);
+  OpenTag := '<' + LowerCase(ATagName) + '>';
+  CloseTag := '</' + LowerCase(ATagName) + '>';
+  StartPos := Pos(OpenTag, LowerXml);
+  if StartPos <= 0 then
+    Exit;
+  StartPos := StartPos + Length(OpenTag);
+  EndPos := Pos(CloseTag, LowerXml, StartPos);
+  if EndPos <= StartPos then
+    Exit;
+  Result := Trim(Copy(AXml, StartPos, EndPos - StartPos));
+end;
+
+function TSyncthingProcess.TryReadConfigEndpoint(const AConfigDir: string;
+  out AApiKey, ABaseURL: string): Boolean;
+var
+  ConfigFile, Content, GuiBlock, GuiOpenTag, AddrText: string;
+  GuiStart, GuiEnd: Integer;
+  UseTls: Boolean;
+begin
+  Result := False;
+  AApiKey := '';
+  ABaseURL := '';
+  if Trim(AConfigDir) = '' then
+    Exit;
+
+  ConfigFile := TPath.Combine(AConfigDir, 'config.xml');
+  if not TFile.Exists(ConfigFile) then
+    Exit;
+  try
+    Content := TFile.ReadAllText(ConfigFile, TEncoding.UTF8);
+  except
+    Exit;
+  end;
+
+  AApiKey := ExtractXmlElementText(Content, 'apikey');
+  if AApiKey = '' then
+    Exit;
+
+  GuiStart := Pos('<gui', LowerCase(Content));
+  GuiEnd := Pos('</gui>', LowerCase(Content), GuiStart + 1);
+  if (GuiStart <= 0) or (GuiEnd <= GuiStart) then
+    Exit;
+  GuiBlock := Copy(Content, GuiStart, GuiEnd - GuiStart);
+  GuiOpenTag := Copy(GuiBlock, 1, Pos('>', GuiBlock));
+  UseTls := Pos('tls="true"', LowerCase(GuiOpenTag)) > 0;
+  AddrText := ExtractXmlElementText(GuiBlock, 'address');
+  if AddrText = '' then
+    AddrText := '127.0.0.1:8384';
+  ABaseURL := NormalizeSyncthingGuiAddress(AddrText, UseTls);
+  Result := ABaseURL <> '';
+end;
+
+function VerifySyncthingEndpoint(const ABaseURL, AApiKey: string): Boolean;
+var
+  Client: THTTPClient;
+  Response: IHTTPResponse;
+  Headers: TArray<TNameValuePair>;
+begin
+  Result := False;
+  if (ABaseURL = '') or (AApiKey = '') then
+    Exit;
+  Client := THTTPClient.Create;
+  try
+    Client.ConnectionTimeout := 2000;
+    Client.ResponseTimeout := 3000;
+    SetLength(Headers, 1);
+    Headers[0] := TNameValuePair.Create('X-API-Key', AApiKey);
+    try
+      Response := Client.Get(ABaseURL + '/rest/system/status', nil, Headers);
+      Result := (Response <> nil) and (Response.StatusCode = 200);
+    except
+      Result := False;
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
+function TSyncthingProcess.TryAdoptLocalInstance(out AConfigPath, AExePath,
+  ABaseURL: string): Boolean;
+{$IFDEF MSWINDOWS}
+var
+  Snapshot: THandle;
+  Entry: TProcessEntry32;
+  Pid: TSyncthingProcessID;
+  ProcExe, CmdLine, HomeArg, GuiArg, CandidateDir: string;
+  CandidateDirs: TList<string>;
+  ApiKey, EndpointUrl, TargetUrl, ExeDir: string;
+  I: Integer;
+  procedure AddCandidate(const ADir: string);
+  var
+    Normalized: string;
+  begin
+    Normalized := Trim(ADir);
+    if Normalized = '' then
+      Exit;
+    Normalized := ExcludeTrailingPathDelimiter(TPath.GetFullPath(Normalized));
+    if CandidateDirs.IndexOf(Normalized) < 0 then
+      CandidateDirs.Add(Normalized);
+  end;
+begin
+  Result := False;
+  AConfigPath := '';
+  AExePath := '';
+  ABaseURL := '';
+  TargetUrl := LowerCase(NormalizeSyncthingGuiAddress(GetEffectiveGuiAddress, False));
+  if TargetUrl = '' then
+    Exit;
+
+  Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if Snapshot = INVALID_HANDLE_VALUE then
+    Exit;
+
+  CandidateDirs := TList<string>.Create;
+  try
+    Entry.dwSize := SizeOf(Entry);
+    if Process32First(Snapshot, Entry) then
+    begin
+      repeat
+        if not SameText(Entry.szExeFile, 'syncthing.exe') then
+          Continue;
+        Pid := Entry.th32ProcessID;
+        ProcExe := GetProcessImagePath(Pid);
+        if ProcExe = '' then
+          Continue;
+        CmdLine := GetProcessCommandLine(Pid);
+        HomeArg := ExtractHomeArgument(CmdLine);
+        GuiArg := '';
+        SplitCommandLineTokens(CmdLine,
+          procedure(AToken: string)
+          var
+            Lower: string;
+          begin
+            Lower := LowerCase(AToken);
+            if (Pos('--gui-address=', Lower) = 1) or (Pos('-gui-address=', Lower) = 1) then
+              GuiArg := Copy(AToken, Pos('=', AToken) + 1, MaxInt);
+          end);
+
+        CandidateDirs.Clear;
+        AddCandidate(HomeArg);
+        ExeDir := ExtractFileDir(ProcExe);
+        // 用户常见布局：<安装根>\syncthing-...\syncthing.exe + <安装根>\home
+        AddCandidate(TPath.Combine(ExtractFileDir(ExeDir), 'home'));
+        AddCandidate(TPath.Combine(ExeDir, 'home'));
+        {$IFDEF MSWINDOWS}
+        AddCandidate(TPath.Combine(GetEnvironmentVariable('LOCALAPPDATA'), 'Syncthing'));
+        AddCandidate(TPath.Combine(GetEnvironmentVariable('APPDATA'), 'Syncthing'));
+        {$ENDIF}
+
+        for I := 0 to CandidateDirs.Count - 1 do
+        begin
+          CandidateDir := CandidateDirs[I];
+          if not TryReadConfigEndpoint(CandidateDir, ApiKey, EndpointUrl) then
+            Continue;
+          if GuiArg <> '' then
+            EndpointUrl := NormalizeSyncthingGuiAddress(GuiArg, False);
+          if not SameText(LowerCase(EndpointUrl), TargetUrl) then
+            Continue;
+          if VerifySyncthingEndpoint(EndpointUrl, ApiKey) then
+          begin
+            AConfigPath := CandidateDir;
+            AExePath := ProcExe;
+            ABaseURL := EndpointUrl;
+            Exit(True);
+          end;
+        end;
+      until not Process32Next(Snapshot, Entry);
+    end;
+  finally
+    CandidateDirs.Free;
+    CloseHandle(Snapshot);
+  end;
+end;
+{$ELSE}
+begin
+  Result := False;
+  AConfigPath := '';
+  AExePath := '';
+  ABaseURL := '';
+end;
+{$ENDIF}
+
 function TSyncthingProcess.FindSyncthingProcess(const AExpectedExePath: string): TSyncthingProcessID;
 {$IFDEF MSWINDOWS}
 var
@@ -679,6 +1095,7 @@ var
   CmdLine: string;
   WorkDir: string;
   ExistingProcessHandle: THandle;
+  AdoptedConfigPath, AdoptedExePath, AdoptedBaseURL: string;
 begin
   Result := False;
   ExistingProcessHandle := 0;
@@ -712,6 +1129,23 @@ begin
     begin
       if IsOurSyncthingInstance then
       begin
+        FLastError := '';
+        FOwnsProcess := False;
+        DetachProcessHandle;
+        SetState(spsRunning);
+        StartMonitorThread;
+        Exit(True);
+      end;
+
+      // 端口上是我们自己的配置之外的实例：先尝试识别它是不是本机安装的
+      // Syncthing（用户自己装的/开机启动的），用它的 --home 找到 config.xml
+      // 与 API key 验明归属。是则接管它的配置与进程——这样才能看到它已有的
+      // 远端设备与共享文件夹，也不会再新拉一个抢端口/抢身份。
+      if TryAdoptLocalInstance(AdoptedConfigPath, AdoptedExePath, AdoptedBaseURL) then
+      begin
+        FConfigPath := AdoptedConfigPath;
+        FSyncthingPath := AdoptedExePath;
+        FGUIAddress := AdoptedBaseURL;
         FLastError := '';
         FOwnsProcess := False;
         DetachProcessHandle;
@@ -1026,17 +1460,21 @@ var
   ExitCode: DWORD;
 begin
   Result := False;
+  FLock.Enter;
+  try
+    if FProcessHandle <> 0 then
+    begin
+      if GetExitCodeProcess(FProcessHandle, ExitCode) then
+        Result := ExitCode = STILL_ACTIVE;
+    end;
 
-  if FProcessHandle <> 0 then
-  begin
-    if GetExitCodeProcess(FProcessHandle, ExitCode) then
-      Result := ExitCode = STILL_ACTIVE;
-  end;
-
-  if not Result then
-  begin
-    FProcessID := FindSyncthingProcess(FSyncthingPath);
-    Result := FProcessID > 0;
+    if not Result then
+    begin
+      FProcessID := FindSyncthingProcess(FSyncthingPath);
+      Result := FProcessID > 0;
+    end;
+  finally
+    FLock.Leave;
   end;
 end;
 {$ELSE}

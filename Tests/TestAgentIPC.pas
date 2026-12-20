@@ -211,7 +211,7 @@ begin
 end;
 
 function CallPipeAndParse(const APipeName, AAction: string;
-  APayload: TJSONObject = nil; ATimeoutMs: Cardinal = 1000): TJSONObject;
+  APayload: TJSONObject = nil; ATimeoutMs: Cardinal = 5000): TJSONObject;
 var
   ResponseJSON: string;
 begin
@@ -266,7 +266,7 @@ begin
     Response := nil;
     try
       try
-        Response := CallPipeAndParse(APipeName, OMNI_IPC_ACTION_PING);
+        Response := CallPipeAndParse(APipeName, OMNI_IPC_ACTION_PING, nil, 1000);
         if Assigned(Response) and Response.GetValue<Boolean>('success', False) then
         begin
           AReason := '';
@@ -519,7 +519,8 @@ begin
       Response.Free;
     end;
 
-    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 5000);
+    // Allow R3_WARMUP_SHUTDOWN_WAIT_MS (5000) + R3_WORKER_START_ACK_MS (500) + teardown.
+    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 10000);
     Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
   finally
     if TaskID <> '' then
@@ -930,7 +931,8 @@ begin
     finally
       Response.Free;
     end;
-    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 5000);
+    // Allow R3_WARMUP_SHUTDOWN_WAIT_MS (5000) + R3_WORKER_START_ACK_MS (500) + teardown.
+    WaitResult := WaitForSingleObject(ProcessRef.ProcessHandle, 10000);
     Assert.AreEqual<Cardinal>(WAIT_OBJECT_0, WaitResult, 'Agent should exit after sys.stop');
   finally
     if (ProcessRef.ProcessHandle <> 0) and

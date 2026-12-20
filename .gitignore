@@ -130,6 +130,8 @@ Release
 .ai-workbench/
 .bgor/
 .claude/
+.workbuddy/
+.workbuddy-ai/
 
 # 根目录中文交接台账, 已归档至 docs/ (任务 #5)
 tasks.md

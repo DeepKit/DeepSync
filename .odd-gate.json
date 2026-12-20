@@ -1,0 +1,14 @@
+{
+  "schema": "odd-gate/config/v0.2",
+  "mode": "legacy",
+  "core_dirs": [
+    "src/core"
+  ],
+  "max_core_lines": 1200,
+  "max_shell_lines": 800,
+  "max_delphi_lines": 2000,
+  "max_delphi_ui_lines": 3000,
+  "max_diff_lines": 300,
+  "hv_profile": "",
+  "orthogonal_cmds": []
+}

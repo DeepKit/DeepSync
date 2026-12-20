@@ -1265,6 +1265,10 @@ begin
           TJSONBool.Create(ATask.CloudTaskData.S3SecretKey <> ''));
         Result.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
         Result.AddPair('s3Region', ATask.CloudTaskData.S3Region);
+        Result.AddPair('webdavUrl', ATask.CloudTaskData.WebDAVUrl);
+        Result.AddPair('webdavUsername', ATask.CloudTaskData.WebDAVUsername);
+        Result.AddPair('hasWebDAVPassword',
+          TJSONBool.Create(ATask.CloudTaskData.WebDAVPassword <> ''));
         Result.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
         Result.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
         Result.AddPair('hasGoogleDriveClientSecret',
@@ -1554,6 +1558,10 @@ begin
     AData.S3SecretKey := TOmniIPC.GetString(APayload, 's3SecretKey', '');
   AData.S3Endpoint := TOmniIPC.GetString(APayload, 's3Endpoint', '');
   AData.S3Region := TOmniIPC.GetString(APayload, 's3Region', '');
+  AData.WebDAVUrl := TOmniIPC.GetString(APayload, 'webdavUrl', '');
+  AData.WebDAVUsername := TOmniIPC.GetString(APayload, 'webdavUsername', '');
+  if APayload.GetValue('webdavPassword') <> nil then
+    AData.WebDAVPassword := TOmniIPC.GetString(APayload, 'webdavPassword', '');
 
   AData.OneDriveClientId := TOmniIPC.GetString(APayload, 'oneDriveClientId', '');
   AData.OneDriveRedirectUri := TOmniIPC.GetString(APayload, 'oneDriveRedirectUri', '');

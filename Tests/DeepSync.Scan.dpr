@@ -30,6 +30,11 @@ uses
   uScanPolicy in '..\src\core\uScanPolicy.pas',
   uScanCli in 'uScanCli.pas';
 
+{ R4: 构建注入的版本信息 — scan\build_scan.bat / scan\build_scan_release.bat
+  在编译前生成 scan\bin\ScanVersion.inc（-I 指向该目录）。文件缺失即编译失败，
+  属于"唯一构建入口"的预期约束，勿在 IDE 里直接构建。 }
+{$I ScanVersion.inc}
+
 { ---- 单实例 mutex (仿 DeepSync.Agent.dpr) ---- }
 var
   InstanceMutex: THandle = 0;
@@ -57,6 +62,8 @@ end;
 
 { ---- 帮助 ---- }
 procedure PrintUsage;
+var
+  P: string;
 begin
   WriteLn('DeepSync.Scan.exe — incremental asset scanner (scan-only, no transfer)');
   WriteLn('');
@@ -79,14 +86,11 @@ begin
   WriteLn('  --no-default-excludes disable built-in default exclude rules');
   WriteLn('  --exit-code on-changes exit 1 if changes found, 0 if none');
   WriteLn('  --no-sync              scan only, never trigger copy (default, forced)');
+  WriteLn('  --version             print build version/config/path and exit');
   WriteLn('');
-  WriteLn('Built-in default excludes (15 rules):');
-  WriteLn('  VCS:         .git/ .svn/ .hg/');
-  WriteLn('  Dependencies: node_modules/');
-  WriteLn('  Editor/IDE:  __history/ __recovery/');
-  WriteLn('  Worktrees:   .worktrees/ .claude/worktrees/');
-  WriteLn('  Build:       Win64/ *.dcu *.exe *.dll *.identcache *.dproj.local');
-  WriteLn('  Test:        pytest-*/');
+  WriteLn(Format('Built-in default excludes (%d rules):', [DEFAULT_EXCLUDE_COUNT]));
+  for P in GetDefaultExcludePatterns do
+    WriteLn('  ' + P);
   WriteLn('');
   WriteLn('Note on --task-id:');
   WriteLn('  Each root directory binds uniquely to a baseline task in the DB.');
@@ -228,6 +232,16 @@ begin
     Halt(ExitCode);
   end;
 
+  // --version : 打构建版本信息后退出 0 (R4) — 锁前, 不撞僵尸
+  if Args.VersionRequested then
+  begin
+    WriteLn('DeepSync.Scan.exe version=' + SCAN_VERSION_SEMVER +
+      ' config=' + SCAN_VERSION_CONFIG + ' built=' + SCAN_VERSION_BUILT);
+    WriteLn('path=' + TPath.GetFullPath(ParamStr(0)));
+    ExitCode := Ord(ecSuccess);
+    Halt(ExitCode);
+  end;
+
   // --policy 校验与加载 (锁前 fail-closed, 不撞僵尸实例)
   if Args.PolicyFile <> '' then
   begin
@@ -295,6 +309,20 @@ begin
       ExitCode := Ord(ecUsage);
       Halt(ExitCode);
     end;
+  end;
+
+  { root 规范化 + 校验前移到锁与 DB 连接之前 (P1 修复):
+     此前根校验在 DB.Connect 之后, 环境异常(如建库失败)时任何入参错误都
+     退化成 rc=5 的 "DB connect failed" 文案, 误导排查。现在非法 root 直接
+     走规格既有退出码 4 (ecRootInvalid), 不碰 mutex 不碰库。 }
+  if (Args.Command <> scStatus) and (Args.Root <> '') then
+    Args.Root := NormalizePathToForwardSlash(Args.Root);
+
+  if (Args.Command <> scStatus) and (Args.Root <> '') and not TDirectory.Exists(Args.Root) then
+  begin
+    WriteStderr(ERR_ROOT_INVALID + ' ' + Args.Root);
+    ExitCode := Ord(ecRootInvalid);
+    Halt(ExitCode);
   end;
 
   // 汇总有效过滤规则 (优先级: 出厂默认 -> 策略文件 -> 命令行叠加)
@@ -375,6 +403,7 @@ begin
       try
         Logger.Targets := [ltFile];
         Logger.AsyncEnabled := False;
+        Logger.MinLevel := llDebug;
         Logger.SetLogFile(TPath.Combine(ActualDataDir, 'scan-cli.log'));
       except
       end;
@@ -385,7 +414,14 @@ begin
       try
         if not DB.Connect then
         begin
-          WriteStderr(ERR_INTERNAL + ' DB connect failed');
+          { P0 修复: Connect 内部 except 只返回 False, 真实原因在 LastConnectError
+             (同时已写入 scan-cli.log)。此前只打笼统文案, 把"缺 DLL"/"入参错误"
+             等一切问题都误导成同一句话。 }
+          if DB.LastConnectError <> '' then
+            WriteStderr(ERR_INTERNAL + ' DB connect failed: ' + DB.LastConnectError +
+              ' [details: ' + TPath.Combine(ActualDataDir, 'scan-cli.log') + ']')
+          else
+            WriteStderr(ERR_INTERNAL + ' DB connect failed');
           ExitCode := Ord(ecInternal);
           Halt(ExitCode);
         end;
@@ -399,21 +435,9 @@ begin
         end;
       end;
 
-      { root 规范化: 相对路径→绝对+正斜杠, 再进 DB source_path 与安全校验/UNIQUE 一致
-        法源: docs/deepsync-scan-cli-spec.md §4.1
-        根因修复: 此前 Args.Root 原样进 DB, 相对路径被 TPathSecurity 拒绝
-        (SourcePathUnsafeFmt) 且与旧 task 撞 idx_sync_tasks_unique_local;
-        引擎扫描根(绝对)与 DB存SourcePath(相对)不一致又致删除事件路径双前缀. }
-      if (Args.Command <> scStatus) and (Args.Root <> '') then
-        Args.Root := NormalizePathToForwardSlash(Args.Root);
-
-      { root 校验 }
-      if (Args.Command <> scStatus) and (Args.Root <> '') and not TDirectory.Exists(Args.Root) then
-      begin
-        WriteStderr(ERR_ROOT_INVALID + ' ' + Args.Root);
-        ExitCode := Ord(ecRootInvalid);
-        Halt(ExitCode);
-      end;
+      { root 规范化/校验的完整 rationale 见主流程前段（锁前）的 P1 修复注释 }
+      { root 规范化与 root 校验已前移到单实例锁与 DB 连接之前 (P1 修复) —
+         非法 root 现在直接 rc=4，不再退化成 rc=5 的 DB connect failed 文案 }
 
       { 找/建 task }
       if not FindOrCreateScanTask(DB, Args.TaskID, Args.Root, (Args.Mode = smHash), TaskIDNum) then
@@ -433,6 +457,7 @@ begin
           WriteLn('default_excludes=true')
         else
           WriteLn('default_excludes=false');
+        WriteLn('default_exclude_rules=' + IntToStr(DEFAULT_EXCLUDE_COUNT));
         WriteLn('effective_excludes=' + FormatGlobList(EffectiveExcludes));
         WriteLn('effective_includes=' + FormatGlobList(EffectiveIncludes));
         Flush(Output);

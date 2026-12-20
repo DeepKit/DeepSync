@@ -175,6 +175,7 @@ type
     FAgentDevicesRetryTick: UInt64;
     FAgentSyncthingStatusTick: UInt64;
     FAgentSyncthingRetryTick: UInt64;
+    FAgentSyncthingAutoWarmupTick: UInt64;
     FAgentInstanceID: string;
     FAgentInstanceTick: UInt64;
     FAgentLocalTasksRevision: Int64;
@@ -217,6 +218,7 @@ type
     function EnsureAgentCloudTasksLoaded: Boolean;
     function EnsureAgentDevicesLoaded: Boolean;
     function EnsureAgentSyncthingStatusLoaded: Boolean;
+    procedure RequestSyncthingAutoWarmup;
     function BuildLocalTaskStatusText(ATask: TOmniTask): string;
     procedure RequestBackgroundSnapshotRefresh;
     function CanUseAgentService: Boolean;
@@ -323,6 +325,7 @@ type
     class function GetLocalTaskModeText(ATask: TOmniTask): string; static;
     class function GetLocalTaskDirectionText(ATask: TOmniTask): string; static;
     class function GetCloudStorageTypeText(ATask: TOmniTask): string; static;
+    class function GetCloudTaskRemoteText(ATask: TOmniTask): string; static;
     class function GetCloudTaskDirectionText(ATask: TOmniTask): string; static;
     class function GetTaskDisplayFileName(const APath: string): string; static;
     procedure UpdateTaskSummary;
@@ -629,6 +632,9 @@ const
   AGENT_UI_CACHE_MS = 1200;
   AGENT_UI_ERROR_COOLDOWN_MS = 15000;
   AGENT_UI_FAILURE_RETRY_MS = 1500;
+  // 同步服务未连接时自动重新请求暖机的节流间隔：暖机本身要拉起进程 + 等 REST
+  // 就绪（秒级），间隔太短只会不断被合并，太长则故障恢复迟钝。
+  SYNCTHING_AUTO_WARMUP_INTERVAL_MS = 15000;
 
 class function TMainForm.GetUITickCount: UInt64;
 begin
@@ -707,6 +713,7 @@ begin
   FAgentDevicesRetryTick := 0;
   FAgentSyncthingStatusTick := 0;
   FAgentSyncthingRetryTick := 0;
+  FAgentSyncthingAutoWarmupTick := 0;
   FDeviceViewMode := dvmCards;
   FBtnLocalSync := nil;
   FBtnLocalTaskRefresh := nil;
@@ -2107,6 +2114,22 @@ begin
   FAgentSyncthingRetryTick := GetUITickCount;
   RequestBackgroundSnapshotRefresh;
   Result := False;
+end;
+
+procedure TMainForm.RequestSyncthingAutoWarmup;
+var
+  NowTick: UInt64;
+begin
+  if FIsDestroying or FSuspendBackgroundRefresh then
+    Exit;
+  if not CanUseAgentService then
+    Exit;
+  NowTick := GetUITickCount;
+  if IsAgentCacheFresh(FAgentSyncthingAutoWarmupTick,
+    SYNCTHING_AUTO_WARMUP_INTERVAL_MS) then
+    Exit;
+  FAgentSyncthingAutoWarmupTick := NowTick;
+  FAgentSupervisor.TryWarmupSyncthing;
 end;
 
 procedure TMainForm.RequestBackgroundSnapshotRefresh;
@@ -4248,6 +4271,32 @@ begin
   end;
 end;
 
+class function TMainForm.GetCloudTaskRemoteText(ATask: TOmniTask): string;
+var
+  Path: string;
+begin
+  Result := '';
+  if not Assigned(ATask) then
+    Exit;
+
+  if ATask.CloudTaskData.StorageType = cstWebDAV then
+  begin
+    Result := Trim(ATask.CloudTaskData.WebDAVUrl);
+    Path := Trim(ATask.CloudTaskData.RemotePath);
+    if (Result <> '') and (Path <> '') then
+    begin
+      while Result.EndsWith('/') do
+        Result := Result.Substring(0, Length(Result) - 1);
+      Result := Result + '/' + NormalizeCloudPath(Path);
+    end;
+  end
+  else
+    Result := Trim(ATask.CloudTaskData.RemoteBucketOrDrive);
+
+  if Result = '' then
+    Result := Trim(ATask.CloudTaskData.RemotePath);
+end;
+
 class function TMainForm.GetCloudStorageTypeText(ATask: TOmniTask): string;
 begin
   if not Assigned(ATask) then
@@ -5006,9 +5055,7 @@ begin
   MetaLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
   MetaLabel.TextSettings.Font.Size := 9;
   MetaLabel.TextSettings.FontColor := TAppTheme.TextMuted;
-  RemoteText := Trim(ATask.CloudTaskData.RemoteBucketOrDrive);
-  if RemoteText = '' then
-    RemoteText := Trim(ATask.CloudTaskData.RemotePath);
+  RemoteText := GetCloudTaskRemoteText(ATask);
   MetaText := GetCloudStorageTypeText(ATask) + ' | ' +
     GetCloudTaskDirectionText(ATask) + ' | ' +
     TrFmt('Main.UI.CloudTaskRemoteFmt', '远程: %s', [RemoteText]);
@@ -5151,9 +5198,7 @@ begin
     PathLabel.Hint := PathText;
   end;
 
-  RemoteText := Trim(ATask.CloudTaskData.RemoteBucketOrDrive);
-  if RemoteText = '' then
-    RemoteText := Trim(ATask.CloudTaskData.RemotePath);
+  RemoteText := GetCloudTaskRemoteText(ATask);
   MetaText := GetCloudStorageTypeText(ATask) + ' | ' +
     GetCloudTaskDirectionText(ATask) + ' | ' +
     TrFmt('Main.UI.CloudTaskRemoteFmt', '远程: %s', [RemoteText]);
@@ -6316,6 +6361,13 @@ begin
             else if not Result.AgentReady then
               Form.FAgentSyncthingRetryTick := TMainForm.GetUITickCount;
 
+            // 自愈：Agent 在线但同步服务未连接（首次暖机被合并/失败、Agent 被重启、
+            // 端口曾被本机其它 Syncthing 占用等）时，由后台刷新循环按节流间隔自动
+            // 重新请求暖机，不再依赖用户手动点“重试服务”。
+            if Result.AgentReady and Result.StatusLoaded and
+               Result.Status.Installed and not Result.Status.Connected then
+              Form.RequestSyncthingAutoWarmup;
+
             if Result.DevicesLoaded then
             begin
               Form.ReplaceAgentDeviceSnapshot(Result.Devices);
@@ -7070,15 +7122,6 @@ begin
     if not Assigned(Task) or (Task.TaskType <> ottCloud) then
       Exit;
 
-    // WebDAV 任务在表单里没有对应选项，直接编辑会被静默改成 S3（A-5）。
-    // 表单不做假支持：明确拒绝并说明原因，保住数据不被悄悄改写。
-    if Task.CloudTaskData.StorageType = cstWebDAV then
-    begin
-      ShowToast(Tr('Main.UI.CloudTaskWebDAVEditUnsupported',
-        'WebDAV 任务暂不支持在界面编辑（该存储类型尚未接入同步引擎）。'), tkDanger);
-      Exit;
-    end;
-
     Dlg := TNewCloudTaskForm.Create(Self);
     try
       PositionStandaloneForm(Dlg, 72, 72);
@@ -7808,7 +7851,7 @@ var
   Addresses: TArray<string>;
 begin
   try
-    if not TAddMachineWizardForm.Execute(Self, DeviceID, DeviceName) then
+    if not TAddMachineWizardForm.Execute(Self, DeviceID, DeviceName, Addresses) then
       Exit;
 
     if SameText(DeviceID, GetLocalDeviceID) then
@@ -7835,8 +7878,8 @@ begin
     try
       NewDevice.DeviceID := DeviceID;
       NewDevice.Name := DeviceName;
-      SetLength(Addresses, 1);
-      Addresses[0] := 'dynamic';
+      if Length(Addresses) = 0 then
+        Addresses := ['dynamic'];
       NewDevice.Addresses := Addresses;
 
       if not FAgentSupervisor.TryAddDevice(NewDevice) then

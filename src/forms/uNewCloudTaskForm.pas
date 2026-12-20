@@ -11,7 +11,7 @@ uses
   System.Math,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs, FMX.StdCtrls,
   FMX.Objects, FMX.Layouts, FMX.Edit, FMX.ListBox, FMX.Controls.Presentation,
-  FMX.Effects,
+  FMX.Effects, FMX.Platform,
   DeepBase.i18n, DeepBase.FMX.HB.Dialogs,
   uAppTheme, uCloudStorageInterface, uCloudStorageFactory, System.JSON,
   uPlatformUtils, uTaskContracts, uDeepSyncUnlock, uI18nText;
@@ -37,6 +37,11 @@ type
     LblS3SecretKey: TLabel; EditS3SecretKey: TEdit;
     LblS3Endpoint: TLabel; EditS3Endpoint: TEdit;
     LblS3Region: TLabel; EditS3Region: TEdit;
+    // WebDAV 专用字段（与 S3 字段同一区域，按存储类型切换显示）
+    LblWebDAVUrl: TLabel; EditWebDAVUrl: TEdit;
+    LblWebDAVUsername: TLabel; EditWebDAVUsername: TEdit;
+    LblWebDAVPassword: TLabel; EditWebDAVPassword: TEdit;
+    LblWebDAVHint: TLabel;
     // Buttons
     BtnCancel: TButton; BtnCreate: TButton; BtnTest: TButton;
     // Data
@@ -75,6 +80,10 @@ type
     /// 新建任务或原本没有凭据时仍强制填写。
     /// </summary>
     function SecretFieldMayBeEmpty: Boolean;
+    /// <summary>按存储类型切换凭据字段并重排后续行，避免两种后端的字段互相叠压。</summary>
+    procedure LayoutStorageFields(AStorageType: TCloudStorageType);
+    /// <summary>当前组合框选中的存储类型（0=S3，1=WebDAV）。</summary>
+    function SelectedStorageType: TCloudStorageType;
   public
     constructor Create(AOwner: TComponent); override;
     property TaskData: TCloudTaskData read FTaskData;
@@ -87,14 +96,41 @@ type
 
 implementation
 
+uses
+  System.Net.URLClient;
+
 { TNewCloudTaskForm }
+
+function IsWebDAVUrlValid(const AUrl: string): Boolean;
+var
+  URI: TURI;
+begin
+  Result := False;
+  if not (AUrl.StartsWith('http://', True) or AUrl.StartsWith('https://', True)) then
+    Exit;
+  try
+    URI := TURI.Create(AUrl);
+    Result := (URI.Host <> '') and
+      (SameText(URI.Scheme, 'http') or SameText(URI.Scheme, 'https'));
+  except
+    Result := False;
+  end;
+end;
 
 function TNewCloudTaskForm.SecretFieldMayBeEmpty: Boolean;
 begin
-  Result := FIsEdit and FTaskData.HasS3SecretKey and FTaskData.HasS3AccessKey;
+  if SelectedStorageType = cstWebDAV then
+    Result := FIsEdit and (FTaskData.StorageType = cstWebDAV) and
+      FTaskData.HasWebDAVPassword
+  else
+    Result := FIsEdit and (FTaskData.StorageType = cstS3) and
+      FTaskData.HasS3SecretKey and FTaskData.HasS3AccessKey;
 end;
 
 constructor TNewCloudTaskForm.Create(AOwner: TComponent);
+var
+  ScreenService: IFMXScreenService;
+  ScreenHeight: Single;
 begin
   // 动态构建 UI，无 .fmx 资源，使用 CreateNew 避免资源加载异常
   inherited CreateNew(AOwner);
@@ -107,6 +143,12 @@ begin
   FTaskData.Enabled := True;
   FTaskData.Direction := ctdUpload;
   FTaskData.StorageType := cstS3;
+  // 字段行多（S3 十行），面板与窗体必须够高，否则底部字段和按钮落在面板外点不到。
+  ScreenHeight := 900;
+  if TPlatformServices.Current.SupportsPlatformService(IFMXScreenService, ScreenService) then
+    ScreenHeight := ScreenService.GetScreenSize.Y;
+  Width := 700;
+  Height := Integer(Round(Min(900.0, Max(620.0, ScreenHeight - 80))));
   // build UI dynamically
   BuildUI;
   ApplyTheme;
@@ -130,6 +172,10 @@ begin
     EditS3Endpoint.Text := AData.S3Endpoint;
     EditS3Region.Text := AData.S3Region;
 
+    EditWebDAVUrl.Text := AData.WebDAVUrl;
+    EditWebDAVUsername.Text := AData.WebDAVUsername;
+    EditWebDAVPassword.Text := AData.WebDAVPassword;
+
     FRemoteFolderId := AData.RemoteFolderId;
     FClientId := AData.ClientId;
     FAccessToken := AData.AccessToken;
@@ -138,6 +184,8 @@ begin
 
     if AData.StorageType = cstS3 then
       ComboStorageType.ItemIndex := 0
+    else if AData.StorageType = cstWebDAV then
+      ComboStorageType.ItemIndex := 1
     else
     begin
       ComboStorageType.ItemIndex := 0;
@@ -234,13 +282,12 @@ begin
 
   RectPanel := TRectangle.Create(Self);
   RectPanel.Parent := Self;
-  RectPanel.Position.X := 120;
-  RectPanel.Position.Y := 40;
+  RectPanel.Position.X := 70;
+  RectPanel.Position.Y := 20;
   RectPanel.Width := 560;
-  // 低分屏自适应（MASTER-006 §5.3）：固定 620 在 768 高的屏上会顶出窗外。
-  // 面板内容按 620 设计，这里只做上界裁剪；底部按钮锚在面板底缘，
-  // 因此裁剪后仍然可达（字段区超出部分由窗体自身裁剪）。
-  RectPanel.Height := Min(620, Max(420, Self.Height - 100));
+  // 字段行固定行高（22 标签 + 30 输入 + 16 间距），面板高度跟随窗体高度，
+  // 低分屏上仍由窗体高度上界裁剪，但不再把字段压在按钮底下。
+  RectPanel.Height := Min(860, Max(420, Self.Height - 40));
   ShadowEffect := TShadowEffect.Create(Self);
   ShadowEffect.Parent := RectPanel;
 
@@ -263,6 +310,7 @@ begin
   ComboStorageType := CreateCombo(Self, RectPanel, 'ComboStorageType', 24, Y, Rw);
   Y := Y + H + Sp + 6;
   ComboStorageType.Items.Add(Tr('CloudTask.ProviderS3Compatible', 'S3 / OSS / COS'));
+  ComboStorageType.Items.Add(Tr('CloudTask.ProviderWebDAV', 'WebDAV'));
   ComboStorageType.ItemIndex := 0;
   ComboStorageType.OnChange := OnStorageTypeChange;
 
@@ -309,6 +357,26 @@ begin
   EditS3Region := CreateEdit(Self, RectPanel, 'EditS3Region', 24, Y, Rw);
   EditS3Region.Text := 'us-east-1';
   Y := Y + H + Sp + 6;
+
+  // WebDAV 字段：占 S3 凭据区的前四行（URL / 用户名 / 密码 / 提示），
+  // 与 S3 字段互斥显示，由 LayoutStorageFields 统一切换与重排。
+  LblWebDAVUrl := CreateLabel(Self, RectPanel, Tr('CloudTask.WebDAVUrl', 'WebDAV URL'), 24, 260);
+  EditWebDAVUrl := CreateEdit(Self, RectPanel, 'EditWebDAVUrl', 24, 282, Rw);
+  EditWebDAVUrl.TextPrompt := Tr('CloudTask.WebDAVUrlPrompt', 'http://192.168.1.10:5005/dav');
+
+  LblWebDAVUsername := CreateLabel(Self, RectPanel, Tr('CloudTask.WebDAVUsername', 'Username'), 24, 328);
+  EditWebDAVUsername := CreateEdit(Self, RectPanel, 'EditWebDAVUsername', 24, 350, Rw);
+
+  LblWebDAVPassword := CreateLabel(Self, RectPanel, Tr('CloudTask.WebDAVPassword', 'Password'), 24, 396);
+  EditWebDAVPassword := CreateEdit(Self, RectPanel, 'EditWebDAVPassword', 24, 418, Rw);
+  EditWebDAVPassword.Password := True;
+
+  LblWebDAVHint := CreateLabel(Self, RectPanel,
+    Tr('CloudTask.WebDAVHint', 'Synology WebDAV Server: http://<NAS>:5005 or https://<NAS>:5006. Enter the share path as the remote path.'),
+    24, 464);
+  LblWebDAVHint.Width := Rw;
+  LblWebDAVHint.Height := 44;
+  LblWebDAVHint.WordWrap := True;
 
   LblRemotePath := CreateLabel(Self, RectPanel, Tr('CloudTask.RemotePath', 'Remote path/prefix'), 24, Y);
   Y := Y + 22;
@@ -420,6 +488,14 @@ begin
     ValidationError := Tr('CloudTask.ValidationTaskName', '请填写任务名称')
   else if Trim(EditLocalPath.Text) = '' then
     ValidationError := Tr('CloudTask.ValidationLocalPath', '请选择本地目录')
+  else if SelectedStorageType = cstWebDAV then
+  begin
+    if not IsWebDAVUrlValid(Trim(EditWebDAVUrl.Text)) then
+      ValidationError := Tr('CloudTask.ValidationWebDAVUrl',
+        '请填写有效的 WebDAV 地址（以 http:// 或 https:// 开头）')
+    else if Trim(EditWebDAVUsername.Text) = '' then
+      ValidationError := Tr('CloudTask.ValidationWebDAVUsername', '请填写 WebDAV 用户名');
+  end
   else
     // WO-002 R2 返工：编辑已有任务时，密钥框留空表示"保持原密钥"。
     // IPC/快照不再回传明文，所以回填时框里本来就是空的；若仍按"必填"校验，
@@ -436,9 +512,22 @@ begin
 
   // 填充 TaskData（不落库，交由调用方处理）
   FTaskData.TaskName := Trim(EditTaskName.Text);
-  FTaskData.StorageType := cstS3;
+  FTaskData.StorageType := SelectedStorageType;
   FTaskData.LocalPath := Trim(EditLocalPath.Text);
-  FTaskData.RemoteBucketOrDrive := Trim(EditRemoteBucketOrDrive.Text);
+  if FTaskData.StorageType = cstWebDAV then
+  begin
+    FTaskData.RemoteBucketOrDrive := '';
+    FTaskData.WebDAVUrl := Trim(EditWebDAVUrl.Text);
+    FTaskData.WebDAVUsername := Trim(EditWebDAVUsername.Text);
+    FTaskData.WebDAVPassword := EditWebDAVPassword.Text;
+  end
+  else
+  begin
+    FTaskData.RemoteBucketOrDrive := Trim(EditRemoteBucketOrDrive.Text);
+    FTaskData.WebDAVUrl := '';
+    FTaskData.WebDAVUsername := '';
+    FTaskData.WebDAVPassword := '';
+  end;
   FTaskData.RemotePath := NormalizeCloudPath(Trim(EditRemotePath.Text));
   FTaskData.RemoteFolderId := FRemoteFolderId;
   case ComboDirection.ItemIndex of
@@ -486,12 +575,70 @@ begin
   Result := FAccessToken <> '';
 end;
 
+function TNewCloudTaskForm.SelectedStorageType: TCloudStorageType;
+begin
+  if ComboStorageType.ItemIndex = 1 then
+    Result := cstWebDAV
+  else
+    Result := cstS3;
+end;
+
+procedure TNewCloudTaskForm.LayoutStorageFields(AStorageType: TCloudStorageType);
+const
+  S3_TRAILING_Y = 600;
+  WEBDAV_TRAILING_Y = 532;
+var
+  IsWebDAV: Boolean;
+  BaseY: Single;
+begin
+  IsWebDAV := AStorageType = cstWebDAV;
+
+  // S3 字段
+  LblS3AccessKey.Visible := not IsWebDAV;
+  EditS3AccessKey.Visible := not IsWebDAV;
+  LblS3SecretKey.Visible := not IsWebDAV;
+  EditS3SecretKey.Visible := not IsWebDAV;
+  LblS3Endpoint.Visible := not IsWebDAV;
+  EditS3Endpoint.Visible := not IsWebDAV;
+  LblS3Region.Visible := not IsWebDAV;
+  EditS3Region.Visible := not IsWebDAV;
+
+  // WebDAV 字段
+  LblWebDAVUrl.Visible := IsWebDAV;
+  EditWebDAVUrl.Visible := IsWebDAV;
+  LblWebDAVUsername.Visible := IsWebDAV;
+  EditWebDAVUsername.Visible := IsWebDAV;
+  LblWebDAVPassword.Visible := IsWebDAV;
+  EditWebDAVPassword.Visible := IsWebDAV;
+  LblWebDAVHint.Visible := IsWebDAV;
+
+  // WebDAV 没有 bucket 概念，地址字段占了这一行
+  LblRemoteBucketOrDrive.Visible := not IsWebDAV;
+  EditRemoteBucketOrDrive.Visible := not IsWebDAV;
+
+  if IsWebDAV then
+    BaseY := WEBDAV_TRAILING_Y
+  else
+    BaseY := S3_TRAILING_Y;
+
+  LblRemotePath.Position.Y := BaseY;
+  EditRemotePath.Position.Y := BaseY + 22;
+  BtnBrowseRemote.Position.Y := BaseY + 22;
+  LblDirection.Position.Y := BaseY + 68;
+  ComboDirection.Position.Y := BaseY + 90;
+  LblConflictStrategy.Position.Y := BaseY + 136;
+  ComboConflictStrategy.Position.Y := BaseY + 158;
+end;
+
 procedure TNewCloudTaskForm.OnStorageTypeChange(Sender: TObject);
 begin
-  // v2.0: S3 兼容存储为唯一云后端。保留方法以维持 ComboStorageType.OnChange 绑定。
-  LblRemoteBucketOrDrive.Text := Tr('CloudTask.Bucket', 'Bucket');
-  if Assigned(LblS3AccessKey) then LblS3AccessKey.Text := Tr('CloudTask.AccessKey', 'AccessKey ID');
-  if Assigned(LblS3SecretKey) then LblS3SecretKey.Text := Tr('CloudTask.SecretKey', 'SecretAccessKey');
+  if SelectedStorageType = cstWebDAV then
+    LblRemoteBucketOrDrive.Text := Tr('CloudTask.WebDAVUrl', 'WebDAV URL')
+  else
+    LblRemoteBucketOrDrive.Text := Tr('CloudTask.Bucket', 'Bucket');
+  LayoutStorageFields(SelectedStorageType);
+  if Assigned(LblConflictStrategy) and Assigned(ComboDirection) then
+    OnDirectionChange(nil);
 end;
 
 procedure TNewCloudTaskForm.OnTestClick(Sender: TObject);
@@ -501,7 +648,7 @@ var
   ResultMsg: string;
   R: TCloudResult;
 begin
-  if not DeepSyncUnlock.HasFeature(dfS3Sync) then
+  if (SelectedStorageType = cstS3) and not DeepSyncUnlock.HasFeature(dfS3Sync) then
   begin
     THbDialog.ShowInfo(Tr('CloudTask.TestConnection', 'Test Connection'),
       Tr('Upgrade.FeatureUnavailable',
@@ -511,11 +658,28 @@ begin
   Json := TJSONObject.Create;
   try
     try
-      Json.AddPair('type', 's3');
-      Json.AddPair('accessKey', Trim(EditS3AccessKey.Text));
-      Json.AddPair('secretKey', Trim(EditS3SecretKey.Text));
-      Json.AddPair('region', Trim(EditS3Region.Text));
-      Json.AddPair('endpoint', Trim(EditS3Endpoint.Text));
+      if SelectedStorageType = cstWebDAV then
+      begin
+        if not IsWebDAVUrlValid(Trim(EditWebDAVUrl.Text)) then
+        begin
+          THbDialog.ShowInfo(Tr('CloudTask.TestConnection', 'Test Connection'),
+            Tr('CloudTask.ValidationWebDAVUrl',
+              '请填写有效的 WebDAV 地址（以 http:// 或 https:// 开头）'));
+          Exit;
+        end;
+        Json.AddPair('type', 'webdav');
+        Json.AddPair('baseUrl', Trim(EditWebDAVUrl.Text));
+        Json.AddPair('username', Trim(EditWebDAVUsername.Text));
+        Json.AddPair('password', EditWebDAVPassword.Text);
+      end
+      else
+      begin
+        Json.AddPair('type', 's3');
+        Json.AddPair('accessKey', Trim(EditS3AccessKey.Text));
+        Json.AddPair('secretKey', Trim(EditS3SecretKey.Text));
+        Json.AddPair('region', Trim(EditS3Region.Text));
+        Json.AddPair('endpoint', Trim(EditS3Endpoint.Text));
+      end;
       Storage := TCloudStorageFactory.CreateFromJSON(Json.ToJSON);
       R := Storage.TestConnection;
       if R.Success then

@@ -1,0 +1,44 @@
+{
+  "schema": "odd-gate/baseline/v0.2",
+  "created_at": "2026-12-20T10:45:30.938325+00:00",
+  "max_lines": {
+    "src/agents/uAgentHost.pas": 2118,
+    "src/core/uSyncDatabase.pas": 2886,
+    "src/core/uSyncEngine.pas": 3078,
+    "src/core/uSyncthingAPI.pas": 2416,
+    "src/core/uTaskManager.pas": 6064,
+    "src/forms/uMainForm.pas": 9608
+  },
+  "rule_counts": {
+    "src/core/uAgentSnapshotStore.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 7
+    },
+    "src/core/uAppTheme.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 1
+    },
+    "src/core/uDelayedDelete.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 1
+    },
+    "src/core/uFailedFileRetry.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 1
+    },
+    "src/core/uLanguageImporter.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 3
+    },
+    "src/core/uQRCode.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 2
+    },
+    "src/core/uSentryClient.pas": {
+      "ARCH.FAKE_STUB_UNIT": 1
+    },
+    "src/core/uSyncDatabase.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 12
+    },
+    "src/core/uTrayIcon.pas": {
+      "FCIS.DELPHI_CORE_BANNED_UNIT": 2
+    },
+    "src/forms/uNewCloudTaskForm.pas": {
+      "ARCH.FAKE_STUB_UNIT": 1
+    }
+  }
+}

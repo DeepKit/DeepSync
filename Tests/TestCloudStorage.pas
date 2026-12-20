@@ -6,6 +6,7 @@ uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
   System.Generics.Collections,
   uCloudStorageInterface, uS3Client, uS3SyncProvider, uCloudStorageFactory,
+  uWebDAVStorage,
   DeepBase.Manager, DeepBase.Config;
 
 type
@@ -117,6 +118,12 @@ type
     
     [Test]
     procedure Test_Factory_CreateFromJSON_Invalid;
+
+    [Test]
+    procedure Test_Factory_CreateFromJSON_WebDAV;
+
+    [Test]
+    procedure Test_WebDAV_ExtractBasePath;
   end;
 
   [TestFixture]
@@ -520,8 +527,7 @@ end;
 
 procedure TTestCloudStorageFactory.Test_Factory_IsSupported_WebDAV;
 begin
-  // WebDAV 尚未实现
-  Assert.IsFalse(TCloudStorageFactory.IsSupported(cstWebDAV));
+  Assert.IsTrue(TCloudStorageFactory.IsSupported(cstWebDAV));
 end;
 
 
@@ -561,6 +567,25 @@ begin
       TCloudStorageFactory.CreateFromJSON('invalid json');
     end
   );
+end;
+
+procedure TTestCloudStorageFactory.Test_Factory_CreateFromJSON_WebDAV;
+var
+  Storage: ICloudStorage;
+begin
+  Storage := TCloudStorageFactory.CreateFromJSON(
+    '{"type":"webdav","baseUrl":"http://192.168.1.10:5005/dav","username":"u","password":"p"}');
+  Assert.IsNotNull(Storage);
+  Assert.AreEqual(cstWebDAV, Storage.GetStorageType);
+  Assert.AreEqual(0, Integer(Length(Storage.ListBuckets)));
+end;
+
+procedure TTestCloudStorageFactory.Test_WebDAV_ExtractBasePath;
+begin
+  Assert.AreEqual('/dav', ExtractWebDAVBasePath('http://192.168.1.10:5005/dav'));
+  Assert.AreEqual('/dav', ExtractWebDAVBasePath('http://192.168.1.10:5005/dav/'));
+  Assert.AreEqual('', ExtractWebDAVBasePath('http://192.168.1.10:5005/'));
+  Assert.AreEqual('', ExtractWebDAVBasePath('http://192.168.1.10:5005'));
 end;
 { TTestCloudStorageExceptions }
 

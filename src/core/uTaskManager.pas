@@ -2972,6 +2972,19 @@ begin
       end;
     end;
 
+    // 接管/启动后可能改写了 SyncthingPath / ConfigPath（例如接管了本机用户自己装的
+    // Syncthing，见 TSyncthingProcess.TryAdoptLocalInstance）。持久化这两条路径：
+    // 下次启动即使该实例尚未运行，也会用同一份 exe 与 home（同一设备身份、已有
+    // 远端设备与共享文件夹），而不是回到托管目录重新生成一套新身份。
+    FSyncthingAPI.BaseURL := FSyncthingProcess.GUIAddress;
+    FSyncthingAPI.ConfigPath := FSyncthingProcess.ConfigPath;
+    if (FSyncthingProcess.SyncthingPath <> '') and
+       not SameText(Trim(GetConfig('Syncthing.Path', '')), FSyncthingProcess.SyncthingPath) then
+      SetConfig('Syncthing.Path', FSyncthingProcess.SyncthingPath);
+    if (FSyncthingProcess.ConfigPath <> '') and
+       not SameText(Trim(GetConfig('Syncthing.ConfigPath', '')), FSyncthingProcess.ConfigPath) then
+      SetConfig('Syncthing.ConfigPath', FSyncthingProcess.ConfigPath);
+
     Deadline := GetTaskManagerTickCount + 10000;
     while (GetTaskManagerTickCount < Deadline) and
           (not FSyncthingProcess.IsRunning or
@@ -3498,6 +3511,11 @@ begin
     JSONObj.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
     JSONObj.AddPair('s3Region', ATask.CloudTaskData.S3Region);
 
+    JSONObj.AddPair('webdavUrl', ATask.CloudTaskData.WebDAVUrl);
+    JSONObj.AddPair('webdavUsername', ATask.CloudTaskData.WebDAVUsername);
+    JSONObj.AddPair('webdavPasswordRef',
+      StoreCloudCredential(ATask.ID, 'webdavPassword', ATask.CloudTaskData.WebDAVPassword));
+
     JSONObj.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
     JSONObj.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
 
@@ -3619,6 +3637,14 @@ begin
         's3SecretKey', TTaskManager.BuildCloudSecretName(SecretTaskID, 's3SecretKey'));
     ATask.FCloudTaskData.S3Endpoint := JSONObj.GetValue<string>('s3Endpoint', '');
     ATask.FCloudTaskData.S3Region := JSONObj.GetValue<string>('s3Region', 'us-east-1');
+
+    ATask.FCloudTaskData.WebDAVUrl := JSONObj.GetValue<string>('webdavUrl', '');
+    ATask.FCloudTaskData.WebDAVUsername := JSONObj.GetValue<string>('webdavUsername', '');
+    if SecretStoreVersion >= 2 then
+      ATask.FCloudTaskData.WebDAVPassword := LoadCredentialRef(JSONObj, 'webdavPasswordRef')
+    else
+      ATask.FCloudTaskData.WebDAVPassword := MigrateLegacyCredential(JSONObj,
+        'webdavPassword', TTaskManager.BuildCloudSecretName(SecretTaskID, 'webdavPassword'));
 
     ATask.FCloudTaskData.OneDriveClientId := JSONObj.GetValue<string>('oneDriveClientId', '');
     ATask.FCloudTaskData.OneDriveRedirectUri := JSONObj.GetValue<string>('oneDriveRedirectUri', 'http://localhost');
@@ -4326,6 +4352,10 @@ begin
               FallbackRegistered := False;
               FRunningStateLock.Enter;
               try
+                if (not WasCancelled) and ((not FRunningTaskIDs.Contains(TaskID)) or
+                   (FCancelTokens.TryGetValue(TaskID, Evt) and (Evt.WaitFor(0) = wrSignaled))) then
+                  WasCancelled := True;
+                Evt := nil;
                 if IsRealtimeMode and KeepAlive and (not WasCancelled) and (not FIsDestroying) then
                 begin
                   if not FRealtimeEngines.ContainsKey(TaskID) then
@@ -4421,8 +4451,13 @@ begin
                   FRunningStateLock.Leave;
                 end;
                 Evt.Free;
+                if KeepAlive and Assigned(EngineTask) then
+                begin
+                  try EngineTask.StopRealtime; except end;
+                  if EngineTask.WaitForDebounceExit(5000) then begin EngineTask.Free; FreeAndNil(LocalDatabase); end
+                  else RetainDrainingRealtimeEngine(TaskID, TaskName, EngineTask, LocalDatabase);
+                end;
               end;
-
               ReleaseLocalWorkerThread(TaskID, WorkerThread);
             end);
         except
@@ -5091,6 +5126,8 @@ begin
     Result.S3AccessKey := AStored.S3AccessKey;
   if Result.S3SecretKey = '' then
     Result.S3SecretKey := AStored.S3SecretKey;
+  if Result.WebDAVPassword = '' then
+    Result.WebDAVPassword := AStored.WebDAVPassword;
   if Result.GoogleDriveClientSecret = '' then
     Result.GoogleDriveClientSecret := AStored.GoogleDriveClientSecret;
   if Result.BaiduPanSecretKey = '' then
@@ -5100,6 +5137,7 @@ begin
   Result.HasRefreshToken := (Result.RefreshToken <> '') or AStored.HasRefreshToken;
   Result.HasS3AccessKey := (Result.S3AccessKey <> '') or AStored.HasS3AccessKey;
   Result.HasS3SecretKey := (Result.S3SecretKey <> '') or AStored.HasS3SecretKey;
+  Result.HasWebDAVPassword := (Result.WebDAVPassword <> '') or AStored.HasWebDAVPassword;
   Result.HasGoogleDriveClientSecret :=
     (Result.GoogleDriveClientSecret <> '') or AStored.HasGoogleDriveClientSecret;
   Result.HasBaiduPanSecretKey :=
@@ -5168,9 +5206,9 @@ end;
 procedure TTaskManager.DeleteCloudTaskSecrets(const ATaskID: string);
 const
   // 与 BuildCloudTaskItem 写引用名时使用的字段一一对应。
-  SECRET_FIELDS: array[0..4] of string = (
+  SECRET_FIELDS: array[0..5] of string = (
     'accessToken', 'refreshToken', 's3SecretKey',
-    'googleDriveClientSecret', 'baiduPanSecretKey');
+    'googleDriveClientSecret', 'baiduPanSecretKey', 'webdavPassword');
 var
   Field: string;
   SecretName: string;
@@ -5199,6 +5237,7 @@ var
   Task: TOmniTask;
   TaskName, TaskLocal, TaskRemotePath, TaskDriveId: string;
   TaskS3AccessKey, TaskS3SecretKey, TaskS3Endpoint, TaskS3Region: string;
+  TaskWebDAVUrl, TaskWebDAVUsername, TaskWebDAVPassword: string;
   TaskDirection: TCloudTaskDirection;
   TaskStorageType: TCloudStorageType;
   TaskConflictStrategy: TCloudConflictStrategy;
@@ -5256,6 +5295,9 @@ begin
   TaskS3SecretKey := Task.CloudTaskData.S3SecretKey;
   TaskS3Endpoint := Task.CloudTaskData.S3Endpoint;
   TaskS3Region := Task.CloudTaskData.S3Region;
+  TaskWebDAVUrl := Task.CloudTaskData.WebDAVUrl;
+  TaskWebDAVUsername := Task.CloudTaskData.WebDAVUsername;
+  TaskWebDAVPassword := Task.CloudTaskData.WebDAVPassword;
   TaskConflictStrategy := Task.CloudTaskData.ConflictStrategy;
 
   TThread.CreateAnonymousThread(
@@ -5278,20 +5320,26 @@ begin
           // 授权在排队到 worker 之间可能被吊销（离线 lic 过期/换机）：执行边界再判一次。
           FailureMessage := 'S3 sync requires a Professional or Enterprise license';
         end
-        else if TaskStorageType = cstS3 then
+        else if (TaskStorageType = cstS3) or (TaskStorageType = cstWebDAV) then
         begin
-          // S3 同步实现 - 使用 TS3SyncProvider
-          var S3Cfg: TS3Config := TS3Config.Create;
-          var S3Cli: TS3Client := nil;
-          var S3Provider: TS3SyncProvider := nil;
+          // S3 兼容存储与 WebDAV 共用同一套同步提供者，只是底层客户端不同
+          var CloudClient: ICloudStorage := nil;
+          var CloudProvider: TS3SyncProvider := nil;
           try
-            S3Cfg.AccessKeyId := TaskS3AccessKey;
-            S3Cfg.SecretAccessKey := TaskS3SecretKey;
-            S3Cfg.Endpoint := TaskS3Endpoint;
-            S3Cfg.Region := TaskS3Region;
-            if TaskS3Region = '' then S3Cfg.Region := 'us-east-1';
-            S3Cli := TS3Client.Create(S3Cfg, True);
-            S3Provider := TS3SyncProvider.Create(S3Cli, TaskDriveId);
+            if TaskStorageType = cstS3 then
+            begin
+              var S3Cfg: TS3Config := TS3Config.Create;
+              S3Cfg.AccessKeyId := TaskS3AccessKey;
+              S3Cfg.SecretAccessKey := TaskS3SecretKey;
+              S3Cfg.Endpoint := TaskS3Endpoint;
+              S3Cfg.Region := TaskS3Region;
+              if TaskS3Region = '' then S3Cfg.Region := 'us-east-1';
+              CloudClient := TS3Client.Create(S3Cfg, True);
+            end
+            else
+              CloudClient := TCloudStorageFactory.CreateWebDAV(TaskWebDAVUrl,
+                TaskWebDAVUsername, TaskWebDAVPassword);
+            CloudProvider := TS3SyncProvider.Create(CloudClient, TaskDriveId);
 
             // 配置同步方向
             var SyncCfg := TS3SyncConfig.Default;
@@ -5309,10 +5357,10 @@ begin
               ccsSkip: SyncCfg.ConflictStrategy := scsSkip;
               ccsManual: SyncCfg.ConflictStrategy := scsManual;
             end;
-            S3Provider.Config := SyncCfg;
+            CloudProvider.Config := SyncCfg;
 
             // 设置进度回调
-            S3Provider.OnProgress := procedure(
+            CloudProvider.OnProgress := procedure(
               const ACurrentItem: string;
               AItemIndex, ATotalItems: Integer;
               ABytesTransferred, ATotalBytes: Int64;
@@ -5353,7 +5401,7 @@ begin
             // 设置冲突解决回调（仅当策略为手动时有效）
             if TaskConflictStrategy = ccsManual then
             begin
-              S3Provider.OnConflict := function(
+              CloudProvider.OnConflict := function(
                 const AConflict: TS3ConflictInfo;
                 var AApplyToAll: Boolean): TS3ConflictResolution
               var
@@ -5392,11 +5440,11 @@ begin
             end;
 
             // 执行同步
-            DoLogSync('S3: starting sync with provider...', 0);
-            var SyncResult := S3Provider.Sync(TaskLocal, TaskRemotePath);
+            DoLogSync('Cloud: starting sync with provider...', 0);
+            var SyncResult := CloudProvider.Sync(TaskLocal, TaskRemotePath);
 
             // 报告结果
-            DoLogSync(Format('S3: sync completed - uploaded: %d, downloaded: %d, skipped: %d, failed: %d',
+            DoLogSync(Format('Cloud: sync completed - uploaded: %d, downloaded: %d, skipped: %d, failed: %d',
               [SyncResult.UploadedCount, SyncResult.DownloadedCount,
                SyncResult.SkippedCount, SyncResult.FailedCount]), 0);
 
@@ -5405,12 +5453,12 @@ begin
               FailureMessage := SyncResult.ErrorMessage;
               if FailureMessage = '' then
                 FailureMessage := Format('Sync failed for %d item(s)', [SyncResult.FailedCount]);
-              DoLogSync('S3: ' + FailureMessage, 2);
+              DoLogSync('Cloud: ' + FailureMessage, 2);
             end;
 
           finally
-            FreeAndNil(S3Provider);
-            FreeAndNil(S3Cli);
+            FreeAndNil(CloudProvider);
+            CloudClient := nil;
           end;
         end
         else
@@ -5769,7 +5817,16 @@ begin
     try
       SourceDevices := nil;
       if Assigned(FSyncthingAPI) and FSyncthingAPI.Connected then
-        SourceDevices := FSyncthingAPI.Devices;
+      begin
+        // 远端节点通常在本机 Connect 之后才完成握手，缓存的 FDevices 只在 Connect 时
+        // 加载过一次，直接读缓存会让 UI 永远显示“未连接”。快照需要实时连接态：
+        // 向 REST 重新取设备列表（含 /rest/system/connections），失败退回配置文件来源。
+        try
+          SourceDevices := FSyncthingAPI.GetDevices;
+        except
+          SourceDevices := nil;
+        end;
+      end;
       if SourceDevices = nil then
       begin
         ConfigDevices := LoadSyncthingDevicesFromConfig;
@@ -5835,22 +5892,12 @@ begin
 end;
 
 function TTaskManager.IsSyncthingProcessRunning: Boolean;
-var
-  LockAcquired: Boolean;
 begin
   Result := False;
+  if FIsDestroying then
+    Exit;
   try
-    LockAcquired := not Assigned(FSyncthingConnectLock);
-    if Assigned(FSyncthingConnectLock) then
-      LockAcquired := FSyncthingConnectLock.TryEnter;
-    if not LockAcquired then
-      Exit(False);
-    try
-      Result := Assigned(FSyncthingProcess) and FSyncthingProcess.IsRunning;
-    finally
-      if LockAcquired and Assigned(FSyncthingConnectLock) then
-        FSyncthingConnectLock.Leave;
-    end;
+    Result := Assigned(FSyncthingProcess) and FSyncthingProcess.IsRunning;
   except
     Result := False;
   end;

@@ -58,13 +58,19 @@ type
 
     [Test]
     procedure Test_AddDevice_RuntimeAddresses_FollowAirGapAddressPolicy;
+
+    [Test]
+    procedure Test_ExtractHomeArgument_ParsesQuotedAndInlineForms;
+
+    [Test]
+    procedure Test_SyncthingProcess_AdoptsRunningLocalInstanceAndPersistsPaths;
   end;
 
 implementation
 
 function GetSyncthingLiveRoot: string;
 var
-  StartDir, RepoRoot: string;
+  StartDir, ParentDir, RepoRoot: string;
 begin
   // 2026-12-05 机主指令：syncthing 测试数据不得放系统 TEMP。
   // TEMP 目录每轮带 GUID/时间戳，exe 副本路径随之变化，Windows 防火墙
@@ -80,7 +86,10 @@ begin
       RepoRoot := StartDir;
       Break;
     end;
-    StartDir := ExtractFileDir(StartDir);
+    ParentDir := ExtractFileDir(StartDir);
+    if (ParentDir = '') or SameText(ParentDir, StartDir) then
+      Break;
+    StartDir := ParentDir;
   end;
   if RepoRoot = '' then
     RepoRoot := TDirectory.GetCurrentDirectory;
@@ -244,6 +253,17 @@ begin
     end;
     Sleep(300);
   end;
+end;
+
+function FindPythonExe: string;
+var
+  Candidate: string;
+begin
+  Candidate := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'py\python.exe');
+  if TFile.Exists(Candidate) then
+    Result := '"' + Candidate + '"'
+  else
+    Result := 'python';
 end;
 
 function StartHiddenProcess(const ACommandLine, AWorkDir: string;
@@ -1005,8 +1025,8 @@ begin
       TFile.ReadAllText(TPath.Combine(ConfigA, 'cert.pem')) + sLineBreak +
       TFile.ReadAllText(TPath.Combine(ConfigB, 'cert.pem')), TEncoding.ASCII);
     PythonHandle := StartHiddenProcess(Format(
-      'python -u "%s" "%s" "%s" %d "%s" "%s" "%s"',
-      [ScriptPath, TPath.Combine(ConfigA, 'cert.pem'),
+      '%s -u "%s" "%s" "%s" %d "%s" "%s" "%s"',
+      [FindPythonExe, ScriptPath, TPath.Combine(ConfigA, 'cert.pem'),
        TPath.Combine(ConfigA, 'key.pem'), Ports[4], ReadyPath, DiscoveryLogPath,
        CaBundlePath]),
       DataPath, PythonProcessId);
@@ -1328,8 +1348,8 @@ begin
 
     Port := AcquireFreeTcpPort;
     TFile.WriteAllText(ScriptPath, GetMockGuiConfigServerScript, TEncoding.UTF8);
-    PythonHandle := StartHiddenProcess(Format('python -u "%s" %d "%s" "%s"',
-      [ScriptPath, Port, ReadyPath, LogPath]), DataPath, PythonProcessId);
+    PythonHandle := StartHiddenProcess(Format('%s -u "%s" %d "%s" "%s"',
+      [FindPythonExe, ScriptPath, Port, ReadyPath, LogPath]), DataPath, PythonProcessId);
     Deadline := GetTickCount64 + 10000;
     while not TFile.Exists(ReadyPath) do
     begin
@@ -1412,6 +1432,191 @@ begin
       // 2026-12-05 机主指令：目录保留不删，日志与配置供复核。
       Assert.IsTrue(TDirectory.Exists(DataPath),
         'test data dir must be retained for review: ' + DataPath);
+    end;
+  end;
+end;
+
+procedure TTestSyncthingManagement.Test_ExtractHomeArgument_ParsesQuotedAndInlineForms;
+begin
+  Assert.AreEqual('D:\Programs\Syncthing\home',
+    TSyncthingProcess.ExtractHomeArgument(
+      '"D:\Programs\Syncthing\syncthing-windows-amd64-v2.1.0\syncthing.exe" serve ' +
+      '--no-browser --no-restart --gui-address=http://127.0.0.1:8384 ' +
+      '--home="D:\Programs\Syncthing\home"'),
+    'quoted --home= value must be extracted');
+  Assert.AreEqual('D:\a b\home',
+    TSyncthingProcess.ExtractHomeArgument('syncthing.exe serve --home "D:\a b\home"'),
+    'space-separated --home value with quotes must be extracted');
+  Assert.AreEqual('C:\h',
+    TSyncthingProcess.ExtractHomeArgument('syncthing.exe -home C:\h'),
+    'single-dash -home value must be extracted');
+  Assert.AreEqual('',
+    TSyncthingProcess.ExtractHomeArgument('syncthing.exe serve --no-browser'),
+    'command line without --home must yield an empty string');
+end;
+
+procedure TTestSyncthingManagement.Test_SyncthingProcess_AdoptsRunningLocalInstanceAndPersistsPaths;
+var
+  DataPath, Stamp, ForeignHome, ManagedConfig, ForeignExe, ManagedExe: string;
+  ForeignKey, ManagedKey, BaseURL, DeviceID: string;
+  Ports: TArray<Word>;
+  ForeignProc, Adopter: TSyncthingProcess;
+  Api: TSyncthingAPI;
+  Manager: TTaskManager;
+  UB: TDeepBaseManager;
+  InitializedHere: Boolean;
+  OriginalPath, OriginalConfigPath: string;
+  OriginalAirGap: Boolean;
+  OriginalDiscovery, OriginalRelay: string;
+  ManagerDataPath, SourceExe: string;
+begin
+  if not TSyncthingProcess.IsSupported then
+  begin
+    Assert.IsFalse(TSyncthingProcess.IsSupported,
+      'Non-Windows build keeps instance adoption test compile-safe via explicit degraded behavior');
+    Exit;
+  end;
+
+  ConfigureQuietLogger;
+  DataPath := TPath.Combine(GetSyncthingLiveRoot, 'adopt-instance');
+  // exe 副本路径必须固定（Windows 防火墙按路径授权）；每次只换 home / config 目录，
+  // 避免上一轮异常残留的进程持有 syncthing.lock 把本轮启动挡住。
+  Stamp := FormatDateTime('yyyymmddhhnnsszzz', Now);
+  ForeignHome := TPath.Combine(DataPath, 'foreign-home-' + Stamp);
+  ManagedConfig := TPath.Combine(DataPath, 'managed-config-' + Stamp);
+  ManagerDataPath := TPath.Combine(DataPath, 'manager-' + Stamp);
+  ForeignExe := TPath.Combine(TPath.Combine(DataPath, 'foreign-bin'), 'syncthing.exe');
+  ManagedExe := TPath.Combine(TPath.Combine(DataPath, 'managed-bin'), 'syncthing.exe');
+
+  SourceExe := FindBundledSyncthingExe;
+  Assert.IsTrue(TFile.Exists(SourceExe),
+    'bundled syncthing.exe should be discoverable for the adoption test');
+  ForceDirectories(ExtractFileDir(ForeignExe));
+  ForceDirectories(ExtractFileDir(ManagedExe));
+  if not TFile.Exists(ForeignExe) then
+    TFile.Copy(SourceExe, ForeignExe);
+  if not TFile.Exists(ManagedExe) then
+    TFile.Copy(SourceExe, ManagedExe);
+
+  ForceDirectories(ForeignHome);
+  ForceDirectories(ManagedConfig);
+  ForceDirectories(ManagerDataPath);
+  Ports := AcquireFreeTcpPorts(3);
+  ForeignKey := 'adopt-foreign-key';
+  ManagedKey := 'adopt-managed-key';
+  BaseURL := Format('http://127.0.0.1:%d', [Ports[1]]);
+  // 两个配置目录都声称 GUI 在同一个端口（与生产现场一致：托管配置写的也是 8384），
+  // 区别只在 API key 与身份 —— 只有真正在跑的那个实例的 key 能通过校验。
+  WriteDiscoveryTestConfig(ForeignHome, Format('tcp://127.0.0.1:%d', [Ports[0]]),
+    ForeignKey, Ports[1]);
+  WriteDiscoveryTestConfig(ManagedConfig, Format('tcp://127.0.0.1:%d', [Ports[2]]),
+    ManagedKey, Ports[1]);
+
+  ForeignProc := TSyncthingProcess.Create;
+  Adopter := nil;
+  Api := nil;
+  Manager := nil;
+  UB := nil;
+  InitializedHere := False;
+  OriginalPath := '';
+  OriginalConfigPath := '';
+  OriginalAirGap := False;
+  OriginalDiscovery := '';
+  OriginalRelay := '';
+  try
+    ForeignProc.AutoRestart := False;
+    ForeignProc.SyncthingPath := ForeignExe;
+    ForeignProc.ConfigPath := ForeignHome;
+    ForeignProc.GUIAddress := BaseURL;
+    Assert.IsTrue(ForeignProc.Start,
+      'foreign local instance failed to start: ' + ForeignProc.LastError);
+
+    Api := TSyncthingAPI.Create(BaseURL, ForeignKey);
+    DeviceID := WaitForDiscoveryTestClient(Api, BaseURL, ForeignHome, ForeignKey,
+      GetTickCount64 + 20000);
+    Assert.AreNotEqual('', DeviceID, 'foreign instance should expose its device id');
+
+    // 模拟 DeepSync 自己的配置（另一套 key / 身份）去连接同一 GUI 端口：
+    // 端口已被占、我们的 key 被拒，此时必须识别出在跑的本机实例并接管它的配置。
+    Adopter := TSyncthingProcess.Create;
+    Adopter.AutoRestart := False;
+    Adopter.SyncthingPath := ManagedExe;
+    Adopter.ConfigPath := ManagedConfig;
+    Adopter.GUIAddress := BaseURL;
+    Assert.IsTrue(Adopter.Start,
+      'adopter should adopt the running local instance: ' + Adopter.LastError);
+    Assert.IsFalse(Adopter.OwnsProcess, 'adopted instance must not be claimed as owned');
+    Assert.AreEqual(Ord(spsRunning), Ord(Adopter.State), 'adopted instance should report running');
+    Assert.IsTrue(SameText(ForeignHome, Adopter.ConfigPath),
+      'adopted ConfigPath should be the running instance home, got: ' + Adopter.ConfigPath);
+    // 进程镜像路径以系统报告为准（目录联接/重定向下可能与启动参数写法不同），
+    // 因此按文件名 + 所在目录名校验，而不是逐字符比对完整路径。
+    Assert.IsTrue(TFile.Exists(Adopter.SyncthingPath),
+      'adopted SyncthingPath should point at an existing exe, got: ' + Adopter.SyncthingPath);
+    Assert.IsTrue(SameText('syncthing.exe', ExtractFileName(Adopter.SyncthingPath)) and
+      SameText('foreign-bin', ExtractFileName(ExtractFileDir(Adopter.SyncthingPath))),
+      'adopted SyncthingPath should be the running foreign instance exe, got: ' +
+      Adopter.SyncthingPath);
+
+    // TaskManager 侧：接管后必须把 exe 与 home 持久化，下次启动才沿用同一身份。
+    UB := DeepBase.Manager.DeepBase;
+    Assert.IsNotNull(UB, 'DeepBase manager should be available');
+    if not UB.IsInitialized then
+    begin
+      Assert.IsTrue(UB.InitializeWithDB(TPath.Combine(DataPath, 'config-' + Stamp + '.db')),
+        'DeepBase must initialize for adoption persistence test: ' + UB.LastError);
+      InitializedHere := True;
+    end;
+    OriginalPath := GetConfig('Syncthing.Path', '');
+    OriginalConfigPath := GetConfig('Syncthing.ConfigPath', '');
+    // 同进程内其它用例会改写全局配置（例如网络策略）；未授权时 AirGap 会直接拒绝启动，
+    // 与本用例目标无关，这里显式归一为默认网络策略并在 finally 还原。
+    OriginalAirGap := GetConfigBool('Network.AirGappedMode', False);
+    OriginalDiscovery := GetConfig('Network.DiscoveryServer', '');
+    OriginalRelay := GetConfig('Network.RelayServer', '');
+    SetConfigBool('Network.AirGappedMode', False);
+    SetConfig('Network.DiscoveryServer', '');
+    SetConfig('Network.RelayServer', '');
+    SetConfig('Syncthing.Path', '');
+    SetConfig('Syncthing.ConfigPath', '');
+
+    Manager := TTaskManager.Create(ManagerDataPath);
+    Manager.ConfigureSyncthingPaths(ManagedExe, ManagedConfig, BaseURL);
+    Assert.IsTrue(Manager.EnsureSyncthingProcessReady,
+      'EnsureSyncthingProcessReady should adopt the running local instance: ' +
+      Manager.SyncthingAPI.LastError +
+      ' | path=' + Manager.GetSyncthingPath +
+      ' | detail=' + Manager.GetSyncthingStatusDetail +
+      ' | api.BaseURL=' + Manager.SyncthingAPI.BaseURL +
+      ' | api.ConfigPath=' + Manager.SyncthingAPI.ConfigPath +
+      ' | Logs: ' + GetRecentLogText);
+    Assert.IsTrue(SameText(ForeignHome, Trim(GetConfig('Syncthing.ConfigPath', ''))),
+      'adopted home must be persisted to Syncthing.ConfigPath, got: ' +
+      GetConfig('Syncthing.ConfigPath', ''));
+    Assert.IsTrue(SameText(Adopter.SyncthingPath, Trim(GetConfig('Syncthing.Path', ''))),
+      'adopted exe must be persisted to Syncthing.Path, got: ' +
+      GetConfig('Syncthing.Path', '') + ' expected: ' + Adopter.SyncthingPath);
+  finally
+    FreeAndNil(Manager);
+    FreeAndNil(Adopter);
+    FreeAndNil(Api);
+    ForeignProc.Free;
+    try
+      if UB <> nil then
+      begin
+        // 全局配置被其它用例共享时恢复原值，避免污染同进程内的后续用例。
+        SetConfig('Syncthing.Path', OriginalPath);
+        SetConfig('Syncthing.ConfigPath', OriginalConfigPath);
+        SetConfigBool('Network.AirGappedMode', OriginalAirGap);
+        SetConfig('Network.DiscoveryServer', OriginalDiscovery);
+        SetConfig('Network.RelayServer', OriginalRelay);
+        if InitializedHere then
+          UB.Finalize;
+      end;
+    finally
+      ConfigureQuietLogger;
+      Assert.IsTrue(TDirectory.Exists(ForeignHome),
+        'adoption test home must be retained for review: ' + ForeignHome);
     end;
   end;
 end;

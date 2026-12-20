@@ -36,11 +36,15 @@ type
     FDeviceNameLabel: TLabel;
     FDeviceNameEdit: TEdit;
     FDeviceNameHint: TLabel;
+    FDeviceAddressLabel: TLabel;
+    FDeviceAddressEdit: TEdit;
+    FDeviceAddressHint: TLabel;
     FBackButton: TButton;
     FNextButton: TButton;
     FCancelButton: TButton;
     FResultDeviceID: string;
     FResultDeviceName: string;
+    FResultAddresses: TArray<string>;
     procedure BuildUI;
     procedure ApplyTheme;
     procedure ApplyLocalizedText;
@@ -54,13 +58,21 @@ type
     function BuildDefaultDeviceName(const ADeviceID: string): string;
   public
     constructor Create(AOwner: TComponent); override;
-    class function Execute(AOwner: TComponent; out ADeviceID, ADeviceName: string): Boolean;
+    /// <summary>
+    /// 解析向导里的设备地址输入：空串 = dynamic；否则按逗号/分号/空白分隔，
+    /// 每项必须是 dynamic 或 TSyncthingAPI 允许的私网直连地址（tcp/quic 字面量）。
+    /// 任一项非法即整体失败，不静默丢弃——否则用户以为填了地址，实际仍不可达。
+    /// </summary>
+    class function ParseAddresses(const AInput: string;
+      out AAddresses: TArray<string>): Boolean; static;
+    class function Execute(AOwner: TComponent; out ADeviceID, ADeviceName: string;
+      out AAddresses: TArray<string>): Boolean;
   end;
 
 implementation
 
 uses
-  FMX.Platform, DeepBase.i18n, uI18nText;
+  FMX.Platform, DeepBase.i18n, uI18nText, System.Generics.Collections, uSyncthingAPI;
 
 constructor TAddMachineWizardForm.Create(AOwner: TComponent);
 begin
@@ -68,9 +80,9 @@ begin
   BorderStyle := TFmxFormBorderStyle.Sizeable;
   Position := TFormPosition.ScreenCenter;
   Width := 620;
-  Height := 360;
+  Height := 450;
   Constraints.MinWidth := 520;
-  Constraints.MinHeight := 320;
+  Constraints.MinHeight := 400;
   Caption := Tr('MachineWizard.Title', 'Add Machine');
   BuildUI;
   ApplyTheme;
@@ -78,13 +90,51 @@ begin
   UpdateStepState;
 end;
 
+class function TAddMachineWizardForm.ParseAddresses(const AInput: string;
+  out AAddresses: TArray<string>): Boolean;
+var
+  Parts: TArray<string>;
+  Part: string;
+  Existing: string;
+  IsDuplicate: Boolean;
+begin
+  SetLength(AAddresses, 0);
+  Parts := Trim(AInput).Split([',', ';', ' ', #9, #13, #10],
+    TStringSplitOptions.ExcludeEmpty);
+  if Length(Parts) = 0 then
+  begin
+    AAddresses := ['dynamic'];
+    Exit(True);
+  end;
+
+  Result := True;
+  for Part in Parts do
+  begin
+    if not TSyncthingAPI.IsAllowedDeviceAddress(Part) then
+      Exit(False);
+    IsDuplicate := False;
+    for Existing in AAddresses do
+      if SameText(Existing, Part) then
+      begin
+        IsDuplicate := True;
+        Break;
+      end;
+    if not IsDuplicate then
+    begin
+      SetLength(AAddresses, Length(AAddresses) + 1);
+      AAddresses[High(AAddresses)] := Part;
+    end;
+  end;
+end;
+
 class function TAddMachineWizardForm.Execute(AOwner: TComponent; out ADeviceID,
-  ADeviceName: string): Boolean;
+  ADeviceName: string; out AAddresses: TArray<string>): Boolean;
 var
   Form: TAddMachineWizardForm;
 begin
   ADeviceID := '';
   ADeviceName := '';
+  SetLength(AAddresses, 0);
   Form := TAddMachineWizardForm.Create(AOwner);
   try
     Result := Form.ShowModal = mrOk;
@@ -92,6 +142,7 @@ begin
     begin
       ADeviceID := Form.FResultDeviceID;
       ADeviceName := Form.FResultDeviceName;
+      AAddresses := Form.FResultAddresses;
     end;
   finally
     Form.Free;
@@ -246,9 +297,8 @@ begin
 
   FDeviceNameLabel := TLabel.Create(Self);
   FDeviceNameLabel.Parent := FTabName;
-  FDeviceNameLabel.Position.X := 0;
-  FDeviceNameLabel.Position.Y := 8;
-  FDeviceNameLabel.Width := 280;
+  FDeviceNameLabel.Align := TAlignLayout.Top;
+  FDeviceNameLabel.Margins.Top := 4;
   FDeviceNameLabel.Height := 22;
   FDeviceNameLabel.Stored := False;
   FDeviceNameLabel.StyledSettings := [];
@@ -256,18 +306,42 @@ begin
   FDeviceNameEdit := TEdit.Create(Self);
   FDeviceNameEdit.Parent := FTabName;
   FDeviceNameEdit.Align := TAlignLayout.Top;
-  FDeviceNameEdit.Margins.Top := 34;
-  FDeviceNameEdit.Height := 40;
+  FDeviceNameEdit.Margins.Top := 4;
+  FDeviceNameEdit.Height := 38;
   FDeviceNameEdit.Stored := False;
 
   FDeviceNameHint := TLabel.Create(Self);
   FDeviceNameHint.Parent := FTabName;
   FDeviceNameHint.Align := TAlignLayout.Top;
-  FDeviceNameHint.Margins.Top := 12;
-  FDeviceNameHint.Height := 72;
+  FDeviceNameHint.Margins.Top := 6;
+  FDeviceNameHint.Height := 40;
   FDeviceNameHint.Stored := False;
   FDeviceNameHint.StyledSettings := [];
   FDeviceNameHint.WordWrap := True;
+
+  FDeviceAddressLabel := TLabel.Create(Self);
+  FDeviceAddressLabel.Parent := FTabName;
+  FDeviceAddressLabel.Align := TAlignLayout.Top;
+  FDeviceAddressLabel.Margins.Top := 6;
+  FDeviceAddressLabel.Height := 22;
+  FDeviceAddressLabel.Stored := False;
+  FDeviceAddressLabel.StyledSettings := [];
+
+  FDeviceAddressEdit := TEdit.Create(Self);
+  FDeviceAddressEdit.Parent := FTabName;
+  FDeviceAddressEdit.Align := TAlignLayout.Top;
+  FDeviceAddressEdit.Margins.Top := 4;
+  FDeviceAddressEdit.Height := 38;
+  FDeviceAddressEdit.Stored := False;
+
+  FDeviceAddressHint := TLabel.Create(Self);
+  FDeviceAddressHint.Parent := FTabName;
+  FDeviceAddressHint.Align := TAlignLayout.Top;
+  FDeviceAddressHint.Margins.Top := 6;
+  FDeviceAddressHint.Height := 56;
+  FDeviceAddressHint.Stored := False;
+  FDeviceAddressHint.StyledSettings := [];
+  FDeviceAddressHint.WordWrap := True;
 
   FTabControl.ActiveTab := FTabDeviceID;
 end;
@@ -309,6 +383,15 @@ begin
   FDeviceNameHint.TextSettings.Font.Family := TAppTheme.FontFamily;
   FDeviceNameHint.TextSettings.Font.Size := 11;
   FDeviceNameHint.TextSettings.FontColor := TAppTheme.TextMuted;
+
+  FDeviceAddressLabel.TextSettings.Font.Family := TAppTheme.FontFamily;
+  FDeviceAddressLabel.TextSettings.Font.Size := 13;
+  FDeviceAddressLabel.TextSettings.Font.Style := [TFontStyle.fsBold];
+  FDeviceAddressLabel.TextSettings.FontColor := TAppTheme.TextPrimary;
+
+  FDeviceAddressHint.TextSettings.Font.Family := TAppTheme.FontFamily;
+  FDeviceAddressHint.TextSettings.Font.Size := 11;
+  FDeviceAddressHint.TextSettings.FontColor := TAppTheme.TextMuted;
 end;
 
 procedure TAddMachineWizardForm.ApplyLocalizedText;
@@ -326,6 +409,12 @@ begin
     'Optional. Leave empty to use the default name');
   FDeviceNameHint.Text := Tr('MachineWizard.DeviceNameHint',
     'This name is only for easier recognition in the machine list. On finish, DeepSync will save the machine and test whether the local side can already see its connection state.');
+  FDeviceAddressLabel.Text := Tr('MachineWizard.DeviceAddressLabel',
+    'Device Address (optional)');
+  FDeviceAddressEdit.TextPrompt := Tr('MachineWizard.DeviceAddressPrompt',
+    'e.g. tcp://192.168.1.20:22000');
+  FDeviceAddressHint.Text := Tr('MachineWizard.DeviceAddressHint',
+    'DeepSync runs Syncthing in air-gapped mode: public discovery and relays are off, so the remote device must be reachable on your LAN. Enter one or more private addresses (tcp:// or quic:// with an IP literal), separated by commas. Leave empty to use dynamic.');
   FBackButton.Text := Tr('Common.Back', 'Back');
   FNextButton.Text := Tr('Common.Next', 'Next');
   FCancelButton.Text := Tr('Common.Cancel', 'Cancel');
@@ -373,6 +462,7 @@ procedure TAddMachineWizardForm.HandleNextClick(Sender: TObject);
 var
   DeviceID: string;
   DeviceName: string;
+  Addresses: TArray<string>;
 begin
   DeviceID := Trim(FDeviceIDEdit.Text);
   if FTabControl.ActiveTab = FTabDeviceID then
@@ -405,8 +495,17 @@ begin
   if DeviceName = '' then
     DeviceName := BuildDefaultDeviceName(DeviceID);
 
+  if not ParseAddresses(FDeviceAddressEdit.Text, Addresses) then
+  begin
+    THbDialog.ShowInfo(Tr('MachineWizard.Title', 'Add Machine'),
+      Tr('MachineWizard.InvalidDeviceAddress',
+        'Invalid device address. Use "dynamic" or private LAN endpoints such as tcp://192.168.1.20:22000 (tcp/quic with an IP literal, no paths or credentials).'));
+    Exit;
+  end;
+
   FResultDeviceID := DeviceID;
   FResultDeviceName := DeviceName;
+  FResultAddresses := Addresses;
   ModalResult := mrOk;
 end;
 

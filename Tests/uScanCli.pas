@@ -19,7 +19,7 @@ type
   { 子命令 }
   TScanCommand = (scNone, scScanSnapshot, scFullSnapshot, scStatus);
 
-  { 比对模�� — 透传 sync_tasks.use_hash_comparison }
+  { 比对模式 — 透传 sync_tasks.use_hash_comparison }
   TScanMode = (smMtime, smHash);
 
   { 单条变更记录 — 对应规格 §3.3 JSONL 一行 }
@@ -48,6 +48,7 @@ type
     ExitCodeOnChanges: Boolean;  // --exit-code on-changes
     NoSync: Boolean;            // 默认 True（规格 §4.1 硬约束：扫描不触发复制）
     HelpRequested: Boolean;     // --help/-h/? -> dpr 打 usage 并退出 0 (CLI 惯例)
+    VersionRequested: Boolean;  // --version -> dpr 打构建版本信息并退出 0 (R4)
     function IsValid: Boolean;
     { 是否需要单实例 mutex — 仅"有效写库命令"上锁 (BCW-TD20260727-scope)
       HelpRequested/scNone/IsValid=False 一律不上锁，提前 Halt 不撞僵尸实例 rc=5 }
@@ -205,6 +206,7 @@ begin
   Result.ExitCodeOnChanges := False;
   Result.NoSync := True;  // 规格 §4.1：默认开，扫描只出清单不触发复制
   Result.HelpRequested := False;
+  Result.VersionRequested := False;
 
   Total := High(Args);
   if Total < 0 then Exit;
@@ -255,6 +257,11 @@ begin
       begin
         Result.Command := scNone;  // 留给 dpr 打 usage
         Result.HelpRequested := True;
+      end
+      else if Key = '--version' then
+      begin
+        Result.Command := scNone;  // 留给 dpr 打版本信息
+        Result.VersionRequested := True;
       end;
       Inc(I);
     end;
@@ -287,6 +294,7 @@ begin
     Result.ExitCodeOnChanges := False;
     Result.NoSync := True;
     Result.HelpRequested := False;
+    Result.VersionRequested := False;
     Exit;
   end;
 

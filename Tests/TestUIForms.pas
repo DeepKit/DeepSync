@@ -11,6 +11,7 @@ uses
   DeepBase.FMX.HB.Dialogs,
   uConflictResolveForm, uFilterRulesForm, uAppTheme, uFormStateBinder,
   uNewLocalTaskForm, uNewRemoteTaskForm, uNewCloudTaskForm, uCloudStorageInterface,
+  uAddMachineWizardForm,
   uTaskContracts,
   uFrameDeviceCard, uStatusPanelFrame, uStatusPanelForm, uDeviceManagerForm,
   uFlashWaitForm, uSyncthingModels,
@@ -75,6 +76,12 @@ type
     // （失败路径会弹模态框，控制台 runner 会被阻塞，故不做点击级验证）。
     [Test]
     procedure Test_CloudTaskForm_OnCreateClick_ValidS3Data_SetsModalOk;
+
+    [Test]
+    procedure Test_CloudTaskForm_WebDAVData_LoadsAndSaves;
+
+    [Test]
+    procedure Test_AddMachineWizard_ParseAddresses;
 
 
     [Test]
@@ -643,6 +650,85 @@ begin
   finally
     Form.Free;
   end;
+end;
+
+procedure TTestUIForms.Test_CloudTaskForm_WebDAVData_LoadsAndSaves;
+var
+  Form: TNewCloudTaskForm;
+  Data: TCloudTaskData;
+  CreateButton: TButton;
+  UrlEdit, UserEdit, PassEdit: TEdit;
+  Loaded: TCloudTaskData;
+begin
+  Form := TNewCloudTaskForm.Create(nil);
+  try
+    Data.TaskName := 'NAS';
+    Data.StorageType := cstWebDAV;
+    Data.LocalPath := 'C:\Data';
+    Data.RemotePath := 'share/docs';
+    Data.Direction := ctdTwoWay;
+    Data.ConflictStrategy := ccsNewerWins;
+    Data.Enabled := True;
+    Data.WebDAVUrl := 'http://192.168.1.10:5005/dav';
+    Data.WebDAVUsername := 'deepsync';
+
+    Form.LoadTaskData(Data);
+    UrlEdit := Form.FindComponent('EditWebDAVUrl') as TEdit;
+    UserEdit := Form.FindComponent('EditWebDAVUsername') as TEdit;
+    PassEdit := Form.FindComponent('EditWebDAVPassword') as TEdit;
+    Assert.IsNotNull(UrlEdit);
+    Assert.IsNotNull(UserEdit);
+    Assert.IsNotNull(PassEdit);
+    Assert.AreEqual('http://192.168.1.10:5005/dav', UrlEdit.Text);
+    Assert.AreEqual('deepsync', UserEdit.Text);
+
+    PassEdit.Text := 'secret';
+    CreateButton := FindButtonByName(Form, 'BtnCreate');
+    Assert.IsNotNull(CreateButton);
+    if Assigned(CreateButton.OnClick) then
+      CreateButton.OnClick(CreateButton);
+
+    Assert.AreEqual(Integer(mrOk), Integer(Form.ModalResult),
+      'Valid WebDAV input must close the dialog with mrOk');
+    Loaded := Form.TaskData;
+    Assert.AreEqual(Ord(cstWebDAV), Ord(Loaded.StorageType));
+    Assert.AreEqual('http://192.168.1.10:5005/dav', Loaded.WebDAVUrl);
+    Assert.AreEqual('deepsync', Loaded.WebDAVUsername);
+    Assert.AreEqual('secret', Loaded.WebDAVPassword);
+    Assert.AreEqual('share/docs', Loaded.RemotePath);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TTestUIForms.Test_AddMachineWizard_ParseAddresses;
+var
+  Addresses: TArray<string>;
+begin
+  Assert.IsTrue(TAddMachineWizardForm.ParseAddresses('', Addresses));
+  Assert.AreEqual(1, Integer(Length(Addresses)));
+  Assert.AreEqual('dynamic', Addresses[0]);
+
+  Assert.IsTrue(TAddMachineWizardForm.ParseAddresses('   ', Addresses));
+  Assert.AreEqual(1, Integer(Length(Addresses)));
+  Assert.AreEqual('dynamic', Addresses[0]);
+
+  Assert.IsTrue(TAddMachineWizardForm.ParseAddresses('tcp://192.168.1.20:22000', Addresses));
+  Assert.AreEqual(1, Integer(Length(Addresses)));
+  Assert.AreEqual('tcp://192.168.1.20:22000', Addresses[0]);
+
+  Assert.IsTrue(TAddMachineWizardForm.ParseAddresses(
+    'tcp://192.168.1.20:22000, quic://10.0.0.5:22000;tcp://192.168.1.20:22000', Addresses));
+  Assert.AreEqual(2, Integer(Length(Addresses)));
+  Assert.AreEqual('quic://10.0.0.5:22000', Addresses[1]);
+
+  Assert.IsFalse(TAddMachineWizardForm.ParseAddresses('tcp://8.8.8.8:22000', Addresses),
+    'Public address must be rejected in air-gapped mode');
+  Assert.IsFalse(TAddMachineWizardForm.ParseAddresses('relay://192.168.1.20:22000', Addresses),
+    'Relay anchors must be rejected');
+  Assert.IsFalse(TAddMachineWizardForm.ParseAddresses(
+    'tcp://192.168.1.20:22000,http://192.168.1.20/dav', Addresses),
+    'A single invalid entry must fail the whole input');
 end;
 
 

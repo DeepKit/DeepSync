@@ -87,6 +87,10 @@ type
     S3SecretKey: string;
     S3Endpoint: string;
     S3Region: string;
+    // Authentication (WebDAV)
+    WebDAVUrl: string;              // 服务器基础地址，如 http://192.168.1.10:5005/dav
+    WebDAVUsername: string;
+    WebDAVPassword: string;
     // Authentication (OneDrive)
     OneDriveClientId: string;
     OneDriveRedirectUri: string;
@@ -104,6 +108,7 @@ type
     HasRefreshToken: Boolean;
     HasS3AccessKey: Boolean;
     HasS3SecretKey: Boolean;
+    HasWebDAVPassword: Boolean;
     HasGoogleDriveClientSecret: Boolean;
     HasBaiduPanSecretKey: Boolean;
   end;

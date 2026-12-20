@@ -343,6 +343,9 @@ begin
   AddSecretIfPresent(Result, 's3SecretKey', AData.S3SecretKey);
   Result.AddPair('s3Endpoint', AData.S3Endpoint);
   Result.AddPair('s3Region', AData.S3Region);
+  Result.AddPair('webdavUrl', AData.WebDAVUrl);
+  Result.AddPair('webdavUsername', AData.WebDAVUsername);
+  AddSecretIfPresent(Result, 'webdavPassword', AData.WebDAVPassword);
   Result.AddPair('oneDriveClientId', AData.OneDriveClientId);
   Result.AddPair('oneDriveRedirectUri', AData.OneDriveRedirectUri);
   AddSecretIfPresent(Result, 'googleDriveClientSecret', AData.GoogleDriveClientSecret);
@@ -964,6 +967,8 @@ begin
         CloudData.S3SecretKey := TOmniIPC.GetString(AItem, 's3SecretKey', '');
         CloudData.S3Endpoint := TOmniIPC.GetString(AItem, 's3Endpoint', '');
         CloudData.S3Region := TOmniIPC.GetString(AItem, 's3Region', '');
+        CloudData.WebDAVUrl := TOmniIPC.GetString(AItem, 'webdavUrl', '');
+        CloudData.WebDAVUsername := TOmniIPC.GetString(AItem, 'webdavUsername', '');
         CloudData.OneDriveClientId := TOmniIPC.GetString(AItem, 'oneDriveClientId', '');
         CloudData.OneDriveRedirectUri := TOmniIPC.GetString(AItem, 'oneDriveRedirectUri', '');
         CloudData.GoogleDriveClientSecret := TOmniIPC.GetString(AItem, 'googleDriveClientSecret', '');
@@ -976,6 +981,7 @@ begin
         CloudData.HasRefreshToken := AItem.GetValue<Boolean>('hasRefreshToken', False);
         CloudData.HasS3AccessKey := AItem.GetValue<Boolean>('hasS3AccessKey', False);
         CloudData.HasS3SecretKey := AItem.GetValue<Boolean>('hasS3SecretKey', False);
+        CloudData.HasWebDAVPassword := AItem.GetValue<Boolean>('hasWebDAVPassword', False);
         CloudData.HasGoogleDriveClientSecret :=
           AItem.GetValue<Boolean>('hasGoogleDriveClientSecret', False);
         CloudData.HasBaiduPanSecretKey := AItem.GetValue<Boolean>('hasBaiduPanSecretKey', False);

@@ -14,7 +14,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.IOUtils, System.Generics.Collections,
   System.DateUtils, System.SyncObjs, System.Threading,
-  uCloudStorageInterface, uS3Client, uLogger;
+  uCloudStorageInterface, uLogger;
 
 type
   /// <summary>同步方向</summary>
@@ -132,10 +132,10 @@ type
     class function Default: TS3SyncConfig; static;
   end;
 
-  /// <summary>S3 同步提供者</summary>
+  /// <summary>云同步提供者（S3 兼容存储与 WebDAV 共用）</summary>
   TS3SyncProvider = class
   private
-    FClient: TS3Client;
+    FClient: ICloudStorage;
     FBucket: string;
     FRemotePrefix: string;
     FLocalPath: string;
@@ -180,7 +180,7 @@ type
     procedure ReportProgress(const ACurrentItem: string; AItemIndex, ATotalItems: Integer;
       ABytesTransferred, ATotalBytes: Int64);
   public
-    constructor Create(AClient: TS3Client; const ABucket: string);
+    constructor Create(AClient: ICloudStorage; const ABucket: string);
     destructor Destroy; override;
     
     /// <summary>执行同步</summary>
@@ -230,7 +230,7 @@ end;
 
 { TS3SyncProvider }
 
-constructor TS3SyncProvider.Create(AClient: TS3Client; const ABucket: string);
+constructor TS3SyncProvider.Create(AClient: ICloudStorage; const ABucket: string);
 begin
   inherited Create;
   FClient := AClient;
@@ -766,8 +766,11 @@ end;
 function TS3SyncProvider.UploadFile(const ALocalPath, ARemoteKey: string; AFileSize: Int64): Boolean;
 var
   UploadResult: TCloudUploadResult;
+  Resumable: ICloudStorageResumable;
 begin
-  if FConfig.UseMultipartUpload and (AFileSize >= FConfig.MultipartThreshold) then
+  // 分片上传只对实现了 ICloudStorageResumable 的后端启用；WebDAV 走整文件 PUT。
+  if FConfig.UseMultipartUpload and (AFileSize >= FConfig.MultipartThreshold) and
+     Supports(FClient, ICloudStorageResumable, Resumable) then
     Result := UploadMultipart(ALocalPath, ARemoteKey, AFileSize)
   else
   begin
@@ -778,6 +781,7 @@ end;
 
 function TS3SyncProvider.UploadMultipart(const ALocalPath, ARemoteKey: string; AFileSize: Int64): Boolean;
 var
+  Resumable: ICloudStorageResumable;
   UploadId: string;
   FileStream: TFileStream;
   PartStream: TMemoryStream;
@@ -790,8 +794,10 @@ var
   UploadAborted: Boolean;
 begin
   Result := False;
+  if not Supports(FClient, ICloudStorageResumable, Resumable) then
+    Exit;
   UploadAborted := False;
-  UploadId := FClient.InitiateMultipartUpload(FBucket, ARemoteKey);
+  UploadId := Resumable.InitiateMultipartUpload(FBucket, ARemoteKey);
   if UploadId = '' then
     Exit;
     
@@ -808,7 +814,7 @@ begin
       begin
         if IsCancelled then
         begin
-          FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
+          Resumable.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
           UploadAborted := True;
           Exit;
         end;
@@ -820,21 +826,21 @@ begin
         PartStream.CopyFrom(FileStream, BytesToRead);
         PartStream.Position := 0;
         
-        ETag := FClient.UploadPart(FBucket, ARemoteKey, UploadId, PartNumber, PartStream);
+        ETag := Resumable.UploadPart(FBucket, ARemoteKey, UploadId, PartNumber, PartStream);
         Parts.Add(TPair<Integer, string>.Create(PartNumber, ETag));
         
         Inc(PartNumber);
         Inc(Offset, BytesToRead);
       end;
       
-      UploadResult := FClient.CompleteMultipartUpload(FBucket, ARemoteKey, UploadId, Parts.ToArray);
+      UploadResult := Resumable.CompleteMultipartUpload(FBucket, ARemoteKey, UploadId, Parts.ToArray);
       Result := UploadResult.Success;
     except
       // 异常时清理未完成的分片上传，避免孤兒分片占用存储
       if not UploadAborted then
       begin
         try
-          FClient.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
+          Resumable.AbortMultipartUpload(FBucket, ARemoteKey, UploadId);
         except
           // 忽略 Abort 失败
         end;

@@ -1,0 +1,13 @@
+# DeepSync 扫描策略配置文件 (SSOT 契约)
+# 法源: docs/deepsync-scan-cli-spec.md v1.0
+# 工单: WP-20260913-001 (BCW-TD20260913-001)
+# 
+# 本文件作为扫盘器 (DeepSync.Scan.exe) 与下游检索工具 (ripgrep/Python 等)
+# 的跨工具唯一真相源策略契约。下游按同一份文件推导排除集。
+
+use_default_excludes: true      # false 则仅用本文件列出的规则
+include: []                     # glob 列表；空 = 全收
+exclude: []                     # glob 列表
+skip_binary: true               # 按 NUL 字节探测跳过二进制
+max_file_size_bytes: 0          # 0 = 不限
+follow_links: false             # 本机存在 Junction，默认不跟随

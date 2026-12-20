@@ -60,6 +60,12 @@ type
     [Test]
     procedure Lock_StatusWithTaskId_True;
 
+    // --version (R4) 与出厂规则条数 SSOT
+    [Test]
+    procedure Version_ParsedFromArray_NoLock;
+    [Test]
+    procedure DefaultExcludeCount_MatchesArrayLength;
+
     // 路径与时间工具
     [Test]
     procedure NormalizePath_ForwardSlashOutput;
@@ -274,6 +280,24 @@ begin
   A.HelpRequested := True;
   A.Command := scNone;
   Assert.IsFalse(A.RequiresInstanceLock, '--help must not acquire instance lock');
+end;
+
+procedure TScanCliTest.Version_ParsedFromArray_NoLock;
+var
+  A: TScanCliArgs;
+begin
+  // R4: --version 设 VersionRequested 并把 Command 留 scNone; 不触锁不连库
+  A := ParseScanCliArgsFromArray(['--version']);
+  Assert.IsTrue(A.VersionRequested, '--version must set VersionRequested');
+  Assert.IsFalse(A.HelpRequested, '--version must not set HelpRequested');
+  Assert.IsFalse(A.RequiresInstanceLock, '--version must not acquire instance lock');
+end;
+
+procedure TScanCliTest.DefaultExcludeCount_MatchesArrayLength;
+begin
+  // usage 文案与 status 审计输出都取 DEFAULT_EXCLUDE_COUNT, 必须与数组一致
+  Assert.AreEqual<Integer>(DEFAULT_EXCLUDE_COUNT, Length(GetDefaultExcludePatterns),
+    'DEFAULT_EXCLUDE_COUNT must stay in sync with DEFAULT_EXCLUDES array');
 end;
 
 procedure TScanCliTest.Lock_NoneCommand_False;

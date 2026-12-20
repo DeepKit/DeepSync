@@ -12,8 +12,11 @@ claim: controlled_entry_only
 """
 import os, sys, subprocess
 
+# 控制台可能为 GBK: exe 输出含非常规字符时避免 print 崩溃掩盖 FAIL 结论
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 REPO = r"D:/_Progs/02Business/DeepSync"
-EXE = os.path.join(REPO, "bin/Win64/Debug/DeepSync.Scan.exe")
+EXE = os.path.join(REPO, "scan/bin/DeepSync.Scan.exe")
 
 def run(args, timeout=60):
     p = subprocess.run([EXE] + args, capture_output=True, timeout=timeout,
@@ -30,11 +33,13 @@ def main():
 
     cases = [
         # (描述, 参数, 期望退出码集合)
+        # ecUsage=6 口径见规格 §4.4 与 WP-20260913-001 R9(d): 未知命令/缺必填一律 6
         ("--help 退出0", ["--help"], {0}),
-        ("status 缺 task-id 必非零(规格§4.2)", ["status"], {3, 5}),
-        ("scan-snapshot 缺 --root 必非零(IsValid拦->ecTaskNotFound)", ["scan-snapshot", "--task-id", "t"], {3, 5}),
-        ("scan-snapshot 缺 --task-id 必非零(IsValid拦->ecTaskNotFound)", ["scan-snapshot", "--root", "."], {3, 5}),
-        ("不存在的命令 必非零(scNone->usage->ecTaskNotFound)", ["bogus-cmd"], {3, 5}),
+        ("--version 退出0", ["--version"], {0}),
+        ("status 缺 task-id 必非零(规格§4.2->ecUsage)", ["status"], {6}),
+        ("scan-snapshot 缺 --root 必非零(IsValid拦->ecUsage)", ["scan-snapshot", "--task-id", "t"], {6}),
+        ("scan-snapshot 缺 --task-id 必非零(IsValid拦->ecUsage)", ["scan-snapshot", "--root", "."], {6}),
+        ("不存在的命令 必非零(scNone->usage->ecUsage)", ["bogus-cmd"], {6}),
     ]
     for desc, args, want in cases:
         rc, out, err = run(args)
