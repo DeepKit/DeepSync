@@ -81,3 +81,19 @@ DeepSyncTests.exe -i:CrossProcess -b -cm:quiet -exit:Continue
 - ~~`DeepBase.DB.DoQry.pas` 在 `DeepBase\Core\` 与 `DeepBase\Persistence\` 各一份~~ — **2026-09-24 实测已不成立**：`Core\` 下无此单元，仅 `Persistence\DeepBase.DB.DoQry.pas` 一份（历史上可能重复，现已收敛）
 - ~~`DeepBase.Unlock.pas` 在 `DeepBase\Core\` 与 `DeepBase\Features\` 中有重复~~ — **2026-09-24 实测已不成立**：`Core\` 下无此单元，仅 `Features\DeepBase.Unlock.pas` 一份
 - 改 truth-source（`DeepSyncConfig.db` / `config.xml`）前必先停 DeepSync.exe / Agent；运行中 Syncthing 会覆盖 config.xml，必须走 REST API
+
+## DeepBase v2 更新及安全集成指南（master @ 2758b183 · 2026-12-21）
+
+- **唯一真源**：`D:\_Progs\02Business\DeepBase`（`master @ 2758b183`；6 个历史外置 worktree 已卸载，39 个旧 `IntentClarification*` 僵尸文件已物理清除）。
+- **五大已封版白名单能力包**（均过 `13/13` 包 `0 warning`、Hyper-V 四机池实测及异族 H5 盲审）：
+  1. **会意懂我 ICS 套件 + W3.5 窄契约**（`DeepBaseCore.dpk` / `DeepBaseVCL.dpk`）：`Core/DeepBase.ICS.{Contracts,Baton,Dependency,EventRecord,OutputFrame,Protection,Provenance,Kit}.pas`、`Core/DeepBase.HB.Reconcile.pas` 与 VCL 四件套。
+  2. **W6 共用浏览器与受控 CDP 内核**（`DeepBaseBrowser.dpk`）：`Features/DeepBase.Browser.{ProfileLock,WebView2Loader,CdpTransport,ControlledAction}.pas`、`Features/DeepBase.Desktop.Actor.Bridge.Cdp.pas`、`VCL/DeepBase.VCL.HB.WebViewHost.pas`。
+  3. **W4B 桌面受控执行内核**（`DeepBasePlatform.dpk` / `DeepBaseDesktopActor.dpk`）：`Features/DeepBase.Platform.Win32.{Focus,Ime,Input}.pas`、`Features/DeepBase.ClipboardGuard.pas`、`Features/DeepBase.Desktop.Actor.{Types,InputWin32,Locators,Engine}.pas`。
+  4. **L1-WP6.1 文件系统与 Everything 5-DWORD `LIST2` IPC 原语**（`DeepBaseCore.dpk` / `DeepBasePlatform.dpk`）：`Core/DeepBase.FS.Glob.pas`、`Features/DeepBase.FS.FastScanner.pas`、`Features/DeepBase.Everything.Ipc.pas`。
+  5. **传输 / 持久化 / LLM 客户端**：`Core/DeepBase.Net.Transport.pas`、`Persistence/DeepBase.DB.DoQry.pas`、`Features/DeepBase.LLM.*.pas`。
+- **四条集成硬护栏**：
+  1. 只按 `DeepBase/Scripts/v2/package-dag.json` 的 `public_globs` 白名单引用；禁止拖入 `DeepBase` 仓内未瘦身的 `>2000` 行旧历史单元，禁止在本应用会话反向修改 `DeepBase`。
+  2. `Core/` 纯核零 `Vcl.*` / `FMX.*` / `FireDAC.*` 依赖；禁止私拷 `Winapi.WebView2.pas` 等共享单元。
+  3. Apache-2.0 开源边界（如 `cli/`、`protocol/`）继续走 `vendor/` SHA-256 镜像校验，禁混引商业 `DeepBase`。
+  4. 升级或接入后必跑去 `.dcu` 洁净重编 + `D:\_Progs\02Business\docs\bin\hvrun.cmd` 四机池实测。
+- **新项目与日常卫生规范**：`D:\_Progs\05docs\19-创建新项目注意事项与日常卫生要求.md`。
