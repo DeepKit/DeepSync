@@ -1,4 +1,4 @@
-program DeepSyncScanMergeTests;
+﻿program DeepSyncScanMergeTests;
 
 {$APPTYPE CONSOLE}
 
@@ -10,6 +10,8 @@ uses
   DUnitX.Loggers.Xml.NUnit,
   DUnitX.TestFramework,
   uSyncDatabase in '..\src\core\uSyncDatabase.pas',
+  uSyncBaselineReconciler in '..\src\core\uSyncBaselineReconciler.pas',
+  uSyncHighPerfEngine in '..\src\core\uSyncHighPerfEngine.pas',
   uSyncEngine in '..\src\core\uSyncEngine.pas',
   uFileScanner in '..\src\core\uFileScanner.pas',
   TestScanOnlyMerge in 'TestScanOnlyMerge.pas';

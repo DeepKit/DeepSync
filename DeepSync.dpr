@@ -58,7 +58,9 @@ uses
   uDeepSyncUnlock in 'src\core\uDeepSyncUnlock.pas',
   uSentryClient in 'src\core\uSentryClient.pas',
   uExceptionHandler in 'src\core\uExceptionHandler.pas',
-  uLanguageImporter in 'src\core\uLanguageImporter.pas';
+  uLanguageImporter in 'src\core\uLanguageImporter.pas',
+  uSyncBaselineReconciler in 'src\core\uSyncBaselineReconciler.pas',
+  uSyncHighPerfEngine in 'src\core\uSyncHighPerfEngine.pas';
 
 {$R *.res}
 

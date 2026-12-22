@@ -357,6 +357,8 @@
         <DCCReference Include="src\core\uSentryClient.pas"/>
         <DCCReference Include="src\core\uExceptionHandler.pas"/>
         <DCCReference Include="src\core\uLanguageImporter.pas"/>
+        <DCCReference Include="src\core\uSyncBaselineReconciler.pas"/>
+        <DCCReference Include="src\core\uSyncHighPerfEngine.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

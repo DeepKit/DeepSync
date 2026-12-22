@@ -11,7 +11,8 @@ uses
   System.Threading,
   Winapi.Windows, DeepBase.Config, DeepBase.i18n, uFileSystemWatcher, uSyncDatabase, uDelayedDelete,
   uPathSecurity, uLogger, uFileScanner, uNetworkRecovery, uFailedFileRetry,
-  uFileHasher, uFileCopyUtils, uStoragePaths, uScanPolicy, uI18nText;
+  uFileHasher, uFileCopyUtils, uStoragePaths, uScanPolicy, uI18nText,
+  uSyncBaselineReconciler;
 
 const
   // Sync constants
@@ -907,390 +908,74 @@ end;
 
 procedure TSyncTask.ScanOnly(AFullSnapshot: Boolean; ABaselineMissing: PBoolean;
   const ACallback: TScanCallback);
-{ 只扫描不传输。回调签名: (action, absPath, size, mtime, hash, fromPath)
-  action ∈ added/modified/deleted; hash 空=mtime 模式; fromPath 空除非 renamed(本版未做 rename 配对)
-  规格法源: docs/deepsync-scan-cli-spec.md §3.3/§4.1。绝不触发复制路径。
-
-  缺陷F 流式归并比对 (2026-07-25 落地): 基线不再全量 load 成 TDictionary (O(n) 内存,
-  百万级文件夹会崩), 改双游标归并:
-    - 磁盘侧: TFileScanner.EnumerateFiles 现已产全局字典序 (uFileScanner 改动1),
-      回调逐文件 (O(1) 持单文件)。
-    - 基线侧: GetFileStatePathsPaged keyset 分页拉 file_path (原大小写, ORDER BY
-      file_path = SQLite BINARY/字节序), 每页有界 (PAGE_LIMIT=1000)。
-  两侧同序 (二进制序, 与 SQLite BINARY 对齐; 磁盘绝对路径与相对路径共享同前缀,
-  字典序一致), 归并:
-    base < disk → deleted (基线有、磁盘无) → 推进 base
-    base = disk → modified/unchanged (点查 GetFileState 比大小/mtime) → 推进两侧
-    base > disk → added (磁盘有、基线无) → 推进 disk
-  内存: O(PAGE_LIMIT) 基线 + O(FLUSH_BATCH) 写回缓冲, 与文件夹大小无关 (老板功能目标)。 }
-const
-  PAGE_LIMIT = 1000;
-  FLUSH_BATCH = 5000;   // NewStates 写回缓冲上限 (流式落盘, 避免 O(n) 崩)
 var
-  NewStates: TList<TFileState>;
-  DelList: TList<string>;           // 增量模式: deleted 文件的原 file_path (保原大小写), 写回后从 file_states 清除
-  Scanner: TFileScanner;
-  AbsPath, RelPath, DiskKey: string;
-  LocalBase: string;                // FSourcePath 规范为 OS 原生(反斜杠)绝对路径, 与 scanner AbsPath 分隔符一致
-  LocalDelPath: string;
-  BasePaths: TArray<string>;        // 当前基线页 (原大小写 file_path, BINARY 升序)
-  BaseIdx: Integer;                 // 当前页内游标
-  BaseExhausted: Boolean;           // 基线全量已读完 (无更多页)
-  BaseLastPath: string;             // keyset 分页游标 (上一页末 file_path)
-  Cached: TFileStateCache;
-  HasCached: Boolean;
-  State: TFileState;
-  DoCont: Boolean;
-  CacheHits, CacheMisses, ModifiedCnt, AddedCnt, DeletedCnt: Integer;
-
+  CombinedIgnores: TList<string>;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
 begin
-  DeletedCnt := 0;
   if Assigned(ABaselineMissing) then
     ABaselineMissing^ := False;
 
   if not Assigned(FDatabase) or (FTaskID <= 0) or (FSourcePath = '') then
     Exit;
 
-  // 缺陷C母体: FSourcePath 可能含正斜杠, scanner AbsPath 是 OS 原生反斜杠;
-  // ExtractRelativePath 对 base/path 分隔符不一致会输出残废相对路径。先手工
-  // 正斜杠转反斜杠再 ExpandFileName 走 OS GetFullPathNameW 绝对化, 保证
-  // LocalBase = D:\...\docs OS 原生。回调出口仍由 dpr NormalizePathToForwardSlash 统一。
-  try
-    LocalBase := ExpandFileName(StringReplace(FSourcePath, '/', '\', [rfReplaceAll]));
-  except
-    LocalBase := StringReplace(FSourcePath, '/', '\', [rfReplaceAll]);
-  end;
-  DelList := TList<string>.Create;
+  if Length(FIgnoreMasks) = 0 then
+    ParseIgnoreRules;
 
-  NewStates := TList<TFileState>.Create;
-  Scanner := nil;
-  BasePaths := nil;
-  BaseIdx := 0;
-  BaseExhausted := False;
-  BaseLastPath := '';
-  CacheHits := 0; CacheMisses := 0; ModifiedCnt := 0; AddedCnt := 0;
+  CombinedIgnores := TList<string>.Create;
   try
+    for var P in FIgnoreMasks do
+      if CombinedIgnores.IndexOf(P) < 0 then
+        CombinedIgnores.Add(P);
+    for var P in BuildAutomaticIgnorePatterns do
+      if CombinedIgnores.IndexOf(P) < 0 then
+        CombinedIgnores.Add(P);
+
+    Req := Default(TBaselineReconcileRequest);
+    Req.Database := FDatabase;
+    Req.TaskID := FTaskID;
+    Req.SourcePath := FSourcePath;
+    Req.FullSnapshot := AFullSnapshot;
+    Req.IgnorePatterns := CombinedIgnores.ToArray;
+    Req.IncludePatterns := FIncludeMasks;
+    Req.UseHashComparison := FUseHashComparison;
+    Req.HashOption := FHashOption;
+    Req.ShouldExclude :=
+      function(const AAbsPath: string): Boolean
+      begin
+        Result := ShouldIgnore(AAbsPath) or
+          ((Length(FIncludeMasks) > 0) and
+           not TFileScanner.PathMatchesIncludePatterns(AAbsPath, FIncludeMasks));
+      end;
+    Req.IsCancelled :=
+      function: Boolean
+      begin
+        Result := Self.IsCancelled;
+      end;
+    Req.Callback := ACallback;
+
     try
-      // 增量模式: 预取基线第一页。空页 = 基线缺失 → 提示先 full-snapshot (规格§6)。
-      if (not AFullSnapshot) then
-      begin
-        // 预取基线第一页 (内联, 不用嵌套过程 — 闭包不可捕获)
-        BasePaths := FDatabase.GetFileStatePathsPaged(FTaskID, PAGE_LIMIT, BaseLastPath);
-        if Length(BasePaths) = 0 then
-        begin
-          BaseExhausted := True;
-          BaseIdx := 0;
-        end
-        else
-        begin
-          BaseIdx := 0;
-          BaseLastPath := BasePaths[High(BasePaths)];
-        end;
-        if BaseExhausted then
-        begin
-          if Assigned(ABaselineMissing) then
-            ABaselineMissing^ := True;
-          Exit;
-        end;
-      end;
+      Res := TSyncBaselineReconciler.Execute(Req);
+      if Assigned(ABaselineMissing) then
+        ABaselineMissing^ := Res.BaselineMissing;
 
-      if Length(FIgnoreMasks) = 0 then
-        ParseIgnoreRules;
-      // 缺陷C母体: Scanner 必须用 LocalBase(OS 原生反斜杠绝对), 不可用 FSourcePath(正斜杠)。
-      Scanner := TFileScanner.Create(LocalBase, 1000);
-      try
-        var CombinedIgnores := TList<string>.Create;
-        try
-          for var P in FIgnoreMasks do
-            if CombinedIgnores.IndexOf(P) < 0 then CombinedIgnores.Add(P);
-          for var P in BuildAutomaticIgnorePatterns do
-            if CombinedIgnores.IndexOf(P) < 0 then CombinedIgnores.Add(P);
-          Scanner.IgnorePatterns := CombinedIgnores.ToArray;
-        finally
-          CombinedIgnores.Free;
-        end;
-        Scanner.IncludePatterns := FIncludeMasks;
-      except
-        // 规则配置失败不阻断扫描
-      end;
-
-      DoCont := True;
-      Scanner.EnumerateFiles(
-        procedure(const FilePath: string; var Continue: Boolean)
-        var
-          Ig: Boolean;
-          CurSize: Int64;
-          CurTime: TDateTime;
-          HashVal: string;
-          Cmp: Integer;
-        begin
-          if not DoCont then
-          begin
-            Continue := False;
-            Exit;
-          end;
-          AbsPath := FilePath;
-          // 忽略规则与包含规则
-          try
-            Ig := ShouldIgnore(AbsPath) or
-                  ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks));
-          except
-            Ig := False;
-          end;
-          if Ig then Exit;
-
-          // 绝对→相对 base 的 key。缺陷C母体(深): ExtractRelativePath 要求 base
-          // 带 IncludeTrailingPathDelimiter 尾, 否则尾段视为"文件名"逐级错位。
-          RelPath := ExtractRelativePath(IncludeTrailingPathDelimiter(LocalBase), AbsPath);
-          // 流式归并键 = 原大小写 RelPath (二进制序), 对齐 SQLite BINARY ORDER BY file_path。
-          // 不再 LowerCase (dict 版用小写做不敏感去重, 流式版走精确大小写点查 + BINARY 序归并)。
-          DiskKey := RelPath;
-
-          // 读取当前文件 size/mtime (walk 中途不可读 → 跳过该文件, 规格§6 不整盘失败)
-          try
-            if not TFile.Exists(AbsPath) then Exit;  // 竞态: 枚举后已删
-            CurSize := TFile.GetSize(AbsPath);
-            CurTime := TFile.GetLastWriteTime(AbsPath);
-          except
-            Exit;
-          end;
-
-          HashVal := '';
-          if FUseHashComparison then
-          begin
-            try
-              HashVal := TFileHasher.ComputeSHA256(AbsPath, FHashOption);
-            except
-              HashVal := '';
-            end;
-          end;
-
-          // === 归并: 推进基线游标, 发出所有 < DiskKey 的 deleted ===
-          // 基线侧 file_path 升序; base < disk 即基线有而磁盘无 → deleted。
-          if not AFullSnapshot then
-          begin
-            while (not BaseExhausted) and (BaseIdx < Length(BasePaths)) do
-            begin
-              Cmp := CompareStr(BasePaths[BaseIdx], DiskKey);
-              if Cmp < 0 then
-              begin
-                // base < disk → 检查是否被规则排除
-                AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-                if ShouldIgnore(AbsPath) or
-                   ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
-                begin
-                  // 属被过滤文件，不报 deleted，但从基线清理
-                  DelList.Add(BasePaths[BaseIdx]);
-                  Inc(BaseIdx);
-                end
-                else
-                begin
-                  if Assigned(ACallback) then
-                    ACallback('deleted', AbsPath, 0, 0, '', '');
-                  Inc(DeletedCnt);
-                  DelList.Add(BasePaths[BaseIdx]);
-                  Inc(BaseIdx);
-                end;
-              end
-              else
-              begin
-                // base >= disk → 停止推进 (相等或已超过, 留给下方 == / added 判定)
-                Break;
-              end;
-            end;
-            // 当前页已耗尽但基线未必全完: 拉下一页继续推进 (循环直到遇到 base>=disk 或基线耗尽)
-            while (not BaseExhausted) and (BaseIdx >= Length(BasePaths)) do
-            begin
-              BasePaths := FDatabase.GetFileStatePathsPaged(FTaskID, PAGE_LIMIT, BaseLastPath);
-              if Length(BasePaths) = 0 then
-              begin
-                BaseExhausted := True;
-                BaseIdx := 0;
-              end
-              else
-              begin
-                BaseIdx := 0;
-                BaseLastPath := BasePaths[High(BasePaths)];
-                // 立即评估新页首条 vs DiskKey: 仍 < 则继续 deleted, 否则停
-                while (BaseIdx < Length(BasePaths)) do
-                begin
-                  Cmp := CompareStr(BasePaths[BaseIdx], DiskKey);
-                  if Cmp < 0 then
-                  begin
-                    AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-                    if ShouldIgnore(AbsPath) or
-                       ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
-                    begin
-                      DelList.Add(BasePaths[BaseIdx]);
-                      Inc(BaseIdx);
-                    end
-                    else
-                    begin
-                      if Assigned(ACallback) then
-                        ACallback('deleted', AbsPath, 0, 0, '', '');
-                      Inc(DeletedCnt);
-                      DelList.Add(BasePaths[BaseIdx]);
-                      Inc(BaseIdx);
-                    end;
-                  end
-                  else
-                    Break;
-                end;
-              end;
-            end;
-          end;
-
-          // === 当前 DiskKey 的归类 ===
-          if (not AFullSnapshot) and (not BaseExhausted) and (BaseIdx < Length(BasePaths))
-             and (CompareStr(BasePaths[BaseIdx], DiskKey) = 0) then
-          begin
-            // base == disk → 命中基线, 点查比对 size/mtime
-            Inc(CacheHits);
-            HasCached := FDatabase.GetFileState(FTaskID, DiskKey, Cached);
-            if HasCached then
-            begin
-              // mtime 比对按基线存储精度(秒)进行 (BCW-TD20260724-001):
-              // file_states.modified_time 截断到秒存入, 读回秒级; CurTime 带 NTFS
-              // 亚秒(100ns)精度。用 DateTimeToUnix 把两侧规约到 Unix 秒后比较,
-              // 消除亚秒假阳性; size 仍严格不等判定 (size 变 → 必 modified)。
-              if (Cached.FileSize <> CurSize) or
-                 (DateTimeToUnix(Cached.ModifiedTime) <> DateTimeToUnix(CurTime)) then
-              begin
-                Inc(ModifiedCnt);
-                if Assigned(ACallback) then
-                  ACallback('modified', AbsPath, CurSize, CurTime, HashVal, '');
-              end;
-              // else 无变化, 不输出
-            end
-            else
-            begin
-              // 基线页有 key 但点查 miss (大小写被跨会话改过) → 视 added, 不报 modified
-              Inc(CacheMisses);
-              Inc(AddedCnt);
-              if Assigned(ACallback) then
-                ACallback('added', AbsPath, CurSize, CurTime, HashVal, '');
-            end;
-            Inc(BaseIdx);  // 消费此基线条目
-          end
-          else
-          begin
-            // 基线耗尽 / base > disk / 全量模式 → added
-            Inc(CacheMisses);
-            Inc(AddedCnt);
-            if Assigned(ACallback) then
-              ACallback('added', AbsPath, CurSize, CurTime, HashVal, '');
-          end;
-
-          // 收集新快照状态供写回
-          State := Default(TFileState);
-          State.TaskID := FTaskID;
-          State.FilePath := RelPath;
-          State.FileHash := HashVal;
-          State.FileSize := CurSize;
-          State.ModifiedTime := CurTime;
-          State.LastSyncTime := Now;
-          State.SyncStatus := 'synced';
-          State.ExistsInSource := True;
-          State.ExistsInTarget := True;
-          NewStates.Add(State);
-          // 流式写回: NewStates 达 FLUSH_BATCH 即落盘清空, 否则百万级文件夹
-          // NewStates 单列表无限长 → O(n) 内存崩溃 (缺陷F 流式目标)。BatchUpdateFileStates
-          // 走 INSERT OR REPLACE 幂等 upsert, 分批不丢不错。
-          if NewStates.Count >= FLUSH_BATCH then
-          begin
-            BatchSaveFileStates(NewStates);
-            NewStates.Clear;
-          end;
-        end);
-
-      // 磁盘遍历结束: 基线剩余条目 (当前页余 + 后续所有页) 全是 deleted (仅增量模式)
-      if (not AFullSnapshot) and (not BaseExhausted) then
-      begin
-        while not BaseExhausted do
-        begin
-          if BaseIdx >= Length(BasePaths) then
-          begin
-            // 内联拉下一页
-            BasePaths := FDatabase.GetFileStatePathsPaged(FTaskID, PAGE_LIMIT, BaseLastPath);
-            if Length(BasePaths) = 0 then
-            begin
-              BaseExhausted := True;
-              BaseIdx := 0;
-            end
-            else
-            begin
-              BaseIdx := 0;
-              BaseLastPath := BasePaths[High(BasePaths)];
-            end;
-            if BaseExhausted then Break;
-            Continue;
-          end;
-          // 内联 EmitDeleted
-          AbsPath := TPath.Combine(LocalBase, BasePaths[BaseIdx]);
-          if ShouldIgnore(AbsPath) or
-             ((Length(FIncludeMasks) > 0) and not TFileScanner.PathMatchesIncludePatterns(AbsPath, FIncludeMasks)) then
-          begin
-            DelList.Add(BasePaths[BaseIdx]);
-            Inc(BaseIdx);
-          end
-          else
-          begin
-            if Assigned(ACallback) then
-              ACallback('deleted', AbsPath, 0, 0, '', '');
-            Inc(DeletedCnt);
-            DelList.Add(BasePaths[BaseIdx]);
-            Inc(BaseIdx);
-          end;
-        end;
-      end;
-
-      // 写回新快照基线 (复用 BatchSaveFileStates; 全量模式先清旧)
-      if AFullSnapshot and Assigned(FDatabase) then
-      begin
-        try
-          FDatabase.DeleteFileStates(FTaskID);
-        except
-        end;
-      end;
-      BatchSaveFileStates(NewStates);
-
-      // 增量模式: 物理已删文件须从 file_states 清除, 否则旧行永久残留致"幽灵 deleted"
-      // 每次扫描恒报 deleted 永不收敛 (语义违反规格§6 基线稳定)。便于幂等: 仅当 DelList
-      // 非空时逐条删, 失败仅留痕 (UI/会话级异常不影响本次扫描结果正确性)。
-      if (not AFullSnapshot) and Assigned(FDatabase) and (DelList.Count > 0) then
-      begin
-        try
-          for LocalDelPath in DelList do
-          try
-            FDatabase.DeleteFileState(FTaskID, LocalDelPath);
-          except
-            on E: Exception do
-              Logger.LogWarning('SyncTask',
-                'DeleteFileState failed (path=' + LocalDelPath + '): ' + E.Message);
-          end;
-        except
-          on E: Exception do
-            Logger.LogWarning('SyncTask', 'DeleteFileState loop failed: ' + E.Message);
-        end;
-      end;
-
-      // 命中率汇总: 诊断增量扫描基线对齐 (BCW-TD20260724-001)
       if not AFullSnapshot then
         Logger.LogInfo('SyncTask', Format(
-          'ScanOnly incremental (streaming merge): scanned=%d cacheHit=%d cacheMiss=%d modified=%d added=%d deleted=%d',
-          [NewStates.Count, CacheHits, CacheMisses, ModifiedCnt, AddedCnt, DeletedCnt]))
+          'ScanOnly incremental (staging reconcile): status=%d scanned=%d added=%d modified=%d deleted=%d batches=%d',
+          [Ord(Res.Status), Res.ScannedCount, Res.AddedCount, Res.ModifiedCount, Res.DeletedCount, Res.StagingFlushedBatches]))
       else
         Logger.LogInfo('SyncTask', Format(
-          'ScanOnly full-snapshot: scanned=%d added=%d',
-          [NewStates.Count, AddedCnt]));
+          'ScanOnly full-snapshot (staging swap): status=%d scanned=%d added=%d batches=%d',
+          [Ord(Res.Status), Res.ScannedCount, Res.AddedCount, Res.StagingFlushedBatches]));
     except
       on E: Exception do
-        Logger.LogError('SyncTask', 'ScanOnly failed: ' + E.Message);
+      begin
+        Logger.LogError('SyncTask', 'ScanOnly failed (fail-closed): ' + E.Message);
+        raise;
+      end;
     end;
   finally
-    NewStates.Free;
-    Scanner.Free;
-    DelList.Free;
+    CombinedIgnores.Free;
   end;
 end;
 
