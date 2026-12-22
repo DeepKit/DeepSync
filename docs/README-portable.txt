@@ -8,11 +8,13 @@
 
   目录结构：
 
-    DeepSync.exe            主程序（图形界面）
+    DeepSync.exe            主程序（图形界面，默认免 UAC 解压即用）
     DeepSync.Agent.exe      后台代理，供局域网设备发现与服务模式使用
+    DeepIndexSvc.exe        可选的高性能 NTFS USN 索引服务（仅按需 UAC 安装）
     sk4d.dll                渲染/界面依赖库，必须与主程序同目录
     syncthing\              内置同步引擎，首次运行会自动生成配置
     syncthing\syncthing.exe
+    scripts\                可选服务启停/卸载脚本（enable/disable-highperf-uac.cmd）
     langs\                  语言包（20 个语种），缺了会显示原始键名
     langs\*.ini
     本说明：README-portable.txt
@@ -44,11 +46,26 @@
   - 纯本机同步不需要任何网络权限。
 
 
-四、以 Windows 服务方式常驻（可选）
+四、高性能极速模式（可选 UAC）与 Windows 服务常驻
 
-  适用场景：服务器或长期开机、无人值守的机器，希望开机即同步、注销后继续跑。
+  默认冷启动为**零 UAC 标准便携态（Tier-0）**：解压即用，不弹管理员权限提示，
+  所有大目录快照均通过原子 staging 事务安全对账。
 
-  图形界面版不需要服务也能正常使用，服务模式是可选项。
+  如果你需要亚秒级 NTFS USN 增量同步与大目录极速扫描（Tier-1）：
+
+    双击运行 scripts\enable-highperf-uac.cmd
+
+  该脚本会弹一次 UAC 管理员确认框，将随包的 DeepIndexSvc.exe 安装到受保护目录
+  %ProgramFiles%\DeepBase\IndexSvc\ 并启动系统服务 DeepBaseFsIndexSvc（同时按需安装
+  DeepSyncAgent 服务）。如果你在 UAC 提示框点"否"，DeepSync 会平滑保持 Tier-0 标准模式，
+  不会报错或死循环弹窗。
+
+  随时一键停用并退回零残留绿色便携态：
+
+    scripts\disable-highperf-uac.cmd                （停用并卸载服务，保留索引快照）
+    scripts\disable-highperf-uac.cmd --purge-data   （彻底卸载并清除 %ProgramData%\DeepBase\IndexSvc\）
+
+  仅注册/卸载后台同步代理服务（不含 NTFS 索引服务）：
 
   方式一（推荐，向导式）：用 DeepSync-2.0.0.0-win64-setup.exe 安装，
                           在安装向导里勾选"安装 Windows 后台服务"。
@@ -72,8 +89,14 @@
 
   便携版没有安装程序，删除文件夹即可。但请注意：
 
-  1. 若注册过服务，先停服务再删目录，否则文件被占用删不掉：
+  1. 若启用过高性能模式或注册过服务，先运行：
 
+        scripts\disable-highperf-uac.cmd --purge-data
+
+     或手工停止删除：
+
+        sc stop DeepBaseFsIndexSvc
+        sc delete DeepBaseFsIndexSvc
         sc stop DeepSyncAgent
         sc delete DeepSyncAgent
 

@@ -29,6 +29,7 @@ param(
     [string]$Version = '2.0.0.0',
     [string]$OutDir  = 'dist',
     [string]$Staging = 'deepsync-stage',
+    [string]$DeepBaseRoot = '',
     [switch]$SkipFreshness
 )
 
@@ -41,6 +42,11 @@ Set-StrictMode -Version Latest
 # Resolve everything from it here instead.
 $ScriptDir = $PSScriptRoot
 $RepoRoot  = (Resolve-Path (Join-Path $ScriptDir '..')).Path
+if (-not $DeepBaseRoot) {
+    if ($env:DEEPBASE_ROOT) { $DeepBaseRoot = $env:DEEPBASE_ROOT }
+    else { $DeepBaseRoot = Join-Path $RepoRoot '..\DeepBase' }
+}
+$DeepBaseRoot = [System.IO.Path]::GetFullPath($DeepBaseRoot)
 
 $StagingPath = if ([System.IO.Path]::IsPathRooted($Staging)) { $Staging } else { Join-Path $env:TEMP $Staging }
 $OutPath     = if ([System.IO.Path]::IsPathRooted($OutDir))  { $OutDir }  else { Join-Path $RepoRoot $OutDir }
@@ -111,6 +117,8 @@ $whitelist = [ordered]@{
     'docs\README-portable.txt'                   = 'README-portable.txt'
     'scripts\install-agent-service.ps1'          = 'scripts\install-agent-service.ps1'
     'scripts\uninstall-agent-service.ps1'        = 'scripts\uninstall-agent-service.ps1'
+    'scripts\enable-highperf-uac.cmd'            = 'scripts\enable-highperf-uac.cmd'
+    'scripts\disable-highperf-uac.cmd'           = 'scripts\disable-highperf-uac.cmd'
 }
 
 Info 'Collecting whitelisted artifacts...'
@@ -127,6 +135,16 @@ foreach ($rel in $whitelist.Keys) {
     }
     Copy-Item -LiteralPath $src -Destination $dst -Force
     Ok ('{0,-48} -> {1}' -f $rel, $whitelist[$rel])
+}
+
+# External Gate-H5 prebuilt NTFS USN index service (DeepBase BuildOutput).
+$IndexSvcSrc = Join-Path $DeepBaseRoot 'BuildOutput\index-service\DeepIndexSvc.exe'
+if (-not (Test-Path -LiteralPath $IndexSvcSrc -PathType Leaf)) {
+    Fail "Missing Gate-H5 artifact: $IndexSvcSrc (build DeepBase Tools\IndexService\DeepIndexSvc.dpr or pass -DeepBaseRoot)"
+} else {
+    $IndexSvcDst = Join-Path $StagingPath 'DeepIndexSvc.exe'
+    Copy-Item -LiteralPath $IndexSvcSrc -Destination $IndexSvcDst -Force
+    Ok ('{0,-48} -> {1}' -f 'DeepBase\BuildOutput\index-service\DeepIndexSvc.exe', 'DeepIndexSvc.exe')
 }
 
 # langs\*.ini: imported fingerprint-gated on every startup (DeepSync.dpr
@@ -212,7 +230,7 @@ function Test-PeHasDebugSection([string]$Path) {
 }
 
 Info 'Verifying build configuration (Release, not Debug)...'
-foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe') {
+foreach ($exe in 'DeepSync.exe', 'DeepSync.Agent.exe', 'DeepIndexSvc.exe') {
     $path = Join-Path $StagingPath $exe
     if (-not (Test-Path -LiteralPath $path)) { continue }
     if (Test-PeHasDebugSection $path) {
@@ -244,11 +262,12 @@ if (-not $SkipFreshness) {
                 Ok ('{0,-28} built {1:yyyy-MM-dd HH:mm:ss}' -f $exe, $mtime)
             }
         }
-        # Vendored third-party binaries are pinned on purpose and predate HEAD.
-        foreach ($pin in 'sk4d.dll', 'syncthing\syncthing.exe') {
+        # Vendored/external pinned binaries (DeepBase Gate-H5 service + third-party).
+        foreach ($pin in 'DeepIndexSvc.exe', 'sk4d.dll', 'syncthing\syncthing.exe') {
             $path = Join-Path $StagingPath $pin
             if (Test-Path -LiteralPath $path) {
-                Ok ('{0,-28} pinned third-party binary (freshness not asserted)' -f $pin)
+                $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+                Ok ('{0,-28} pinned binary (sha256={1}...)' -f $pin, $sha.Substring(0, 16))
             }
         }
     }

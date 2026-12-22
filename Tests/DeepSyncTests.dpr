@@ -45,7 +45,8 @@ uses
   TestTaskContracts in 'TestTaskContracts.pas',
   TestSyncSchemaUpgrade in 'TestSyncSchemaUpgrade.pas',
   TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas',
-  TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas';
+  TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas',
+  TestHighPerfIndexE2E in 'TestHighPerfIndexE2E.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

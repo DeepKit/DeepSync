@@ -22,9 +22,9 @@ interface
 
 uses
   DUnitX.TestFramework, System.SysUtils, System.Classes, System.IOUtils,
-  System.DateUtils, System.Types, Winapi.Windows,
-  DeepBase.FS.Glob, uFileScanner, uSyncDatabase, uSyncBaselineReconciler,
-  uSyncHighPerfEngine, uSyncEngine;
+  System.DateUtils, System.Types, System.Generics.Collections, Winapi.Windows,
+  DeepBase.FS.Glob, DeepBase.FS.IndexContract, uFileScanner, uSyncDatabase,
+  uSyncBaselineReconciler, uSyncHighPerfEngine, uSyncEngine;
 
 type
   [TestFixture]
@@ -76,6 +76,30 @@ type
     /// Tier-0 默认零 UAC 与 Tier-1 显式 UAC 拒绝/成功脚本路径验证
     [Test]
     procedure Test_HighPerfUacShell_And_Tier0Fallback;
+
+    /// DS-WP1B: Tier-1 ScanTree staging、UTF16B64 解码与 SafeForReconcile=False 删除守卫
+    [Test]
+    procedure Test_Tier1_ScanTree_Staging_And_SafeForReconcile_Guard;
+
+    /// DS-WP1B: Tier-1 Changes + ReconcileScopes 子树精确增删改与零变更快路径
+    [Test]
+    procedure Test_Tier1_Changes_ReconcileScopes_Subtree_AddModifyDelete;
+
+    /// DS-WP1B: ResyncRequired 与 RootIdentityChanged 自动回退全量 ScanTree
+    [Test]
+    procedure Test_Tier1_Changes_ResyncRequired_And_RootIdentityChanged_Fallback;
+
+    /// DS-WP1B: 安全与过渡态错误严格 Fail-Closed，严禁静默降级 Tier-0
+    [Test]
+    procedure Test_Tier1_FailClosed_Security_And_Transition_Errors;
+
+    /// DS-WP1B: 仅 erServiceNotInstalled / erServiceStopped 允许回退 Tier-0
+    [Test]
+    procedure Test_Tier1_OnlyNotInstalledOrStopped_FallbackToTier0;
+
+    /// DS-WP1B: 忽略规则摘要变更强制触发全量 ScanTree 重建基线
+    [Test]
+    procedure Test_Tier1_RuleDigestChange_TriggersResync;
   end;
 
 implementation
@@ -628,7 +652,7 @@ begin
   UacRes := Provider.RequestEnableHighPerfModeUac(5000);
   Assert.IsTrue(UacRes.Succeeded, 'Accepted enable UAC must report Succeeded=True');
   Assert.IsTrue(UacRes.ModeAfter = semStandardTier0,
-    'Tier-0 stays active until DS-WP1B/Gate-H5 enables DeepIndexSvc');
+    'Fallback provider stays on Tier-0 when service is not running');
 
   UacRes := Provider.RequestDisableHighPerfModeUac(5000);
   Assert.IsTrue(UacRes.Succeeded, 'Accepted disable UAC must report Succeeded=True');
@@ -637,6 +661,583 @@ begin
     'Disable must launch disable-highperf-uac.cmd');
   Assert.AreEqual<string>('--no-pause', LastParams, 'Disable must pass --no-pause');
   Assert.AreEqual<Integer>(3, CallCount, 'Total simulated UAC calls must be 3');
+end;
+
+type
+  TMockFsIndexClient = class(TInterfacedObject, IDbFsIndexClient)
+  public
+    HelloOk: Boolean;
+    HelloErr: TDbFsErrorReason;
+    ScanOk: Boolean;
+    ScanSafe: Boolean;
+    ScanResync: Boolean;
+    ScanErr: TDbFsErrorReason;
+    ScanItems: TArray<TDbFsTreeItem>;
+    ScanCursor: TDbFsCursor;
+    ScanCalls: Integer;
+    LastScanPolicyDigest: string;
+    LastChangesPolicyDigest: string;
+    ChangesOk: Boolean;
+    ChangesSafe: Boolean;
+    ChangesResync: Boolean;
+    ChangesRootChanged: Boolean;
+    ChangesErr: TDbFsErrorReason;
+    ChangesCursorOut: TDbFsCursor;
+    ChangesScopes: TArray<string>;
+    ChangesCalls: Integer;
+    ChangesEpochSeqs: TList<string>;
+    OneShotResync: Boolean;
+    OneShotRootChanged: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    function Hello(const Req: TDbFsHelloRequest): TDbFsHelloResponse;
+    function Search(const Req: TDbFsSearchRequest): TDbFsSearchResult;
+    function ScanTree(const Req: TDbFsScanTreeRequest;
+      const OnBatch: TDbFsScanTreeBatchCallback): TDbFsScanTreeResult;
+    function Changes(const Req: TDbFsChangesRequest): TDbFsChangesResult;
+    function Stats(const Req: TDbFsStatsRequest): TDbFsStatsResult;
+  end;
+
+constructor TMockFsIndexClient.Create;
+begin
+  inherited Create;
+  HelloOk := True;
+  HelloErr := erNone;
+  ScanOk := True;
+  ScanSafe := True;
+  ScanResync := False;
+  ScanErr := erNone;
+  ChangesOk := True;
+  ChangesSafe := True;
+  ChangesResync := False;
+  ChangesRootChanged := False;
+  ChangesErr := erNone;
+  ChangesEpochSeqs := TList<string>.Create;
+end;
+
+destructor TMockFsIndexClient.Destroy;
+begin
+  ChangesEpochSeqs.Free;
+  inherited Destroy;
+end;
+
+function TMockFsIndexClient.Hello(const Req: TDbFsHelloRequest): TDbFsHelloResponse;
+begin
+  Result := Default(TDbFsHelloResponse);
+  Result.Ok := HelloOk;
+  Result.ErrorReason := HelloErr;
+  if HelloOk then
+  begin
+    Result.Backend := fbIndexService;
+    Result.Capabilities := [capSearch, capPinyin, capScanTree, capChanges, capStats];
+    Result.ChangeLogEpochGuid := ScanCursor.ChangeLogEpochGuid;
+  end;
+end;
+
+function TMockFsIndexClient.Search(const Req: TDbFsSearchRequest): TDbFsSearchResult;
+begin
+  Result := Default(TDbFsSearchResult);
+  Result.Ok := True;
+  Result.Backend := fbIndexService;
+end;
+
+function TMockFsIndexClient.ScanTree(const Req: TDbFsScanTreeRequest;
+  const OnBatch: TDbFsScanTreeBatchCallback): TDbFsScanTreeResult;
+begin
+  Inc(ScanCalls);
+  LastScanPolicyDigest := Req.PolicyDigest;
+  Result := Default(TDbFsScanTreeResult);
+  Result.Backend := fbIndexService;
+  Result.Ok := ScanOk;
+  Result.ErrorReason := ScanErr;
+  if ScanOk then
+  begin
+    if (Length(ScanItems) > 0) and Assigned(OnBatch) then
+      OnBatch(ScanItems);
+    Result.ItemCount := UInt64(Length(ScanItems));
+    Result.Complete := True;
+    Result.SafeForReconcile := ScanSafe;
+    Result.ResyncRequired := ScanResync;
+    Result.Cursor := ScanCursor;
+    Result.Cursor.PolicyDigest := Req.PolicyDigest;
+  end;
+end;
+
+function TMockFsIndexClient.Changes(const Req: TDbFsChangesRequest): TDbFsChangesResult;
+begin
+  Inc(ChangesCalls);
+  LastChangesPolicyDigest := Req.PolicyDigest;
+  ChangesEpochSeqs.Add(Req.Cursor.ChangeLogEpochGuid + ':' + UIntToStr(Req.Cursor.Seq));
+  Result := Default(TDbFsChangesResult);
+  Result.Backend := fbIndexService;
+  if (Req.Cursor.PolicyDigest <> '') and (Req.PolicyDigest <> '') and
+     (Req.Cursor.PolicyDigest <> Req.PolicyDigest) then
+  begin
+    Result.Ok := False;
+    Result.ErrorReason := erResyncRequired;
+  end
+  else
+  begin
+    Result.Ok := ChangesOk;
+    Result.ErrorReason := ChangesErr;
+    if ChangesOk then
+    begin
+      Result.SafeForReconcile := ChangesSafe;
+      Result.ResyncRequired := ChangesResync or OneShotResync;
+      Result.RootIdentityChanged := ChangesRootChanged or OneShotRootChanged;
+      OneShotResync := False;
+      OneShotRootChanged := False;
+      Result.ReconcileScopes := ChangesScopes;
+      Result.Cursor := ChangesCursorOut;
+      if Result.Cursor.IsEmpty then
+        Result.Cursor := Req.Cursor
+      else if Result.Cursor.PolicyDigest = '' then
+        Result.Cursor.PolicyDigest := Req.Cursor.PolicyDigest;
+    end;
+  end;
+end;
+
+function TMockFsIndexClient.Stats(const Req: TDbFsStatsRequest): TDbFsStatsResult;
+begin
+  Result := Default(TDbFsStatsResult);
+  Result.Ok := True;
+  Result.Backend := fbIndexService;
+end;
+
+function MakeMockCursor(const AEpoch: string; ASeq: UInt64): TDbFsCursor;
+begin
+  Result := Default(TDbFsCursor);
+  Result.VolumeGuid := '{11111111-2222-3333-4444-555555555555}';
+  Result.RootFileId := TDbFileId128.Create(42, 0);
+  Result.ChangeLogEpochGuid := AEpoch;
+  Result.Seq := ASeq;
+  Result.CallerVisibilityContextId := 'ctx-mock';
+  Result.PolicyDigest := '';
+end;
+
+function MakeTreeItemFromFile(const AAbsPath: string; AUseB64: Boolean): TDbFsTreeItem;
+begin
+  Result := Default(TDbFsTreeItem);
+  Result.Name := ExtractFileName(AAbsPath);
+  if AUseB64 then
+  begin
+    Result.NameEncoding := neUtf16LeB64;
+    Result.PathUtf16B64 := EncodeUtf16LeBase64(AAbsPath);
+  end
+  else
+  begin
+    Result.NameEncoding := neUtf8;
+    Result.RelativePath := AAbsPath;
+  end;
+  Result.IsDir := False;
+  Result.MetaAvailable := False;
+end;
+
+function LocalDateTimeToUtcFileTimeUInt64(ALocalTime: TDateTime): UInt64;
+var
+  SysTime: TSystemTime;
+  LocalFt, UtcFt: TFileTime;
+begin
+  DateTimeToSystemTime(ALocalTime, SysTime);
+  SystemTimeToFileTime(SysTime, LocalFt);
+  LocalFileTimeToFileTime(LocalFt, UtcFt);
+  Result := (UInt64(UtcFt.dwHighDateTime) shl 32) or UInt64(UtcFt.dwLowDateTime);
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_ScanTree_Staging_And_SafeForReconcile_Guard;
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  Provider: ISyncFastIndexProvider;
+  BaseMtime: TDateTime;
+  F1, F2, FIgn, SavedRoot, SavedDigest: string;
+  F1Item: TDbFsTreeItem;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
+  SavedCur: TDbFsCursor;
+begin
+  BaseMtime := EncodeDate(2026, 3, 1) + EncodeTime(9, 0, 0, 0);
+  CreateDiskFile('keep.txt', 100, BaseMtime);
+  CreateDiskFile('b64_name.txt', 200, BaseMtime);
+  CreateDiskFile('tmp\junk.tmp', 50, BaseMtime);
+  F1 := TPath.Combine(FSourceRoot, 'keep.txt');
+  F2 := TPath.Combine(FSourceRoot, 'b64_name.txt');
+  FIgn := TPath.Combine(FSourceRoot, 'tmp\junk.tmp');
+
+  F1Item := MakeTreeItemFromFile(F1, False);
+  F1Item.MetaAvailable := True;
+  F1Item.EndOfFile := 100;
+  F1Item.LastWriteTimeUtc := LocalDateTimeToUtcFileTimeUInt64(BaseMtime);
+
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanCursor := MakeMockCursor('41444198-0f26-45e6-83b2-d4ee05fe2496', 10);
+  Mock.ChangesCursorOut := MakeMockCursor('41444198-0f26-45e6-83b2-d4ee05fe2496', 10);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    F1Item,
+    MakeTreeItemFromFile(F2, True),
+    MakeTreeItemFromFile(FIgn, False));
+
+  Provider := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+
+  Req := Default(TBaselineReconcileRequest);
+  Req.Database := FDB;
+  Req.TaskID := FTaskID;
+  Req.SourcePath := FSourceRoot;
+  Req.FullSnapshot := True;
+  Req.IgnorePatterns := TArray<string>.Create('*.tmp');
+  Req.HighPerfProvider := Provider;
+
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.IsTrue(Res.UsedHighPerfTier1, 'Must use Tier-1 ScanTree');
+  Assert.IsTrue(Res.Status = TScanCompletionStatus.scComplete, 'Initial Tier-1 scan must complete');
+  Assert.IsTrue(Res.SafeForReconcile, 'Initial Tier-1 scan must be safe');
+  Assert.IsTrue(Mock.LastScanPolicyDigest <> '', 'PolicyDigest must be non-empty for round-trip validation');
+  Assert.AreEqual<Integer>(2, FDB.GetFileStateCount(FTaskID), 'Excluded *.tmp must be filtered; keep 2 files');
+  Assert.AreEqual<Integer>(0, TSyncBaselineReconciler.GetStagingCount(FDB, FTaskID), 'Staging must be empty');
+  Assert.IsTrue(TSyncBaselineReconciler.LoadIndexCursor(FDB, FTaskID, SavedRoot, SavedCur, SavedDigest),
+    'Cursor must be persisted after safe ScanTree');
+  Assert.AreEqual<UInt64>(10, SavedCur.Seq, 'Saved cursor seq must equal 10');
+  Assert.AreEqual<string>('41444198-0f26-45e6-83b2-d4ee05fe2496', SavedCur.ChangeLogEpochGuid,
+    '36-char lowercase UUID epoch_guid must survive SQLite persistence without ftGuid coercion');
+  Assert.AreEqual<string>(Mock.LastScanPolicyDigest, SavedCur.PolicyDigest,
+    'Saved cursor PolicyDigest must round-trip ScanTree digest');
+
+  // Now simulate SafeForReconcile=False (e.g. crPartialIo): 0 deletes, baseline intact.
+  Mock.ScanSafe := False;
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(MakeTreeItemFromFile(F1, False));
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.IsTrue(Res.UsedHighPerfTier1, 'Unsafe scan still reports Tier-1');
+  Assert.IsTrue(Res.Status = TScanCompletionStatus.scPartial, 'Unsafe ScanTree must return scPartial');
+  Assert.IsFalse(Res.SafeForReconcile, 'Unsafe ScanTree must set SafeForReconcile=False');
+  Assert.AreEqual<Integer>(0, Res.DeletedCount, 'Unsafe ScanTree must emit 0 deletes');
+  Assert.AreEqual<Integer>(2, FDB.GetFileStateCount(FTaskID), 'Original 2-row baseline must be preserved');
+  Assert.AreEqual<Integer>(0, TSyncBaselineReconciler.GetStagingCount(FDB, FTaskID), 'Staging cleared on unsafe');
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_Changes_ReconcileScopes_Subtree_AddModifyDelete;
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  Provider: ISyncFastIndexProvider;
+  BaseMtime: TDateTime;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
+  Events: TList<string>;
+  DirA, SavedRoot, SavedDigest: string;
+  SavedCur: TDbFsCursor;
+begin
+  BaseMtime := EncodeDate(2026, 3, 2) + EncodeTime(10, 0, 0, 0);
+  CreateDiskFile('dirA\keep.txt', 10, BaseMtime);
+  CreateDiskFile('dirA\mod.txt', 20, BaseMtime);
+  CreateDiskFile('dirA\del.txt', 30, BaseMtime);
+  CreateDiskFile('dirB\untouched.txt', 40, BaseMtime);
+
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanCursor := MakeMockCursor('epoch-2', 100);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-2', 100);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'dirA\keep.txt'), False),
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'dirA\mod.txt'), False),
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'dirA\del.txt'), False),
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'dirB\untouched.txt'), False));
+
+  Provider := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+
+  Req := Default(TBaselineReconcileRequest);
+  Req.Database := FDB;
+  Req.TaskID := FTaskID;
+  Req.SourcePath := FSourceRoot;
+  Req.FullSnapshot := True;
+  Req.HighPerfProvider := Provider;
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.AreEqual<Integer>(4, FDB.GetFileStateCount(FTaskID), 'Seed baseline must hold 4 files');
+
+  // Mutate only dirA; dirB stays untouched outside reconcile scope.
+  TFile.Delete(TPath.Combine(FSourceRoot, 'dirA\del.txt'));
+  CreateDiskFile('dirA\mod.txt', 99, IncSecond(BaseMtime, 15));
+  CreateDiskFile('dirA\added.txt', 55, BaseMtime);
+
+  DirA := TPath.Combine(FSourceRoot, 'dirA');
+  Mock.ChangesScopes := TArray<string>.Create(DirA);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-2', 105);
+
+  Events := TList<string>.Create;
+  try
+    Req.FullSnapshot := False;
+    Req.Callback :=
+      procedure(const AAction, AAbsPath: string; ASize: Int64;
+        AMtime: TDateTime; const AHash, AFromPath: string)
+      begin
+        Events.Add(AAction + '|' + RelKey(FSourceRoot, AAbsPath));
+      end;
+    Res := TSyncBaselineReconciler.Execute(Req);
+    Assert.IsTrue(Res.UsedHighPerfTier1, 'Incremental must use Tier-1');
+    Assert.IsTrue(Res.UsedIncrementalChanges, 'Incremental must use Changes()');
+    Assert.AreEqual<Integer>(1, Res.ReconciledScopeCount, 'Only dirA should be reconciled');
+    Assert.AreEqual<Integer>(1, Res.AddedCount, 'Expected 1 added');
+    Assert.AreEqual<Integer>(1, Res.ModifiedCount, 'Expected 1 modified');
+    Assert.AreEqual<Integer>(1, Res.DeletedCount, 'Expected 1 deleted');
+    Assert.IsTrue(Events.Contains('added|dira\added.txt'), 'Missing added|dira\added.txt');
+    Assert.IsTrue(Events.Contains('modified|dira\mod.txt'), 'Missing modified|dira\mod.txt');
+    Assert.IsTrue(Events.Contains('deleted|dira\del.txt'), 'Missing deleted|dira\del.txt');
+    Assert.IsFalse(Events.Contains('deleted|dirb\untouched.txt'), 'dirB must never be deleted');
+    Assert.AreEqual<Integer>(4, FDB.GetFileStateCount(FTaskID), 'Updated baseline must still have 4 files');
+    Assert.IsTrue(TSyncBaselineReconciler.LoadIndexCursor(FDB, FTaskID, SavedRoot, SavedCur, SavedDigest));
+    Assert.AreEqual<UInt64>(105, SavedCur.Seq, 'Cursor seq must advance to 105');
+
+    // Zero-change fast path advances cursor with 0 events.
+    Events.Clear;
+    Mock.ChangesScopes := nil;
+    Mock.ChangesCursorOut := MakeMockCursor('epoch-2', 110);
+    Res := TSyncBaselineReconciler.Execute(Req);
+    Assert.IsTrue(Res.UsedIncrementalChanges, 'Zero-change path must use Changes()');
+    Assert.AreEqual<Integer>(0, Res.ReconciledScopeCount, 'Zero scopes on no-op');
+    Assert.AreEqual<Integer>(0, Events.Count, 'Zero events on no-op');
+    Assert.IsTrue(TSyncBaselineReconciler.LoadIndexCursor(FDB, FTaskID, SavedRoot, SavedCur, SavedDigest));
+    Assert.AreEqual<UInt64>(110, SavedCur.Seq, 'Cursor seq must advance to 110');
+  finally
+    Events.Free;
+  end;
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_Changes_ResyncRequired_And_RootIdentityChanged_Fallback;
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  Provider: ISyncFastIndexProvider;
+  BaseMtime: TDateTime;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
+begin
+  BaseMtime := EncodeDate(2026, 3, 3) + EncodeTime(11, 0, 0, 0);
+  CreateDiskFile('one.txt', 11, BaseMtime);
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanCursor := MakeMockCursor('epoch-3', 20);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-3', 20);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'one.txt'), False));
+
+  Provider := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+
+  Req := Default(TBaselineReconcileRequest);
+  Req.Database := FDB;
+  Req.TaskID := FTaskID;
+  Req.SourcePath := FSourceRoot;
+  Req.FullSnapshot := True;
+  Req.HighPerfProvider := Provider;
+  TSyncBaselineReconciler.Execute(Req);
+  Assert.AreEqual<Integer>(1, Mock.ScanCalls, 'Initial seed calls ScanTree once');
+
+  // Case 1: ResyncRequired=True (one-shot on stale epoch) triggers automatic ScanTree rebuild.
+  CreateDiskFile('two.txt', 22, BaseMtime);
+  Mock.OneShotResync := True;
+  Mock.ScanCursor := MakeMockCursor('epoch-4', 30);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-4', 30);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'one.txt'), False),
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'two.txt'), False));
+
+  Req.FullSnapshot := False;
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.IsTrue(Res.TriggeredResync, 'ResyncRequired must trigger full resync');
+  Assert.AreEqual<Integer>(2, Mock.ScanCalls, 'ScanTree must be called again on ResyncRequired');
+  Assert.AreEqual<Integer>(2, FDB.GetFileStateCount(FTaskID), 'Baseline rebuilt to 2 files');
+
+  // Case 2: RootIdentityChanged=True (one-shot on stale epoch) triggers automatic ScanTree rebuild.
+  Mock.OneShotRootChanged := True;
+  Mock.ScanCursor := MakeMockCursor('epoch-5', 40);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-5', 40);
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.IsTrue(Res.TriggeredResync, 'RootIdentityChanged must trigger full resync');
+  Assert.AreEqual<Integer>(3, Mock.ScanCalls, 'ScanTree must be called again on RootIdentityChanged');
+  Assert.AreEqual<Integer>(2, FDB.GetFileStateCount(FTaskID), 'Baseline preserved accurately at 2 files');
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_FailClosed_Security_And_Transition_Errors;
+const
+  STRICT_ERRORS: array[0..4] of TDbFsErrorReason = (
+    erAccessDenied,
+    erUntrustedServer,
+    erServiceTransitioning,
+    erVersionMismatch,
+    erProtocolError
+  );
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  Provider: ISyncFastIndexProvider;
+  Req: TBaselineReconcileRequest;
+  Err: TDbFsErrorReason;
+  Raised: Boolean;
+begin
+  CreateDiskFile('secret.txt', 12, Now);
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanCursor := MakeMockCursor('epoch-s', 1);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-s', 1);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'secret.txt'), False));
+
+  Provider := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+
+  Req := Default(TBaselineReconcileRequest);
+  Req.Database := FDB;
+  Req.TaskID := FTaskID;
+  Req.SourcePath := FSourceRoot;
+  Req.FullSnapshot := True;
+  Req.HighPerfProvider := Provider;
+  TSyncBaselineReconciler.Execute(Req);
+  Assert.AreEqual<Integer>(1, FDB.GetFileStateCount(FTaskID), 'Seed baseline must be 1');
+
+  for Err in STRICT_ERRORS do
+  begin
+    Assert.IsFalse(IsTier0FallbackAllowed(Err, True),
+      'Strict error must NEVER allow Tier-0 fallback: ' + FsErrorReasonToStr(Err));
+    Assert.IsTrue(IsStrictFailClosedError(Err),
+      'Strict error must be classified fail-closed: ' + FsErrorReasonToStr(Err));
+
+    Mock.ScanOk := False;
+    Mock.ScanErr := Err;
+    Mock.ChangesOk := False;
+    Mock.ChangesErr := Err;
+    Req.FullSnapshot := False;
+    Raised := False;
+    try
+      TSyncBaselineReconciler.Execute(Req);
+    except
+      on E: Exception do
+        Raised := Pos('fail-closed', LowerCase(E.Message)) > 0;
+    end;
+    Assert.IsTrue(Raised, 'Must raise fail-closed for error: ' + FsErrorReasonToStr(Err));
+    Assert.AreEqual<Integer>(1, FDB.GetFileStateCount(FTaskID), 'Baseline must stay intact on fail-closed');
+    Assert.AreEqual<Integer>(0, TSyncBaselineReconciler.GetStagingCount(FDB, FTaskID), 'Staging must stay empty');
+  end;
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_OnlyNotInstalledOrStopped_FallbackToTier0;
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  AllowProv, StrictProv: ISyncFastIndexProvider;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
+  Err: TDbFsErrorReason;
+  Raised: Boolean;
+begin
+  CreateDiskFile('fb.txt', 16, Now);
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanOk := False;
+  Mock.ChangesOk := False;
+
+  AllowProv := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+  StrictProv := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, False);
+
+  for Err in [erServiceNotInstalled, erServiceStopped] do
+  begin
+    Assert.IsTrue(IsTier0FallbackAllowed(Err, True), 'Must allow Tier-0 fallback when flag=True');
+    Assert.IsFalse(IsTier0FallbackAllowed(Err, False), 'Must forbid Tier-0 fallback when flag=False');
+
+    Mock.ScanErr := Err;
+    Mock.ChangesErr := Err;
+
+    Req := Default(TBaselineReconcileRequest);
+    Req.Database := FDB;
+    Req.TaskID := FTaskID;
+    Req.SourcePath := FSourceRoot;
+    Req.FullSnapshot := True;
+    Req.HighPerfProvider := AllowProv;
+    Res := TSyncBaselineReconciler.Execute(Req);
+    Assert.IsFalse(Res.UsedHighPerfTier1, 'Must fall back to Tier-0 for ' + FsErrorReasonToStr(Err));
+    Assert.IsTrue(Res.Status = TScanCompletionStatus.scComplete, 'Tier-0 fallback must succeed');
+    Assert.AreEqual<Integer>(1, FDB.GetFileStateCount(FTaskID), 'Tier-0 fallback must index fb.txt');
+
+    Req.HighPerfProvider := StrictProv;
+    Raised := False;
+    try
+      TSyncBaselineReconciler.Execute(Req);
+    except
+      on E: Exception do
+        Raised := Pos('fail-closed', LowerCase(E.Message)) > 0;
+    end;
+    Assert.IsTrue(Raised, 'Must fail closed when AllowTier0Fallback=False for ' + FsErrorReasonToStr(Err));
+  end;
+end;
+
+procedure TTestScanOnlyMerge.Test_Tier1_RuleDigestChange_TriggersResync;
+var
+  Mock: TMockFsIndexClient;
+  MockIntf: IDbFsIndexClient;
+  Provider: ISyncFastIndexProvider;
+  Req: TBaselineReconcileRequest;
+  Res: TBaselineReconcileResult;
+begin
+  CreateDiskFile('keep.txt', 10, Now);
+  CreateDiskFile('filter.log', 10, Now);
+  Mock := TMockFsIndexClient.Create;
+  MockIntf := Mock;
+  Mock.ScanCursor := MakeMockCursor('epoch-r', 5);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-r', 5);
+  Mock.ScanItems := TArray<TDbFsTreeItem>.Create(
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'keep.txt'), False),
+    MakeTreeItemFromFile(TPath.Combine(FSourceRoot, 'filter.log'), False));
+
+  Provider := TDeepBaseFsIndexProvider.Create('', nil,
+    function: IDbFsIndexClient
+    begin
+      Result := MockIntf;
+    end, True);
+
+  Req := Default(TBaselineReconcileRequest);
+  Req.Database := FDB;
+  Req.TaskID := FTaskID;
+  Req.SourcePath := FSourceRoot;
+  Req.FullSnapshot := True;
+  Req.IgnorePatterns := TArray<string>.Create('*.log');
+  Req.HighPerfProvider := Provider;
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.AreEqual<Integer>(1, FDB.GetFileStateCount(FTaskID), 'With *.log excluded, baseline count=1');
+  Assert.AreEqual<Integer>(1, Mock.ScanCalls, 'Initial ScanTree count=1');
+
+  // Change IgnorePatterns: incremental must bypass stale epoch-r cursor and re-run ScanTree.
+  Mock.ChangesEpochSeqs.Clear;
+  Mock.ScanCursor := MakeMockCursor('epoch-r2', 9);
+  Mock.ChangesCursorOut := MakeMockCursor('epoch-r2', 9);
+  Req.FullSnapshot := False;
+  Req.IgnorePatterns := nil;
+  Res := TSyncBaselineReconciler.Execute(Req);
+  Assert.IsTrue(Res.UsedHighPerfTier1, 'Must rebuild with Tier-1');
+  Assert.IsFalse(Mock.ChangesEpochSeqs.Contains('epoch-r:5'),
+    'Stale epoch-r:5 cursor must not be queried after rule change');
+  Assert.AreEqual<Integer>(2, Mock.ScanCalls, 'Rule digest change must re-run ScanTree');
+  Assert.AreEqual<Integer>(2, FDB.GetFileStateCount(FTaskID), 'After removing *.log exclusion, count=2');
 end;
 
 initialization
