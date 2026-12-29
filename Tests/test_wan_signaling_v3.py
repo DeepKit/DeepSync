@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -265,3 +266,109 @@ class TestWanSignalingV3(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=5)
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+
+    def test_relay_bind_timeout_vs_joiner_race_no_crash(self) -> None:
+        relay_zip = pathlib.Path(__file__).resolve().parent.parent / "dist" / "DeepSync-Relay-win64.zip"
+        self.assertTrue(relay_zip.is_file(), f"Missing packaged relay zip: {relay_zip}")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with zipfile.ZipFile(relay_zip, "r") as zf:
+                zf.extract("DeepSyncRelay.exe", tmpdir)
+            relay_exe = pathlib.Path(tmpdir) / "DeepSyncRelay.exe"
+            proc = subprocess.Popen(
+                [
+                    str(relay_exe),
+                    "--listen-host",
+                    "127.0.0.1",
+                    "--listen-port",
+                    "0",
+                    "--bind-timeout-ms",
+                    "80",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+            )
+            try:
+                assert proc.stdout is not None
+                banner = proc.stdout.readline().strip()
+                self.assertTrue(banner.startswith("RELAY_DRL3_READY port="), f"Bad relay banner: {banner!r}")
+                port = int(banner.split("=", 1)[1])
+
+                # 20 rounds racing BIND_HOST timeout (~80ms) against BIND_JOINER arrival + duplicate host bind
+                for i in range(20):
+                    chan = secrets.token_bytes(32)
+                    host_nonce = secrets.token_bytes(16)
+                    dup_nonce = secrets.token_bytes(16)
+                    join_nonce = secrets.token_bytes(16)
+                    delay_s = 0.072 + (i % 5) * 0.004
+
+                    def run_host() -> None:
+                        try:
+                            with socket.create_connection(("127.0.0.1", port), timeout=2) as sh:
+                                sh.settimeout(1.0)
+                                sh.sendall(_drl3_pack(1, 0, chan + host_nonce))
+                                sh.recv(64)
+                        except OSError:
+                            return
+
+                    def run_dup_host() -> None:
+                        try:
+                            time.sleep(0.01)
+                            with socket.create_connection(("127.0.0.1", port), timeout=2) as sd:
+                                sd.settimeout(1.0)
+                                sd.sendall(_drl3_pack(1, 0, chan + dup_nonce))
+                                sd.recv(64)
+                        except OSError:
+                            return
+
+                    def run_joiner() -> None:
+                        try:
+                            time.sleep(delay_s)
+                            with socket.create_connection(("127.0.0.1", port), timeout=2) as sj:
+                                sj.settimeout(1.0)
+                                sj.sendall(_drl3_pack(2, 0, chan + join_nonce))
+                                sj.recv(64)
+                        except OSError:
+                            return
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                        futs = [ex.submit(run_host), ex.submit(run_dup_host), ex.submit(run_joiner)]
+                        for f in futs:
+                            f.result(timeout=5)
+                    self.assertIsNone(proc.poll(), f"Relay exited/crashed during race round {i}")
+
+                # Relay must still serve a clean BIND_HOST + BIND_JOINER + DATA transfer afterward
+                chan_ok = secrets.token_bytes(32)
+                hn_ok = secrets.token_bytes(16)
+                jn_ok = secrets.token_bytes(16)
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as sh_ok, \
+                        socket.create_connection(("127.0.0.1", port), timeout=3) as sj_ok:
+                    sh_ok.settimeout(3)
+                    sj_ok.settimeout(3)
+                    sh_ok.sendall(_drl3_pack(1, 0, chan_ok + hn_ok))
+                    sj_ok.sendall(_drl3_pack(2, 0, chan_ok + jn_ok))
+                    op_h, _, _ = _drl3_recv(sh_ok)
+                    op_j, _, _ = _drl3_recv(sj_ok)
+                    self.assertEqual((op_h, op_j), (3, 3))
+                    sj_ok.sendall(_drl3_pack(4, 1, b"post-race-ok"))
+                    sj_ok.sendall(_drl3_pack(7, 2, b""))
+                    op_d, seq_d, body_d = _drl3_recv(sh_ok)
+                    self.assertEqual((op_d, seq_d, body_d), (4, 1, b"post-race-ok"))
+                    op_e, seq_e, _ = _drl3_recv(sh_ok)
+                    self.assertEqual((op_e, seq_e), (7, 2))
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()

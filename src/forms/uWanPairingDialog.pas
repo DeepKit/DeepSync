@@ -33,6 +33,7 @@ type
   private
     FCoordinator: TDsWanCoordinator;
     FToken: TDeepKitThemeToken;
+    FOnConfirmSas: TFunc<string, Boolean>;
     FRootBg: TRectangle;
     FEdtFolder: TEdit;
     FEdtSignalUrl: TEdit;
@@ -49,6 +50,8 @@ type
     function AddBtn(AParent: TFmxObject; const AText: string;
       AX, AY, AW, AH: Single; AFill, ATextColor: TAlphaColor;
       AOnClick: TNotifyEvent): TRectangle;
+    function EvaluateSasConfirmation(const ASas: string): Boolean;
+    function PromptConfirmSasModal(const ASas: string): Boolean;
     procedure DoGenDswan3(Sender: TObject);
     procedure DoGenDsk3(Sender: TObject);
     procedure DoConnectPair(Sender: TObject);
@@ -57,17 +60,141 @@ type
   public
     constructor CreateDialog(AOwner: TComponent; ACoordinator: TDsWanCoordinator;
       const AThemeId: string = '');
+    procedure TriggerGenDswan3;
+    procedure TriggerGenDsk3;
+    procedure TriggerConnectPair;
     property RootCanvas: TRectangle read FRootBg;
+    property EdtFolder: TEdit read FEdtFolder;
+    property EdtSignalUrl: TEdit read FEdtSignalUrl;
+    property EdtToken: TEdit read FEdtToken;
+    property LblSas: TLabel read FLblSas;
+    property LblStatus: TLabel read FLblStatus;
+    property LblSkewWarn: TLabel read FLblSkewWarn;
+    property OnConfirmSas: TFunc<string, Boolean> read FOnConfirmSas write FOnConfirmSas;
   end;
+
+function BuildSasConfirmModalForm(const ASas: string;
+  out AConfirmBtn, ACancelBtn: TRectangle): TForm;
 
 implementation
 
 uses
   DeepBase.Sync.WanTypes;
 
+type
+  TSasConfirmModalForm = class(TForm)
+  private
+    procedure DoConfirmClick(Sender: TObject);
+    procedure DoCancelClick(Sender: TObject);
+  end;
+
 function ToColor(ARgb: Cardinal): TAlphaColor;
 begin
   Result := TAlphaColor($FF000000 or (ARgb and $00FFFFFF));
+end;
+
+procedure TSasConfirmModalForm.DoConfirmClick(Sender: TObject);
+begin
+  ModalResult := mrYes;
+end;
+
+procedure TSasConfirmModalForm.DoCancelClick(Sender: TObject);
+begin
+  ModalResult := mrCancel;
+end;
+
+function BuildSasConfirmModalForm(const ASas: string;
+  out AConfirmBtn, ACancelBtn: TRectangle): TForm;
+var
+  LModal: TSasConfirmModalForm;
+  LToken: TDeepKitThemeToken;
+  LBg: TRectangle;
+  LTitle, LSasLbl, LDesc, LBtnLbl: TLabel;
+begin
+  LToken := DEEPKIT_THEMES[0];
+  LModal := TSasConfirmModalForm.CreateNew(nil);
+  LModal.Width := 420;
+  LModal.Height := 210;
+  LModal.BorderStyle := TFmxFormBorderStyle.Single;
+  LModal.Position := TFormPosition.ScreenCenter;
+  LModal.Caption := '双屏安全验证码核对';
+
+  LBg := TRectangle.Create(LModal);
+  LBg.Parent := LModal;
+  LBg.Align := TAlignLayout.Client;
+  LBg.Fill.Color := ToColor(LToken.BgRgb);
+  LBg.Stroke.Kind := TBrushKind.None;
+
+  LTitle := TLabel.Create(LBg);
+  LTitle.Parent := LBg;
+  LTitle.StyledSettings := [];
+  LTitle.SetBounds(20, 16, 380, 24);
+  LTitle.Text := '请核对另一台电脑屏幕上的 6 位数字：';
+  LTitle.TextSettings.Font.Size := 13;
+  LTitle.TextSettings.FontColor := ToColor(LToken.InkRgb);
+
+  LSasLbl := TLabel.Create(LBg);
+  LSasLbl.Parent := LBg;
+  LSasLbl.StyledSettings := [];
+  LSasLbl.SetBounds(20, 46, 380, 44);
+  LSasLbl.Text := ASas;
+  LSasLbl.TextSettings.Font.Size := 26;
+  LSasLbl.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LSasLbl.TextSettings.FontColor := ToColor(LToken.AccentRgb);
+  LSasLbl.TextSettings.HorzAlign := TTextAlign.Center;
+
+  LDesc := TLabel.Create(LBg);
+  LDesc.Parent := LBg;
+  LDesc.StyledSettings := [];
+  LDesc.SetBounds(20, 96, 380, 32);
+  LDesc.Text := '两边必须同时点击确认一致才会保存配对密钥；取消或不一致不会保存任何记录。';
+  LDesc.TextSettings.Font.Size := 11.5;
+  LDesc.TextSettings.FontColor := ToColor(LToken.MutedRgb);
+  LDesc.WordWrap := True;
+
+  AConfirmBtn := TRectangle.Create(LBg);
+  AConfirmBtn.Parent := LBg;
+  AConfirmBtn.SetBounds(20, 144, 184, 38);
+  AConfirmBtn.XRadius := 8;
+  AConfirmBtn.YRadius := 8;
+  AConfirmBtn.Fill.Color := ToColor(LToken.AccentRgb);
+  AConfirmBtn.Stroke.Kind := TBrushKind.None;
+  AConfirmBtn.Cursor := crHandPoint;
+  AConfirmBtn.OnClick := LModal.DoConfirmClick;
+  LBtnLbl := TLabel.Create(AConfirmBtn);
+  LBtnLbl.Parent := AConfirmBtn;
+  LBtnLbl.StyledSettings := [];
+  LBtnLbl.Align := TAlignLayout.Client;
+  LBtnLbl.Text := '确认一致并保存配对';
+  LBtnLbl.TextSettings.Font.Size := 12.5;
+  LBtnLbl.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LBtnLbl.TextSettings.FontColor := TAlphaColors.White;
+  LBtnLbl.TextSettings.HorzAlign := TTextAlign.Center;
+  LBtnLbl.TextSettings.VertAlign := TTextAlign.Center;
+  LBtnLbl.HitTest := False;
+
+  ACancelBtn := TRectangle.Create(LBg);
+  ACancelBtn.Parent := LBg;
+  ACancelBtn.SetBounds(216, 144, 184, 38);
+  ACancelBtn.XRadius := 8;
+  ACancelBtn.YRadius := 8;
+  ACancelBtn.Fill.Color := ToColor(LToken.SurfaceRgb);
+  ACancelBtn.Stroke.Kind := TBrushKind.None;
+  ACancelBtn.Cursor := crHandPoint;
+  ACancelBtn.OnClick := LModal.DoCancelClick;
+  LBtnLbl := TLabel.Create(ACancelBtn);
+  LBtnLbl.Parent := ACancelBtn;
+  LBtnLbl.StyledSettings := [];
+  LBtnLbl.Align := TAlignLayout.Client;
+  LBtnLbl.Text := '不一致 / 取消（零落盘）';
+  LBtnLbl.TextSettings.Font.Size := 12;
+  LBtnLbl.TextSettings.Font.Style := [TFontStyle.fsBold];
+  LBtnLbl.TextSettings.FontColor := ToColor(LToken.InkRgb);
+  LBtnLbl.TextSettings.HorzAlign := TTextAlign.Center;
+  LBtnLbl.TextSettings.VertAlign := TTextAlign.Center;
+  LBtnLbl.HitTest := False;
+
+  Result := LModal;
 end;
 
 { TWanPairingDialog }
@@ -189,20 +316,78 @@ begin
   AddBtn(FRootBg, '关闭', 504, 444, 88, 34, LSurface, LInk, DoCloseClick);
 end;
 
+function TWanPairingDialog.PromptConfirmSasModal(const ASas: string): Boolean;
+var
+  LForm: TForm;
+  LYesBtn, LNoBtn: TRectangle;
+begin
+  LForm := BuildSasConfirmModalForm(ASas, LYesBtn, LNoBtn);
+  try
+    Result := LForm.ShowModal = mrYes;
+  finally
+    LForm.Free;
+  end;
+end;
+
+function TWanPairingDialog.EvaluateSasConfirmation(const ASas: string): Boolean;
+var
+  LAnswer: Boolean;
+begin
+  if Assigned(FOnConfirmSas) then
+  begin
+    if TThread.Current.ThreadID = MainThreadID then
+      FLblSas.Text := '双屏核对验证码：' + ASas;
+    Result := FOnConfirmSas(ASas);
+    Exit;
+  end;
+  if TThread.Current.ThreadID = MainThreadID then
+  begin
+    FLblSas.Text := '双屏核对验证码：' + ASas;
+    Result := PromptConfirmSasModal(ASas);
+  end
+  else
+  begin
+    LAnswer := False;
+    TThread.Synchronize(nil,
+      procedure
+      begin
+        FLblSas.Text := '双屏核对验证码：' + ASas;
+        LAnswer := PromptConfirmSasModal(ASas);
+      end);
+    Result := LAnswer;
+  end;
+end;
+
+procedure TWanPairingDialog.TriggerGenDswan3;
+begin
+  DoGenDswan3(Self);
+end;
+
+procedure TWanPairingDialog.TriggerGenDsk3;
+begin
+  DoGenDsk3(Self);
+end;
+
+procedure TWanPairingDialog.TriggerConnectPair;
+begin
+  DoConnectPair(Self);
+end;
+
 procedure TWanPairingDialog.DoGenDswan3(Sender: TObject);
 var
   LUri, LErr: string;
-  LCands: TArray<TDbWanCandidate>;
+  LConfirm: TFunc<string, Boolean>;
 begin
   if FCoordinator = nil then Exit;
   FCoordinator.PadControl4KiB := FChkPad4K.IsChecked;
-  SetLength(LCands, 1);
-  LCands[0].Host := '127.0.0.1';
-  LCands[0].Port := 42999;
-  if FCoordinator.CreateDswan3Offer(LCands, LUri, LErr) then
+  LConfirm := function(ASas: string): Boolean
+    begin
+      Result := EvaluateSasConfirmation(ASas);
+    end;
+  if FCoordinator.StartHostedDswan3Offer(nil, LConfirm, LUri, LErr) then
   begin
     FEdtToken.Text := LUri;
-    FLblStatus.Text := '已生成 10 分钟有效的直连配对串，请复制到另一台电脑。';
+    FLblStatus.Text := '已生成 10 分钟有效的直连配对串并开启监听，请复制到另一台电脑。';
   end
   else
     FLblStatus.Text := LErr;
@@ -211,18 +396,19 @@ end;
 procedure TWanPairingDialog.DoGenDsk3(Sender: TObject);
 var
   LKey, LErr: string;
-  LCands: TArray<TDbWanCandidate>;
+  LConfirm: TFunc<string, Boolean>;
 begin
   if FCoordinator = nil then Exit;
   FCoordinator.SignalingUrl := Trim(FEdtSignalUrl.Text);
   FCoordinator.PadControl4KiB := FChkPad4K.IsChecked;
-  SetLength(LCands, 1);
-  LCands[0].Host := '127.0.0.1';
-  LCands[0].Port := 42999;
-  if FCoordinator.CreateDsk3ServerOffer(LCands, LKey, LErr) then
+  LConfirm := function(ASas: string): Boolean
+    begin
+      Result := EvaluateSasConfirmation(ASas);
+    end;
+  if FCoordinator.StartHostedDsk3ServerOffer(nil, LConfirm, LKey, LErr) then
   begin
     FEdtToken.Text := LKey;
-    FLblStatus.Text := '已生成 5 分钟有效的配对钥匙，请发送给对方。';
+    FLblStatus.Text := '已生成 5 分钟有效的配对钥匙并开启监听，请发送给对方。';
   end
   else
     FLblStatus.Text := LErr;
@@ -241,13 +427,17 @@ begin
   LTok := Trim(FEdtToken.Text);
   LAsk := function(ASas: string): Boolean
     begin
-      FLblSas.Text := '双屏核对验证码：' + ASas;
-      Result := False; // Non-blocking safe default until user explicitly confirms match
+      Result := EvaluateSasConfirmation(ASas);
     end;
   if SameText(Copy(LTok, 1, 7), 'DSWAN3:') then
     LOk := FCoordinator.PairWithDswan3Uri(Trim(FEdtFolder.Text), LTok, LAsk, LPeerId, LMsg)
   else
     LOk := FCoordinator.PairWithDsk3Key(Trim(FEdtFolder.Text), LTok, LAsk, LPeerId, LMsg);
+  if FCoordinator.LastDiagnostic.ShowClockSkewWarning then
+    FLblSkewWarn.Text := Format('检测到系统时间偏差约 %d 秒，已自动切换抗偏移信箱模式。',
+      [FCoordinator.LastDiagnostic.ClockSkewSec])
+  else
+    FLblSkewWarn.Text := '';
   if LOk then
     FLblStatus.Text := '配对完成：' + LPeerId
   else

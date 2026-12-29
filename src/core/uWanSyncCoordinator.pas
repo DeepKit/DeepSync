@@ -20,6 +20,7 @@ uses
   System.SyncObjs,
   DeepBase.Sync.WanTypes,
   DeepBase.Crypto.CNGEcc,
+  DeepBase.Net.DualStackTcp,
   uNativeLanSyncTrack,
   uWanIdentityVault,
   uWanRendezvousClient;
@@ -48,7 +49,16 @@ type
     FActiveSessionId: TBytes16;
     FActiveKnockBase: IDbSecretBuffer;
     FActiveRendezvous: TDsWanRendezvousClient;
+    FHostListener: TDbWanKnockListener;
+    FHostSessionDone: TEvent;
+    FLastHostedPeerIdHex: string;
+    FLastHostedMessageZh: string;
     procedure ResetEphemeralPairingUnlocked;
+    procedure StopHostListener;
+    procedure StartHostListenerWithConfirm(const AHostConfirmSasFunc: TFunc<string, Boolean>;
+      out AEffectivePort: Word);
+    function ResolveHostedCandidates(const AExtraCandidates: TArray<TDbWanCandidate>;
+      AListenerPort: Word): TArray<TDbWanCandidate>;
   public
     constructor Create(const AVaultDir: string; AGuard: TDsDualTrackFolderGuard = nil);
     destructor Destroy; override;
@@ -57,6 +67,13 @@ type
       out AUriText: string; out AErrorZh: string): Boolean;
     function CreateDsk3ServerOffer(const ACandidates: TArray<TDbWanCandidate>;
       out AKeyText: string; out AErrorZh: string): Boolean;
+    function StartHostedDswan3Offer(const AExtraCandidates: TArray<TDbWanCandidate>;
+      const AHostConfirmSasFunc: TFunc<string, Boolean>;
+      out AUriText: string; out AErrorZh: string): Boolean;
+    function StartHostedDsk3ServerOffer(const AExtraCandidates: TArray<TDbWanCandidate>;
+      const AHostConfirmSasFunc: TFunc<string, Boolean>;
+      out AKeyText: string; out AErrorZh: string): Boolean;
+    function WaitHostedPairingDone(ATimeoutMs: Cardinal): Boolean;
 
     function PairWithDswan3Uri(const ALocalFolder, AUriText: string;
       const AConfirmSasFunc: TFunc<string, Boolean>;
@@ -84,6 +101,8 @@ type
     property PairingState: TDbWanPairingState read FPairState;
     property CurrentSas6: string read FCurrentSas6;
     property LastDiagnostic: TDsWanDiagnosticStatus read FLastDiag;
+    property LastHostedPeerIdHex: string read FLastHostedPeerIdHex;
+    property LastHostedMessageZh: string read FLastHostedMessageZh;
   end;
 
 implementation
@@ -93,7 +112,6 @@ uses
   DeepBase.Crypto.Random,
   DeepBase.Crypto.SecureBuffer,
   DeepBase.Sync.WanCodec,
-  DeepBase.Net.DualStackTcp,
   DeepBase.Sync.WanTransport;
 
 function UtcNowSec: Int64;
@@ -120,6 +138,7 @@ begin
     FOwnsGuard := True;
   end;
   FLock := TCriticalSection.Create;
+  FHostSessionDone := TEvent.Create(nil, True, False, '');
   FPairState := wpsIdle;
   FRelayPort := 443;
 end;
@@ -128,10 +147,29 @@ destructor TDsWanCoordinator.Destroy;
 begin
   CancelActivePairing;
   FreeAndNil(FActiveRendezvous);
+  FreeAndNil(FHostSessionDone);
   FreeAndNil(FLock);
   if FOwnsGuard then FreeAndNil(FGuard);
   FreeAndNil(FVault);
   inherited Destroy;
+end;
+
+procedure TDsWanCoordinator.StopHostListener;
+var
+  LLst: TDbWanKnockListener;
+begin
+  FLock.Acquire;
+  try
+    LLst := FHostListener;
+    FHostListener := nil;
+  finally
+    FLock.Release;
+  end;
+  if LLst <> nil then
+  begin
+    LLst.Stop;
+    LLst.Free;
+  end;
 end;
 
 procedure TDsWanCoordinator.ResetEphemeralPairingUnlocked;
@@ -148,6 +186,7 @@ end;
 
 procedure TDsWanCoordinator.CancelActivePairing;
 begin
+  StopHostListener;
   FLock.Acquire;
   try
     ResetEphemeralPairingUnlocked;
@@ -155,6 +194,207 @@ begin
   finally
     FLock.Release;
   end;
+end;
+
+function TDsWanCoordinator.ResolveHostedCandidates(
+  const AExtraCandidates: TArray<TDbWanCandidate>; AListenerPort: Word): TArray<TDbWanCandidate>;
+var
+  I: Integer;
+begin
+  if Length(AExtraCandidates) = 0 then
+  begin
+    SetLength(Result, 1);
+    Result[0] := Default(TDbWanCandidate);
+    Result[0].Host := '127.0.0.1';
+    Result[0].Port := AListenerPort;
+    Exit;
+  end;
+  SetLength(Result, Length(AExtraCandidates));
+  for I := 0 to High(AExtraCandidates) do
+  begin
+    Result[I] := AExtraCandidates[I];
+    if Result[I].Port = 0 then Result[I].Port := AListenerPort;
+  end;
+end;
+
+procedure TDsWanCoordinator.StartHostListenerWithConfirm(
+  const AHostConfirmSasFunc: TFunc<string, Boolean>; out AEffectivePort: Word);
+var
+  LListener: TDbWanKnockListener;
+begin
+  StopHostListener;
+  FLock.Acquire;
+  try
+    FLastHostedPeerIdHex := '';
+    FLastHostedMessageZh := '';
+    FHostSessionDone.ResetEvent;
+  finally
+    FLock.Release;
+  end;
+  LListener := TDbWanKnockListener.Create('0.0.0.0', 0,
+    procedure(const AStream: IDbSyncByteStream; const AMatch: TDbKnockMatchInfo)
+    var
+      LId: TDbP256KeyPair;
+      LSess: TDbWanSession;
+      LPairSec: IDbSecretBuffer;
+      LPeerRec: TDsWanPinnedPeer;
+    begin
+      LId := BuildLocalIdentityPair;
+      LSess := TDbWanSession.Create(AStream, False, 0, 0, FPadControl4KiB);
+      try
+        try
+          FLock.Acquire;
+          try FPairState := wpsTransportConnected; finally FLock.Release; end;
+          LSess.PerformHandshake(LId, AMatch.PairSessionId, True, False, Default(TBytes65), 15000);
+          FLock.Acquire;
+          try
+            FCurrentSas6 := LSess.Sas6Digits;
+            FPairState := wpsSasDisplayed;
+          finally
+            FLock.Release;
+          end;
+          if (not Assigned(AHostConfirmSasFunc)) or (not AHostConfirmSasFunc(LSess.Sas6Digits)) then
+          begin
+            LSess.AbortAndZeroize;
+            FLock.Acquire;
+            try
+              FPairState := wpsAbortedZeroized;
+              FLastHostedMessageZh := '主机端已取消配对，未保存任何密钥。';
+            finally
+              FLock.Release;
+            end;
+            Exit;
+          end;
+          FLock.Acquire;
+          try FPairState := wpsWaitPeerConfirm; finally FLock.Release; end;
+          if not LSess.WaitAndVerifyPeerConfirm(DB_WAN_PAIR_ROLE_JOINER, 120000) then
+          begin
+            LSess.AbortAndZeroize;
+            FLock.Acquire;
+            try
+              FPairState := wpsAbortedZeroized;
+              FLastHostedMessageZh := '对方未确认或中断，未保存任何密钥。';
+            finally
+              FLock.Release;
+            end;
+            Exit;
+          end;
+          LSess.SendPairConfirm(LId, DB_WAN_PAIR_ROLE_HOST, 15000);
+          LPairSec := LSess.DeriveCommittedPairSecret;
+          try
+            LPeerRec := Default(TDsWanPinnedPeer);
+            LPeerRec.PeerDeviceIdHex := BytesToHexLower(@LSess.PeerDeviceId[0], 16);
+            LPeerRec.PeerDisplayName := AMatch.PeerEndpointDesc;
+            LPeerRec.PeerStaticPub65Hex := BytesToHexLower(@LSess.PeerStaticPub65[0], 65);
+            LPeerRec.PairIdHex := BytesToHexLower(@AMatch.PairSessionId[0], 16);
+            LPeerRec.TrustState := ptsPendingAck;
+            LPeerRec.PendingSinceUtcSec := UtcNowSec;
+            LPeerRec.RevocationEpoch := 1;
+            FVault.UpsertPinnedPeer(LPeerRec, LPairSec);
+            if LSess.WaitPairCommitAck(10000) then
+              FVault.PromotePeerActive(LPeerRec.PeerDeviceIdHex);
+            LSess.SendPairCommitAck(10000);
+            FLock.Acquire;
+            try
+              FLastHostedPeerIdHex := LPeerRec.PeerDeviceIdHex;
+              FPairState := wpsCommitted;
+              FLastHostedMessageZh := '双边核对通过并完成安全配对。';
+            finally
+              FLock.Release;
+            end;
+          finally
+            LPairSec.Zeroize;
+          end;
+        except
+          on E: Exception do
+          begin
+            LSess.AbortAndZeroize;
+            FLock.Acquire;
+            try
+              FPairState := wpsAbortedZeroized;
+              FLastHostedMessageZh := E.Message;
+            finally
+              FLock.Release;
+            end;
+          end;
+        end;
+      finally
+        LSess.Free;
+        LId.Clear;
+        FHostSessionDone.SetEvent;
+      end;
+    end);
+  LListener.Start;
+  AEffectivePort := LListener.Port;
+  FLock.Acquire;
+  try
+    FHostListener := LListener;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TDsWanCoordinator.StartHostedDswan3Offer(
+  const AExtraCandidates: TArray<TDbWanCandidate>;
+  const AHostConfirmSasFunc: TFunc<string, Boolean>;
+  out AUriText: string; out AErrorZh: string): Boolean;
+var
+  LPort: Word;
+  LCands: TArray<TDbWanCandidate>;
+begin
+  Result := False;
+  AUriText := '';
+  AErrorZh := '';
+  StartHostListenerWithConfirm(AHostConfirmSasFunc, LPort);
+  LCands := ResolveHostedCandidates(AExtraCandidates, LPort);
+  if CreateDswan3Offer(LCands, AUriText, AErrorZh) then
+  begin
+    FLock.Acquire;
+    try
+      if FHostListener <> nil then
+        FHostListener.RegisterPairingKnock(
+          FActiveSessionId, FActiveKnockBase, UtcNowSec + DB_WAN_DSWAN3_TTL_SEC);
+    finally
+      FLock.Release;
+    end;
+    Result := True;
+  end
+  else
+    StopHostListener;
+end;
+
+function TDsWanCoordinator.StartHostedDsk3ServerOffer(
+  const AExtraCandidates: TArray<TDbWanCandidate>;
+  const AHostConfirmSasFunc: TFunc<string, Boolean>;
+  out AKeyText: string; out AErrorZh: string): Boolean;
+var
+  LPort: Word;
+  LCands: TArray<TDbWanCandidate>;
+begin
+  Result := False;
+  AKeyText := '';
+  AErrorZh := '';
+  StartHostListenerWithConfirm(AHostConfirmSasFunc, LPort);
+  LCands := ResolveHostedCandidates(AExtraCandidates, LPort);
+  if CreateDsk3ServerOffer(LCands, AKeyText, AErrorZh) then
+  begin
+    FLock.Acquire;
+    try
+      if FHostListener <> nil then
+        FHostListener.RegisterPairingKnock(
+          FActiveSessionId, FActiveKnockBase, UtcNowSec + DB_WAN_DSK3_TTL_SEC);
+    finally
+      FLock.Release;
+    end;
+    Result := True;
+  end
+  else
+    StopHostListener;
+end;
+
+function TDsWanCoordinator.WaitHostedPairingDone(ATimeoutMs: Cardinal): Boolean;
+begin
+  Result := FHostSessionDone.WaitFor(ATimeoutMs) = TWaitResult.wrSignaled;
 end;
 
 function TDsWanCoordinator.BuildLocalIdentityPair: TDbP256KeyPair;

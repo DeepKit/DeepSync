@@ -31,17 +31,28 @@ const
   IDLE_TIMEOUT_MS = 60000;
 
 type
-  TPendingHost = class
+  TPendingHostState = (phsWaiting, phsClaimed, phsTimedOut);
+
+  TPendingHost = class;
+
+  IPendingHost = interface
+    ['{D79A43D4-5E6C-4C2B-9A39-1C94827FA401}']
+    function SelfObj: TPendingHost;
+  end;
+
+  TPendingHost = class(TInterfacedObject, IPendingHost)
     Sock: TSocket;
     ChannelHex: string;
     HostNonce: TBytes16;
     CreatedTick: UInt64;
     MatchedEvent: TEvent;
+    State: TPendingHostState;
     PeerSock: TSocket;
     SessionId: TBytes16;
     JoinerNonce: TBytes16;
     constructor Create(ASock: TSocket; const AChanHex: string; const ANonce: TBytes16);
     destructor Destroy; override;
+    function SelfObj: TPendingHost;
   end;
 
 constructor TPendingHost.Create(ASock: TSocket; const AChanHex: string;
@@ -53,6 +64,7 @@ begin
   HostNonce := ANonce;
   CreatedTick := GetTickCount64;
   MatchedEvent := TEvent.Create(nil, True, False, '');
+  State := phsWaiting;
   PeerSock := INVALID_SOCKET;
 end;
 
@@ -60,6 +72,11 @@ destructor TPendingHost.Destroy;
 begin
   FreeAndNil(MatchedEvent);
   inherited Destroy;
+end;
+
+function TPendingHost.SelfObj: TPendingHost;
+begin
+  Result := Self;
 end;
 
 procedure LogStdOut(const AMsg: string);
@@ -178,9 +195,10 @@ var
   GHost: string = '127.0.0.1';
   GPort: Word = 0;
   GMaxSessions: Integer = 64;
+  GBindTimeoutMs: Integer = BIND_TIMEOUT_MS;
   GQuotaBytes: Int64 = 1024 * 1024 * 1024;
   GLock: TCriticalSection;
-  GPending: TDictionary<string, TPendingHost>;
+  GPending: TDictionary<string, IPendingHost>;
   GActiveSessions: Integer = 0;
   GStop: Integer = 0;
 
@@ -190,56 +208,82 @@ var
   LHdr: TDbWanDrl3Header;
   LErr, LChanHex: string;
   LNonce: TBytes16;
-  LPend: TPendingHost;
+  LPendIntf, LCurIntf: IPendingHost;
+  LPendObj: TPendingHost;
   LPeer: TSocket;
   LSessStop: Integer;
   LPump: TThread;
   LBufSize: Integer;
   LRnd: TBytes;
+  LDupHost, LClaimed, LJoinOk: Boolean;
 begin
   LBufSize := MAX_DIR_BUFFER;
   setsockopt(ASock, SOL_SOCKET, SO_RCVBUF, @LBufSize, SizeOf(LBufSize));
   setsockopt(ASock, SOL_SOCKET, SO_SNDBUF, @LBufSize, SizeOf(LBufSize));
   try
     SetLength(LHdrB, DRL3_HEADER_LEN);
-    if not RecvExactSock(ASock, LHdrB[0], DRL3_HEADER_LEN, BIND_TIMEOUT_MS) then
+    if not RecvExactSock(ASock, LHdrB[0], DRL3_HEADER_LEN, GBindTimeoutMs) then
     begin closesocket(ASock); Exit; end;
     if (not TryDecodeDrl3Header(LHdrB, LHdr, LErr)) or (LHdr.OuterSeq <> 0) or
        (LHdr.PayloadLen <> 48) or
        (not (LHdr.RelayOp in [DRL3_OP_BIND_HOST, DRL3_OP_BIND_JOINER])) then
     begin closesocket(ASock); Exit; end;
     SetLength(LPayload, 48);
-    if not RecvExactSock(ASock, LPayload[0], 48, BIND_TIMEOUT_MS) then
+    if not RecvExactSock(ASock, LPayload[0], 48, GBindTimeoutMs) then
     begin closesocket(ASock); Exit; end;
     LChanHex := BytesToHexLower(@LPayload[0], 32);
     Move(LPayload[32], LNonce[0], 16);
 
     if LHdr.RelayOp = DRL3_OP_BIND_HOST then
     begin
-      LPend := TPendingHost.Create(ASock, LChanHex, LNonce);
+      LPendObj := TPendingHost.Create(ASock, LChanHex, LNonce);
+      LPendIntf := LPendObj;
+      LDupHost := False;
       GLock.Acquire;
       try
-        GPending.AddOrSetValue(LChanHex, LPend);
+        if GPending.ContainsKey(LChanHex) then
+          LDupHost := True
+        else
+        begin
+          LPendObj.State := phsWaiting;
+          GPending.Add(LChanHex, LPendIntf);
+        end;
       finally
         GLock.Release;
       end;
-      try
-        if LPend.MatchedEvent.WaitFor(BIND_TIMEOUT_MS) <> TWaitResult.wrSignaled then
-        begin
-          GLock.Acquire;
-          try GPending.Remove(LChanHex); finally GLock.Release; end;
-          closesocket(ASock);
-          Exit;
-        end;
-        SetLength(LReady, 48);
-        Move(LPend.SessionId[0], LReady[0], 16);
-        Move(LPend.HostNonce[0], LReady[16], 16);
-        Move(LPend.JoinerNonce[0], LReady[32], 16);
-        SendDrl3Sock(ASock, DRL3_OP_BIND_READY, 0, LReady);
-        LPeer := LPend.PeerSock;
-      finally
-        LPend.Free;
+      if LDupHost then
+      begin
+        SendDrl3Sock(ASock, DRL3_OP_ERROR_CLOSE, 0, nil);
+        closesocket(ASock);
+        Exit;
       end;
+      LPendObj.MatchedEvent.WaitFor(Cardinal(GBindTimeoutMs));
+      GLock.Acquire;
+      try
+        LClaimed := (LPendObj.State = phsClaimed);
+        if not LClaimed then
+        begin
+          LPendObj.State := phsTimedOut;
+          if GPending.TryGetValue(LChanHex, LCurIntf) and (LCurIntf.SelfObj = LPendObj) then
+            GPending.Remove(LChanHex);
+        end
+        else
+        begin
+          SetLength(LReady, 48);
+          Move(LPendObj.SessionId[0], LReady[0], 16);
+          Move(LPendObj.HostNonce[0], LReady[16], 16);
+          Move(LPendObj.JoinerNonce[0], LReady[32], 16);
+          LPeer := LPendObj.PeerSock;
+        end;
+      finally
+        GLock.Release;
+      end;
+      if not LClaimed then
+      begin
+        closesocket(ASock);
+        Exit;
+      end;
+      SendDrl3Sock(ASock, DRL3_OP_BIND_READY, 0, LReady);
       LSessStop := 0;
       LPump := TThread.CreateAnonymousThread(
         procedure begin PumpOneWay(ASock, LPeer, GQuotaBytes, @LSessStop); end);
@@ -254,36 +298,50 @@ begin
     end
     else
     begin
+      LRnd := CryptoRandomBytes(16);
+      LJoinOk := False;
       GLock.Acquire;
       try
-        if not GPending.TryGetValue(LChanHex, LPend) then LPend := nil
-        else GPending.Remove(LChanHex);
+        if GPending.TryGetValue(LChanHex, LPendIntf) and
+           (LPendIntf <> nil) and
+           (LPendIntf.SelfObj.State = phsWaiting) and
+           (GActiveSessions < GMaxSessions) then
+        begin
+          LPendObj := LPendIntf.SelfObj;
+          GPending.Remove(LChanHex);
+          Inc(GActiveSessions);
+          LPendObj.State := phsClaimed;
+          Move(LRnd[0], LPendObj.SessionId[0], 16);
+          LPendObj.JoinerNonce := LNonce;
+          LPendObj.PeerSock := ASock;
+          SetLength(LReady, 48);
+          Move(LPendObj.SessionId[0], LReady[0], 16);
+          Move(LPendObj.HostNonce[0], LReady[16], 16);
+          Move(LPendObj.JoinerNonce[0], LReady[32], 16);
+          LPeer := LPendObj.Sock;
+          LPendObj.MatchedEvent.SetEvent;
+          LJoinOk := True;
+        end;
       finally
         GLock.Release;
       end;
-      if (LPend = nil) or (TInterlocked.Increment(GActiveSessions) > GMaxSessions) then
+      if not LJoinOk then
       begin
-        if LPend <> nil then TInterlocked.Decrement(GActiveSessions);
         SendDrl3Sock(ASock, DRL3_OP_ERROR_CLOSE, 0, nil);
         closesocket(ASock);
         Exit;
       end;
       try
-        LRnd := CryptoRandomBytes(16);
-        Move(LRnd[0], LPend.SessionId[0], 16);
-        LPend.JoinerNonce := LNonce;
-        LPend.PeerSock := ASock;
-        SetLength(LReady, 48);
-        Move(LPend.SessionId[0], LReady[0], 16);
-        Move(LPend.HostNonce[0], LReady[16], 16);
-        Move(LPend.JoinerNonce[0], LReady[32], 16);
-        LPeer := LPend.Sock;
         SendDrl3Sock(ASock, DRL3_OP_BIND_READY, 0, LReady);
-        LPend.MatchedEvent.SetEvent;
         LSessStop := 0;
         PumpOneWay(ASock, LPeer, GQuotaBytes, @LSessStop);
       finally
-        TInterlocked.Decrement(GActiveSessions);
+        GLock.Acquire;
+        try
+          Dec(GActiveSessions);
+        finally
+          GLock.Release;
+        end;
         closesocket(ASock);
       end;
     end;
@@ -305,6 +363,12 @@ begin
     begin GPort := Word(StrToIntDef(ParamStr(I + 1), 0)); Inc(I, 2); end
     else if (ParamStr(I) = '--max-sessions') and (I < ParamCount) then
     begin GMaxSessions := StrToIntDef(ParamStr(I + 1), 64); Inc(I, 2); end
+    else if (ParamStr(I) = '--bind-timeout-ms') and (I < ParamCount) then
+    begin
+      GBindTimeoutMs := StrToIntDef(ParamStr(I + 1), BIND_TIMEOUT_MS);
+      if GBindTimeoutMs < 20 then GBindTimeoutMs := 20;
+      Inc(I, 2);
+    end
     else if (ParamStr(I) = '--quota-mb') and (I < ParamCount) then
     begin GQuotaBytes := Int64(StrToIntDef(ParamStr(I + 1), 1024)) * 1024 * 1024; Inc(I, 2); end
     else
@@ -327,7 +391,7 @@ begin
   ParseArgs;
   if WSAStartup($0202, LWsa) <> 0 then Halt(2);
   GLock := TCriticalSection.Create;
-  GPending := TDictionary<string, TPendingHost>.Create;
+  GPending := TDictionary<string, IPendingHost>.Create;
   try
     LListen := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if LListen = INVALID_SOCKET then Halt(3);

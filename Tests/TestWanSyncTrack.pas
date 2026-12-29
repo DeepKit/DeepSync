@@ -42,6 +42,8 @@ type
     procedure TestLiveSignalingServerDsk3AndSkewedMailbox;
     [Test]
     procedure TestLiveDeepSyncRelayStreamAndTruncation;
+    [Test]
+    procedure TestWanPairingDialogShippedUiConfirmAndCancel;
   end;
 
 implementation
@@ -49,9 +51,12 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
-  System.IOUtils,
   System.DateUtils,
   System.SyncObjs,
+  System.UITypes,
+  FMX.Forms,
+  FMX.Objects,
+  System.IOUtils,
   Winapi.Windows,
   Winapi.Winsock2,
   DeepBase.Sync.Types,
@@ -66,7 +71,8 @@ uses
   uNativeLanSyncTrack,
   uWanIdentityVault,
   uWanRendezvousClient,
-  uWanSyncCoordinator;
+  uWanSyncCoordinator,
+  uWanPairingDialog;
 
 procedure TWanSyncTrackTests.SetupFixture;
 begin
@@ -707,6 +713,64 @@ begin
     end;
   finally
     closesocket(LListen);
+  end;
+end;
+
+procedure TWanSyncTrackTests.TestWanPairingDialogShippedUiConfirmAndCancel;
+var
+  LModal: TForm;
+  LYesBtn, LNoBtn: TRectangle;
+  LHostCoord, LJoinCoord: TDsWanCoordinator;
+  LHostDlg, LJoinDlg: TWanPairingDialog;
+  LJoinFolder: string;
+begin
+  LModal := BuildSasConfirmModalForm('654321', LYesBtn, LNoBtn);
+  try
+    Assert.IsNotNull(LYesBtn, 'SAS modal confirm button');
+    Assert.IsNotNull(LNoBtn, 'SAS modal cancel button');
+    LNoBtn.OnClick(LNoBtn);
+    Assert.AreEqual(mrCancel, LModal.ModalResult, 'Cancel button must return mrCancel');
+    LYesBtn.OnClick(LYesBtn);
+    Assert.AreEqual(mrYes, LModal.ModalResult, 'Confirm button must return mrYes');
+  finally
+    LModal.Free;
+  end;
+
+  LJoinFolder := CaseDir('dlg_join_folder');
+  LHostCoord := TDsWanCoordinator.Create(CaseDir('dlg_host_vault'));
+  LJoinCoord := TDsWanCoordinator.Create(CaseDir('dlg_join_vault'));
+  LHostDlg := TWanPairingDialog.CreateDialog(nil, LHostCoord);
+  LJoinDlg := TWanPairingDialog.CreateDialog(nil, LJoinCoord);
+  try
+    LJoinDlg.EdtFolder.Text := LJoinFolder;
+    LHostDlg.OnConfirmSas := function(ASas: string): Boolean begin Result := True; end;
+    LJoinDlg.OnConfirmSas := function(ASas: string): Boolean begin Result := False; end;
+    LHostDlg.TriggerGenDswan3;
+    Assert.IsTrue(LHostDlg.EdtToken.Text.StartsWith('DSWAN3:'), 'Host dialog must emit DSWAN3 URI');
+    LJoinDlg.EdtToken.Text := LHostDlg.EdtToken.Text;
+    LJoinDlg.TriggerConnectPair;
+    Assert.IsTrue(LHostCoord.WaitHostedPairingDone(5000), 'Host abort wait timeout');
+    Assert.AreEqual(0, Integer(Length(LHostCoord.Vault.ListPeers)), 'Unilateral abort must persist 0 host peers');
+    Assert.AreEqual(0, Integer(Length(LJoinCoord.Vault.ListPeers)), 'Unilateral abort must persist 0 join peers');
+
+    Sleep(260);
+    LHostDlg.OnConfirmSas := function(ASas: string): Boolean begin Result := True; end;
+    LJoinDlg.OnConfirmSas := function(ASas: string): Boolean begin Result := True; end;
+    LHostDlg.TriggerGenDswan3;
+    Assert.IsTrue(LHostDlg.EdtToken.Text.StartsWith('DSWAN3:'), 'Host dialog must emit second DSWAN3 URI');
+    LJoinDlg.EdtToken.Text := LHostDlg.EdtToken.Text;
+    LJoinDlg.TriggerConnectPair;
+    Assert.IsTrue(LHostCoord.WaitHostedPairingDone(5000), 'Host commit wait timeout');
+    Assert.AreEqual(1, Integer(Length(LHostCoord.Vault.ListPeers)), 'Host vault must persist 1 peer');
+    Assert.AreEqual(1, Integer(Length(LJoinCoord.Vault.ListPeers)), 'Join vault must persist 1 peer');
+    Assert.IsTrue(LHostCoord.Vault.ListPeers[0].TrustState = ptsActive, 'Host peer must be active');
+    Assert.IsTrue(LJoinCoord.Vault.ListPeers[0].TrustState = ptsActive, 'Join peer must be active');
+    Assert.IsTrue(LJoinDlg.LblStatus.Text.StartsWith('配对完成：'), 'Join status must confirm completion: ' + LJoinDlg.LblStatus.Text);
+  finally
+    LJoinDlg.Free;
+    LHostDlg.Free;
+    LJoinCoord.Free;
+    LHostCoord.Free;
   end;
 end;
 
