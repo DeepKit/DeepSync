@@ -1,5 +1,7 @@
 ﻿program DeepSync;
 
+{$WEAKLINKRTTI ON}
+
 uses
   // DeepBase.AutoFix is listed FIRST on purpose: a unit's initialization
   // section runs before any statement in the .dpr's begin block, so this is
@@ -60,7 +62,11 @@ uses
   uExceptionHandler in 'src\core\uExceptionHandler.pas',
   uLanguageImporter in 'src\core\uLanguageImporter.pas',
   uSyncBaselineReconciler in 'src\core\uSyncBaselineReconciler.pas',
-  uSyncHighPerfEngine in 'src\core\uSyncHighPerfEngine.pas';
+  uSyncHighPerfEngine in 'src\core\uSyncHighPerfEngine.pas',
+  uDeepKitPaletteTokens in 'src\core\uDeepKitPaletteTokens.pas',
+  uSyncEnginePackBootstrap in 'src\core\uSyncEnginePackBootstrap.pas',
+  uSyncConflictDualKeep in 'src\core\uSyncConflictDualKeep.pas',
+  uPairingWizardHelper in 'src\forms\uPairingWizardHelper.pas';
 
 {$R *.res}
 
@@ -225,6 +231,23 @@ begin
 end;
 
 begin
+  for var LShotIdx := 1 to ParamCount do
+  begin
+    var LShotArg := ParamStr(LShotIdx);
+    if SameText(LShotArg, '--shots-only') or LShotArg.StartsWith('--shots-only=', True) then
+    begin
+      var LShotDir := '';
+      if LShotArg.StartsWith('--shots-only=', True) then
+        LShotDir := LShotArg.Substring(Length('--shots-only='))
+      else if LShotIdx < ParamCount then
+        LShotDir := ParamStr(LShotIdx + 1);
+      GlobalUseSkia := True;
+      Application.Initialize;
+      ExitCode := RunDeepSyncShotsOnly(LShotDir);
+      Exit;
+    end;
+  end;
+
   {$IFDEF MSWINDOWS}
   // WO-20261031-IME-GUARD：极品输入法(jpTSF.ime) 的 DllMain 空指针会在任何获得
   // 焦点的窗口创建时杀死本进程（WO-20261028-CRASH-013 结案口径，Delphi GUI 进程
@@ -292,6 +315,12 @@ begin
     UB.I18n.CurrentLanguage := ResolveInitialLanguage;
 
     Application.CreateForm(TMainForm, MainForm);
+    try
+      AttachDeepSyncVanguardChrome(MainForm);
+    except
+      on E: Exception do
+        Logger.LogWarning('Bootstrap', 'AttachDeepSyncVanguardChrome failed: ' + E.Message);
+    end;
     TMessageManager.DefaultManager.SubscribeToMessage(TFormsCreatedMessage,
       procedure(const Sender: TObject; const M: TMessage)
       begin

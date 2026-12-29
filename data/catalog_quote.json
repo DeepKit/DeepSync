@@ -1,0 +1,30 @@
+{
+  "schema": "deepkit-catalog-quote/v1",
+  "currency": "CNY",
+  "updated_date": "2026-12-29",
+  "app_id": "deepsync",
+  "display_name": "DeepSync 全能同步",
+  "free_tier_summary": "免费开放本机目录双向同步与基础局域网直连（含冲突双留保护）",
+  "expiry_grace_promise": "到期后仍永久允许导出全部同步配置与冲突副本，绝不自动删除或锁死您的文件",
+  "sku_quotes": [
+    {
+      "product_id": "deepsync.monthly",
+      "amount_minor": 2900,
+      "price_label": "¥ 29.00 / 月",
+      "roi_note": "多台电脑自动保持最新稿件，少一次覆盖返工就值回本"
+    },
+    {
+      "product_id": "deepsync.buyout",
+      "amount_minor": 9960,
+      "price_label": "¥ 99.60（一次性买断）",
+      "roi_note": "一次买断长期使用，不设自动续费"
+    }
+  ],
+  "loyalty_discounts_percent": [
+    { "owned_apps_min": 1, "discount_percent": 100, "label": "首款原价" },
+    { "owned_apps_min": 2, "discount_percent": 70, "label": "老客第 2 款 7 折" },
+    { "owned_apps_min": 3, "discount_percent": 60, "label": "老客第 3 款 6 折" },
+    { "owned_apps_min": 4, "discount_percent": 50, "label": "老客第 4 款 5 折" },
+    { "owned_apps_min": 5, "discount_percent": 40, "label": "老客第 5 款起 4 折" }
+  ]
+}
