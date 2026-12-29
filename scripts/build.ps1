@@ -22,6 +22,8 @@ $BDSLib = Join-Path $DelphiPath "lib\Win64\release"
 
 $DeepBaseRoot = if ($env:DEEPBASE_ROOT) {
     $env:DEEPBASE_ROOT
+} elseif (Test-Path (Join-Path $SyncLocalRoot "DeepBase\Core\DeepBase.Sync.Types.pas")) {
+    Join-Path $SyncLocalRoot "DeepBase"
 } elseif (Test-Path "D:\BCW\runs\line2-vanguard-20261229\ro-deepbase-v120\Core") {
     "D:\BCW\runs\line2-vanguard-20261229\ro-deepbase-v120"
 } else {
@@ -57,7 +59,7 @@ $BuildConfig = if ($Release) { "Release" } else { "Debug" }
 Write-Host "  Config: $BuildConfig"
 
 $NS = "System;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;FMX"
-$U = "$BDSLib;$BDSLib\EN;$ProjectRoot;$ProjectRoot\src\core;$ProjectRoot\src\frames;$ProjectRoot\src\forms;$DeepBaseRoot\Core;$DeepBaseRoot\Persistence;$DeepBaseRoot\Features;$DeepBaseRoot\FMX"
+$U = "$BDSLib;$BDSLib\EN;$ProjectRoot;$ProjectRoot\src\core;$ProjectRoot\src\frames;$ProjectRoot\src\forms;$DeepBaseRoot\Core;$DeepBaseRoot\Persistence;$DeepBaseRoot\Features;$DeepBaseRoot\FMX;$DeepBaseRoot\Libs"
 
 $CompilerArgs = @(
     "-Q",

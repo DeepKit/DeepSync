@@ -66,6 +66,7 @@ uses
   uDeepKitPaletteTokens in 'src\core\uDeepKitPaletteTokens.pas',
   uSyncEnginePackBootstrap in 'src\core\uSyncEnginePackBootstrap.pas',
   uSyncConflictDualKeep in 'src\core\uSyncConflictDualKeep.pas',
+  uNativeLanSyncTrack in 'src\core\uNativeLanSyncTrack.pas',
   uPairingWizardHelper in 'src\forms\uPairingWizardHelper.pas';
 
 {$R *.res}

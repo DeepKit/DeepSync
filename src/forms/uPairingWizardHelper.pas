@@ -20,6 +20,7 @@ uses
   uDeepKitPaletteTokens,
   uSyncEnginePackBootstrap,
   uSyncConflictDualKeep,
+  uNativeLanSyncTrack,
   DeepBase.Funnel.Telemetry;
 
 type
@@ -69,6 +70,7 @@ type
     FGenerationId: Int64;
     FCancelled: Boolean;
     FEngineReady: Boolean;
+    FUseNativeTrack: Boolean;
     FPureToolMode: Boolean;
     FRootBg: TRectangle;
     FStageRect: TRectangle;
@@ -353,6 +355,7 @@ begin
   FToken := FindDeepKitTheme(AThemeId);
   FPureToolMode := APureToolMode;
   FEngineReady := AEngineReady;
+  FUseNativeTrack := True;
   FStep := psChooseFolder;
   FGenerationId := 1;
   FCancelled := False;
@@ -489,7 +492,13 @@ begin
       FStepCards[I].Stroke.Thickness := 1;
     end;
 
-  if FPureToolMode or (not FEngineReady) then
+  if FUseNativeTrack then
+  begin
+    FLblInfoTitle.Text := '自研局域网加密直连轨道（内置免伴生包 · 双轨目录互斥）';
+    FLblInfoBody.Text := '已内置自研局域网加密直连，免 34MB 伴生包即可直连同步；与伴生引擎目录严格互斥防双写。' + sLineBreak +
+      '冲突双留状态：已识别 -> 保留中 -> 双方已保留 / 保留失败待处理 / 已人工裁决（永久保留不删稿）。';
+  end
+  else if FPureToolMode or (not FEngineReady) then
   begin
     FLblInfoTitle.Text := '两步导入伴生同步引擎（v2.1.7）与防火墙自愈贴士';
     FLblInfoBody.Text := TSyncEnginePackBootstrap.GuideTwoStepZh + sLineBreak +
@@ -540,7 +549,19 @@ begin
 end;
 
 procedure TPairingWizardDialog.DoNextClick(Sender: TObject);
+var
+  LCheck: TDsTrackCheckResult;
+  LTicket: TDsNativePairingTicket;
+  LErr: string;
 begin
+  if (FStep = psChooseFolder) and FUseNativeTrack then
+  begin
+    LCheck := TDsDualTrackFolderGuard.InspectOnDiskMarkers(Trim(FEdtFolder.Text), retNativeLanDirect);
+    if not LCheck.Allowed then begin FLblStatus.Text := LCheck.MessageZh; Exit; end;
+  end
+  else if (FStep = psPairDevice) and FUseNativeTrack and (Trim(FEdtCode.Text) <> '') then
+    if not TDsNativePairingTicket.TryDecodeTicket(Trim(FEdtCode.Text), LTicket, LErr) then
+    begin FLblStatus.Text := LErr; Exit; end;
   if FStep < psStartSync then
   begin
     FStep := Succ(FStep);

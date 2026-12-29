@@ -46,7 +46,8 @@ uses
   TestSyncSchemaUpgrade in 'TestSyncSchemaUpgrade.pas',
   TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas',
   TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas',
-  TestHighPerfIndexE2E in 'TestHighPerfIndexE2E.pas';
+  TestHighPerfIndexE2E in 'TestHighPerfIndexE2E.pas',
+  TestNativeLanSyncTrack in 'TestNativeLanSyncTrack.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

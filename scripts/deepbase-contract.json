@@ -12,7 +12,8 @@
   "required_dirs": [
     "Core",
     "Features",
-    "Persistence"
+    "Persistence",
+    "Libs"
   ],
   "required_units": [
     { "unit": "DeepBase.i18n", "subdir": "Core", "consumers": 54, "critical": true, "why": "全仓 i18n 单一入口, 54 个消费者; 缺失即全界面文案退回硬编码" },
@@ -40,13 +41,18 @@
     { "unit": "DeepBase.FS.IndexContract", "subdir": "Core", "consumers": 2, "critical": true, "why": "跨进程 NTFS 索引服务冻结契约 (L1-WP8 / DS-WP1B)" },
     { "unit": "DeepBase.FS.IndexClient", "subdir": "Features", "consumers": 2, "critical": true, "why": "命名管道索引服务门面客户端 (DS-WP1B)" },
     { "unit": "DeepBase.FS.FastScanner", "subdir": "Features", "consumers": 1, "critical": true, "why": "Tier-0 流式扫描与 ReconcileScopes 局部补扫" },
-    { "unit": "DeepBase.IPC.NamedPipe", "subdir": "Features", "consumers": 2, "critical": true, "why": "两阶段 SCM 鉴权字节流命名管道" }
+    { "unit": "DeepBase.IPC.NamedPipe", "subdir": "Features", "consumers": 2, "critical": true, "why": "两阶段 SCM 鉴权字节流命名管道" },
+    { "unit": "DeepBase.Sync.Types", "subdir": "Core", "consumers": 2, "critical": true, "why": "自研双轨直连同步纯 RTL 契约与私网地址白名单" },
+    { "unit": "DeepBase.Sync.StateStore", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研同步状态基线与冲突收敛规划" },
+    { "unit": "DeepBase.Sync.Engine", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研分块哈希、重解析点拦截与原子落盘引擎" },
+    { "unit": "DeepBase.Sync.LanTransport", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研局域网 AES-256-GCM 双向鉴权传输" }
   ],
   "unit_path_dirs": [
     "Core",
     "Features",
     "Persistence",
-    "FMX"
+    "FMX",
+    "Libs"
   ],
   "_unit_path_dirs_why": "UNIT_PATHS 只列真实存在且本项目有引用的目录。FMX 因 HB 呈现层接入 (DeepBase.FMX.HB.Dialogs 等) 成为实际依赖；其它不存在或无引用的目录不列入，避免 dcc 静默跳过掩盖依赖漂移。",
   "ci_checkout": {
