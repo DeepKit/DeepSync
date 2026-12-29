@@ -32,7 +32,8 @@ const
 type
   TDsRemoteEngineTrack = (
     retNativeLanDirect,
-    retSyncthingCompanion
+    retSyncthingCompanion,
+    retNativeWanDirect
   );
 
   TDsTrackCheckResult = record
@@ -107,6 +108,7 @@ begin
   case ATrack of
     retNativeLanDirect: Result := 'native_lan_direct';
     retSyncthingCompanion: Result := 'syncthing_companion';
+    retNativeWanDirect: Result := 'native_wan_direct';
   else
     Result := 'unknown';
   end;
@@ -318,7 +320,7 @@ begin
   if not TDirectory.Exists(LDir) then
     Exit;
 
-  if ADesiredTrack = retNativeLanDirect then
+  if ADesiredTrack in [retNativeLanDirect, retNativeWanDirect] then
   begin
     if TDirectory.Exists(TPath.Combine(LDir, '.stfolder')) or
        TDirectory.Exists(TPath.Combine(LDir, '.stversions')) then
@@ -332,7 +334,8 @@ begin
   else
   begin
     if TFile.Exists(TPath.Combine(LDir, DB_SYNC_STATE_FILENAME)) or
-       TDirectory.Exists(TPath.Combine(LDir, DB_SYNC_CHUNK_DIRNAME)) then
+       TDirectory.Exists(TPath.Combine(LDir, DB_SYNC_CHUNK_DIRNAME)) or
+       TFile.Exists(TPath.Combine(LDir, '.dbsync.head.v3.json')) then
     begin
       Result.Allowed := False;
       Result.BlockingTrack := retNativeLanDirect;

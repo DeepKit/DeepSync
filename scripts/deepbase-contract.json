@@ -45,7 +45,15 @@
     { "unit": "DeepBase.Sync.Types", "subdir": "Core", "consumers": 2, "critical": true, "why": "自研双轨直连同步纯 RTL 契约与私网地址白名单" },
     { "unit": "DeepBase.Sync.StateStore", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研同步状态基线与冲突收敛规划" },
     { "unit": "DeepBase.Sync.Engine", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研分块哈希、重解析点拦截与原子落盘引擎" },
-    { "unit": "DeepBase.Sync.LanTransport", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研局域网 AES-256-GCM 双向鉴权传输" }
+    { "unit": "DeepBase.Sync.LanTransport", "subdir": "Features", "consumers": 1, "critical": true, "why": "自研局域网 AES-256-GCM 双向鉴权传输" },
+    { "unit": "DeepBase.Sync.WanTypes", "subdir": "Core", "consumers": 2, "critical": true, "why": "WAN v3.1 纯 RTL 契约、双栈候选策略与字节流/安全缓冲接口" },
+    { "unit": "DeepBase.Sync.WanCodec", "subdir": "Core", "consumers": 2, "critical": true, "why": "WAN v3.1 DBW3/DRL3/156B 确认帧/44B 敲门/DSK3/DSWAN3 编解码" },
+    { "unit": "DeepBase.Crypto.SecureBuffer", "subdir": "Features", "consumers": 2, "critical": true, "why": "非托管清零缓冲、直拷 DPAPI 与 DBV3 便携口令保险库" },
+    { "unit": "DeepBase.Crypto.CNGEcc", "subdir": "Features", "consumers": 2, "critical": true, "why": "Windows CNG P-256 ECDSA/ECDH 与实证 KDF_HMAC 派生" },
+    { "unit": "DeepBase.Net.DualStackTcp", "subdir": "Features", "consumers": 2, "critical": true, "why": "双栈 TCP 流、Happy-Eyeballs 与 O(1) 双源敲门监听" },
+    { "unit": "DeepBase.Net.WanAdapters", "subdir": "Features", "consumers": 2, "critical": true, "why": "有界 UPnP 探测与 DRL3 16B 外层中转流适配" },
+    { "unit": "DeepBase.Sync.WanManifest", "subdir": "Features", "consumers": 2, "critical": true, "why": "带密钥 HMAC delta 日志、ckpt.v3、SmallFilePack 锁隔离与 NTFS 等价判定" },
+    { "unit": "DeepBase.Sync.WanTransport", "subdir": "Features", "consumers": 2, "critical": true, "why": "DBW3 多路会话、双边确认、令牌桶限速与读时逐块哈希" }
   ],
   "unit_path_dirs": [
     "Core",

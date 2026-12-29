@@ -47,7 +47,8 @@ uses
   TestLanguageImportEncoding in 'TestLanguageImportEncoding.pas',
   TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas',
   TestHighPerfIndexE2E in 'TestHighPerfIndexE2E.pas',
-  TestNativeLanSyncTrack in 'TestNativeLanSyncTrack.pas';
+  TestNativeLanSyncTrack in 'TestNativeLanSyncTrack.pas',
+  TestWanSyncTrack in 'TestWanSyncTrack.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

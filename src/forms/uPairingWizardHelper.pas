@@ -22,7 +22,6 @@ uses
   uSyncConflictDualKeep,
   uNativeLanSyncTrack,
   DeepBase.Funnel.Telemetry;
-
 type
   TPairingStep = (psChooseFolder, psPairDevice, psStartSync);
 
@@ -32,21 +31,19 @@ type
     FStripBar: TRectangle;
     FBtnPureTool: TRectangle; FLblPureTool: TLabel;
     FLblBadge: TLabel;
-    FBtnWizard: TRectangle; FLblWizard: TLabel;
-    FBtnEngine: TRectangle; FLblEngine: TLabel;
-    FBtnCashier: TRectangle; FLblCashier: TLabel;
+    FBtnWizard: TRectangle; FLblWizard: TLabel; FBtnWan: TRectangle; FLblWan: TLabel;
+    FBtnEngine: TRectangle; FLblEngine: TLabel; FBtnCashier: TRectangle; FLblCashier: TLabel;
     FBtnTheme: TRectangle; FLblTheme: TLabel;
-    FPureToolMode: Boolean;
-    FThemeIndex: Integer;
-    FVault: TSyncConflictDualKeep;
-    FLicense: TDsLicenseGuard;
-    FFunnel: TFunnelTelemetryClient;
-    FQuote: TDsCatalogQuote;
+    FPureToolMode: Boolean; FThemeIndex: Integer;
+    FVault: TSyncConflictDualKeep; FLicense: TDsLicenseGuard;
+    FFunnel: TFunnelTelemetryClient; FQuote: TDsCatalogQuote;
+    FWanCoord: TObject;
     procedure BuildStripBar(AParent: TForm);
     function MakeChipButton(AParent: TControl; const AText: string; AWidth: Single;
       AOnClick: TNotifyEvent; out ALbl: TLabel): TRectangle;
     procedure DoPureToolClick(Sender: TObject);
     procedure DoWizardClick(Sender: TObject);
+    procedure DoWanClick(Sender: TObject);
     procedure DoEngineClick(Sender: TObject);
     procedure DoCashierClick(Sender: TObject);
     procedure DoThemeClick(Sender: TObject);
@@ -62,7 +59,6 @@ type
     property Funnel: TFunnelTelemetryClient read FFunnel;
     property Quote: TDsCatalogQuote read FQuote;
   end;
-
   TPairingWizardDialog = class(TForm)
   private
     FToken: TDeepKitThemeToken;
@@ -104,7 +100,6 @@ type
     property CurrentStep: TPairingStep read FStep;
     property RootCanvas: TRectangle read FRootBg;
   end;
-
   TDsDualPayCashierDialog = class(TForm)
   private
     FToken: TDeepKitThemeToken;
@@ -130,12 +125,10 @@ type
     property SelectedProvider: string read FProvider;
     property RootCanvas: TRectangle read FRootBg;
   end;
-
 function AttachDeepSyncVanguardChrome(AMainForm: TForm): TDsVanguardHost;
 function RunDeepSyncShotsOnly(const AOutDir: string): Integer;
-
 implementation
-
+uses uWanSyncCoordinator, uWanPairingDialog;
 function OpaqueColor(ARgb: Cardinal): TAlphaColor;
 begin
   Result := TAlphaColor($FF000000 or (ARgb and $00FFFFFF));
@@ -207,9 +200,8 @@ end;
 
 destructor TDsVanguardHost.Destroy;
 begin
-  FreeAndNil(FFunnel);
-  FreeAndNil(FLicense);
-  FreeAndNil(FVault);
+  FreeAndNil(FWanCoord); FreeAndNil(FFunnel);
+  FreeAndNil(FLicense); FreeAndNil(FVault);
   inherited Destroy;
 end;
 
@@ -237,6 +229,7 @@ begin
 
   FBtnPureTool := MakeChipButton(FStripBar, '纯工具态：关', 102, DoPureToolClick, FLblPureTool);
   FBtnWizard := MakeChipButton(FStripBar, '配对向导', 82, DoWizardClick, FLblWizard);
+  FBtnWan := MakeChipButton(FStripBar, '远程同步', 82, DoWanClick, FLblWan);
   FBtnEngine := MakeChipButton(FStripBar, '引擎导入', 82, DoEngineClick, FLblEngine);
   FBtnCashier := MakeChipButton(FStripBar, '买断授权', 82, DoCashierClick, FLblCashier);
   FBtnTheme := MakeChipButton(FStripBar, '换主题', 70, DoThemeClick, FLblTheme);
@@ -260,13 +253,9 @@ begin
   MutedCol := OpaqueColor(Tok.MutedRgb);
   if FStripBar <> nil then FStripBar.Fill.Color := OpaqueColor(Tok.BgRgb);
   if FLblBadge <> nil then FLblBadge.TextSettings.FontColor := MutedCol;
-  for var R in [FBtnPureTool, FBtnWizard, FBtnEngine, FBtnCashier, FBtnTheme] do
-    if R <> nil then
-    begin
-      R.Fill.Color := BtnBg;
-      R.Stroke.Color := StrokeCol;
-    end;
-  for var L in [FLblPureTool, FLblWizard, FLblEngine, FLblCashier, FLblTheme] do
+  for var R in [FBtnPureTool, FBtnWizard, FBtnWan, FBtnEngine, FBtnCashier, FBtnTheme] do
+    if R <> nil then begin R.Fill.Color := BtnBg; R.Stroke.Color := StrokeCol; end;
+  for var L in [FLblPureTool, FLblWizard, FLblWan, FLblEngine, FLblCashier, FLblTheme] do
     if L <> nil then L.TextSettings.FontColor := InkCol;
 end;
 
@@ -313,6 +302,15 @@ begin
     Dlg.CancelInFlightPairing;
     Dlg.Free;
   end;
+end;
+
+procedure TDsVanguardHost.DoWanClick(Sender: TObject);
+var Dlg: TWanPairingDialog;
+begin
+  if FWanCoord = nil then
+    FWanCoord := TDsWanCoordinator.Create(System.IOUtils.TPath.Combine(ExtractFileDir(ParamStr(0)), 'data\wan-vault'));
+  Dlg := TWanPairingDialog.CreateDialog(FOwnerForm, TDsWanCoordinator(FWanCoord), DEEPKIT_THEMES[FThemeIndex].ThemeId);
+  try Dlg.ShowModal; finally Dlg.Free; end;
 end;
 
 procedure TDsVanguardHost.DoEngineClick(Sender: TObject);

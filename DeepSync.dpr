@@ -67,6 +67,10 @@ uses
   uSyncEnginePackBootstrap in 'src\core\uSyncEnginePackBootstrap.pas',
   uSyncConflictDualKeep in 'src\core\uSyncConflictDualKeep.pas',
   uNativeLanSyncTrack in 'src\core\uNativeLanSyncTrack.pas',
+  uWanIdentityVault in 'src\core\uWanIdentityVault.pas',
+  uWanRendezvousClient in 'src\core\uWanRendezvousClient.pas',
+  uWanSyncCoordinator in 'src\core\uWanSyncCoordinator.pas',
+  uWanPairingDialog in 'src\forms\uWanPairingDialog.pas',
   uPairingWizardHelper in 'src\forms\uPairingWizardHelper.pas';
 
 {$R *.res}
