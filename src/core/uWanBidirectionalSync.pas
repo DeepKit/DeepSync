@@ -892,7 +892,7 @@ var
   LHeadObj, LDeltaObj, LPageObj, LItemObj, LReqObj: TJSONObject;
   LItemsArr: TJSONArray;
   LRemoteGen, LFinalGen: UInt64;
-  LRemoteHash, LFinalHash, LKey, LNewKey, LBaseSha, LPartPath, LDetail, LRel, LCopyFull: string;
+  LRemoteHash, LFinalHash, LKey, LNewKey, LBaseSha, LPartPath, LDetail, LRel, LSafeRel, LCopyFull: string;
   LHasMore, LExpired, LIsHot, LLocalChg, LRemoteChg, LUploadOk: Boolean;
   LOffset, I, LChunkSize: Integer;
   LEntry, LBaseE, LLocalE, LRemoteE, LConflictE: TDbSyncFileEntry;
@@ -1072,8 +1072,9 @@ begin
           LWinDev, LLoseDev, LWinSha, LLoseSha);
         LConflictId := ComputeWanConflictId10(LRemoteE.RelPath, LBaseSha, LLoseDev, LWinDev, LLoseSha, LWinSha);
         LRel := BuildWanConflictCopyPath(LRemoteE.RelPath, LLoseDev, LConflictId);
-        if not IsSafeWanRelativePath(LRel, LRel) then
+        if not IsSafeWanRelativePath(LRel, LSafeRel) then
           raise EDbWanProtocolException.Create('Invalid conflict copy path');
+        LRel := LSafeRel;
         LCopyFull := RelToFullPath(AStore.RootDir, LRel);
         EnsureNoReparsePointUnderRoot(AStore.RootDir, RelToFullPath(AStore.RootDir, LLocalE.RelPath));
         EnsureNoReparsePointUnderRoot(AStore.RootDir, LCopyFull);

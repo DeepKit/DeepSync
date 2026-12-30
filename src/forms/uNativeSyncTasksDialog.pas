@@ -529,7 +529,7 @@ procedure TNativeSyncTasksDialog.HandleRiskVerdict(Sender: TObject;
 begin
   if not AVerdict.IsApproved then
   begin
-    if SameText(AVerdict.Reason, 'USER_CANCELLED') then
+    if SameText(AVerdict.Reason, 'COMMITMENT_CANCELLED') then
     begin
       FRiskBar.Visible := False;
       FPendingRemoveTaskId := '';
