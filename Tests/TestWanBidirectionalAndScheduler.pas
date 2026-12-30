@@ -797,12 +797,13 @@ begin
         end;
       end;
       Assert.IsTrue(LCaught1, 'Traversal WholeSha256 must raise EDbWanProtocolException');
-      Assert.IsTrue(Pos('Invalid remote WholeSha256', LErr1) > 0, 'Unexpected error: ' + LErr1);
+      Assert.IsTrue(Pos('Invalid remote WholeSha256', LErr1) > 0, 'S1 unexpected error: ' + LErr1);
       LFiles := TDirectory.GetFiles(FWorkDir, '*escaped_outside*', TSearchOption.soAllDirectories);
       for LFile in LFiles do
         Assert.Fail('Escaped file created outside root: ' + LFile);
 
-      // Session 2: $FFFFFFFE MetaLen must fail closed with 'Truncated chunk meta'.
+      // Session 2: wait past TDbWanKnockListener.CheckSourceRate 200ms per-source cooldown.
+      Sleep(350);
       TInterlocked.Exchange(LMode, 2);
       LCaught2 := False;
       LErr2 := '';
@@ -817,7 +818,7 @@ begin
         end;
       end;
       Assert.IsTrue(LCaught2, 'Overflow MetaLen must raise EDbWanProtocolException');
-      Assert.IsTrue(Pos('Truncated chunk meta', LErr2) > 0, 'Unexpected error: ' + LErr2);
+      Assert.IsTrue(Pos('Truncated chunk meta', LErr2) > 0, 'S2 unexpected error: ' + LErr2);
     finally
       LListener.Stop;
       LListener.Free;
