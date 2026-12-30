@@ -44,6 +44,8 @@ type
     procedure TestLiveDeepSyncRelayStreamAndTruncation;
     [Test]
     procedure TestWanPairingDialogShippedUiConfirmAndCancel;
+    [Test]
+    procedure TestCoordinatorPinnedFolderSyncHotFileDeferralAndConvergence;
   end;
 
 implementation
@@ -769,6 +771,143 @@ begin
   finally
     LJoinDlg.Free;
     LHostDlg.Free;
+    LJoinCoord.Free;
+    LHostCoord.Free;
+  end;
+end;
+
+type
+  TWanTestBasicFileInfo = record
+    CreationTime: Int64;
+    LastAccessTime: Int64;
+    LastWriteTime: Int64;
+    ChangeTime: Int64;
+    FileAttributes: DWORD;
+  end;
+
+function WanTestGetFileInfoEx(hFile: THandle; FileInformationClass: Integer;
+  lpFileInformation: Pointer; dwBufferSize: DWORD): BOOL; stdcall;
+  external kernel32 name 'GetFileInformationByHandleEx';
+function WanTestSetFileInfoEx(hFile: THandle; FileInformationClass: Integer;
+  lpFileInformation: Pointer; dwBufferSize: DWORD): BOOL; stdcall;
+  external kernel32 name 'SetFileInformationByHandle';
+
+procedure AgeWanTestFileBackSeconds(const APath: string; ASeconds: Integer);
+var
+  LH: THandle;
+  LInfo: TWanTestBasicFileInfo;
+  LDelta: Int64;
+begin
+  LH := CreateFileW(PChar(APath), FILE_READ_ATTRIBUTES or FILE_WRITE_ATTRIBUTES,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  Assert.AreNotEqual(INVALID_HANDLE_VALUE, LH, 'open attrs: ' + APath);
+  try
+    FillChar(LInfo, SizeOf(LInfo), 0);
+    Assert.IsTrue(WanTestGetFileInfoEx(LH, 0, @LInfo, SizeOf(LInfo)), 'get basic info');
+    LDelta := Int64(ASeconds) * 10000000;
+    Dec(LInfo.CreationTime, LDelta);
+    Dec(LInfo.LastWriteTime, LDelta);
+    Dec(LInfo.ChangeTime, LDelta);
+    Assert.IsTrue(WanTestSetFileInfoEx(LH, 0, @LInfo, SizeOf(LInfo)), 'set basic info');
+  finally
+    CloseHandle(LH);
+  end;
+end;
+
+procedure TWanSyncTrackTests.TestCoordinatorPinnedFolderSyncHotFileDeferralAndConvergence;
+var
+  LHostCoord, LJoinCoord: TDsWanCoordinator;
+  LHostFolder, LJoinFolder, LUri, LErr, LMsg, LJoinPeerId, LHostPeerId: string;
+  LReadyPath, LHotPath: string;
+  LHostDone: TEvent;
+  LJoinThread: TThread;
+  LJoinOk: Boolean;
+  LJoinMsg: string;
+  LSyncPort: Word;
+  LCands: TArray<TDbWanCandidate>;
+  LReport1, LReport2: TDbWanUploadSyncReport;
+  LReadyBytes, LHotBytes, LGotBytes: TBytes;
+begin
+  LHostFolder := CaseDir('sync_host_folder');
+  LJoinFolder := CaseDir('sync_join_folder');
+  LHostCoord := TDsWanCoordinator.Create(CaseDir('sync_host_vault'));
+  LJoinCoord := TDsWanCoordinator.Create(CaseDir('sync_join_vault'));
+  LHostDone := TEvent.Create(nil, True, False, '');
+  try
+    Assert.IsTrue(LHostCoord.StartHostedDswan3Offer(nil,
+      function(ASas: string): Boolean begin Result := True; end,
+      LUri, LErr), LErr);
+    Assert.IsTrue(LJoinCoord.PairWithDswan3Uri(LJoinFolder, LUri,
+      function(ASas: string): Boolean begin Result := True; end,
+      LHostPeerId, LMsg), LMsg);
+    Assert.IsTrue(LHostCoord.WaitHostedPairingDone(5000), 'host pair done');
+    LJoinPeerId := LHostCoord.LastHostedPeerIdHex;
+    Assert.IsNotEmpty(LJoinPeerId, 'host must record joiner peer id');
+    Assert.IsNotEmpty(LHostPeerId, 'joiner must record host peer id');
+
+    LReadyBytes := TEncoding.UTF8.GetBytes('ready-after-cooloff-content');
+    LHotBytes := TEncoding.UTF8.GetBytes('fresh-hot-file-content');
+    LReadyPath := TPath.Combine(LJoinFolder, 'ready.txt');
+    LHotPath := TPath.Combine(LJoinFolder, 'hot_active.txt');
+    TFile.WriteAllBytes(LReadyPath, LReadyBytes);
+    TFile.WriteAllBytes(LHotPath, LHotBytes);
+    AgeWanTestFileBackSeconds(LReadyPath, 20);
+
+    // Round 1: ready.txt syncs, hot_active.txt is deferred by default 10s cool-off
+    Assert.IsTrue(LHostCoord.StartHostedFolderSyncOnce(LHostFolder, LJoinPeerId, LSyncPort, LErr), LErr);
+    SetLength(LCands, 1);
+    LCands[0] := Default(TDbWanCandidate);
+    LCands[0].Host := '127.0.0.1';
+    LCands[0].Port := LSyncPort;
+    LJoinOk := False;
+    LJoinMsg := '';
+    LJoinThread := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        LJoinOk := LJoinCoord.SyncFolderPushToPinnedPeer(
+          LJoinFolder, LHostPeerId, LCands, nil, LReport1, LJoinMsg);
+      end);
+    LJoinThread.FreeOnTerminate := False;
+    LJoinThread.Start;
+    LJoinThread.WaitFor;
+    FreeAndNil(LJoinThread);
+    Assert.IsTrue(LHostCoord.WaitHostedPairingDone(5000), 'host sync done r1');
+    Assert.IsTrue(LJoinOk, 'join sync r1 failed: ' + LJoinMsg);
+    Assert.AreEqual(1, LReport1.FilesCommitted, 'Only ready.txt should commit in r1');
+    Assert.AreEqual(1, LReport1.FilesDeferredHot, 'hot_active.txt must be deferred in r1');
+    Assert.IsTrue(TFile.Exists(TPath.Combine(LHostFolder, 'ready.txt')), 'ready.txt must exist on host');
+    Assert.IsFalse(TFile.Exists(TPath.Combine(LHostFolder, 'hot_active.txt')), 'hot_active.txt must not exist on host in r1');
+    LGotBytes := TFile.ReadAllBytes(TPath.Combine(LHostFolder, 'ready.txt'));
+    Assert.AreEqual(Integer(Length(LReadyBytes)), Integer(Length(LGotBytes)));
+    Assert.IsTrue(ConstantTimeEqualPtr(@LReadyBytes[0], @LGotBytes[0], Length(LReadyBytes)));
+
+    // Round 2: age hot_active.txt past cool-off and verify convergence
+    AgeWanTestFileBackSeconds(LHotPath, 20);
+    Assert.IsTrue(LHostCoord.StartHostedFolderSyncOnce(LHostFolder, LJoinPeerId, LSyncPort, LErr), LErr);
+    LCands[0].Port := LSyncPort;
+    LJoinOk := False;
+    LJoinMsg := '';
+    LJoinThread := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        LJoinOk := LJoinCoord.SyncFolderPushToPinnedPeer(
+          LJoinFolder, LHostPeerId, LCands, nil, LReport2, LJoinMsg);
+      end);
+    LJoinThread.FreeOnTerminate := False;
+    LJoinThread.Start;
+    LJoinThread.WaitFor;
+    FreeAndNil(LJoinThread);
+    Assert.IsTrue(LHostCoord.WaitHostedPairingDone(5000), 'host sync done r2');
+    Assert.IsTrue(LJoinOk, 'join sync r2 failed: ' + LJoinMsg);
+    Assert.AreEqual(1, LReport2.FilesCommitted, 'hot_active.txt must commit in r2');
+    Assert.AreEqual(0, LReport2.FilesDeferredHot, 'no hot files should remain deferred in r2');
+    Assert.IsTrue(TFile.Exists(TPath.Combine(LHostFolder, 'hot_active.txt')), 'hot_active.txt must exist on host in r2');
+    LGotBytes := TFile.ReadAllBytes(TPath.Combine(LHostFolder, 'hot_active.txt'));
+    Assert.AreEqual(Integer(Length(LHotBytes)), Integer(Length(LGotBytes)));
+    Assert.IsTrue(ConstantTimeEqualPtr(@LHotBytes[0], @LGotBytes[0], Length(LHotBytes)));
+  finally
+    FreeAndNil(LHostDone);
     LJoinCoord.Free;
     LHostCoord.Free;
   end;

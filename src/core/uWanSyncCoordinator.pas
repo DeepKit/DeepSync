@@ -18,6 +18,7 @@ interface
 uses
   System.SysUtils,
   System.SyncObjs,
+  DeepBase.Sync.Types,
   DeepBase.Sync.WanTypes,
   DeepBase.Crypto.CNGEcc,
   DeepBase.Net.DualStackTcp,
@@ -51,6 +52,7 @@ type
     FActiveRendezvous: TDsWanRendezvousClient;
     FHostListener: TDbWanKnockListener;
     FHostSessionDone: TEvent;
+    FHostedSyncFolder: string;
     FLastHostedPeerIdHex: string;
     FLastHostedMessageZh: string;
     procedure ResetEphemeralPairingUnlocked;
@@ -74,6 +76,15 @@ type
       const AHostConfirmSasFunc: TFunc<string, Boolean>;
       out AKeyText: string; out AErrorZh: string): Boolean;
     function WaitHostedPairingDone(ATimeoutMs: Cardinal): Boolean;
+
+    function StartHostedFolderSyncOnce(const ALocalFolder, APeerDeviceIdHex: string;
+      out AListenPort: Word; out AErrorZh: string): Boolean;
+    function SyncFolderPushToPinnedPeer(const ALocalFolder, APeerDeviceIdHex: string;
+      const ACandidatesOverride: TArray<TDbWanCandidate>;
+      const ABaseline: TArray<TDbSyncFileEntry>;
+      out AReport: TDbWanUploadSyncReport; out AMessageZh: string;
+      AUtcNowFileTime100ns: Int64 = 0;
+      ACoolOffMs: Integer = DB_WAN_HOT_FILE_COOLOFF_MS): Boolean;
 
     function PairWithDswan3Uri(const ALocalFolder, AUriText: string;
       const AConfirmSasFunc: TFunc<string, Boolean>;
@@ -112,6 +123,7 @@ uses
   DeepBase.Crypto.Random,
   DeepBase.Crypto.SecureBuffer,
   DeepBase.Sync.WanCodec,
+  DeepBase.Sync.WanManifest,
   DeepBase.Sync.WanTransport;
 
 function UtcNowSec: Int64;
@@ -157,11 +169,14 @@ end;
 procedure TDsWanCoordinator.StopHostListener;
 var
   LLst: TDbWanKnockListener;
+  LSyncDir: string;
 begin
   FLock.Acquire;
   try
     LLst := FHostListener;
     FHostListener := nil;
+    LSyncDir := FHostedSyncFolder;
+    FHostedSyncFolder := '';
   finally
     FLock.Release;
   end;
@@ -170,6 +185,8 @@ begin
     LLst.Stop;
     LLst.Free;
   end;
+  if LSyncDir <> '' then
+    FGuard.ReleaseTrack(LSyncDir, retNativeWanDirect);
 end;
 
 procedure TDsWanCoordinator.ResetEphemeralPairingUnlocked;
@@ -395,6 +412,255 @@ end;
 function TDsWanCoordinator.WaitHostedPairingDone(ATimeoutMs: Cardinal): Boolean;
 begin
   Result := FHostSessionDone.WaitFor(ATimeoutMs) = TWaitResult.wrSignaled;
+end;
+
+function TDsWanCoordinator.StartHostedFolderSyncOnce(
+  const ALocalFolder, APeerDeviceIdHex: string;
+  out AListenPort: Word; out AErrorZh: string): Boolean;
+var
+  LCheck: TDsTrackCheckResult;
+  LPeer: TDsWanPinnedPeer;
+  LDevBytes, LPubBytes, LPidBytes: TBytes;
+  LPeerDevId, LPairSid: TBytes16;
+  LPinnedPub65: TBytes65;
+  LPairSec: IDbSecretBuffer;
+  LPeerArr: TArray<TDbWanKnockPeerEntry>;
+  LListener: TDbWanKnockListener;
+  LLocalDir, LPeerHex: string;
+  LWasPending: Boolean;
+begin
+  Result := False;
+  AListenPort := 0;
+  AErrorZh := '';
+  StopHostListener;
+  if not ValidateFolderForWan(ALocalFolder, LCheck) then
+  begin AErrorZh := LCheck.MessageZh; Exit; end;
+  if not FVault.TryFindPeer(APeerDeviceIdHex, LPeer) then
+  begin
+    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
+    AErrorZh := '未找到已配对设备。';
+    Exit;
+  end;
+  if (LPeer.TrustState = ptsRevoked) or LPeer.RequiresReconfirm then
+  begin
+    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
+    AErrorZh := '对端设备已撤销或需重新确认配对。';
+    Exit;
+  end;
+  if (not TryHexToBytes(LPeer.PeerDeviceIdHex, LDevBytes)) or (Length(LDevBytes) <> 16) or
+     (not TryHexToBytes(LPeer.PeerStaticPub65Hex, LPubBytes)) or (Length(LPubBytes) <> 65) then
+  begin
+    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
+    AErrorZh := '对端身份密钥格式无效。';
+    Exit;
+  end;
+  Move(LDevBytes[0], LPeerDevId[0], 16);
+  Move(LPubBytes[0], LPinnedPub65[0], 65);
+  LPairSid := Default(TBytes16);
+  if TryHexToBytes(LPeer.PairIdHex, LPidBytes) and (Length(LPidBytes) = 16) then
+    Move(LPidBytes[0], LPairSid[0], 16);
+  LLocalDir := ALocalFolder;
+  LPeerHex := LPeer.PeerDeviceIdHex;
+  LWasPending := LPeer.TrustState = ptsPendingAck;
+
+  FLock.Acquire;
+  try
+    FLastHostedPeerIdHex := '';
+    FLastHostedMessageZh := '';
+    FHostedSyncFolder := LLocalDir;
+    FHostSessionDone.ResetEvent;
+  finally
+    FLock.Release;
+  end;
+
+  LListener := TDbWanKnockListener.Create('0.0.0.0', 0,
+    procedure(const AStream: IDbSyncByteStream; const AMatch: TDbKnockMatchInfo)
+    var
+      LId: TDbP256KeyPair;
+      LSess: TDbWanSession;
+      LStoreMac: IDbSecretBuffer;
+      LStore: TDbWanManifestStore;
+      LRelDir: string;
+    begin
+      LId := BuildLocalIdentityPair;
+      LSess := TDbWanSession.Create(AStream, False, 0, 0, FPadControl4KiB);
+      LStoreMac := nil;
+      LStore := nil;
+      try
+        try
+          LSess.PerformHandshake(LId, LPairSid, False, True, LPinnedPub65, 15000);
+          if LWasPending then FVault.PromotePeerActive(LPeerHex);
+          LStoreMac := FVault.OpenStoreMacKeyBuffer;
+          LStore := TDbWanManifestStore.Create(LLocalDir, LStoreMac);
+          LSess.ServeSyncFramesUntilClose(LStore, 30000);
+          FLock.Acquire;
+          try
+            FLastHostedPeerIdHex := LPeerHex;
+            FLastHostedMessageZh := '广域网目录接收同步完成。';
+          finally
+            FLock.Release;
+          end;
+        except
+          on E: Exception do
+          begin
+            LSess.AbortAndZeroize;
+            FLock.Acquire;
+            try
+              FLastHostedMessageZh := E.Message;
+            finally
+              FLock.Release;
+            end;
+          end;
+        end;
+      finally
+        FreeAndNil(LStore);
+        if LStoreMac <> nil then LStoreMac.Zeroize;
+        LSess.Free;
+        LId.Clear;
+        LRelDir := '';
+        FLock.Acquire;
+        try
+          if FHostedSyncFolder = LLocalDir then
+          begin
+            LRelDir := FHostedSyncFolder;
+            FHostedSyncFolder := '';
+          end;
+        finally
+          FLock.Release;
+        end;
+        if LRelDir <> '' then
+          FGuard.ReleaseTrack(LRelDir, retNativeWanDirect);
+        FHostSessionDone.SetEvent;
+      end;
+    end);
+  try
+    LPairSec := FVault.OpenPeerPairSecret(LPeer);
+    try
+      SetLength(LPeerArr, 1);
+      LPeerArr[0].PeerDeviceId := LPeerDevId;
+      LPeerArr[0].PairSecret := LPairSec;
+      LListener.RefreshPairedPeerRoutes(FVault.LocalDeviceId16, LPeerArr, UtcNowSec, 0);
+    finally
+      LPairSec.Zeroize;
+    end;
+    LListener.Start;
+    AListenPort := LListener.Port;
+    FLock.Acquire;
+    try
+      FHostListener := LListener;
+    finally
+      FLock.Release;
+    end;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      LListener.Free;
+      FLock.Acquire;
+      try
+        if FHostedSyncFolder = LLocalDir then
+          FHostedSyncFolder := '';
+      finally
+        FLock.Release;
+      end;
+      FGuard.ReleaseTrack(LLocalDir, retNativeWanDirect);
+      AErrorZh := E.Message;
+    end;
+  end;
+end;
+
+function TDsWanCoordinator.SyncFolderPushToPinnedPeer(
+  const ALocalFolder, APeerDeviceIdHex: string;
+  const ACandidatesOverride: TArray<TDbWanCandidate>;
+  const ABaseline: TArray<TDbSyncFileEntry>;
+  out AReport: TDbWanUploadSyncReport; out AMessageZh: string;
+  AUtcNowFileTime100ns: Int64; ACoolOffMs: Integer): Boolean;
+var
+  LCheck: TDsTrackCheckResult;
+  LPeer: TDsWanPinnedPeer;
+  LCands: TArray<TDbWanCandidate>;
+  LPubBytes, LPidBytes: TBytes;
+  LPairSid, LPeerDevId: TBytes16;
+  LPinnedPub65: TBytes65;
+  LDevBytes: TBytes;
+  LPairSec, LMacKey, LStoreMac: IDbSecretBuffer;
+  LTag: UInt64;
+  LStream: IDbSyncByteStream;
+  LSelected: string;
+  LId: TDbP256KeyPair;
+  LSess: TDbWanSession;
+  LStore: TDbWanManifestStore;
+begin
+  Result := False;
+  AReport := Default(TDbWanUploadSyncReport);
+  AMessageZh := '';
+  if not ValidateFolderForWan(ALocalFolder, LCheck) then
+  begin AMessageZh := LCheck.MessageZh; Exit; end;
+  try
+    if not FVault.TryFindPeer(APeerDeviceIdHex, LPeer) then
+    begin AMessageZh := '未找到已配对设备。'; Exit; end;
+    if (LPeer.TrustState = ptsRevoked) or LPeer.RequiresReconfirm then
+    begin AMessageZh := '对端设备已撤销或需重新确认配对。'; Exit; end;
+    if Length(ACandidatesOverride) > 0 then
+      LCands := ACandidatesOverride
+    else
+      LCands := LPeer.LastCandidates;
+    if Length(LCands) = 0 then
+    begin AMessageZh := '没有可用的对端直连地址。'; Exit; end;
+    if (not TryHexToBytes(LPeer.PeerDeviceIdHex, LDevBytes)) or (Length(LDevBytes) <> 16) or
+       (not TryHexToBytes(LPeer.PeerStaticPub65Hex, LPubBytes)) or (Length(LPubBytes) <> 65) then
+    begin AMessageZh := '对端身份密钥格式无效。'; Exit; end;
+    Move(LDevBytes[0], LPeerDevId[0], 16);
+    Move(LPubBytes[0], LPinnedPub65[0], 65);
+    LPairSid := Default(TBytes16);
+    if TryHexToBytes(LPeer.PairIdHex, LPidBytes) and (Length(LPidBytes) = 16) then
+      Move(LPidBytes[0], LPairSid[0], 16);
+
+    LPairSec := FVault.OpenPeerPairSecret(LPeer);
+    try
+      if not DerivePeerKnockMaterial(LPeerDevId, LPairSec,
+        ComputeMailboxBucket(UtcNowSec), LTag, LMacKey) then
+      begin AMessageZh := '派生重连敲门密钥失败。'; Exit; end;
+    finally
+      LPairSec.Zeroize;
+    end;
+    try
+      LStream := ConnectHappyEyeballsWithKnock(LCands, LTag, LMacKey, LSelected);
+    finally
+      LMacKey.Zeroize;
+    end;
+
+    LId := BuildLocalIdentityPair;
+    LSess := TDbWanSession.Create(LStream, True, 0, 0, FPadControl4KiB);
+    LStoreMac := nil;
+    LStore := nil;
+    try
+      LSess.PerformHandshake(LId, LPairSid, False, True, LPinnedPub65, 15000);
+      if LPeer.TrustState = ptsPendingAck then
+        FVault.PromotePeerActive(LPeer.PeerDeviceIdHex);
+      LStoreMac := FVault.OpenStoreMacKeyBuffer;
+      LStore := TDbWanManifestStore.Create(ALocalFolder, LStoreMac);
+      Result := LSess.RunGenerationUploadSync(
+        LStore, ABaseline, AReport, AUtcNowFileTime100ns, ACoolOffMs, 30000);
+      LSess.SendCloseFinal(DBW3_CLOSE_NORMAL);
+      if not LSess.ExpectCloseFinal(10000) then
+      begin
+        AMessageZh := '对端未正常结束同步会话。';
+        Exit(False);
+      end;
+      if Result then
+        AMessageZh := '广域网目录同步完成。'
+      else
+        AMessageZh := '广域网目录同步完成，但存在待处理冲突。';
+    finally
+      FreeAndNil(LStore);
+      if LStoreMac <> nil then LStoreMac.Zeroize;
+      LSess.Free;
+      LId.Clear;
+    end;
+  finally
+    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
+  end;
 end;
 
 function TDsWanCoordinator.BuildLocalIdentityPair: TDbP256KeyPair;
