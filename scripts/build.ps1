@@ -4,7 +4,8 @@
 param(
     [switch]$Release,
     [switch]$Package,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$SkipAgentCompile
 )
 
 $ErrorActionPreference = "Stop"
@@ -111,6 +112,17 @@ $AgentCompilerArgs += $AgentProjectFile
 
 Push-Location $ProjectRoot
 try {
+    if ($SkipAgentCompile) {
+        Write-Host "  [SKIP] DeepSync.Agent.dpr compile skipped (-SkipAgentCompile)" -ForegroundColor Gray
+    } else {
+        & $DCC64 @AgentCompilerArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  [FAIL] DeepSync.Agent.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "  [OK] DeepSync.Agent.exe compile success" -ForegroundColor Green
+    }
+
     & $DCC64 @CompilerArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  [FAIL] DeepSync.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
@@ -118,12 +130,19 @@ try {
     }
     Write-Host "  [OK] DeepSync.exe compile success" -ForegroundColor Green
 
-    & $DCC64 @AgentCompilerArgs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "  [FAIL] DeepSync.Agent.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
-        exit 1
+    $VanguardDpr = Join-Path $ProjectRoot "Tests\VanguardDeepSyncTests.dpr"
+    if (Test-Path -LiteralPath $VanguardDpr) {
+        $VanguardOutDir = Join-Path $ProjectRoot ".tmp\l2v-tests"
+        $VanguardDcuDir = Join-Path $DcuDir "vanguard"
+        New-Item -ItemType Directory -Force -Path $VanguardOutDir, $VanguardDcuDir | Out-Null
+        $VanguardU = "$BDSLib;$BDSLib\EN;$ProjectRoot\src\core;$ProjectRoot\Tests;$DeepBaseRoot\Core;$DeepBaseRoot\Features;$DeepBaseRoot\Libs"
+        & $DCC64 "-Q" "-B" "-E$VanguardOutDir" "-NU$VanguardDcuDir" "-NS$AgentNS" "-U$VanguardU" $VanguardDpr
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  [FAIL] VanguardDeepSyncTests.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "  [OK] VanguardDeepSyncTests.exe compile success" -ForegroundColor Green
     }
-    Write-Host "  [OK] DeepSync.Agent.exe compile success" -ForegroundColor Green
 } finally {
     Pop-Location
 }
@@ -160,7 +179,7 @@ if ($Package) {
     $env:DS_MAIN_ZIP = $MainZip
     $env:DS_COMP_ZIP = $CompanionZip
     @'
-import os, pathlib, zipfile, hashlib
+import os, pathlib, zipfile, hashlib, re
 root = pathlib.Path(os.environ["DS_ROOT"])
 main_zip = pathlib.Path(os.environ["DS_MAIN_ZIP"])
 comp_zip = pathlib.Path(os.environ["DS_COMP_ZIP"])
@@ -215,6 +234,16 @@ if syn.exists():
         assert len(packed) == agent_size and packed_sha == agent_sha, (
             f"Companion zip agent mismatch: {len(packed)} vs {agent_size}, {packed_sha} vs {agent_sha}"
         )
+    boot_src = (root / "src/core/uSyncEnginePackBootstrap.pas").read_text(encoding="utf-8-sig")
+    m_bytes = re.search(r"TRUSTED_AGENT_BYTES\s*=\s*Int64\((\d+)\)", boot_src)
+    m_sha = re.search(r"TRUSTED_AGENT_SHA256\s*=\s*'([0-9A-F]{64})'", boot_src)
+    assert m_bytes and m_sha, "Missing TRUSTED_AGENT_BYTES / TRUSTED_AGENT_SHA256 pin in uSyncEnginePackBootstrap.pas"
+    pin_bytes = int(m_bytes.group(1))
+    pin_sha = m_sha.group(1)
+    assert agent_size == pin_bytes and agent_sha == pin_sha, (
+        f"uSyncEnginePackBootstrap trust pin drift: built ({agent_size}, {agent_sha}) != pinned ({pin_bytes}, {pin_sha})"
+    )
+    print("TRUST_PIN_OK=True")
     print(f"AGENT_BYTES={agent_size} AGENT_SHA256={agent_sha}")
     print(f"COMPANION_ZIP_BYTES={comp_zip.stat().st_size}")
 '@ | & $Py -X utf8 -
