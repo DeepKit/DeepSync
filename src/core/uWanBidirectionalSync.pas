@@ -347,6 +347,10 @@ var
   LChunkBytes, LBitmap: TBytes;
   LHashesArr: TJSONArray;
   LHashes: TArray<string>;
+  LWhole: string;
+  LChunks: TArray<TDbSyncChunkInfo>;
+  LFileSize: Int64;
+  LMetaEntry: TDbSyncFileEntry;
 begin
   LReqObj := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(AReqBytes)) as TJSONObject;
   if LReqObj = nil then
@@ -367,6 +371,38 @@ begin
       end;
       LBitmap := BuildQueryChunksPresenceBitmap(LHashes, function(ASha: string): Boolean begin Result := False; end);
       ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, LBitmap, ATimeoutMs);
+      Exit;
+    end;
+    if SameText(LOp, 'getChunksMeta') then
+    begin
+      LRel := LReqObj.GetValue<string>('relPath', '');
+      if not IsSafeWanRelativePath(LRel, LNorm) then
+      begin ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, EncodeErrorRpcResponse('{"ok":false,"error":"path_rejected"}'), ATimeoutMs); Exit; end;
+      LFull := RelToFullPath(AStore.RootDir, LNorm);
+      try EnsureNoReparsePointUnderRoot(AStore.RootDir, LFull); except
+        ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, EncodeErrorRpcResponse('{"ok":false,"error":"path_rejected"}'), ATimeoutMs); Exit;
+      end;
+      if not TFile.Exists(LFull) then
+      begin ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, EncodeErrorRpcResponse('{"ok":false,"error":"missing"}'), ATimeoutMs); Exit; end;
+      if IsPathWithinHotFileCoolOff(LFull, AUtcNowFileTime100ns, ACoolOffMs) then
+      begin ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, EncodeErrorRpcResponse('{"ok":false,"hot":true}'), ATimeoutMs); Exit; end;
+      try
+        LFileSize := HashFileChunked(LFull, Max(DB_SYNC_MIN_CHUNK_SIZE, AStore.GetHead.ChunkSize), LWhole, LChunks);
+      except
+        ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, EncodeErrorRpcResponse('{"ok":false,"changed":true}'), ATimeoutMs); Exit;
+      end;
+      LMetaEntry := Default(TDbSyncFileEntry);
+      LMetaEntry.RelPath := LNorm;
+      LMetaEntry.Size := LFileSize;
+      LMetaEntry.WholeSha256 := LWhole;
+      LMetaEntry.Chunks := LChunks;
+      LMetaObj := LMetaEntry.ToJsonObject;
+      try
+        LMetaObj.AddPair('ok', TJSONBool.Create(True));
+        ASession.SendFrame(DBW3_FT_RPC_RESPONSE, AReqId, TEncoding.UTF8.GetBytes(LMetaObj.ToJSON), ATimeoutMs);
+      finally
+        LMetaObj.Free;
+      end;
       Exit;
     end;
     LRel := LReqObj.GetValue<string>('relPath', '');
@@ -651,7 +687,7 @@ end;
 
 function PullRemoteFileResumable(ASession: TDbWanSession; AStore: TDbWanManifestStore;
   const APairIdHex, ALocalDevHex, APeerDevHex: string; ARemoteGen: UInt64;
-  const ARemoteEntry: TDbSyncFileEntry; out APartPath: string; out AIsHot: Boolean;
+  var ARemoteEntry: TDbSyncFileEntry; out APartPath: string; out AIsHot: Boolean;
   var AReport: TDsWanBidirSyncReport; ATimeoutMs: Integer;
   const AOnAfterPullChunk: TProc<string, Integer>): Boolean;
 var
@@ -664,13 +700,45 @@ var
   LRspType: Byte;
   LObj: TJSONObject;
   LChunk: TDbSyncChunkInfo;
+  LMetaEntry: TDbSyncFileEntry;
 begin
   Result := False; AIsHot := False;
   APartPath := TPath.Combine(AStore.RootDir, '.dbsync.pull.' + Copy(LowerCase(ARemoteEntry.WholeSha256), 1, 16) + '.part');
   if ARemoteEntry.Size = 0 then
   begin LFS := TFileStream.Create(APartPath, fmCreate or fmShareExclusive); LFS.Free; Exit(True); end;
   if Length(ARemoteEntry.Chunks) = 0 then
-    raise EDbWanProtocolException.Create('Missing chunk list for ' + ARemoteEntry.RelPath);
+  begin
+    LObj := TJSONObject.Create;
+    try
+      LObj.AddPair('op', 'getChunksMeta');
+      LObj.AddPair('relPath', ARemoteEntry.RelPath);
+      LReqJson := LObj.ToJSON;
+    finally LObj.Free; end;
+    LReqId := ASession.NextReqId;
+    ASession.SendFrame(DBW3_FT_QUERY_CHUNKS_PRESENCE, LReqId, TEncoding.UTF8.GetBytes(LReqJson), ATimeoutMs);
+    if (not ASession.RecvFrame(LRspType, LRspReqId, LRspBytes, ATimeoutMs)) or
+       (LRspType <> DBW3_FT_RPC_RESPONSE) or (LRspReqId <> LReqId) or (Length(LRspBytes) < 1) then
+      raise EDbWanProtocolException.Create('Invalid chunk metadata response for ' + ARemoteEntry.RelPath);
+    if LRspBytes[0] = 0 then
+    begin
+      LObj := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(LRspBytes, 1, Length(LRspBytes) - 1)) as TJSONObject;
+      try AIsHot := (LObj <> nil) and LObj.GetValue<Boolean>('hot', False); finally LObj.Free; end;
+      Exit(False);
+    end;
+    LObj := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(LRspBytes)) as TJSONObject;
+    if LObj = nil then
+      raise EDbWanProtocolException.Create('Malformed chunk metadata JSON for ' + ARemoteEntry.RelPath);
+    try
+      if not LObj.GetValue<Boolean>('ok', False) then
+        Exit(False);
+      LMetaEntry := TDbSyncFileEntry.FromJsonObject(LObj);
+    finally LObj.Free; end;
+    if (LMetaEntry.Size <> ARemoteEntry.Size) or
+       (not SameText(LMetaEntry.WholeSha256, ARemoteEntry.WholeSha256)) or
+       (Length(LMetaEntry.Chunks) = 0) then
+      Exit(False);
+    ARemoteEntry.Chunks := LMetaEntry.Chunks;
+  end;
 
   LChunkListHash := ComputeChunkListHash(ARemoteEntry.Chunks);
   LRootGuid := Copy(LowerCase(ALocalDevHex), 1, 16);
@@ -926,15 +994,22 @@ begin
       LKey := LRenPair.Key; LNewKey := LRenPair.Value;
       LBaseE := LBaseMap[LKey]; LRemoteE := LRemoteMap[LNewKey];
       if LLocalMap.TryGetValue(LKey, LLocalE) and SameText(LLocalE.WholeSha256, LBaseE.WholeSha256) and
-         (not LHotLocal.ContainsKey(LKey)) and (not LLocalMap.ContainsKey(LNewKey)) and
-         MoveFileCaseSafeRtl(AStore.RootDir, LLocalE.RelPath, LRemoteE.RelPath) then
+         (not LLocalMap.ContainsKey(LNewKey)) then
       begin
-        LLocalE.RelPath := LRemoteE.RelPath;
-        LLocalMap.Remove(LKey); LLocalMap.AddOrSetValue(LNewKey, LLocalE);
-        LBaseMap.Remove(LKey); LBaseMap.AddOrSetValue(LNewKey, LRemoteE);
-        AStore.AppendChange(topRenameFrom, LBaseE.RelPath, LRemoteE, LBaseE.WholeSha256, LRemoteE.RelPath);
-        AStore.AppendChange(topUpsert, LRemoteE.RelPath, LRemoteE);
-        Inc(AReport.FilesRenamedLocal);
+        if LHotLocal.ContainsKey(LKey) then
+        begin
+          AddUniqueStr(LDeferredHot, LLocalE.RelPath);
+          Continue;
+        end;
+        if MoveFileCaseSafeRtl(AStore.RootDir, LLocalE.RelPath, LRemoteE.RelPath) then
+        begin
+          LLocalE.RelPath := LRemoteE.RelPath;
+          LLocalMap.Remove(LKey); LLocalMap.AddOrSetValue(LNewKey, LLocalE);
+          LBaseMap.Remove(LKey); LBaseMap.AddOrSetValue(LNewKey, LRemoteE);
+          AStore.AppendChange(topRenameFrom, LBaseE.RelPath, LRemoteE, LBaseE.WholeSha256, LRemoteE.RelPath);
+          AStore.AppendChange(topUpsert, LRemoteE.RelPath, LRemoteE);
+          Inc(AReport.FilesRenamedLocal);
+        end;
       end;
     end;
 
@@ -944,9 +1019,15 @@ begin
       if LRemoteMap.ContainsKey(LKey) or LRemoteRen.ContainsKey(LKey) then Continue;
       LBaseE := LBaseMap[LKey];
       if not LLocalMap.TryGetValue(LKey, LLocalE) then begin LBaseMap.Remove(LKey); Continue; end;
-      if LHotLocal.ContainsKey(LKey) or LLocalRen.ContainsKey(LKey) then Continue;
+      if LHotLocal.ContainsKey(LKey) then
+      begin
+        AddUniqueStr(LDeferredHot, LLocalE.RelPath);
+        Continue;
+      end;
+      if LLocalRen.ContainsKey(LKey) then Continue;
       if SameText(LLocalE.WholeSha256, LBaseE.WholeSha256) then
       begin
+        EnsureNoReparsePointUnderRoot(AStore.RootDir, RelToFullPath(AStore.RootDir, LLocalE.RelPath));
         if TFile.Exists(RelToFullPath(AStore.RootDir, LLocalE.RelPath)) then
           TFile.Delete(RelToFullPath(AStore.RootDir, LLocalE.RelPath));
         AStore.AppendChange(topDelete, LLocalE.RelPath, MakeDeletedEntry(LLocalE.RelPath), LLocalE.WholeSha256);
@@ -965,7 +1046,8 @@ begin
       begin
         if SameText(LLocalE.WholeSha256, LRemoteE.WholeSha256) and SameStr(LLocalE.RelPath, LRemoteE.RelPath) then
         begin LBaseMap.AddOrSetValue(LKey, LRemoteE); Continue; end;
-        if LRemoteHot.ContainsKey(LKey) then begin AddUniqueStr(LDeferredHot, LRemoteE.RelPath); Continue; end;
+        if LRemoteHot.ContainsKey(LKey) or LHotLocal.ContainsKey(LKey) then
+        begin AddUniqueStr(LDeferredHot, LRemoteE.RelPath); Continue; end;
         if LBaseMap.TryGetValue(LKey, LBaseE) then
         begin
           LLocalChg := not SameText(LLocalE.WholeSha256, LBaseE.WholeSha256);
@@ -990,8 +1072,13 @@ begin
           LWinDev, LLoseDev, LWinSha, LLoseSha);
         LConflictId := ComputeWanConflictId10(LRemoteE.RelPath, LBaseSha, LLoseDev, LWinDev, LLoseSha, LWinSha);
         LRel := BuildWanConflictCopyPath(LRemoteE.RelPath, LLoseDev, LConflictId);
+        if not IsSafeWanRelativePath(LRel, LRel) then
+          raise EDbWanProtocolException.Create('Invalid conflict copy path');
         LCopyFull := RelToFullPath(AStore.RootDir, LRel);
+        EnsureNoReparsePointUnderRoot(AStore.RootDir, RelToFullPath(AStore.RootDir, LLocalE.RelPath));
+        EnsureNoReparsePointUnderRoot(AStore.RootDir, LCopyFull);
         if not TDirectory.Exists(TPath.GetDirectoryName(LCopyFull)) then TDirectory.CreateDirectory(TPath.GetDirectoryName(LCopyFull));
+        EnsureNoReparsePointUnderRoot(AStore.RootDir, LCopyFull);
         if SameText(LWinSha, LRemoteE.WholeSha256) then
         begin
           TFile.Copy(RelToFullPath(AStore.RootDir, LLocalE.RelPath), LCopyFull, True);
@@ -1020,7 +1107,9 @@ begin
       end
       else
       begin
-        if LRemoteHot.ContainsKey(LKey) then begin AddUniqueStr(LDeferredHot, LRemoteE.RelPath); Continue; end;
+        if LRemoteHot.ContainsKey(LKey) or LHotLocal.ContainsKey(LKey) or
+           IsPathWithinHotFileCoolOff(RelToFullPath(AStore.RootDir, LRemoteE.RelPath), AUtcNowFileTime100ns, ACoolOffMs) then
+        begin AddUniqueStr(LDeferredHot, LRemoteE.RelPath); Continue; end;
         if LBaseMap.TryGetValue(LKey, LBaseE) and SameText(LRemoteE.WholeSha256, LBaseE.WholeSha256) then Continue;
         if not PullRemoteFileResumable(ASession, AStore, APairIdHex, ALocalDevHex, APeerDevHex,
           LRemoteGen, LRemoteE, LPartPath, LIsHot, AReport, ATimeoutMs, AOnAfterPullChunk) then

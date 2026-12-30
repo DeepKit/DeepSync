@@ -779,11 +779,10 @@ begin
   LThread := FWorkerThread;
   if LThread = nil then
     Exit;
-  if FWorkerDone.WaitFor(450) = wrSignaled then
-  begin
-    LThread.WaitFor;
-    FreeAndNil(FWorkerThread);
-  end;
+  if Assigned(FWorkerDone) then
+    FWorkerDone.WaitFor(INFINITE);
+  LThread.WaitFor;
+  FreeAndNil(FWorkerThread);
 end;
 
 end.

@@ -1503,6 +1503,7 @@ begin
     if SameText(Action, OMNI_IPC_ACTION_TASK_ADD_CLOUD) then
     begin
       EnsureTaskManager;
+      CloudTaskData := Default(TCloudTaskData);
       if not ParseCloudTaskData(RequestPayload, CloudTaskData) then
         Exit(TOmniIPC.BuildResponse(RequestID, False, nil, 'Missing cloud-task payload'));
       if (CloudTaskData.StorageType = cstS3) and

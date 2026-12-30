@@ -32,7 +32,7 @@ function TryParseTaskType(const AValue: string; out ATaskType: TOmniTaskType): B
 
 function ParseLocalTaskData(APayload: TJSONObject; out AData: TLocalTaskData): Boolean;
 function ParseRemoteTaskData(APayload: TJSONObject; out AData: TRemoteTaskData): Boolean;
-function ParseCloudTaskData(APayload: TJSONObject; out AData: TCloudTaskData): Boolean;
+function ParseCloudTaskData(APayload: TJSONObject; var AData: TCloudTaskData): Boolean;
 function ParseDevice(APayload: TJSONObject; out ADevice: TSTDevice): Boolean;
 
 // Single redaction implementation shared by IPC responses and snapshots.
@@ -226,12 +226,11 @@ begin
     SetLength(AData.DeviceIDs, 0);
 end;
 
-function ParseCloudTaskData(APayload: TJSONObject; out AData: TCloudTaskData): Boolean;
+function ParseCloudTaskData(APayload: TJSONObject; var AData: TCloudTaskData): Boolean;
 var
   DirectionValue: string;
   ConflictValue: string;
 begin
-  AData := Default(TCloudTaskData);
   Result := Assigned(APayload);
   if not Result then
     Exit;
@@ -273,8 +272,10 @@ begin
     AData.AccessToken := TOmniIPC.GetString(APayload, 'accessToken', '');
   if APayload.GetValue('refreshToken') <> nil then
     AData.RefreshToken := TOmniIPC.GetString(APayload, 'refreshToken', '');
-  if not TryISO8601ToDate(TOmniIPC.GetString(APayload, 'tokenExpiresAtIso', ''), AData.TokenExpiresAt, True) then
-    AData.TokenExpiresAt := APayload.GetValue<Double>('tokenExpiresAt', 0);
+  if (APayload.GetValue('tokenExpiresAtIso') <> nil) or
+     (APayload.GetValue('tokenExpiresAt') <> nil) then
+    if not TryISO8601ToDate(TOmniIPC.GetString(APayload, 'tokenExpiresAtIso', ''), AData.TokenExpiresAt, True) then
+      AData.TokenExpiresAt := APayload.GetValue<Double>('tokenExpiresAt', 0);
 
   if APayload.GetValue('s3AccessKey') <> nil then
     AData.S3AccessKey := TOmniIPC.GetString(APayload, 's3AccessKey', '');

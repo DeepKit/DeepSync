@@ -34,6 +34,8 @@ type
     procedure TestHotFileCoolOffDeferralAndAutoConvergence;
     [Test]
     procedure TestSchedulerPersistenceDpapiDualTrackGuardAndShutdown;
+    [Test]
+    procedure TestH5FixesDialogRefreshCloudSecretsAndHotLocal;
   end;
 
 implementation
@@ -56,7 +58,12 @@ uses
   uWanIdentityVault,
   uWanSyncCoordinator,
   uWanBidirectionalSync,
-  uNativeTrackScheduler;
+  uNativeTrackScheduler,
+  System.JSON,
+  uCloudStorageInterface,
+  uTaskContracts,
+  uAgentHostCodecs,
+  uNativeSyncTasksDialog;
 
 type
   TBidirBasicFileInfo = record
@@ -559,6 +566,102 @@ begin
   finally
     LLanHost.StopHost;
     LLanHost.Free;
+  end;
+end;
+
+procedure TWanBidirectionalAndSchedulerTests.TestH5FixesDialogRefreshCloudSecretsAndHotLocal;
+var
+  LSchedDir, LHostFolder, LJoinFolder, LHostPeerId, LJoinPeerId, LMsg, LErr: string;
+  LSched: TDsNativeTrackScheduler;
+  LDlgEmpty, LDlgOne: TNativeSyncTasksDialog;
+  LTask: TDsNativeSyncTaskDef;
+  LCloud: TCloudTaskData;
+  LPayload: TJSONObject;
+  LSavedExp: TDateTime;
+  LHostCoord, LJoinCoord: TDsWanCoordinator;
+  LRep: TDsWanBidirSyncReport;
+begin
+  // 1. TNativeSyncTasksDialog.CreateDialog + RefreshList must not raise inside BeginReplaceItems.
+  LSchedDir := CaseDir('h5_dlg_sched');
+  LSched := TDsNativeTrackScheduler.Create(LSchedDir);
+  try
+    LDlgEmpty := TNativeSyncTasksDialog.CreateDialog(nil, LSched);
+    try
+      Assert.AreEqual(0, Integer(LDlgEmpty.TaskList.Items.Count));
+    finally
+      LDlgEmpty.Free;
+    end;
+
+    LTask := Default(TDsNativeSyncTaskDef);
+    LTask.TaskId := 'h5-task-1';
+    LTask.Name := 'H5 Dialog Task';
+    LTask.Track := retNativeWanDirect;
+    LTask.LocalFolder := CaseDir('h5_dlg_folder');
+    LTask.PeerDeviceIdHex := StringOfChar('a', 32);
+    LTask.IntervalSec := 60;
+    LTask.Enabled := True;
+    Assert.IsTrue(LSched.AddOrUpdateTask(LTask, LErr), LErr);
+
+    LDlgOne := TNativeSyncTasksDialog.CreateDialog(nil, LSched);
+    try
+      Assert.AreEqual(1, Integer(LDlgOne.TaskList.Items.Count));
+    finally
+      LDlgOne.Free;
+    end;
+  finally
+    LSched.Free;
+  end;
+
+  // 2. ParseCloudTaskData must preserve pre-populated credentials on redacted update payloads.
+  LSavedExp := EncodeDateTime(2027, 6, 15, 12, 0, 0, 0);
+  LCloud := Default(TCloudTaskData);
+  LCloud.TaskName := 'Orig';
+  LCloud.AccessToken := 'tok-acc';
+  LCloud.RefreshToken := 'tok-ref';
+  LCloud.TokenExpiresAt := LSavedExp;
+  LCloud.S3AccessKey := 's3-ak';
+  LCloud.S3SecretKey := 's3-sk';
+  LCloud.WebDAVPassword := 'wd-pw';
+  LCloud.GoogleDriveClientSecret := 'gd-sec';
+  LCloud.BaiduPanSecretKey := 'bp-sec';
+  LPayload := TJSONObject.ParseJSONValue('{"taskName":"Edited","storageType":"s3","enabled":true}') as TJSONObject;
+  try
+    Assert.IsTrue(ParseCloudTaskData(LPayload, LCloud));
+    Assert.AreEqual('Edited', LCloud.TaskName);
+    Assert.AreEqual('tok-acc', LCloud.AccessToken);
+    Assert.AreEqual('tok-ref', LCloud.RefreshToken);
+    Assert.AreEqual(LSavedExp, LCloud.TokenExpiresAt);
+    Assert.AreEqual('s3-ak', LCloud.S3AccessKey);
+    Assert.AreEqual('s3-sk', LCloud.S3SecretKey);
+    Assert.AreEqual('wd-pw', LCloud.WebDAVPassword);
+    Assert.AreEqual('gd-sec', LCloud.GoogleDriveClientSecret);
+    Assert.AreEqual('bp-sec', LCloud.BaiduPanSecretKey);
+  finally
+    LPayload.Free;
+  end;
+
+  // 3. Hot local file during remote update must be deferred without overwriting mid-write.
+  LHostFolder := CaseDir('h5_hot_host');
+  LJoinFolder := CaseDir('h5_hot_join');
+  LHostCoord := TDsWanCoordinator.Create(CaseDir('h5_hot_host_state'));
+  LJoinCoord := TDsWanCoordinator.Create(CaseDir('h5_hot_join_state'));
+  try
+    PairTwoCoordinators(LHostCoord, LJoinCoord, LJoinFolder, LHostPeerId, LJoinPeerId);
+    TFile.WriteAllText(TPath.Combine(LHostFolder, 'hot_local.txt'), 'v1', TEncoding.UTF8);
+    AgeAllFilesInDir(LHostFolder, 60);
+    Assert.IsTrue(RunBidirRound(LHostCoord, LJoinCoord, LHostFolder, LJoinFolder, LHostPeerId, LJoinPeerId, LRep, LMsg), LMsg);
+    AgeAllFilesInDir(LHostFolder, 60);
+    AgeAllFilesInDir(LJoinFolder, 60);
+
+    TFile.WriteAllText(TPath.Combine(LHostFolder, 'hot_local.txt'), 'v2-remote', TEncoding.UTF8);
+    AgeAllFilesInDir(LHostFolder, 60);
+    TFile.WriteAllText(TPath.Combine(LJoinFolder, 'hot_local.txt'), 'v2-local-hot', TEncoding.UTF8);
+    Assert.IsTrue(RunBidirRound(LHostCoord, LJoinCoord, LHostFolder, LJoinFolder, LHostPeerId, LJoinPeerId, LRep, LMsg), LMsg);
+    Assert.IsTrue(LRep.FilesDeferredHot >= 1, 'Hot local file must be recorded in FilesDeferredHot');
+    Assert.AreEqual('v2-local-hot', TFile.ReadAllText(TPath.Combine(LJoinFolder, 'hot_local.txt'), TEncoding.UTF8));
+  finally
+    LJoinCoord.Free;
+    LHostCoord.Free;
   end;
 end;
 

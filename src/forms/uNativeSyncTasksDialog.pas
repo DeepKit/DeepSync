@@ -297,16 +297,13 @@ var
   LTrackLabel, LStateText, LSub1, LSub2: string;
   LTone: THbBadgeTone;
 begin
+  if FScheduler = nil then
+    SetLength(LTasks, 0)
+  else
+    LTasks := FScheduler.SnapshotTasks;
+
   FTaskList.BeginReplaceItems;
   try
-    FTaskList.ClearItems;
-    if FScheduler = nil then
-    begin
-      FTaskList.DataState := THbDataState.CreateEmptyRecords('tasks');
-      FBottomStrip.UpdateItemCaption('count', '0 个任务');
-      Exit;
-    end;
-    LTasks := FScheduler.SnapshotTasks;
     for LTask in LTasks do
     begin
       if LTask.Track = retNativeWanDirect then
@@ -330,13 +327,24 @@ begin
       FTaskList.AddItem(LTask.TaskId, RemoteTrackName(LTask.Track), LTrackLabel,
         LTask.Name, LSub1, LSub2, LTone, LStateText, nil);
     end;
-    if Length(LTasks) = 0 then
-      FTaskList.DataState := THbDataState.CreateVerifiedEmpty('tasks', '暂无自动任务，点击右上角新增')
-    else
-      FTaskList.DataState := THbDataState.CreateHasData(THbQualifiedCount.Exact(Length(LTasks)), 'tasks');
-    FBottomStrip.UpdateItemCaption('count', Format('%d 个任务', [Length(LTasks)]));
   finally
     FTaskList.EndReplaceItems;
+  end;
+
+  if FScheduler = nil then
+  begin
+    FTaskList.DataState := THbDataState.CreateEmptyRecords('tasks');
+    FBottomStrip.UpdateItemCaption('count', '0 个任务');
+  end
+  else if Length(LTasks) = 0 then
+  begin
+    FTaskList.DataState := THbDataState.CreateVerifiedEmpty('tasks', '暂无自动任务，点击右上角新增');
+    FBottomStrip.UpdateItemCaption('count', '0 个任务');
+  end
+  else
+  begin
+    FTaskList.DataState := THbDataState.CreateHasData(THbQualifiedCount.Exact(Length(LTasks)), 'tasks');
+    FBottomStrip.UpdateItemCaption('count', Format('%d 个任务', [Length(LTasks)]));
   end;
 end;
 
