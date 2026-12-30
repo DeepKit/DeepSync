@@ -26,12 +26,15 @@ uses
   FMX.Edit,
   FMX.Dialogs,
   uDeepKitPaletteTokens,
-  uWanSyncCoordinator;
+  uWanSyncCoordinator,
+  uNativeTrackScheduler;
 
 type
   TWanPairingDialog = class(TForm)
   private
     FCoordinator: TDsWanCoordinator;
+    FScheduler: TDsNativeTrackScheduler;
+    FLastPairedPeerIdHex: string;
     FToken: TDeepKitThemeToken;
     FOnConfirmSas: TFunc<string, Boolean>;
     FRootBg: TRectangle;
@@ -56,10 +59,11 @@ type
     procedure DoGenDsk3(Sender: TObject);
     procedure DoConnectPair(Sender: TObject);
     procedure DoExportVault(Sender: TObject);
+    procedure DoAddAutoTask(Sender: TObject);
     procedure DoCloseClick(Sender: TObject);
   public
     constructor CreateDialog(AOwner: TComponent; ACoordinator: TDsWanCoordinator;
-      const AThemeId: string = '');
+      const AThemeId: string = ''; AScheduler: TDsNativeTrackScheduler = nil);
     procedure TriggerGenDswan3;
     procedure TriggerGenDsk3;
     procedure TriggerConnectPair;
@@ -79,7 +83,8 @@ function BuildSasConfirmModalForm(const ASas: string;
 implementation
 
 uses
-  DeepBase.Sync.WanTypes;
+  DeepBase.Sync.WanTypes,
+  uNativeSyncTasksDialog;
 
 type
   TSasConfirmModalForm = class(TForm)
@@ -200,10 +205,13 @@ end;
 { TWanPairingDialog }
 
 constructor TWanPairingDialog.CreateDialog(AOwner: TComponent;
-  ACoordinator: TDsWanCoordinator; const AThemeId: string);
+  ACoordinator: TDsWanCoordinator; const AThemeId: string;
+  AScheduler: TDsNativeTrackScheduler);
 begin
   inherited CreateNew(AOwner);
   FCoordinator := ACoordinator;
+  FScheduler := AScheduler;
+  FLastPairedPeerIdHex := '';
   FToken := DEEPKIT_THEMES[0];
   Width := 620;
   Height := 520;
@@ -312,7 +320,8 @@ begin
   FEdtBackupPwd.Password := True;
   AddBtn(FRootBg, '导出便携身份备份', 426, 390, 166, 32, LSurface, LInk, DoExportVault);
 
-  FLblStatus := AddLabel(FRootBg, '就绪。本机密钥默认绑定当前 Windows 账户。', 24, 434, 460, 44, 12, LMuted);
+  FLblStatus := AddLabel(FRootBg, '就绪。本机密钥默认绑定当前 Windows 账户。', 24, 434, 316, 44, 12, LMuted);
+  AddBtn(FRootBg, '加入自动同步', 350, 444, 144, 34, LSurface, LInk, DoAddAutoTask);
   AddBtn(FRootBg, '关闭', 504, 444, 88, 34, LSurface, LInk, DoCloseClick);
 end;
 
@@ -439,7 +448,10 @@ begin
   else
     FLblSkewWarn.Text := '';
   if LOk then
-    FLblStatus.Text := '配对完成：' + LPeerId
+  begin
+    FLastPairedPeerIdHex := LPeerId;
+    FLblStatus.Text := '配对完成：' + LPeerId;
+  end
   else
     FLblStatus.Text := LMsg;
 end;
@@ -456,6 +468,17 @@ begin
     on E: Exception do
       FLblStatus.Text := E.Message;
   end;
+end;
+
+procedure TWanPairingDialog.DoAddAutoTask(Sender: TObject);
+var
+  LPeerHex, LMsg: string;
+begin
+  LPeerHex := Trim(FLastPairedPeerIdHex);
+  if (LPeerHex = '') and (FCoordinator <> nil) then
+    LPeerHex := Trim(FCoordinator.LastHostedPeerIdHex);
+  AddWanPairedTaskToScheduler(FScheduler, Trim(FEdtFolder.Text), LPeerHex, LMsg);
+  FLblStatus.Text := LMsg;
 end;
 
 procedure TWanPairingDialog.DoCloseClick(Sender: TObject);

@@ -29,21 +29,22 @@ type
   private
     FOwnerForm: TForm;
     FStripBar: TRectangle;
-    FBtnPureTool: TRectangle; FLblPureTool: TLabel;
-    FLblBadge: TLabel;
+    FBtnPureTool: TRectangle; FLblPureTool: TLabel; FLblBadge: TLabel;
     FBtnWizard: TRectangle; FLblWizard: TLabel; FBtnWan: TRectangle; FLblWan: TLabel;
-    FBtnEngine: TRectangle; FLblEngine: TLabel; FBtnCashier: TRectangle; FLblCashier: TLabel;
-    FBtnTheme: TRectangle; FLblTheme: TLabel;
+    FBtnTasks: TRectangle; FLblTasks: TLabel; FBtnEngine: TRectangle; FLblEngine: TLabel;
+    FBtnCashier: TRectangle; FLblCashier: TLabel; FBtnTheme: TRectangle; FLblTheme: TLabel;
     FPureToolMode: Boolean; FThemeIndex: Integer;
     FVault: TSyncConflictDualKeep; FLicense: TDsLicenseGuard;
     FFunnel: TFunnelTelemetryClient; FQuote: TDsCatalogQuote;
-    FWanCoord: TObject;
+    FWanCoord: TObject; FScheduler: TObject;
     procedure BuildStripBar(AParent: TForm);
     function MakeChipButton(AParent: TControl; const AText: string; AWidth: Single;
       AOnClick: TNotifyEvent; out ALbl: TLabel): TRectangle;
+    procedure EnsureWanRuntime;
     procedure DoPureToolClick(Sender: TObject);
     procedure DoWizardClick(Sender: TObject);
     procedure DoWanClick(Sender: TObject);
+    procedure DoTasksClick(Sender: TObject);
     procedure DoEngineClick(Sender: TObject);
     procedure DoCashierClick(Sender: TObject);
     procedure DoThemeClick(Sender: TObject);
@@ -128,7 +129,7 @@ type
 function AttachDeepSyncVanguardChrome(AMainForm: TForm): TDsVanguardHost;
 function RunDeepSyncShotsOnly(const AOutDir: string): Integer;
 implementation
-uses uWanSyncCoordinator, uWanPairingDialog;
+uses uWanSyncCoordinator, uWanPairingDialog, uNativeTrackScheduler, uNativeSyncTasksDialog;
 function OpaqueColor(ARgb: Cardinal): TAlphaColor;
 begin
   Result := TAlphaColor($FF000000 or (ARgb and $00FFFFFF));
@@ -200,7 +201,8 @@ end;
 
 destructor TDsVanguardHost.Destroy;
 begin
-  FreeAndNil(FWanCoord); FreeAndNil(FFunnel);
+  if FScheduler <> nil then TDsNativeTrackScheduler(FScheduler).StopScheduler;
+  FreeAndNil(FScheduler); FreeAndNil(FWanCoord); FreeAndNil(FFunnel);
   FreeAndNil(FLicense); FreeAndNil(FVault);
   inherited Destroy;
 end;
@@ -228,11 +230,12 @@ begin
   FStripBar.Fill.Color := OpaqueColor(Tok.BgRgb);
 
   FBtnPureTool := MakeChipButton(FStripBar, '纯工具态：关', 102, DoPureToolClick, FLblPureTool);
-  FBtnWizard := MakeChipButton(FStripBar, '配对向导', 82, DoWizardClick, FLblWizard);
-  FBtnWan := MakeChipButton(FStripBar, '远程同步', 82, DoWanClick, FLblWan);
-  FBtnEngine := MakeChipButton(FStripBar, '引擎导入', 82, DoEngineClick, FLblEngine);
-  FBtnCashier := MakeChipButton(FStripBar, '买断授权', 82, DoCashierClick, FLblCashier);
-  FBtnTheme := MakeChipButton(FStripBar, '换主题', 70, DoThemeClick, FLblTheme);
+  FBtnWizard := MakeChipButton(FStripBar, '配对向导', 76, DoWizardClick, FLblWizard);
+  FBtnWan := MakeChipButton(FStripBar, '远程同步', 76, DoWanClick, FLblWan);
+  FBtnTasks := MakeChipButton(FStripBar, '同步任务', 76, DoTasksClick, FLblTasks);
+  FBtnEngine := MakeChipButton(FStripBar, '引擎导入', 76, DoEngineClick, FLblEngine);
+  FBtnCashier := MakeChipButton(FStripBar, '买断授权', 76, DoCashierClick, FLblCashier);
+  FBtnTheme := MakeChipButton(FStripBar, '换主题', 66, DoThemeClick, FLblTheme);
 
   FLblBadge := CreateStyledLabel(FStripBar, '', 11.5, OpaqueColor(Tok.MutedRgb));
   FLblBadge.Align := TAlignLayout.Client;
@@ -253,9 +256,9 @@ begin
   MutedCol := OpaqueColor(Tok.MutedRgb);
   if FStripBar <> nil then FStripBar.Fill.Color := OpaqueColor(Tok.BgRgb);
   if FLblBadge <> nil then FLblBadge.TextSettings.FontColor := MutedCol;
-  for var R in [FBtnPureTool, FBtnWizard, FBtnWan, FBtnEngine, FBtnCashier, FBtnTheme] do
+  for var R in [FBtnPureTool, FBtnWizard, FBtnWan, FBtnTasks, FBtnEngine, FBtnCashier, FBtnTheme] do
     if R <> nil then begin R.Fill.Color := BtnBg; R.Stroke.Color := StrokeCol; end;
-  for var L in [FLblPureTool, FLblWizard, FLblWan, FLblEngine, FLblCashier, FLblTheme] do
+  for var L in [FLblPureTool, FLblWizard, FLblWan, FLblTasks, FLblEngine, FLblCashier, FLblTheme] do
     if L <> nil then L.TextSettings.FontColor := InkCol;
 end;
 
@@ -304,12 +307,35 @@ begin
   end;
 end;
 
+procedure TDsVanguardHost.EnsureWanRuntime;
+var LDataDir: string;
+begin
+  LDataDir := System.IOUtils.TPath.Combine(ExtractFileDir(ParamStr(0)), 'data');
+  if FWanCoord = nil then
+    FWanCoord := TDsWanCoordinator.Create(System.IOUtils.TPath.Combine(LDataDir, 'wan-vault'));
+  if FScheduler = nil then
+  begin
+    FScheduler := TDsNativeTrackScheduler.Create(LDataDir, TDsWanCoordinator(FWanCoord).Guard,
+      TDsWanCoordinator(FWanCoord));
+    TDsNativeTrackScheduler(FScheduler).StartScheduler;
+  end;
+end;
+
 procedure TDsVanguardHost.DoWanClick(Sender: TObject);
 var Dlg: TWanPairingDialog;
 begin
-  if FWanCoord = nil then
-    FWanCoord := TDsWanCoordinator.Create(System.IOUtils.TPath.Combine(ExtractFileDir(ParamStr(0)), 'data\wan-vault'));
-  Dlg := TWanPairingDialog.CreateDialog(FOwnerForm, TDsWanCoordinator(FWanCoord), DEEPKIT_THEMES[FThemeIndex].ThemeId);
+  EnsureWanRuntime;
+  Dlg := TWanPairingDialog.CreateDialog(FOwnerForm, TDsWanCoordinator(FWanCoord),
+    DEEPKIT_THEMES[FThemeIndex].ThemeId, TDsNativeTrackScheduler(FScheduler));
+  try Dlg.ShowModal; finally Dlg.Free; end;
+end;
+
+procedure TDsVanguardHost.DoTasksClick(Sender: TObject);
+var Dlg: TNativeSyncTasksDialog;
+begin
+  EnsureWanRuntime;
+  Dlg := TNativeSyncTasksDialog.CreateDialog(FOwnerForm,
+    TDsNativeTrackScheduler(FScheduler), DEEPKIT_THEMES[FThemeIndex].ThemeId);
   try Dlg.ShowModal; finally Dlg.Free; end;
 end;
 
@@ -480,15 +506,9 @@ begin
   Cur := Ord(FStep);
   for I := 0 to 2 do
     if I = Cur then
-    begin
-      FStepCards[I].Stroke.Color := OpaqueColor(FToken.AccentRgb);
-      FStepCards[I].Stroke.Thickness := 2;
-    end
+    begin FStepCards[I].Stroke.Color := OpaqueColor(FToken.AccentRgb); FStepCards[I].Stroke.Thickness := 2; end
     else
-    begin
-      FStepCards[I].Stroke.Color := OpaqueColor(FToken.MutedRgb);
-      FStepCards[I].Stroke.Thickness := 1;
-    end;
+    begin FStepCards[I].Stroke.Color := OpaqueColor(FToken.MutedRgb); FStepCards[I].Stroke.Thickness := 1; end;
 
   if FUseNativeTrack then
   begin
@@ -512,21 +532,9 @@ begin
   end;
 
   case FStep of
-    psChooseFolder:
-    begin
-      FLblNext.Text := '下一步：配对';
-      FLblStatus.Text := '当前待选定目录，无需登录即可开始。';
-    end;
-    psPairDevice:
-    begin
-      FLblNext.Text := '下一步：开启同步';
-      FLblStatus.Text := Format('等待对端在线确认（任务代号 #%d），未连通前不标记已认证。', [FGenerationId]);
-    end;
-    psStartSync:
-    begin
-      FLblNext.Text := '完成向导';
-      FLblStatus.Text := '已准备就绪：双方冲突副本将永久保留。';
-    end;
+    psChooseFolder: begin FLblNext.Text := '下一步：配对'; FLblStatus.Text := '当前待选定目录，无需登录即可开始。'; end;
+    psPairDevice: begin FLblNext.Text := '下一步：开启同步'; FLblStatus.Text := Format('等待对端在线确认（任务代号 #%d），未连通前不标记已认证。', [FGenerationId]); end;
+    psStartSync: begin FLblNext.Text := '完成向导'; FLblStatus.Text := '已准备就绪：双方冲突副本将永久保留。'; end;
   end;
   FBtnPrev.Enabled := FStep > psChooseFolder;
 end;
@@ -561,23 +569,14 @@ begin
     if not TDsNativePairingTicket.TryDecodeTicket(Trim(FEdtCode.Text), LTicket, LErr) then
     begin FLblStatus.Text := LErr; Exit; end;
   if FStep < psStartSync then
-  begin
-    FStep := Succ(FStep);
-    FCancelled := False;
-    Inc(FGenerationId);
-    UpdateStepUi;
-  end
+  begin FStep := Succ(FStep); FCancelled := False; Inc(FGenerationId); UpdateStepUi; end
   else
     ModalResult := mrOk;
 end;
 
 procedure TPairingWizardDialog.DoPrevClick(Sender: TObject);
 begin
-  if FStep > psChooseFolder then
-  begin
-    FStep := Pred(FStep);
-    UpdateStepUi;
-  end;
+  if FStep > psChooseFolder then begin FStep := Pred(FStep); UpdateStepUi; end;
 end;
 
 procedure TPairingWizardDialog.DoCancelClick(Sender: TObject);
@@ -591,15 +590,10 @@ constructor TDsDualPayCashierDialog.CreateCashier(AOwner: TComponent; const AThe
   const AQuote: TDsCatalogQuote; ALicense: TDsLicenseGuard);
 begin
   inherited CreateNew(AOwner);
-  FToken := FindDeepKitTheme(AThemeId);
-  FQuote := AQuote;
-  FLicense := ALicense;
-  FProvider := 'wechat';
+  FToken := FindDeepKitTheme(AThemeId); FQuote := AQuote; FLicense := ALicense; FProvider := 'wechat';
   Caption := 'DeepSync 全能同步 — 双通道买断与免短信找回';
-  Width := 680; Height := 540;
-  Position := TFormPosition.Designed;
-  BuildUi;
-  RefreshProviders;
+  Width := 680; Height := 540; Position := TFormPosition.Designed;
+  BuildUi; RefreshProviders;
 end;
 
 procedure TDsDualPayCashierDialog.BuildUi;

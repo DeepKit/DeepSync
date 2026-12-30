@@ -50,14 +50,7 @@ type
     function GetWakeEvent: TEvent;
     function TryBeginWarmup: Boolean;
     procedure EndWarmup;
-    /// <summary>worker 进入工作体的第一件事：向宿主确认"我已在执行"。</summary>
     procedure NoteWorkerStarted;
-    /// <summary>
-    /// 等 worker 确认已进入工作体。必要性：RTL 的 ThreadProc 在 Terminated 已置位时
-    /// 会整段跳过 Execute，而 TManagedWorker 的 Finished 只在 Execute 内发布；若取消
-    /// 信号赶在首次调度之前到达，该 worker 会永久滞留在隔离区（连带泄漏共享状态）。
-    /// 先确认再取消，把这个窗口彻底消掉。
-    /// </summary>
     function WaitWorkerStarted(ATimeoutMs: Cardinal): Boolean;
     procedure AcquireAccess;
     procedure ReleaseAccess;
@@ -97,14 +90,7 @@ type
     function GetWakeEvent: TEvent;
     function TryBeginWarmup: Boolean;
     procedure EndWarmup;
-    /// <summary>worker 进入工作体的第一件事：向宿主确认"我已在执行"。</summary>
     procedure NoteWorkerStarted;
-    /// <summary>
-    /// 等 worker 确认已进入工作体。必要性：RTL 的 ThreadProc 在 Terminated 已置位时
-    /// 会整段跳过 Execute，而 TManagedWorker 的 Finished 只在 Execute 内发布；若取消
-    /// 信号赶在首次调度之前到达，该 worker 会永久滞留在隔离区（连带泄漏共享状态）。
-    /// 先确认再取消，把这个窗口彻底消掉。
-    /// </summary>
     function WaitWorkerStarted(ATimeoutMs: Cardinal): Boolean;
     procedure AcquireAccess;
     procedure ReleaseAccess;
@@ -142,6 +128,7 @@ type
     FCloudTasksRevision: Int64;
     // 主线程上解析一次的数据目录，随 sys.get-info 上报给 UI 做同目录校验
     FDataPath: string;
+    FCommandPipeName: string;
     FMachineSnapshotFailureCount: Integer;
     FMachineSnapshotAutoRefreshStopped: Integer;
     function GetStopRequested: Boolean;
@@ -163,7 +150,6 @@ type
     procedure EnsureTaskManager;
     function NextTaskListVersion(ATaskType: TOmniTaskType): TOmniAgentTaskListVersion;
     function BuildTaskItem(ATask: TOmniTask; AAllocateRevision: Boolean = False): TJSONObject;
-
     function BuildTaskPayload(ATaskType: TOmniTaskType;
       const ATasks: TArray<TOmniTask>): TJSONObject;
     function BuildDevicePayload: TJSONObject;
@@ -174,25 +160,14 @@ type
     function BuildHeartbeatPayload: TJSONObject;
     procedure WriteSnapshotPayload(AKind: TAgentSnapshotKind; APayload: TJSONObject);
     procedure UpdateSnapshots(AIncludeHeavy: Boolean);
-    function ParseLocalTaskData(APayload: TJSONObject; out AData: TLocalTaskData): Boolean;
-    function ParseRemoteTaskData(APayload: TJSONObject; out AData: TRemoteTaskData): Boolean;
-    function ParseCloudTaskData(APayload: TJSONObject; out AData: TCloudTaskData): Boolean;
-    function ParseDevice(APayload: TJSONObject; out ADevice: TSTDevice): Boolean;
-    class function TaskTypeToString(ATaskType: TOmniTaskType): string; static;
-    class function TaskStatusToString(AStatus: TOmniTaskStatus): string; static;
-    class function RuntimePhaseToString(APhase: TOmniTaskRuntimePhase): string; static;
-    class function ConnectionStateToString(AState: TSTConnectionState): string; static;
-    class function CloudStorageTypeToString(AStorageType: TCloudStorageType): string; static;
-    class function CloudDirectionToString(ADirection: TCloudTaskDirection): string; static;
-    class function CloudConflictStrategyToString(
-      AConflictStrategy: TCloudConflictStrategy): string; static;
-    class function TryParseTaskType(const AValue: string; out ATaskType: TOmniTaskType): Boolean; static;
     class function CommandNeedsTaskManagerLock(const AAction: string): Boolean; static;
     function HandleCommand(const ARequestJSON: string): string;
     function BuildInfoPayload: TJSONObject;
     property SharedWakeEvent: TEvent read GetSharedWakeEvent;
   public
-    constructor Create(AWarmupShutdownWaitMs: Cardinal = R3_WARMUP_SHUTDOWN_WAIT_MS);
+    constructor Create(AWarmupShutdownWaitMs: Cardinal = R3_WARMUP_SHUTDOWN_WAIT_MS;
+      const APipeName: string = OMNI_PIPE_AGENT_COMMAND;
+      const ADataPath: string = '');
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
@@ -214,7 +189,8 @@ uses
   DeepBase.Config,
   uSyncDatabase,
   uLogger,
-  uDeepSyncUnlock;
+  uDeepSyncUnlock,
+  uAgentHostCodecs;
 
 { TAgentHostSharedState }
 
@@ -429,6 +405,7 @@ var
   UB: TDeepBaseManager;
   LangMode: string;
   Lang: string;
+  UseIsolatedPath: Boolean;
 begin
   if Assigned(FTaskManager) then
     Exit;
@@ -439,7 +416,14 @@ begin
       Exit;
 
     UB := DeepBase.Manager.DeepBase;
-    if Assigned(UB) and not UB.IsInitialized then
+    UseIsolatedPath := (FDataPath <> '') and
+      ((not Assigned(UB)) or (not UB.IsInitialized) or
+       (not SameText(NormalizeDirectoryPath(FDataPath),
+                     NormalizeDirectoryPath(ResolveDataDirectory(UB.RootPath)))));
+    // Avoid redundant UB.Initialize / SetConfig SQLite writes when DeepBase is
+    // already initialized (e.g. by DeepSync.Agent.dpr) or when an isolated test
+    // data directory is explicitly configured.
+    if Assigned(UB) and (not UB.IsInitialized) and (not UseIsolatedPath) then
     begin
       if UB.Initialize then
       begin
@@ -453,11 +437,22 @@ begin
           Lang := 'zh-CN';
         if Lang = '' then
           Lang := 'zh-CN';
-
         UB.I18n.CurrentLanguage := Lang;
-        SetConfig('UI.Language', Lang);
-        SetConfig('App.Language', Lang);
+        if Trim(GetConfig('UI.Language', '')) = '' then
+          SetConfig('UI.Language', Lang);
+        if Trim(GetConfig('App.Language', '')) = '' then
+          SetConfig('App.Language', Lang);
       end;
+    end
+    else if Assigned(UB) and UB.IsInitialized and (not UseIsolatedPath) and
+            (Trim(UB.I18n.CurrentLanguage) = '') then
+    begin
+      Lang := Trim(GetConfig('App.Language', ''));
+      if Lang = '' then
+        Lang := Trim(GetConfig('UI.Language', ''));
+      if Lang = '' then
+        Lang := 'zh-CN';
+      UB.I18n.CurrentLanguage := Lang;
     end;
 
     DataRoot := FDataPath;
@@ -472,14 +467,10 @@ begin
     if Assigned(FTaskManager.SyncthingAPI) then
     begin
       FTaskManager.SyncthingAPI.DispatchCallbacksOnMainThread := False;
-      // Headless agent should not start the Syncthing event listener thread
-      // implicitly during warmup; the UI polls status/events explicitly.
       FTaskManager.SyncthingAPI.AutoStartEventListener := False;
     end;
     FTaskManager.OnLog := HandleTaskManagerLog;
-    // Agent stays passive during the mixed-runtime phase. Do not auto-restore
-    // local tasks here, otherwise startup spawns worker threads before any IPC
-    // request and can race with the UI/runtime owner during shutdown.
+    // Stay passive: do not auto-restore local tasks on startup.
     AddEvent('service', 'Agent runtime attached on demand', 0);
     RequestSnapshotRefresh;
   finally
@@ -487,7 +478,8 @@ begin
   end;
 end;
 
-constructor TAgentHost.Create(AWarmupShutdownWaitMs: Cardinal);
+constructor TAgentHost.Create(AWarmupShutdownWaitMs: Cardinal;
+  const APipeName: string; const ADataPath: string);
 var
   DataRoot: string;
 begin
@@ -499,19 +491,22 @@ begin
   FLocalTasksRevision := 0;
   FRemoteTasksRevision := 0;
   FCloudTasksRevision := 0;
-  // 主线程上取一次数据目录并存下来：IPC/快照线程里再取 DeepBase.Manager.DeepBase
-  // 可能拿不到已初始化的实例（实测返回空），导致自报的 dataPath 丢失
-  DataRoot := GetDeepBaseDataPath;
+  if Trim(ADataPath) <> '' then
+    DataRoot := EnsureDataDirectory(ADataPath)
+  else
+    DataRoot := GetDeepBaseDataPath;
   FDataPath := DataRoot;
-  // 任务管理器、访问锁、快照唤醒事件、在飞标志、事件队列全部归 FShared 所有。
-  // 宿主析构时只丢引用：暖机 worker 若仍在跑，它持有的接口会让这些对象继续有效。
+  if Trim(APipeName) <> '' then
+    FCommandPipeName := Trim(APipeName)
+  else
+    FCommandPipeName := OMNI_PIPE_AGENT_COMMAND;
   FShared := TAgentHostSharedState.Create(DataRoot);
   FSnapshotStore := TAgentSnapshotStore.Create(DataRoot);
   FSnapshotThread := nil;
   FWarmupThread := nil;
   FMachineSnapshotFailureCount := 0;
   FMachineSnapshotAutoRefreshStopped := 0;
-  FCommandServer := TNamedPipeJsonServer.Create(OMNI_PIPE_AGENT_COMMAND, HandleCommand);
+  FCommandServer := TNamedPipeJsonServer.Create(FCommandPipeName, HandleCommand);
 end;
 
 destructor TAgentHost.Destroy;
@@ -894,7 +889,7 @@ begin
   {$ENDIF}
   Result.AddPair('startedAt', DateToISO8601(FStartedAt, True));
   Result.AddPair('agentInstanceId', FAgentInstanceID);
-  Result.AddPair('commandPipe', OMNI_PIPE_AGENT_COMMAND);
+  Result.AddPair('commandPipe', FCommandPipeName);
   Result.AddPair('eventPipe', OMNI_PIPE_AGENT_EVENTS);
   // 上报本进程的数据目录：UI 与 Agent 若解析出不同的 data 目录，就会各读写各的
   // 快照/数据库，UI 永远读不到 Agent 写的快照（症状是"Agent 一直离线"），
@@ -1028,165 +1023,17 @@ begin
   Result.AddPair('count', TJSONNumber.Create(Items.Count));
 end;
 
-class function TAgentHost.TaskTypeToString(ATaskType: TOmniTaskType): string;
-begin
-  case ATaskType of
-    ottLocal:
-      Result := 'local';
-    ottRemote:
-      Result := 'remote';
-    ottCloud:
-      Result := 'cloud';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.TaskStatusToString(AStatus: TOmniTaskStatus): string;
-begin
-  case AStatus of
-    otsIdle:
-      Result := 'idle';
-    otsRunning:
-      Result := 'running';
-    otsPaused:
-      Result := 'paused';
-    otsError:
-      Result := 'error';
-    otsComplete:
-      Result := 'complete';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.RuntimePhaseToString(APhase: TOmniTaskRuntimePhase): string;
-begin
-  case APhase of
-    otrpNone:
-      Result := 'none';
-    otrpPreparing:
-      Result := 'preparing';
-    otrpWatchingAndScanning:
-      Result := 'watching-and-scanning';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.ConnectionStateToString(AState: TSTConnectionState): string;
-begin
-  case AState of
-    csDisconnected:
-      Result := 'disconnected';
-    csConnecting:
-      Result := 'connecting';
-    csConnected:
-      Result := 'connected';
-    csSyncing:
-      Result := 'syncing';
-    csError:
-      Result := 'error';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.CloudStorageTypeToString(AStorageType: TCloudStorageType): string;
-begin
-  case AStorageType of
-    cstS3:
-      Result := 's3';
-    cstAliyunDrive:
-      Result := 'aliyundrive';
-    cstOneDrive:
-      Result := 'onedrive';
-    cstBaiduPan:
-      Result := 'baidupan';
-    cstGoogleDrive:
-      Result := 'googledrive';
-    cstWebDAV:
-      Result := 'webdav';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.CloudDirectionToString(ADirection: TCloudTaskDirection): string;
-begin
-  case ADirection of
-    ctdUpload:
-      Result := 'upload';
-    ctdDownload:
-      Result := 'download';
-    ctdTwoWay:
-      Result := 'two-way';
-  else
-    Result := 'unknown';
-  end;
-end;
-
-class function TAgentHost.CloudConflictStrategyToString(
-  AConflictStrategy: TCloudConflictStrategy): string;
-begin
-  case AConflictStrategy of
-    ccsLocalPriority:
-      Result := 'local-priority';
-    ccsRemotePriority:
-      Result := 'remote-priority';
-    ccsNewerWins:
-      Result := 'newer-wins';
-    ccsSkip:
-      Result := 'skip';
-    ccsManual:
-      Result := 'manual';
-  else
-    Result := 'newer-wins';
-  end;
-end;
-
-class function TAgentHost.TryParseTaskType(const AValue: string;
-  out ATaskType: TOmniTaskType): Boolean;
-begin
-  Result := True;
-  if SameText(AValue, 'local') then
-    ATaskType := ottLocal
-  else if SameText(AValue, 'remote') then
-    ATaskType := ottRemote
-  else if SameText(AValue, 'cloud') then
-    ATaskType := ottCloud
-  else
-  begin
-    ATaskType := ottLocal;
-    Result := False;
-  end;
-end;
-
 function TAgentHost.NextTaskListVersion(ATaskType: TOmniTaskType): TOmniAgentTaskListVersion;
 begin
-  // 命令路径已持锁，TMonitor 允许同线程重入；在这里集中加锁，避免未来新增
-  // 分配点绕过 TaskManager 访问锁而破坏 Revision 的单调性。
   AcquireTaskManagerAccess;
   try
     Result := Default(TOmniAgentTaskListVersion);
     Result.AgentInstanceID := FAgentInstanceID;
     Result.AgentStartedAt := FStartedAt;
     case ATaskType of
-      ottLocal:
-        begin
-          Inc(FLocalTasksRevision);
-          Result.Revision := FLocalTasksRevision;
-        end;
-      ottRemote:
-        begin
-          Inc(FRemoteTasksRevision);
-          Result.Revision := FRemoteTasksRevision;
-        end;
-      ottCloud:
-        begin
-          Inc(FCloudTasksRevision);
-          Result.Revision := FCloudTasksRevision;
-        end;
+      ottLocal: begin Inc(FLocalTasksRevision); Result.Revision := FLocalTasksRevision; end;
+      ottRemote: begin Inc(FRemoteTasksRevision); Result.Revision := FRemoteTasksRevision; end;
+      ottCloud: begin Inc(FCloudTasksRevision); Result.Revision := FCloudTasksRevision; end;
     end;
   finally
     ReleaseTaskManagerAccess;
@@ -1201,85 +1048,8 @@ begin
 end;
 
 class function TAgentHost.BuildTaskItemForSnapshot(ATask: TOmniTask): TJSONObject;
-var
-  DeviceIDs: TJSONArray;
-  DeviceID: string;
 begin
-  Result := TJSONObject.Create;
-  Result.AddPair('id', ATask.ID);
-  Result.AddPair('taskType', TaskTypeToString(ATask.TaskType));
-  Result.AddPair('name', ATask.Name);
-  Result.AddPair('status', TaskStatusToString(ATask.Status));
-  Result.AddPair('progress', TJSONNumber.Create(ATask.Progress));
-  Result.AddPair('enabled', TJSONBool.Create(ATask.Enabled));
-  Result.AddPair('autoResume', TJSONBool.Create(ATask.AutoResume));
-  Result.AddPair('runtimePhase', RuntimePhaseToString(ATask.RuntimePhase));
-  Result.AddPair('sourcePath', ATask.SourcePath);
-  Result.AddPair('targetPath', ATask.TargetPath);
-  Result.AddPair('currentFile', ATask.CurrentFile);
-  Result.AddPair('lastSyncIso', DateToISO8601(ATask.LastSync, True));
-
-  case ATask.TaskType of
-    ottLocal:
-      begin
-        Result.AddPair('syncMode', TJSONNumber.Create(ATask.LocalTaskData.SyncMode));
-        Result.AddPair('syncDirection', TJSONNumber.Create(ATask.LocalTaskData.SyncDirection));
-        Result.AddPair('fileCategory', TJSONNumber.Create(ATask.LocalTaskData.FileCategory));
-        Result.AddPair('filterRules', ATask.LocalTaskData.FilterRules);
-        Result.AddPair('useDefaultExcludes',
-          TJSONBool.Create(ATask.LocalTaskData.UseDefaultExcludes));
-      end;
-    ottRemote:
-      begin
-        Result.AddPair('folderId', ATask.RemoteTaskData.FolderID);
-        Result.AddPair('folderLabel', ATask.RemoteTaskData.FolderLabel);
-        Result.AddPair('localPath', ATask.RemoteTaskData.LocalPath);
-        Result.AddPair('syncType', TJSONNumber.Create(ATask.RemoteTaskData.SyncType));
-        Result.AddPair('versioningMode', TJSONNumber.Create(ATask.RemoteTaskData.VersioningMode));
-        DeviceIDs := TJSONArray.Create;
-        for DeviceID in ATask.RemoteTaskData.DeviceIDs do
-          DeviceIDs.Add(DeviceID);
-        Result.AddPair('deviceIds', DeviceIDs);
-      end;
-    ottCloud:
-      begin
-        Result.AddPair('storageType', CloudStorageTypeToString(ATask.CloudTaskData.StorageType));
-        Result.AddPair('localPath', ATask.CloudTaskData.LocalPath);
-        Result.AddPair('remoteBucketOrDrive', ATask.CloudTaskData.RemoteBucketOrDrive);
-        Result.AddPair('remotePath', ATask.CloudTaskData.RemotePath);
-        Result.AddPair('remoteFolderId', ATask.CloudTaskData.RemoteFolderId);
-        Result.AddPair('direction', CloudDirectionToString(ATask.CloudTaskData.Direction));
-        Result.AddPair('conflictStrategy',
-          CloudConflictStrategyToString(ATask.CloudTaskData.ConflictStrategy));
-        Result.AddPair('clientId', ATask.CloudTaskData.ClientId);
-        Result.AddPair('hasAccessToken',
-          TJSONBool.Create(ATask.CloudTaskData.AccessToken <> ''));
-        Result.AddPair('hasRefreshToken',
-          TJSONBool.Create(ATask.CloudTaskData.RefreshToken <> ''));
-        Result.AddPair('tokenExpiresAtIso',
-          DateToISO8601(ATask.CloudTaskData.TokenExpiresAt, True));
-        Result.AddPair('domainId', ATask.CloudTaskData.DomainId);
-        Result.AddPair('hasS3AccessKey',
-          TJSONBool.Create(ATask.CloudTaskData.S3AccessKey <> ''));
-        Result.AddPair('hasS3SecretKey',
-          TJSONBool.Create(ATask.CloudTaskData.S3SecretKey <> ''));
-        Result.AddPair('s3Endpoint', ATask.CloudTaskData.S3Endpoint);
-        Result.AddPair('s3Region', ATask.CloudTaskData.S3Region);
-        Result.AddPair('webdavUrl', ATask.CloudTaskData.WebDAVUrl);
-        Result.AddPair('webdavUsername', ATask.CloudTaskData.WebDAVUsername);
-        Result.AddPair('hasWebDAVPassword',
-          TJSONBool.Create(ATask.CloudTaskData.WebDAVPassword <> ''));
-        Result.AddPair('oneDriveClientId', ATask.CloudTaskData.OneDriveClientId);
-        Result.AddPair('oneDriveRedirectUri', ATask.CloudTaskData.OneDriveRedirectUri);
-        Result.AddPair('hasGoogleDriveClientSecret',
-          TJSONBool.Create(ATask.CloudTaskData.GoogleDriveClientSecret <> ''));
-        Result.AddPair('googleDriveRedirectUri', ATask.CloudTaskData.GoogleDriveRedirectUri);
-        Result.AddPair('baiduPanAppKey', ATask.CloudTaskData.BaiduPanAppKey);
-        Result.AddPair('hasBaiduPanSecretKey',
-          TJSONBool.Create(ATask.CloudTaskData.BaiduPanSecretKey <> ''));
-        Result.AddPair('baiduPanRemotePath', ATask.CloudTaskData.BaiduPanRemotePath);
-      end;
-  end;
+  Result := BuildTaskItemJson(ATask);
 end;
 
 function TAgentHost.BuildTaskPayload(ATaskType: TOmniTaskType;
@@ -1365,6 +1135,16 @@ var
   Root: TJSONObject;
 begin
   Root := TJSONObject.Create;
+  if not Assigned(TaskManager) then
+  begin
+    Root.AddPair('installed', TJSONBool.Create(False));
+    Root.AddPair('path', '');
+    Root.AddPair('localDeviceId', '');
+    Root.AddPair('detail', 'runtime not initialized');
+    Root.AddPair('connected', TJSONBool.Create(False));
+    Root.AddPair('running', TJSONBool.Create(False));
+    Exit(Root);
+  end;
   Root.AddPair('installed', TJSONBool.Create(TaskManager.IsSyncthingInstalled));
   Root.AddPair('path', TaskManager.GetSyncthingPath);
   Root.AddPair('localDeviceId', TaskManager.GetSyncthingLocalDeviceID);
@@ -1388,221 +1168,76 @@ end;
 
 procedure TAgentHost.UpdateSnapshots(AIncludeHeavy: Boolean);
 var
+  LocalPayload: TJSONObject;
+  CloudPayload: TJSONObject;
+  RemotePayload: TJSONObject;
   StatusPayload: TJSONObject;
   DevicePayload: TJSONObject;
   MachineSnapshotSucceeded: Boolean;
   StatusDetail: string;
+  Mgr: TTaskManager;
 begin
   WriteSnapshotPayload(askHeartbeat, BuildHeartbeatPayload);
   WriteSnapshotPayload(askEvents, BuildEventPollPayload(0));
 
+  if StopRequested or (not Assigned(FShared)) or FShared.IsShuttingDown then
+    Exit;
   if not Assigned(TaskManager) then
     Exit;
+
+  // Capture task list payloads under a short lock only; run disk snapshot
+  // writes and Syncthing process/HTTP probes outside TaskManagerAccessLock so
+  // cold-start IPC write commands never block behind background refreshes.
+  LocalPayload := nil;
+  CloudPayload := nil;
+  RemotePayload := nil;
   if not TryAcquireTaskManagerAccess(25) then
     Exit;
   try
-    if not Assigned(TaskManager) then
+    Mgr := TaskManager;
+    if (not Assigned(Mgr)) or StopRequested or FShared.IsShuttingDown then
       Exit;
-
-    WriteSnapshotPayload(askLocalTasks,
-      BuildTaskPayload(ottLocal, TaskManager.GetLocalTasks));
-    WriteSnapshotPayload(askCloudTasks,
-      BuildTaskPayload(ottCloud, TaskManager.GetCloudTasks));
+    LocalPayload := BuildTaskPayload(ottLocal, Mgr.GetLocalTasks);
+    CloudPayload := BuildTaskPayload(ottCloud, Mgr.GetCloudTasks);
     if AIncludeHeavy then
-    begin
-      if CanAutoRefreshMachineSnapshots then
-      begin
-        StatusPayload := nil;
-        DevicePayload := nil;
-        StatusPayload := BuildSyncthingStatusPayload;
-        StatusDetail := Trim(TOmniIPC.GetString(StatusPayload, 'detail', ''));
-        // If the API is connected, we can query devices even when there is
-        // a diagnostic detail string (e.g. "syncthing.exe not found" while
-        // the user runs syncthing from a different path).
-        if (StatusDetail <> '') and
-           (not (Assigned(TaskManager.SyncthingAPI) and
-                 TaskManager.SyncthingAPI.Connected)) then
-        begin
-          DevicePayload := TJSONObject.Create;
-          DevicePayload.AddPair('items', TJSONArray.Create);
-          DevicePayload.AddPair('count', TJSONNumber.Create(0));
-        end
-        else
-          DevicePayload := BuildDevicePayload;
-        try
-          MachineSnapshotSucceeded := MachineSnapshotPayloadLooksHealthy(
-            StatusPayload, DevicePayload);
-          WriteSnapshotPayload(askSyncthingStatus, StatusPayload);
-          StatusPayload := nil;
-          WriteSnapshotPayload(askDevices, DevicePayload);
-          DevicePayload := nil;
-          RecordMachineSnapshotAttempt(MachineSnapshotSucceeded);
-        finally
-          StatusPayload.Free;
-          DevicePayload.Free;
-        end;
-      end;
-      WriteSnapshotPayload(askRemoteTasks,
-        BuildTaskPayload(ottRemote, TaskManager.GetRemoteTasksSnapshot));
-    end;
+      RemotePayload := BuildTaskPayload(ottRemote, Mgr.GetRemoteTasksSnapshot);
   finally
     ReleaseTaskManagerAccess;
   end;
-end;
 
-function TAgentHost.ParseLocalTaskData(APayload: TJSONObject;
-  out AData: TLocalTaskData): Boolean;
-begin
-  AData := Default(TLocalTaskData);
-  Result := Assigned(APayload);
-  if not Result then
+  WriteSnapshotPayload(askLocalTasks, LocalPayload);
+  WriteSnapshotPayload(askCloudTasks, CloudPayload);
+  if not AIncludeHeavy then
+    Exit;
+  WriteSnapshotPayload(askRemoteTasks, RemotePayload);
+
+  if StopRequested or FShared.IsShuttingDown or (not CanAutoRefreshMachineSnapshots) then
     Exit;
 
-  AData.TaskName := TOmniIPC.GetString(APayload, 'taskName',
-    TOmniIPC.GetString(APayload, 'name', ''));
-  AData.SourcePath := TOmniIPC.GetString(APayload, 'sourcePath', '');
-  AData.TargetPath := TOmniIPC.GetString(APayload, 'targetPath', '');
-  AData.SyncMode := APayload.GetValue<Integer>('syncMode', 0);
-  AData.SyncDirection := APayload.GetValue<Integer>('syncDirection', 0);
-  AData.FileCategory := APayload.GetValue<Integer>('fileCategory', 0);
-  AData.Enabled := APayload.GetValue<Boolean>('enabled', True);
-  AData.FilterRules := TOmniIPC.GetString(APayload, 'filterRules', '');
-  AData.UseDefaultExcludes := APayload.GetValue<Boolean>('useDefaultExcludes', True);
-  Result := True;
-end;
-
-function TAgentHost.ParseRemoteTaskData(APayload: TJSONObject;
-  out AData: TRemoteTaskData): Boolean;
-var
-  DeviceIDsValue: TJSONArray;
-  I: Integer;
-begin
-  AData := Default(TRemoteTaskData);
-  Result := Assigned(APayload);
-  if not Result then
-    Exit;
-
-  AData.FolderID := TOmniIPC.GetString(APayload, 'folderId', '');
-  AData.FolderLabel := TOmniIPC.GetString(APayload, 'folderLabel',
-    TOmniIPC.GetString(APayload, 'name', ''));
-  AData.LocalPath := TOmniIPC.GetString(APayload, 'localPath',
-    TOmniIPC.GetString(APayload, 'sourcePath', ''));
-  AData.SyncType := APayload.GetValue<Integer>('syncType', 0);
-  AData.VersioningMode := APayload.GetValue<Integer>('versioningMode', 0);
-  AData.Enabled := APayload.GetValue<Boolean>('enabled', True);
-
-  DeviceIDsValue := APayload.GetValue<TJSONArray>('deviceIds');
-  if Assigned(DeviceIDsValue) then
+  StatusPayload := BuildSyncthingStatusPayload;
+  StatusDetail := Trim(TOmniIPC.GetString(StatusPayload, 'detail', ''));
+  if (StatusDetail <> '') and
+     (not (Assigned(TaskManager.SyncthingAPI) and
+           TaskManager.SyncthingAPI.Connected)) then
   begin
-    SetLength(AData.DeviceIDs, DeviceIDsValue.Count);
-    for I := 0 to DeviceIDsValue.Count - 1 do
-      AData.DeviceIDs[I] := DeviceIDsValue.Items[I].Value;
+    DevicePayload := TJSONObject.Create;
+    DevicePayload.AddPair('items', TJSONArray.Create);
+    DevicePayload.AddPair('count', TJSONNumber.Create(0));
   end
   else
-    SetLength(AData.DeviceIDs, 0);
-  Result := True;
-end;
-
-function TAgentHost.ParseCloudTaskData(APayload: TJSONObject;
-  out AData: TCloudTaskData): Boolean;
-var
-  ConflictValue: string;
-begin
-  AData := Default(TCloudTaskData);
-  Result := Assigned(APayload);
-  if not Result then
-    Exit;
-
-  AData.TaskName := TOmniIPC.GetString(APayload, 'taskName',
-    TOmniIPC.GetString(APayload, 'name', ''));
-  AData.StorageType := ParseCloudStorageType(
-    TOmniIPC.GetString(APayload, 'storageType', 's3'));
-  AData.LocalPath := TOmniIPC.GetString(APayload, 'localPath',
-    TOmniIPC.GetString(APayload, 'sourcePath', ''));
-  AData.RemoteBucketOrDrive := TOmniIPC.GetString(APayload, 'remoteBucketOrDrive', '');
-  AData.RemotePath := TOmniIPC.GetString(APayload, 'remotePath', '');
-  AData.RemoteFolderId := TOmniIPC.GetString(APayload, 'remoteFolderId', '');
-  if SameText(TOmniIPC.GetString(APayload, 'direction', 'upload'), 'download') then
-    AData.Direction := ctdDownload
-  else if SameText(TOmniIPC.GetString(APayload, 'direction', 'upload'), 'two-way') then
-    AData.Direction := ctdTwoWay
-  else
-    AData.Direction := ctdUpload;
-  ConflictValue := TOmniIPC.GetString(APayload, 'conflictStrategy', 'newer-wins');
-  if SameText(ConflictValue, 'local-priority') then
-    AData.ConflictStrategy := ccsLocalPriority
-  else if SameText(ConflictValue, 'remote-priority') then
-    AData.ConflictStrategy := ccsRemotePriority
-  else if SameText(ConflictValue, 'skip') then
-    AData.ConflictStrategy := ccsSkip
-  else if SameText(ConflictValue, 'manual') then
-    AData.ConflictStrategy := ccsManual
-  else
-    AData.ConflictStrategy := ccsNewerWins;
-  AData.Enabled := APayload.GetValue<Boolean>('enabled', True);
-
-  AData.DomainId := TOmniIPC.GetString(APayload, 'domainId', '');
-  AData.ClientId := TOmniIPC.GetString(APayload, 'clientId', '');
-  // Secrets are only accepted when the client explicitly submits them (i.e.
-  // the user re-entered a credential). Missing keys preserve the stored value.
-  if APayload.GetValue('accessToken') <> nil then
-    AData.AccessToken := TOmniIPC.GetString(APayload, 'accessToken', '');
-  if APayload.GetValue('refreshToken') <> nil then
-    AData.RefreshToken := TOmniIPC.GetString(APayload, 'refreshToken', '');
-  if not TryISO8601ToDate(TOmniIPC.GetString(APayload, 'tokenExpiresAtIso', ''), AData.TokenExpiresAt, True) then
-    AData.TokenExpiresAt := APayload.GetValue<Double>('tokenExpiresAt', 0);
-
-  if APayload.GetValue('s3AccessKey') <> nil then
-    AData.S3AccessKey := TOmniIPC.GetString(APayload, 's3AccessKey', '');
-  if APayload.GetValue('s3SecretKey') <> nil then
-    AData.S3SecretKey := TOmniIPC.GetString(APayload, 's3SecretKey', '');
-  AData.S3Endpoint := TOmniIPC.GetString(APayload, 's3Endpoint', '');
-  AData.S3Region := TOmniIPC.GetString(APayload, 's3Region', '');
-  AData.WebDAVUrl := TOmniIPC.GetString(APayload, 'webdavUrl', '');
-  AData.WebDAVUsername := TOmniIPC.GetString(APayload, 'webdavUsername', '');
-  if APayload.GetValue('webdavPassword') <> nil then
-    AData.WebDAVPassword := TOmniIPC.GetString(APayload, 'webdavPassword', '');
-
-  AData.OneDriveClientId := TOmniIPC.GetString(APayload, 'oneDriveClientId', '');
-  AData.OneDriveRedirectUri := TOmniIPC.GetString(APayload, 'oneDriveRedirectUri', '');
-  if APayload.GetValue('googleDriveClientSecret') <> nil then
-    AData.GoogleDriveClientSecret := TOmniIPC.GetString(APayload, 'googleDriveClientSecret', '');
-  AData.GoogleDriveRedirectUri := TOmniIPC.GetString(APayload, 'googleDriveRedirectUri', '');
-  AData.BaiduPanAppKey := TOmniIPC.GetString(APayload, 'baiduPanAppKey', '');
-  if APayload.GetValue('baiduPanSecretKey') <> nil then
-    AData.BaiduPanSecretKey := TOmniIPC.GetString(APayload, 'baiduPanSecretKey', '');
-  AData.BaiduPanRemotePath := TOmniIPC.GetString(APayload, 'baiduPanRemotePath', '');
-  Result := True;
-end;
-
-function TAgentHost.ParseDevice(APayload: TJSONObject; out ADevice: TSTDevice): Boolean;
-var
-  AddressesValue: TJSONArray;
-  Addresses: TArray<string>;
-  I: Integer;
-begin
-  ADevice := nil;
-  Result := Assigned(APayload);
-  if not Result then
-    Exit;
-
-  ADevice := TSTDevice.Create;
-  ADevice.DeviceID := TOmniIPC.GetString(APayload, 'deviceId', '');
-  ADevice.Name := TOmniIPC.GetString(APayload, 'name', '');
-  ADevice.Connected := APayload.GetValue<Boolean>('connected', False);
-  ADevice.Paused := APayload.GetValue<Boolean>('paused', False);
-
-  AddressesValue := APayload.GetValue<TJSONArray>('addresses');
-  if Assigned(AddressesValue) then
-  begin
-    SetLength(Addresses, AddressesValue.Count);
-    for I := 0 to AddressesValue.Count - 1 do
-      Addresses[I] := AddressesValue.Items[I].Value;
-  end
-  else
-    SetLength(Addresses, 0);
-  ADevice.Addresses := Addresses;
-  Result := True;
+    DevicePayload := BuildDevicePayload;
+  try
+    MachineSnapshotSucceeded := MachineSnapshotPayloadLooksHealthy(
+      StatusPayload, DevicePayload);
+    WriteSnapshotPayload(askSyncthingStatus, StatusPayload);
+    StatusPayload := nil;
+    WriteSnapshotPayload(askDevices, DevicePayload);
+    DevicePayload := nil;
+    RecordMachineSnapshotAttempt(MachineSnapshotSucceeded);
+  finally
+    StatusPayload.Free;
+    DevicePayload.Free;
+  end;
 end;
 
 class function TAgentHost.CommandNeedsTaskManagerLock(const AAction: string): Boolean;
@@ -1612,7 +1247,9 @@ begin
     not SameText(AAction, OMNI_IPC_ACTION_GET_INFO) and
     not SameText(AAction, OMNI_IPC_ACTION_STOP) and
     not SameText(AAction, OMNI_IPC_ACTION_AGENT_EVENTS_POLL) and
-    not SameText(AAction, OMNI_IPC_ACTION_SYNCTHING_WARMUP);
+    not SameText(AAction, OMNI_IPC_ACTION_SYNCTHING_WARMUP) and
+    not SameText(AAction, OMNI_IPC_ACTION_DEVICE_LIST) and
+    not SameText(AAction, OMNI_IPC_ACTION_SYNCTHING_GET_STATUS);
 end;
 
 function TAgentHost.HandleCommand(const ARequestJSON: string): string;
@@ -1681,8 +1318,8 @@ begin
 
     if SameText(Action, OMNI_IPC_ACTION_STOP) then
     begin
-      if Assigned(TaskManager) then
-        TaskManager.BeginShutdown;
+      if Assigned(FShared) then
+        FShared.BeginShutdown;
       RequestStop;
       Exit(TOmniIPC.BuildResponse(RequestID, True, nil));
     end;

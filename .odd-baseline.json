@@ -1,12 +1,11 @@
 {
   "schema": "odd-gate/baseline/v0.2",
-  "created_at": "2026-12-20T10:45:30.938325+00:00",
+  "created_at": "2026-12-30T04:42:33.593305+00:00",
   "max_lines": {
-    "src/agents/uAgentHost.pas": 2118,
     "src/core/uSyncDatabase.pas": 2886,
-    "src/core/uSyncEngine.pas": 3078,
+    "src/core/uSyncEngine.pas": 2763,
     "src/core/uSyncthingAPI.pas": 2416,
-    "src/core/uTaskManager.pas": 6064,
+    "src/core/uTaskManager.pas": 6063,
     "src/forms/uMainForm.pas": 9608
   },
   "rule_counts": {

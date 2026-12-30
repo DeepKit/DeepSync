@@ -24,7 +24,8 @@ uses
   DeepBase.Net.DualStackTcp,
   uNativeLanSyncTrack,
   uWanIdentityVault,
-  uWanRendezvousClient;
+  uWanRendezvousClient,
+  uWanBidirectionalSync;
 
 type
   TDsWanDiagnosticStatus = record
@@ -61,6 +62,12 @@ type
       out AEffectivePort: Word);
     function ResolveHostedCandidates(const AExtraCandidates: TArray<TDbWanCandidate>;
       AListenerPort: Word): TArray<TDbWanCandidate>;
+    function StartHostedFolderSyncCore(const ALocalFolder, APeerDeviceIdHex: string;
+      ABidirectional: Boolean; AUtcNowFileTime100ns: Int64; ACoolOffMs: Integer;
+      out AListenPort: Word; out AErrorZh: string): Boolean;
+    function PreparePinnedPeer(const APeerDeviceIdHex: string;
+      out APeer: TDsWanPinnedPeer; out APeerDevId, APairSid: TBytes16;
+      out APinnedPub65: TBytes65; out AErrorZh: string): Boolean;
   public
     constructor Create(const AVaultDir: string; AGuard: TDsDualTrackFolderGuard = nil);
     destructor Destroy; override;
@@ -79,12 +86,22 @@ type
 
     function StartHostedFolderSyncOnce(const ALocalFolder, APeerDeviceIdHex: string;
       out AListenPort: Word; out AErrorZh: string): Boolean;
+    function StartHostedBidirectionalSyncOnce(const ALocalFolder, APeerDeviceIdHex: string;
+      out AListenPort: Word; out AErrorZh: string;
+      AUtcNowFileTime100ns: Int64 = 0;
+      ACoolOffMs: Integer = DB_WAN_HOT_FILE_COOLOFF_MS): Boolean;
     function SyncFolderPushToPinnedPeer(const ALocalFolder, APeerDeviceIdHex: string;
       const ACandidatesOverride: TArray<TDbWanCandidate>;
       const ABaseline: TArray<TDbSyncFileEntry>;
       out AReport: TDbWanUploadSyncReport; out AMessageZh: string;
       AUtcNowFileTime100ns: Int64 = 0;
       ACoolOffMs: Integer = DB_WAN_HOT_FILE_COOLOFF_MS): Boolean;
+    function SyncFolderBidirectionalWithPinnedPeer(const ALocalFolder, APeerDeviceIdHex: string;
+      const ACandidatesOverride: TArray<TDbWanCandidate>;
+      out AReport: TDsWanBidirSyncReport; out AMessageZh: string;
+      AUtcNowFileTime100ns: Int64 = 0;
+      ACoolOffMs: Integer = DB_WAN_HOT_FILE_COOLOFF_MS;
+      const AOnAfterPullChunk: TProc<string, Integer> = nil): Boolean;
 
     function PairWithDswan3Uri(const ALocalFolder, AUriText: string;
       const AConfirmSasFunc: TFunc<string, Boolean>;
@@ -414,13 +431,39 @@ begin
   Result := FHostSessionDone.WaitFor(ATimeoutMs) = TWaitResult.wrSignaled;
 end;
 
-function TDsWanCoordinator.StartHostedFolderSyncOnce(
+function TDsWanCoordinator.PreparePinnedPeer(const APeerDeviceIdHex: string;
+  out APeer: TDsWanPinnedPeer; out APeerDevId, APairSid: TBytes16;
+  out APinnedPub65: TBytes65; out AErrorZh: string): Boolean;
+var
+  LDevBytes, LPubBytes, LPidBytes: TBytes;
+begin
+  Result := False;
+  APeer := Default(TDsWanPinnedPeer);
+  APeerDevId := Default(TBytes16);
+  APairSid := Default(TBytes16);
+  APinnedPub65 := Default(TBytes65);
+  AErrorZh := '';
+  if not FVault.TryFindPeer(APeerDeviceIdHex, APeer) then
+  begin AErrorZh := '未找到已配对设备。'; Exit; end;
+  if (APeer.TrustState = ptsRevoked) or APeer.RequiresReconfirm then
+  begin AErrorZh := '对端设备已撤销或需重新确认配对。'; Exit; end;
+  if (not TryHexToBytes(APeer.PeerDeviceIdHex, LDevBytes)) or (Length(LDevBytes) <> 16) or
+     (not TryHexToBytes(APeer.PeerStaticPub65Hex, LPubBytes)) or (Length(LPubBytes) <> 65) then
+  begin AErrorZh := '对端身份密钥格式无效。'; Exit; end;
+  Move(LDevBytes[0], APeerDevId[0], 16);
+  Move(LPubBytes[0], APinnedPub65[0], 65);
+  if TryHexToBytes(APeer.PairIdHex, LPidBytes) and (Length(LPidBytes) = 16) then
+    Move(LPidBytes[0], APairSid[0], 16);
+  Result := True;
+end;
+
+function TDsWanCoordinator.StartHostedFolderSyncCore(
   const ALocalFolder, APeerDeviceIdHex: string;
+  ABidirectional: Boolean; AUtcNowFileTime100ns: Int64; ACoolOffMs: Integer;
   out AListenPort: Word; out AErrorZh: string): Boolean;
 var
   LCheck: TDsTrackCheckResult;
   LPeer: TDsWanPinnedPeer;
-  LDevBytes, LPubBytes, LPidBytes: TBytes;
   LPeerDevId, LPairSid: TBytes16;
   LPinnedPub65: TBytes65;
   LPairSec: IDbSecretBuffer;
@@ -435,30 +478,11 @@ begin
   StopHostListener;
   if not ValidateFolderForWan(ALocalFolder, LCheck) then
   begin AErrorZh := LCheck.MessageZh; Exit; end;
-  if not FVault.TryFindPeer(APeerDeviceIdHex, LPeer) then
+  if not PreparePinnedPeer(APeerDeviceIdHex, LPeer, LPeerDevId, LPairSid, LPinnedPub65, AErrorZh) then
   begin
     FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
-    AErrorZh := '未找到已配对设备。';
     Exit;
   end;
-  if (LPeer.TrustState = ptsRevoked) or LPeer.RequiresReconfirm then
-  begin
-    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
-    AErrorZh := '对端设备已撤销或需重新确认配对。';
-    Exit;
-  end;
-  if (not TryHexToBytes(LPeer.PeerDeviceIdHex, LDevBytes)) or (Length(LDevBytes) <> 16) or
-     (not TryHexToBytes(LPeer.PeerStaticPub65Hex, LPubBytes)) or (Length(LPubBytes) <> 65) then
-  begin
-    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
-    AErrorZh := '对端身份密钥格式无效。';
-    Exit;
-  end;
-  Move(LDevBytes[0], LPeerDevId[0], 16);
-  Move(LPubBytes[0], LPinnedPub65[0], 65);
-  LPairSid := Default(TBytes16);
-  if TryHexToBytes(LPeer.PairIdHex, LPidBytes) and (Length(LPidBytes) = 16) then
-    Move(LPidBytes[0], LPairSid[0], 16);
   LLocalDir := ALocalFolder;
   LPeerHex := LPeer.PeerDeviceIdHex;
   LWasPending := LPeer.TrustState = ptsPendingAck;
@@ -492,11 +516,17 @@ begin
           if LWasPending then FVault.PromotePeerActive(LPeerHex);
           LStoreMac := FVault.OpenStoreMacKeyBuffer;
           LStore := TDbWanManifestStore.Create(LLocalDir, LStoreMac);
-          LSess.ServeSyncFramesUntilClose(LStore, 30000);
+          if ABidirectional then
+            ServeBidirectionalWanFrames(LSess, LStore, AUtcNowFileTime100ns, ACoolOffMs, 30000)
+          else
+            LSess.ServeSyncFramesUntilClose(LStore, 30000);
           FLock.Acquire;
           try
             FLastHostedPeerIdHex := LPeerHex;
-            FLastHostedMessageZh := '广域网目录接收同步完成。';
+            if ABidirectional then
+              FLastHostedMessageZh := '广域网双向同步会话完成。'
+            else
+              FLastHostedMessageZh := '广域网目录接收同步完成。';
           finally
             FLock.Release;
           end;
@@ -566,6 +596,104 @@ begin
       FGuard.ReleaseTrack(LLocalDir, retNativeWanDirect);
       AErrorZh := E.Message;
     end;
+  end;
+end;
+
+function TDsWanCoordinator.StartHostedFolderSyncOnce(
+  const ALocalFolder, APeerDeviceIdHex: string;
+  out AListenPort: Word; out AErrorZh: string): Boolean;
+begin
+  Result := StartHostedFolderSyncCore(ALocalFolder, APeerDeviceIdHex,
+    False, 0, DB_WAN_HOT_FILE_COOLOFF_MS, AListenPort, AErrorZh);
+end;
+
+function TDsWanCoordinator.StartHostedBidirectionalSyncOnce(
+  const ALocalFolder, APeerDeviceIdHex: string;
+  out AListenPort: Word; out AErrorZh: string;
+  AUtcNowFileTime100ns: Int64; ACoolOffMs: Integer): Boolean;
+begin
+  Result := StartHostedFolderSyncCore(ALocalFolder, APeerDeviceIdHex,
+    True, AUtcNowFileTime100ns, ACoolOffMs, AListenPort, AErrorZh);
+end;
+
+function TDsWanCoordinator.SyncFolderBidirectionalWithPinnedPeer(
+  const ALocalFolder, APeerDeviceIdHex: string;
+  const ACandidatesOverride: TArray<TDbWanCandidate>;
+  out AReport: TDsWanBidirSyncReport; out AMessageZh: string;
+  AUtcNowFileTime100ns: Int64; ACoolOffMs: Integer;
+  const AOnAfterPullChunk: TProc<string, Integer>): Boolean;
+var
+  LCheck: TDsTrackCheckResult;
+  LPeer: TDsWanPinnedPeer;
+  LCands: TArray<TDbWanCandidate>;
+  LPairSid, LPeerDevId: TBytes16;
+  LPinnedPub65: TBytes65;
+  LPairSec, LMacKey, LStoreMac: IDbSecretBuffer;
+  LTag: UInt64;
+  LStream: IDbSyncByteStream;
+  LSelected: string;
+  LId: TDbP256KeyPair;
+  LSess: TDbWanSession;
+  LStore: TDbWanManifestStore;
+begin
+  Result := False;
+  AReport := Default(TDsWanBidirSyncReport);
+  AMessageZh := '';
+  if not ValidateFolderForWan(ALocalFolder, LCheck) then
+  begin AMessageZh := LCheck.MessageZh; Exit; end;
+  try
+    if not PreparePinnedPeer(APeerDeviceIdHex, LPeer, LPeerDevId, LPairSid, LPinnedPub65, AMessageZh) then
+      Exit;
+    if Length(ACandidatesOverride) > 0 then
+      LCands := ACandidatesOverride
+    else
+      LCands := LPeer.LastCandidates;
+    if Length(LCands) = 0 then
+    begin AMessageZh := '没有可用的对端直连地址。'; Exit; end;
+
+    LPairSec := FVault.OpenPeerPairSecret(LPeer);
+    try
+      if not DerivePeerKnockMaterial(LPeerDevId, LPairSec,
+        ComputeMailboxBucket(UtcNowSec), LTag, LMacKey) then
+      begin AMessageZh := '派生重连敲门密钥失败。'; Exit; end;
+    finally
+      LPairSec.Zeroize;
+    end;
+    try
+      LStream := ConnectHappyEyeballsWithKnock(LCands, LTag, LMacKey, LSelected);
+    finally
+      LMacKey.Zeroize;
+    end;
+
+    LId := BuildLocalIdentityPair;
+    LSess := TDbWanSession.Create(LStream, True, 0, 0, FPadControl4KiB);
+    LStoreMac := nil;
+    LStore := nil;
+    try
+      LSess.PerformHandshake(LId, LPairSid, False, True, LPinnedPub65, 15000);
+      if LPeer.TrustState = ptsPendingAck then
+        FVault.PromotePeerActive(LPeer.PeerDeviceIdHex);
+      LStoreMac := FVault.OpenStoreMacKeyBuffer;
+      LStore := TDbWanManifestStore.Create(ALocalFolder, LStoreMac);
+      Result := RunBidirectionalWanSync(
+        LSess, LStore, LPeer.PairIdHex, FVault.LocalDeviceIdHex, LPeer.PeerDeviceIdHex,
+        AReport, AUtcNowFileTime100ns, ACoolOffMs, 30000, AOnAfterPullChunk);
+      LSess.SendCloseFinal(DBW3_CLOSE_NORMAL);
+      if not LSess.ExpectCloseFinal(10000) then
+      begin
+        AMessageZh := '对端未正常结束双向同步会话。';
+        Exit(False);
+      end;
+      AMessageZh := Format('广域网双向同步完成：拉取 %d，推送 %d，双留冲突 %d，延后热文件 %d。',
+        [AReport.FilesPulled, AReport.FilesPushed, AReport.ConflictsKeptBoth, AReport.FilesDeferredHot]);
+    finally
+      FreeAndNil(LStore);
+      if LStoreMac <> nil then LStoreMac.Zeroize;
+      LSess.Free;
+      LId.Clear;
+    end;
+  finally
+    FGuard.ReleaseTrack(ALocalFolder, retNativeWanDirect);
   end;
 end;
 

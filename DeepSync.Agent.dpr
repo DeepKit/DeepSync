@@ -20,6 +20,7 @@ uses
   DeepBase.AIErrorHandler.Bootstrap,
   uLogger in 'src\core\uLogger.pas',
   uWindowsServiceHost in 'src\core\uWindowsServiceHost.pas',
+  uAgentHostCodecs in 'src\agents\uAgentHostCodecs.pas',
   uAgentHost in 'src\agents\uAgentHost.pas',
   uOmniIPC in 'src\core\uOmniIPC.pas',
   uNamedPipeJsonTransport in 'src\core\uNamedPipeJsonTransport.pas',

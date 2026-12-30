@@ -69,7 +69,10 @@ uses
   uNativeLanSyncTrack in 'src\core\uNativeLanSyncTrack.pas',
   uWanIdentityVault in 'src\core\uWanIdentityVault.pas',
   uWanRendezvousClient in 'src\core\uWanRendezvousClient.pas',
+  uWanBidirectionalSync in 'src\core\uWanBidirectionalSync.pas',
   uWanSyncCoordinator in 'src\core\uWanSyncCoordinator.pas',
+  uNativeTrackScheduler in 'src\core\uNativeTrackScheduler.pas',
+  uNativeSyncTasksDialog in 'src\forms\uNativeSyncTasksDialog.pas',
   uWanPairingDialog in 'src\forms\uWanPairingDialog.pas',
   uPairingWizardHelper in 'src\forms\uPairingWizardHelper.pas';
 

@@ -48,7 +48,8 @@ uses
   TestBareResourceKeyLeak in 'TestBareResourceKeyLeak.pas',
   TestHighPerfIndexE2E in 'TestHighPerfIndexE2E.pas',
   TestNativeLanSyncTrack in 'TestNativeLanSyncTrack.pas',
-  TestWanSyncTrack in 'TestWanSyncTrack.pas';
+  TestWanSyncTrack in 'TestWanSyncTrack.pas',
+  TestWanBidirectionalAndScheduler in 'TestWanBidirectionalAndScheduler.pas';
 
 {$IFNDEF TESTDeepInsight}
 type

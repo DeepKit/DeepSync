@@ -11,8 +11,10 @@ $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $ProjectFile = Join-Path $ProjectRoot "DeepSync.dpr"
+$AgentProjectFile = Join-Path $ProjectRoot "DeepSync.Agent.dpr"
 $BinDir = Join-Path $ProjectRoot "bin"
 $DcuDir = Join-Path $ProjectRoot ".tmp\dcu"
+$AgentDcuDir = Join-Path $DcuDir "agent"
 $DistDir = Join-Path $ProjectRoot "dist"
 $SyncLocalRoot = Split-Path -Parent $ProjectRoot
 
@@ -52,7 +54,7 @@ if ($Clean) {
     Write-Host "[1/4] Skip clean" -ForegroundColor Gray
 }
 
-New-Item -ItemType Directory -Force -Path $BinDir, $DcuDir | Out-Null
+New-Item -ItemType Directory -Force -Path $BinDir, $DcuDir, $AgentDcuDir | Out-Null
 
 Write-Host "[2/4] Compiling..." -ForegroundColor Yellow
 $BuildConfig = if ($Release) { "Release" } else { "Debug" }
@@ -84,26 +86,69 @@ if ($Release) {
 
 $CompilerArgs += $ProjectFile
 
+$AgentNS = "System;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win"
+$AgentU = "$BDSLib;$BDSLib\EN;$ProjectRoot;$ProjectRoot\src\core;$ProjectRoot\src\agents;$DeepBaseRoot\Core;$DeepBaseRoot\Persistence;$DeepBaseRoot\Features;$DeepBaseRoot\Libs"
+$AgentCompilerArgs = @(
+    "-Q",
+    "-B",
+    "-E$BinDir",
+    "-NU$AgentDcuDir",
+    "-NS$AgentNS",
+    "-U$AgentU",
+    "-I$ProjectRoot\src\core;$ProjectRoot\src\agents"
+)
+if ($Release) {
+    $AgentCompilerArgs += "-DRELEASE"
+    $AgentCompilerArgs += '-$O+'
+    $AgentCompilerArgs += '-$D-'
+    $AgentCompilerArgs += '-$L-'
+    $AgentCompilerArgs += '-$Y-'
+    $AgentCompilerArgs += '-$C-'
+} else {
+    $AgentCompilerArgs += "-DDEBUG"
+}
+$AgentCompilerArgs += $AgentProjectFile
+
 Push-Location $ProjectRoot
 try {
     & $DCC64 @CompilerArgs
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "  [FAIL] Compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
+        Write-Host "  [FAIL] DeepSync.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
         exit 1
     }
+    Write-Host "  [OK] DeepSync.exe compile success" -ForegroundColor Green
+
+    & $DCC64 @AgentCompilerArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  [FAIL] DeepSync.Agent.dpr compile failed (exit code: $LASTEXITCODE)" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "  [OK] DeepSync.Agent.exe compile success" -ForegroundColor Green
 } finally {
     Pop-Location
 }
-Write-Host "  [OK] Compile success" -ForegroundColor Green
 
 $ExePath = Join-Path $BinDir "DeepSync.exe"
 if (-not (Test-Path -LiteralPath $ExePath)) {
     Write-Host "  [FAIL] Output not found: $ExePath" -ForegroundColor Red
     exit 1
 }
-
 $ExeSize = [math]::Round((Get-Item $ExePath).Length / 1MB, 2)
 Write-Host "  Output: $ExePath ($ExeSize MB)" -ForegroundColor Gray
+
+$AgentExePath = Join-Path $BinDir "DeepSync.Agent.exe"
+if (-not (Test-Path -LiteralPath $AgentExePath)) {
+    Write-Host "  [FAIL] Output not found: $AgentExePath" -ForegroundColor Red
+    exit 1
+}
+$AgentExeSize = [math]::Round((Get-Item $AgentExePath).Length / 1MB, 2)
+Write-Host "  Output: $AgentExePath ($AgentExeSize MB)" -ForegroundColor Gray
+
+$L2vBinDir = Join-Path $ProjectRoot ".tmp\l2v-bin"
+if (Test-Path -LiteralPath $L2vBinDir) {
+    Copy-Item -LiteralPath $AgentExePath -Destination (Join-Path $L2vBinDir "DeepSync.Agent.exe") -Force
+    Write-Host "  Synced: .tmp\l2v-bin\DeepSync.Agent.exe" -ForegroundColor Gray
+}
 
 if ($Package) {
     Write-Host "[3/4] Packaging split main + companion archives..." -ForegroundColor Yellow
@@ -146,23 +191,31 @@ with zipfile.ZipFile(main_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     if langs.is_dir():
         for ini in sorted(langs.glob("*.ini")):
             z.write(ini, f"langs/{ini.name}")
+    assert "DeepSyncRelay.exe" not in z.namelist(), "DeepSyncRelay.exe must not be placed in the main portable zip"
 print(f"MAIN_ZIP_BYTES={main_zip.stat().st_size}")
 assert main_zip.stat().st_size < 28000000, f"Main zip exceeds 28 MB: {main_zip.stat().st_size}"
 syn = root / "bin/syncthing/syncthing.exe"
 if syn.exists():
-    agent = root / ".tmp/l2v-bin/DeepSync.Agent.exe"
-    if not agent.exists():
-        agent = root / "bin/DeepSync.Agent.exe"
+    agent = root / "bin/DeepSync.Agent.exe"
+    assert agent.exists(), f"Missing freshly built agent binary: {agent}"
+    agent_bytes = agent.read_bytes()
+    agent_size = len(agent_bytes)
+    assert agent_size > 1_000_000, f"Agent binary unexpectedly small: {agent_size}"
+    agent_sha = hashlib.sha256(agent_bytes).hexdigest().upper()
     if comp_zip.exists(): comp_zip.unlink()
     with zipfile.ZipFile(comp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         z.write(syn, "syncthing.exe")
-        if agent.exists():
-            sha_a = hashlib.sha256(agent.read_bytes()).hexdigest().upper()
-            assert agent.stat().st_size == 14958080 and sha_a == "CDABFE6711FB322FE6C265E2B59115765743D8CD02BC6CDB8EB93621A4D6DEAE", f"Stale agent: {agent} {agent.stat().st_size} {sha_a}"
-            z.write(agent, "DeepSync.Agent.exe")
+        z.write(agent, "DeepSync.Agent.exe")
         for srel in ["scripts/install-agent-service.ps1", "scripts/uninstall-agent-service.ps1"]:
             sp = root / srel
             if sp.exists(): z.write(sp, srel)
+    with zipfile.ZipFile(comp_zip, "r") as z:
+        packed = z.read("DeepSync.Agent.exe")
+        packed_sha = hashlib.sha256(packed).hexdigest().upper()
+        assert len(packed) == agent_size and packed_sha == agent_sha, (
+            f"Companion zip agent mismatch: {len(packed)} vs {agent_size}, {packed_sha} vs {agent_sha}"
+        )
+    print(f"AGENT_BYTES={agent_size} AGENT_SHA256={agent_sha}")
     print(f"COMPANION_ZIP_BYTES={comp_zip.stat().st_size}")
 '@ | & $Py -X utf8 -
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
