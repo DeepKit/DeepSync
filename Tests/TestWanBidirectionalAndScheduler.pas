@@ -544,12 +544,14 @@ begin
       Assert.AreEqual(0, Pos(LAN_SECRET, LJsonText), 'Plaintext LAN secret must never appear on disk');
 
       // Verify clean idle StopScheduler completes strictly < 500ms.
+      Assert.IsTrue(LSched1.SetTaskEnabled('lan-1', False, LErr), LErr);
       LSched1.StartScheduler;
       Sleep(50);
       LT0 := GetTickCount64;
       LSched1.StopScheduler;
       LElapsedMs := GetTickCount64 - LT0;
       Assert.IsTrue(LElapsedMs < 500, Format('StopScheduler must finish < 500ms, took %d ms', [LElapsedMs]));
+      Assert.IsTrue(LSched1.SetTaskEnabled('lan-1', True, LErr), LErr);
     finally
       LSched1.Free;
     end;
