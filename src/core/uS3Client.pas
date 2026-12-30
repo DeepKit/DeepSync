@@ -146,6 +146,11 @@ function S3ProviderName(AProvider: TS3Provider): string;
 /// <summary>获取 S3 服务商默认 Endpoint</summary>
 function S3ProviderEndpoint(AProvider: TS3Provider; const ARegion: string): string;
 
+/// <summary>XML 1.0 文本实体转义并拒绝非法控制字符（防 XML 注入）</summary>
+function S3XmlEscapeText(const AValue: string): string;
+function BuildS3DeleteObjectsXml(const AKeys: TArray<string>): string;
+function BuildS3CompleteMultipartXml(const AParts: TArray<TPair<Integer, string>>): string;
+
 implementation
 
 uses
@@ -1133,10 +1138,88 @@ begin
   end;
 end;
 
-function TS3Client.DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
+function S3XmlEscapeText(const AValue: string): string;
 var
   I: Integer;
-  XmlBody, KeyEscaped: string;
+  C: Char;
+  LSB: TStringBuilder;
+begin
+  LSB := TStringBuilder.Create(Length(AValue));
+  try
+    for I := 1 to Length(AValue) do
+    begin
+      C := AValue[I];
+      if (Ord(C) <= $1F) and (C <> #9) and (C <> #10) and (C <> #13) then
+        raise EArgumentException.Create('S3 XML value contains invalid XML 1.0 control character');
+      case C of
+        '&': LSB.Append('&amp;');
+        '<': LSB.Append('&lt;');
+        '>': LSB.Append('&gt;');
+        '"': LSB.Append('&quot;');
+        '''': LSB.Append('&apos;');
+      else
+        LSB.Append(C);
+      end;
+    end;
+    Result := LSB.ToString;
+  finally
+    LSB.Free;
+  end;
+end;
+
+function BuildS3DeleteObjectsXml(const AKeys: TArray<string>): string;
+var
+  I: Integer;
+  LSB: TStringBuilder;
+begin
+  LSB := TStringBuilder.Create;
+  try
+    LSB.Append('<?xml version="1.0" encoding="UTF-8"?>').Append(#10);
+    LSB.Append('<Delete>').Append(#10);
+    LSB.Append('  <Quiet>true</Quiet>').Append(#10);
+    for I := 0 to Length(AKeys) - 1 do
+    begin
+      LSB.Append('  <Object><Key>');
+      LSB.Append(S3XmlEscapeText(AKeys[I]));
+      LSB.Append('</Key></Object>').Append(#10);
+    end;
+    LSB.Append('</Delete>');
+    Result := LSB.ToString;
+  finally
+    LSB.Free;
+  end;
+end;
+
+function BuildS3CompleteMultipartXml(const AParts: TArray<TPair<Integer, string>>): string;
+var
+  I: Integer;
+  LSB: TStringBuilder;
+  LETag: string;
+begin
+  LSB := TStringBuilder.Create;
+  try
+    LSB.Append('<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>');
+    for I := 0 to Length(AParts) - 1 do
+    begin
+      LETag := Trim(AParts[I].Value);
+      if (Length(LETag) >= 2) and (LETag[1] = '"') and (LETag[Length(LETag)] = '"') then
+        LETag := Copy(LETag, 2, Length(LETag) - 2);
+      LSB.Append('<Part><PartNumber>');
+      LSB.Append(IntToStr(AParts[I].Key));
+      LSB.Append('</PartNumber><ETag>"');
+      LSB.Append(S3XmlEscapeText(LETag));
+      LSB.Append('"</ETag></Part>');
+    end;
+    LSB.Append('</CompleteMultipartUpload>');
+    Result := LSB.ToString;
+  finally
+    LSB.Free;
+  end;
+end;
+
+function TS3Client.DeleteObjects(const ABucket: string; const AKeys: TArray<string>): TCloudResult;
+var
+  XmlBody: string;
   RequestBody, ResponseBody: TStringStream;
   StatusCode: Integer;
   Headers: TNetHeaders;
@@ -1147,16 +1230,8 @@ begin
   if Length(AKeys) = 0 then
     Exit(TCloudResult.OK);
 
-  // 构建批量删除 XML
-  XmlBody := '<?xml version="1.0" encoding="UTF-8"?>' + #10 +
-             '<Delete>' + #10 +
-             '  <Quiet>true</Quiet>' + #10;
-  for I := 0 to Length(AKeys) - 1 do
-  begin
-    KeyEscaped := AKeys[I];
-    XmlBody := XmlBody + '  <Object><Key>' + KeyEscaped + '</Key></Object>' + #10;
-  end;
-  XmlBody := XmlBody + '</Delete>';
+  // 构建批量删除 XML（对 Key 执行 XML 1.0 实体转义并拦截非法控制字符）
+  XmlBody := BuildS3DeleteObjectsXml(AKeys);
 
   RequestBody := TStringStream.Create(XmlBody, TEncoding.UTF8);
   ResponseBody := TStringStream.Create('', TEncoding.UTF8);
@@ -1335,18 +1410,10 @@ var
   RequestBody, ResponseBody: TStringStream;
   QueryParams, XmlBody, ETag: string;
   StatusCode: Integer;
-  I: Integer;
   ErrCode, ErrMsg, ReqId: string;
 begin
-  // 构建 CompleteMultipartUpload XML
-  XmlBody := '<?xml version="1.0" encoding="UTF-8"?>' +
-             '<CompleteMultipartUpload>';
-  for I := 0 to Length(AParts) - 1 do
-    XmlBody := XmlBody + '<Part>' +
-               '<PartNumber>' + IntToStr(AParts[I].Key) + '</PartNumber>' +
-               '<ETag>"' + AParts[I].Value + '"</ETag>' +
-               '</Part>';
-  XmlBody := XmlBody + '</CompleteMultipartUpload>';
+  // 构建 CompleteMultipartUpload XML（对 ETag 执行 XML 1.0 实体转义并拦截非法控制字符）
+  XmlBody := BuildS3CompleteMultipartXml(AParts);
   
   QueryParams := 'uploadId=' + TNetEncoding.URL.Encode(AUploadId);
   

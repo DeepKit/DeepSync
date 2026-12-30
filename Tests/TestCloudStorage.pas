@@ -87,6 +87,8 @@ type
     procedure Test_S3ProviderEndpoint_AliyunOSS;
     [Test]
     procedure Test_S3_AirGapEndpointPolicy;
+    [Test]
+    procedure Test_S3_XmlEscaping_PreventsDeleteAndMultipartXmlInjection;
   end;
 
   [TestFixture]
@@ -488,6 +490,60 @@ begin
     if Config <> nil then
       Config.Free;
   end;
+end;
+
+procedure TTestS3Config.Test_S3_XmlEscaping_PreventsDeleteAndMultipartXmlInjection;
+
+  function CountOccurrences(const AText, ASub: string): Integer;
+  var
+    LRem: string;
+    LPos: Integer;
+  begin
+    Result := 0;
+    LRem := AText;
+    LPos := Pos(ASub, LRem);
+    while LPos > 0 do
+    begin
+      Inc(Result);
+      Delete(LRem, 1, LPos + Length(ASub) - 1);
+      LPos := Pos(ASub, LRem);
+    end;
+  end;
+
+var
+  LXml: string;
+  LRaised: Boolean;
+begin
+  LXml := BuildS3DeleteObjectsXml([
+    'innocent.txt</Key></Object><Object><Key>admin/secret.db',
+    'a&b<c>"''d'
+  ]);
+  Assert.AreEqual(2, CountOccurrences(LXml, '<Object><Key>'));
+  Assert.AreEqual(2, CountOccurrences(LXml, '</Key></Object>'));
+  Assert.AreEqual(0, Pos('</Key></Object><Object><Key>admin/secret.db', LXml));
+  Assert.IsTrue(Pos('innocent.txt&lt;/Key&gt;&lt;/Object&gt;&lt;Object&gt;&lt;Key&gt;admin/secret.db', LXml) > 0);
+  Assert.IsTrue(Pos('a&amp;b&lt;c&gt;&quot;&apos;d', LXml) > 0);
+
+  LXml := BuildS3CompleteMultipartXml([
+    TPair<Integer, string>.Create(1, '"etag1"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>"evil"')
+  ]);
+  Assert.AreEqual(1, CountOccurrences(LXml, '<Part>'));
+  Assert.AreEqual(1, CountOccurrences(LXml, '</Part>'));
+  Assert.AreEqual(0, Pos('</ETag></Part><Part><PartNumber>2', LXml));
+
+  LXml := BuildS3CompleteMultipartXml([
+    TPair<Integer, string>.Create(1, '"deadbeef"')
+  ]);
+  Assert.IsTrue(Pos('<ETag>"deadbeef"</ETag>', LXml) > 0);
+
+  LRaised := False;
+  try
+    BuildS3DeleteObjectsXml(['bad' + #0 + 'key']);
+  except
+    on E: EArgumentException do
+      LRaised := True;
+  end;
+  Assert.IsTrue(LRaised, 'Control character (#0) must raise EArgumentException');
 end;
 
 { TTestS3SyncConfig }
