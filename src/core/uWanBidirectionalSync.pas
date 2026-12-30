@@ -70,11 +70,34 @@ type
 function RelToFullPath(const ARootDir, ARelPath: string): string;
 begin Result := TPath.Combine(ARootDir, StringReplace(ARelPath, '/', PathDelim, [rfReplaceAll])); end;
 
+function IsValidHexLen(const S: string; AMinLen, AMaxLen: Integer): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  if (Length(S) < AMinLen) or (Length(S) > AMaxLen) then
+    Exit(False);
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if not (((C >= '0') and (C <= '9')) or ((C >= 'a') and (C <= 'f')) or ((C >= 'A') and (C <= 'F'))) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
 function ShortGuidHex(ALen: Integer): string;
 begin Result := LowerCase(Copy(StringReplace(TGUID.NewGuid.ToString, '-', '', [rfReplaceAll]), 2, ALen)); end;
 
 function PeerBaselinePath(const ARootDir, APeerDevHex: string): string;
-begin Result := TPath.Combine(ARootDir, '.dbsync.wanpeer.' + LowerCase(Trim(APeerDevHex)) + '.json'); end;
+var
+  LPeerHex: string;
+begin
+  LPeerHex := LowerCase(Trim(APeerDevHex));
+  if not IsValidHexLen(LPeerHex, 16, 64) then
+    raise EDbWanProtocolException.Create('Invalid PeerDeviceIdHex');
+  Result := TPath.Combine(ARootDir, '.dbsync.wanpeer.' + LPeerHex + '.json');
+end;
 
 function MakeDeletedEntry(const ARelPath: string): TDbSyncFileEntry;
 begin Result := Default(TDbSyncFileEntry); Result.RelPath := ARelPath; Result.Deleted := True; end;
@@ -590,6 +613,7 @@ begin
               LPartPath := TPath.Combine(AStore.RootDir, '.dbsync.rx.' + ShortGuidHex(8) + '.' + IntToStr(LReqId) + '.part');
               LParts.Add(LReqId, LPartPath);
             end;
+            EnsureNoReparsePointUnderRoot(AStore.RootDir, LPartPath);
             if not TFile.Exists(LPartPath) then LFS := TFileStream.Create(LPartPath, fmCreate or fmShareExclusive)
             else LFS := TFileStream.Create(LPartPath, fmOpenReadWrite or fmShareExclusive);
             try
@@ -633,6 +657,7 @@ begin
               if not LParts.TryGetValue(LReqId, LPartPath) then
               begin
                 LPartPath := TPath.Combine(AStore.RootDir, '.dbsync.rx.' + ShortGuidHex(8) + '.' + IntToStr(LReqId) + '.part');
+                EnsureNoReparsePointUnderRoot(AStore.RootDir, LPartPath);
                 LFS := TFileStream.Create(LPartPath, fmCreate or fmShareExclusive); LFS.Free;
                 LParts.Add(LReqId, LPartPath);
               end;
@@ -696,16 +721,26 @@ var
   LBitmap, LRspBytes, LChunkBytes, LDiskBuf: TBytes;
   LBitCount, I, LMetaLen, LChunkSize: Integer;
   LFS: TFileStream;
-  LReqId, LRspReqId: Cardinal;
+  LReqId, LRspReqId, LMetaLenU: Cardinal;
   LRspType: Byte;
   LObj: TJSONObject;
   LChunk: TDbSyncChunkInfo;
   LMetaEntry: TDbSyncFileEntry;
 begin
   Result := False; AIsHot := False;
+  if (ARemoteEntry.Size < 0) or (not IsValidHexLen(ARemoteEntry.WholeSha256, 64, 64)) then
+    raise EDbWanProtocolException.Create('Invalid remote WholeSha256 or Size for ' + ARemoteEntry.RelPath);
   APartPath := TPath.Combine(AStore.RootDir, '.dbsync.pull.' + Copy(LowerCase(ARemoteEntry.WholeSha256), 1, 16) + '.part');
+  EnsureNoReparsePointUnderRoot(AStore.RootDir, APartPath);
   if ARemoteEntry.Size = 0 then
-  begin LFS := TFileStream.Create(APartPath, fmCreate or fmShareExclusive); LFS.Free; Exit(True); end;
+  begin
+    if not SameText(Sha256BytesHex(TBytes(nil)), ARemoteEntry.WholeSha256) then
+      raise EDbWanProtocolException.Create('Empty remote file SHA-256 mismatch for ' + ARemoteEntry.RelPath);
+    EnsureNoReparsePointUnderRoot(AStore.RootDir, APartPath);
+    LFS := TFileStream.Create(APartPath, fmCreate or fmShareExclusive);
+    LFS.Free;
+    Exit(True);
+  end;
   if Length(ARemoteEntry.Chunks) = 0 then
   begin
     LObj := TJSONObject.Create;
@@ -765,12 +800,18 @@ begin
     LCkpt.ChunkListHash := LChunkListHash; LCkpt.CommitState := 'pulling';
   end;
 
+  EnsureNoReparsePointUnderRoot(AStore.RootDir, APartPath);
   if not TFile.Exists(APartPath) then LFS := TFileStream.Create(APartPath, fmCreate or fmShareExclusive)
   else LFS := TFileStream.Create(APartPath, fmOpenReadWrite or fmShareExclusive);
   try
     for I := 0 to High(ARemoteEntry.Chunks) do
     begin
       LChunk := ARemoteEntry.Chunks[I];
+      if (LChunk.Offset < 0) or (LChunk.Size < 0) or
+         (LChunk.Size > DB_WAN_LARGE_CHUNK_SIZE) or
+         (LChunk.Offset > ARemoteEntry.Size - LChunk.Size) or
+         (not IsValidHexLen(LChunk.Sha256Hex, 64, 64)) then
+        raise EDbWanProtocolException.CreateFmt('Invalid chunk bounds or hash at %d for %s', [I, ARemoteEntry.RelPath]);
       if IsHashPresentInBitmap(LBitmap, I) then
       begin
         if LFS.Size >= LChunk.Offset + LChunk.Size then
@@ -804,8 +845,10 @@ begin
         Exit(False);
       end;
       if Length(LRspBytes) < 5 then raise EDbWanProtocolException.Create('Truncated chunk header');
-      LMetaLen := Integer(ReadUInt32BE(LRspBytes, 1));
-      if 5 + LMetaLen > Length(LRspBytes) then raise EDbWanProtocolException.Create('Truncated chunk meta');
+      LMetaLenU := ReadUInt32BE(LRspBytes, 1);
+      if Int64(5) + Int64(LMetaLenU) > Int64(Length(LRspBytes)) then
+        raise EDbWanProtocolException.Create('Truncated chunk meta');
+      LMetaLen := Integer(LMetaLenU);
       SetLength(LChunkBytes, Length(LRspBytes) - (5 + LMetaLen));
       if Length(LChunkBytes) > 0 then Move(LRspBytes[5 + LMetaLen], LChunkBytes[0], Length(LChunkBytes));
       if (Length(LChunkBytes) <> LChunk.Size) or (not SameText(Sha256BytesHex(LChunkBytes), LChunk.Sha256Hex)) then
@@ -822,6 +865,7 @@ begin
         // Close handle before fault hook so simulated drops leave part + checkpoint cleanly readable.
         FreeAndNil(LFS);
         AOnAfterPullChunk(ARemoteEntry.RelPath, I);
+        EnsureNoReparsePointUnderRoot(AStore.RootDir, APartPath);
         LFS := TFileStream.Create(APartPath, fmOpenReadWrite or fmShareExclusive);
       end;
     end;

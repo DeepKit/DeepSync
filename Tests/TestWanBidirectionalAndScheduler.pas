@@ -36,6 +36,8 @@ type
     procedure TestSchedulerPersistenceDpapiDualTrackGuardAndShutdown;
     [Test]
     procedure TestH5FixesDialogRefreshCloudSecretsAndHotLocal;
+    [Test]
+    procedure TestPullRejectsTraversalShaAndOverflowChunkHeader;
   end;
 
 implementation
@@ -660,6 +662,168 @@ begin
     Assert.IsTrue(LRep.FilesDeferredHot >= 1, 'Hot local file must be recorded in FilesDeferredHot');
     Assert.AreEqual('v2-local-hot', TFile.ReadAllText(TPath.Combine(LJoinFolder, 'hot_local.txt'), TEncoding.UTF8));
   finally
+    LJoinCoord.Free;
+    LHostCoord.Free;
+  end;
+end;
+
+procedure TWanBidirectionalAndSchedulerTests.TestPullRejectsTraversalShaAndOverflowChunkHeader;
+const
+  TEST_SHA = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+var
+  LJoinFolder, LHostPeerId, LJoinPeerId, LMsg: string;
+  LHostCoord, LJoinCoord: TDsWanCoordinator;
+  LHostPeerRec: TDsWanPinnedPeer;
+  LPeerDevId, LPairSid: TBytes16;
+  LPinnedPub65: TBytes65;
+  LDevB, LPubB, LPidB: TBytes;
+  LPairSec: IDbSecretBuffer;
+  LListener: TDbWanKnockListener;
+  LPeerArr: TArray<TDbWanKnockPeerEntry>;
+  LHostId: TDbP256KeyPair;
+  LCands: TArray<TDbWanCandidate>;
+  LRep: TDsWanBidirSyncReport;
+  LMode: Integer;
+  LCaught1, LCaught2: Boolean;
+  LErr1, LErr2: string;
+  LFiles: TArray<string>;
+  LFile: string;
+begin
+  LJoinFolder := CaseDir('h5_sec_join');
+  LHostCoord := TDsWanCoordinator.Create(CaseDir('h5_sec_hv'));
+  LJoinCoord := TDsWanCoordinator.Create(CaseDir('h5_sec_jv'));
+  LHostId := LHostCoord.BuildLocalIdentityPair;
+  LMode := 1;
+  try
+    PairTwoCoordinators(LHostCoord, LJoinCoord, LJoinFolder, LHostPeerId, LJoinPeerId);
+    Assert.IsTrue(LHostCoord.Vault.TryFindPeer(LJoinPeerId, LHostPeerRec));
+    Assert.IsTrue(TryHexToBytes(LHostPeerRec.PeerDeviceIdHex, LDevB) and (Length(LDevB) = 16));
+    Assert.IsTrue(TryHexToBytes(LHostPeerRec.PeerStaticPub65Hex, LPubB) and (Length(LPubB) = 65));
+    Move(LDevB[0], LPeerDevId[0], 16);
+    Move(LPubB[0], LPinnedPub65[0], 65);
+    LPairSid := Default(TBytes16);
+    if TryHexToBytes(LHostPeerRec.PairIdHex, LPidB) and (Length(LPidB) = 16) then
+      Move(LPidB[0], LPairSid[0], 16);
+
+    LListener := TDbWanKnockListener.Create('127.0.0.1', 0,
+      procedure(const AStream: IDbSyncByteStream; const AMatch: TDbKnockMatchInfo)
+      var
+        LSess: TDbWanSession;
+        LType: Byte;
+        LReqId: Cardinal;
+        LPayload, LRsp: TBytes;
+        LCurMode: Integer;
+      begin
+        LCurMode := TInterlocked.CompareExchange(LMode, 0, 0);
+        LSess := TDbWanSession.Create(AStream, False);
+        try
+          try
+            LSess.PerformHandshake(LHostId, LPairSid, False, True, LPinnedPub65, 10000);
+            while LSess.RecvFrame(LType, LReqId, LPayload, 10000) do
+            begin
+              case LType of
+                DBW3_FT_GET_MANIFEST_HEAD:
+                  begin
+                    if LCurMode = 1 then
+                      LRsp := TEncoding.UTF8.GetBytes('{"gen":"1","minGen":"0","count":1,"totalBytes":0,"chunkSize":65536,"manifestHash":"aa"}')
+                    else
+                      LRsp := TEncoding.UTF8.GetBytes('{"gen":"2","minGen":"0","count":1,"totalBytes":4,"chunkSize":65536,"manifestHash":"bb"}');
+                    LSess.SendFrame(DBW3_FT_RPC_RESPONSE, LReqId, LRsp, 10000);
+                  end;
+                DBW3_FT_GET_MANIFEST_DELTA:
+                  LSess.SendFrame(DBW3_FT_RPC_RESPONSE, LReqId,
+                    TEncoding.UTF8.GetBytes('{"expired":true,"deltas":[]}'), 10000);
+                DBW3_FT_GET_MANIFEST_PAGE:
+                  begin
+                    if LCurMode = 1 then
+                      LRsp := TEncoding.UTF8.GetBytes(
+                        '{"offset":0,"nextOffset":1,"total":1,"hasMore":false,"items":[' +
+                        '{"relPath":"evil.txt","size":0,"sha256":"..\\..\\escaped_outside","chunks":[]}]}')
+                    else
+                      LRsp := TEncoding.UTF8.GetBytes(
+                        '{"offset":0,"nextOffset":1,"total":1,"hasMore":false,"items":[' +
+                        '{"relPath":"boom.bin","size":4,"sha256":"' + TEST_SHA + '","chunks":[' +
+                        '{"index":0,"offset":0,"size":4,"sha256":"' + TEST_SHA + '"}]}]}');
+                    LSess.SendFrame(DBW3_FT_RPC_RESPONSE, LReqId, LRsp, 10000);
+                  end;
+                DBW3_FT_QUERY_CHUNKS_PRESENCE:
+                  // MetaLen = $FFFFFFFE: unsigned overflow into signed -2 previously bypassed 5 + LMetaLen > Length.
+                  LSess.SendFrame(DBW3_FT_RPC_RESPONSE, LReqId,
+                    TBytes.Create(1, $FF, $FF, $FF, $FE, 65, 66, 67, 68), 10000);
+                DBW3_FT_CLOSE_FINAL:
+                  begin
+                    LSess.SendCloseFinal(DBW3_CLOSE_NORMAL);
+                    Break;
+                  end;
+              else
+                Break;
+              end;
+            end;
+          except
+          end;
+        finally
+          LSess.Free;
+        end;
+      end);
+    try
+      LPairSec := LHostCoord.Vault.OpenPeerPairSecret(LHostPeerRec);
+      try
+        SetLength(LPeerArr, 1);
+        LPeerArr[0].PeerDeviceId := LPeerDevId;
+        LPeerArr[0].PairSecret := LPairSec;
+        LListener.RefreshPairedPeerRoutes(LHostCoord.Vault.LocalDeviceId16, LPeerArr,
+          DateTimeToUnix(TTimeZone.Local.ToUniversalTime(Now), True), 0);
+      finally
+        LPairSec.Zeroize;
+      end;
+      LListener.Start;
+
+      SetLength(LCands, 1);
+      LCands[0] := Default(TDbWanCandidate);
+      LCands[0].Host := '127.0.0.1';
+      LCands[0].Port := LListener.Port;
+
+      // Session 1: traversal WholeSha256 must fail closed with zero escaped files.
+      LCaught1 := False;
+      LErr1 := '';
+      try
+        LJoinCoord.SyncFolderBidirectionalWithPinnedPeer(
+          LJoinFolder, LHostPeerId, LCands, LRep, LMsg, 0, DB_WAN_HOT_FILE_COOLOFF_MS);
+      except
+        on E: EDbWanProtocolException do
+        begin
+          LCaught1 := True;
+          LErr1 := E.Message;
+        end;
+      end;
+      Assert.IsTrue(LCaught1, 'Traversal WholeSha256 must raise EDbWanProtocolException');
+      Assert.IsTrue(Pos('Invalid remote WholeSha256', LErr1) > 0, 'Unexpected error: ' + LErr1);
+      LFiles := TDirectory.GetFiles(FWorkDir, '*escaped_outside*', TSearchOption.soAllDirectories);
+      for LFile in LFiles do
+        Assert.Fail('Escaped file created outside root: ' + LFile);
+
+      // Session 2: $FFFFFFFE MetaLen must fail closed with 'Truncated chunk meta'.
+      TInterlocked.Exchange(LMode, 2);
+      LCaught2 := False;
+      LErr2 := '';
+      try
+        LJoinCoord.SyncFolderBidirectionalWithPinnedPeer(
+          LJoinFolder, LHostPeerId, LCands, LRep, LMsg, 0, DB_WAN_HOT_FILE_COOLOFF_MS);
+      except
+        on E: EDbWanProtocolException do
+        begin
+          LCaught2 := True;
+          LErr2 := E.Message;
+        end;
+      end;
+      Assert.IsTrue(LCaught2, 'Overflow MetaLen must raise EDbWanProtocolException');
+      Assert.IsTrue(Pos('Truncated chunk meta', LErr2) > 0, 'Unexpected error: ' + LErr2);
+    finally
+      LListener.Stop;
+      LListener.Free;
+    end;
+  finally
+    LHostId.Clear;
     LJoinCoord.Free;
     LHostCoord.Free;
   end;
